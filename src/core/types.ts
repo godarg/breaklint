@@ -585,6 +585,13 @@ export interface Finding {
     keyType: KeyType;
     nodeKey: string;
     sid: string | null;
+    /**
+     * The collector's index of the record `nodeKey` names, not its rank among the printed pieces: a
+     * paragraph moved whole, its copy left beside the page as record 0, is judged on record 1. It
+     * stays raw because evidence binding finds the record by (sid, fragmentIndex) and target
+     * evaluations are unique per (sid, fragmentIndex); a printed rank would point at the copy.
+     * Never part of the fingerprint.
+     */
     fragmentIndex: number;
     boxScreen: Box | null;
     renderBox?: Box & { pageWidth: number; pageHeight: number; coordinateSystem: "css-page-top-left" };
