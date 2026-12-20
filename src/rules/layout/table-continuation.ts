@@ -48,7 +48,9 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
   // the same page and carry the same box (src/measure/snapshot.ts measures both with one `box()`),
   // so the record with the fragment's box is its record. Without one, the record of the page that
   // printed stands in: a copy Paged.js left beside the page (overflow residue) is recorded on the
-  // same page as a printed fragment could be, and must not stand in for it. No record serves two
+  // same page as a printed fragment could be, and must not stand in for it — not even as the last
+  // resort, which takes a record beside the page only when nothing of the table printed (outside
+  // the page: declined, never dropped). No record serves two
   // fragments — two fragments beside one page, nothing of the table printed, once shared one record,
   // and the duplicate evaluation crashed both table rules (exit 3). A fragment left without a record
   // is declined on its own, below.
@@ -63,7 +65,7 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
     const byBox = fragments.map(fragment => take(records.find(block => !used.has(block) && block.page === fragment.page && sameBox(block.box, fragment.box))));
     return fragments.map((fragment, at) => byBox[at] ?? take(
       records.find(block => !used.has(block) && block.page === fragment.page && placement.of(block) === "page")
-        ?? records.find(block => !used.has(block) && block.page === fragment.page)));
+        ?? records.find(block => !used.has(block) && block.page === fragment.page && placement.of(block) !== "overflow-residue")));
   };
   for (const authored of index.tables) {
     // Row membership, the lead fragment and the continuations are read from the fragments that

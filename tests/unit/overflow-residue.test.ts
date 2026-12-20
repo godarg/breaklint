@@ -880,6 +880,25 @@ describe("a hidden record proves nothing printed (third audit round)", () => {
     assert.deepEqual(rows(judgeWith(build(true), id), id), rows(control, id));
   });
 
+  it("never matches a copy beside the page to a printed table fragment whose own record is missing", () => {
+    // The lead printed on page 1 but its record is missing; the record of a copy beside page 1 is
+    // there. Red before: the last fallback took the copy's record, the settlement excluded it, and
+    // the printed lead left the coverage base (1 of 1 measured, exit 0).
+    const residue = tableBlock(0, 2, 1, box(RESIDUE_X, top(1) + 52.91, 180, 24));
+    const printed = tableBlock(1, 2, 2, continued(2, 44.84).box);
+    const snap = snapshot([page(1), page(2, { isLast: true })], [residue, printed], []);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"], rows: sourceRows,
+      fragments: [lead(1, 44.84, top(1) + 900), { ...continued(1, RESIDUE_X), page: 1 }, continued(2, 44.84)] }] };
+    for (const id of TABLE_RULES) {
+      const report = judgeWith(snap, id);
+      assert.deepEqual(rows(report, id), [
+        "table:s-t:1#0:not-measured:env/table-structure-unsupported",
+        "bl:s-t:1#1:measured:",
+      ], id);
+      assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [2, 1], id);
+    }
+  });
+
   it("renumbers only a chain whose fragment indices lie inside its fragment count, like fragmentNeighbours", () => {
     // Three records claiming a count of three, one of them a copy beside the page, indices 0, 1, 5:
     // not a chain the collector recorded completely. Red before: the printed records were renumbered.
