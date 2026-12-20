@@ -14,8 +14,9 @@
     - gone: a paragraph hidden by a class rule (display: none), not by an inline style;
     - mixed: a printed paragraph with a span the stylesheet hides; only the span carries marks;
     - invisible: a paragraph with visibility: hidden, laid out but not printed;
-    - shown-in-hidden: a visibility: hidden paragraph holding a visibility: visible span, which
-      prints; its hidden text has no marks, the span has both;
+    - shown-in-hidden: a paragraph with a visibility: hidden span holding a visibility: visible
+      span, which prints (the collector skipped the whole hidden subtree); the hidden text has no
+      marks, the visible span has both;
     - faded: a paragraph with opacity: 0, laid out but not seen;
     - dupe: two spans with the same marked text, the first hidden by a class rule: one run is
       printed, one is not, and containment could not tell them apart;
@@ -63,7 +64,7 @@
 <p id="gone" class="gone">Versteckt "per Klasse" - nie gedruckt.</p>
 <p id="mixed">Gedruckter Text <span class="gone">mit "verstecktem" - Teil</span> endet hier.</p>
 <p id="invisible" class="invisible">Unsichtbar "aber gesetzt" - nie gedruckt.</p>
-<p id="shown-in-hidden" class="invisible">Unsichtbar gesetzt, aber <span class="shown">ein "sichtbarer" Teil - gedruckt</span></p>
+<p id="shown-in-hidden">Gedruckt, <span class="invisible">unsichtbar gesetzt, aber <span class="shown">ein "sichtbarer" Teil - gedruckt</span></span></p>
 <p id="faded" class="faded">Durchsichtig "nie" - gesehen.</p>
 <p id="dupe"><span class="gone">"Doppelt" - gleich</span> und <span>"Doppelt" - gleich</span></p>
 <h2 id="runhead">Kapitel <span class="run">"Eins" - laufend</span></h2>
