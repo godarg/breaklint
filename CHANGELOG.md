@@ -45,7 +45,8 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   split by its printed fragments, judge text, references, captions and tables on the record that
   printed (typography evidence binds there too, a table-backed or responsive figure keeps its
   caption check, two table fragments beside one page are declined instead of exit 3), and
-  recognise a copy without source ids by the collector's fragment identity.
+  recognise a copy without source ids by the collector's fragment identity. Only a painted record on
+  a page makes another a copy: content that printed nowhere stays in the coverage base.
 - **Only printed text is judged.** Text inside `<script>`, `<style>`, hidden or fully transparent
   elements and running headers no longer reaches `type/straight-quotes`, `type/spaced-hyphen`,
   `type/short-last-line` or `type/excessive-word-spacing`; text runs are placed by position.
