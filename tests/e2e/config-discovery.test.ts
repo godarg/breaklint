@@ -11,7 +11,7 @@
 
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -119,6 +119,27 @@ describe("configuration discovery from the working directory to the repository r
     assert.notEqual(run.status, 2, run.stderr);
     assert.deepEqual(run.report?.config.file, { path: "ci/strict.json", origin: "cli" });
     assert.equal(run.report?.config.failOn, "warn");
+  });
+
+  it("reads --config the way the file system resolves it: `..` after a symlink goes up from its target", () => {
+    // 0.11.1 passed the path to readFileSync as given. Normalising `link/../x` to `./x` first
+    // reads a different file than the one the user named.
+    const root = tree();
+    mkdirSync(join(root, ".git"));
+    write(join(root, "target", "sub", ".keep"), "");
+    write(join(root, "target", "cfg.json"), { failOn: "warn" });
+    write(join(root, "work", "cfg.json"), { failOn: "never" });
+    const cwd = join(root, "work");
+    symlinkSync(join(root, "target", "sub"), join(cwd, "link"));
+    const run = demo(cwd, ["--config", "link/../cfg.json"]);
+    assert.notEqual(run.status, 2, run.stderr);
+    assert.equal(run.report?.config.failOn, "warn", "the lexically normalised work/cfg.json was read instead");
+    // The record names the file read; ../target/… would name an outside directory, so it is reduced.
+    assert.deepEqual(run.report?.config.file, { path: "cfg.json", origin: "cli", redacted: true });
+    // A spelling with no `..` after a symlink keeps its own relative path.
+    const plain = demo(cwd, ["--config", "./cfg.json"]);
+    assert.deepEqual(plain.report?.config.file, { path: "cfg.json", origin: "cli" });
+    assert.equal(plain.report?.config.failOn, "never");
   });
 
   it("never records a path that names a directory outside the working directory", () => {
