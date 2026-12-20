@@ -23,6 +23,11 @@ export type ReportFormat = OutputFormat;
 export interface FormatReportOptions {
   /** ANSI colour in the `console` format. Default false; ignored by every other format. */
   colour?: boolean;
+  /**
+   * `markdown` without its 60 000-character cap. Default false; ignored by every other format.
+   * The GitHub Action sets it for its `markdown-file` output; a step summary or a comment needs the cap.
+   */
+  uncapped?: boolean;
 }
 
 /** The formats `formatReport()` and `breaklint render --format` accept. */
@@ -37,8 +42,13 @@ export function formatReport(report: Report, format: ReportFormat, options: Form
   if (!(OUTPUT_FORMATS as readonly unknown[]).includes(format)) {
     throw new TypeError(`formatReport: unknown format ${JSON.stringify(format)}; expected one of ${OUTPUT_FORMATS.join(", ")}.`);
   }
-  if (options === null || typeof options !== "object" || (options.colour !== undefined && typeof options.colour !== "boolean")) {
-    throw new TypeError("formatReport: options.colour must be a boolean when given.");
+  if (options === null || typeof options !== "object") {
+    throw new TypeError("formatReport: options must be an object when given.");
+  }
+  for (const key of ["colour", "uncapped"] as const) {
+    if (options[key] !== undefined && typeof options[key] !== "boolean") {
+      throw new TypeError(`formatReport: options.${key} must be a boolean when given.`);
+    }
   }
   let readable: Report;
   try {
@@ -49,5 +59,5 @@ export function formatReport(report: Report, format: ReportFormat, options: Form
         `${error instanceof Error ? error.message : String(error)}.`,
     );
   }
-  return render(readable, format, { colour: options.colour === true });
+  return render(readable, format, { colour: options.colour === true, uncapped: options.uncapped === true });
 }
