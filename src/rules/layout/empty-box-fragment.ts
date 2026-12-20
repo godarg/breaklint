@@ -39,7 +39,7 @@ export const emptyBoxFragment = defineRule(
     unit: "px",
     defaultOptions: {},
     summary: "A bordered or shaded box breaks at a page and leaves a fragment with no text or image in it.",
-    declines: ["env/multicolumn", "env/vertical-writing", "env/block-paint-unavailable", "env/invalid-measurement"],
+    declines: ["env/multicolumn", "env/vertical-writing", "env/block-paint-unavailable", "env/invalid-measurement", "env/target-outside-page"],
     remediation: {
       advice:
         "A box with a border, background or shadow breaks at a page and one of its fragments holds no line and no image: an empty bar or strip, while its content continues on the other page. Keep the box together with 'break-inside: avoid' on it if it fits on one page, or start it on the next page with 'break-before: page'. Where it must flow, let its first lines stay with it: a label or stamp chained to the first paragraph with 'break-after: avoid' is carried over together with that paragraph, so drop 'break-after: avoid' from the label or stamp.",
@@ -62,9 +62,11 @@ export const emptyBoxFragment = defineRule(
       if (block.fragmentCount < 2) continue;
       // Split as printed, not as recorded: a box Paged.js moved whole to the next page leaves a copy
       // of its first fragment beside the page (overflow residue). That copy is not a fragment, so
-      // the box that printed is one piece and leaves no stub. The copy itself is settled by the
-      // engine (`rule/overflow-residue`).
-      const chain = placement.of(block) === "page" ? placement.chain(block) : { index: block.fragmentIndex, count: block.fragmentCount };
+      // the box that printed is one piece and leaves no stub. A record off the page is judged like
+      // any other and settled by the engine, as for every rule: a copy is excluded
+      // (`rule/overflow-residue`), a box nothing of which printed is declined
+      // (`env/target-outside-page`, declared above).
+      const chain = placement.chain(block);
       if (placement.of(block) === "page" && placement.printedFragments(block.nodeKey) < 2) continue;
       chainOf.set(block.nodeKey, chain);
       if (isNotRendered(snapshot, block)) {

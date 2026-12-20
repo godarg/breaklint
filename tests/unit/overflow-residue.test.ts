@@ -17,11 +17,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { runDocument } from "../../src/core/engine.ts";
+import { exitCodeFor, runDocument } from "../../src/core/engine.ts";
 import { coverageFloorMap, resolveConfig } from "../../src/config/resolve.ts";
 import { NON_APPLICABLE_ENV_IDS, SNAPSHOT_SCHEMA_VERSION, TOOL_CAPABILITY_ENV_IDS } from "../../src/core/enums.ts";
-import type { BlockRecord, Box, PageRecord, Snapshot, SvgRecord, TextLine } from "../../src/core/types.ts";
-import { pagePlacement } from "../../src/rules/placement.ts";
+import type { BlockRecord, Box, PageRecord, Snapshot, SvgRecord, TextLine, TextRun } from "../../src/core/types.ts";
+import { RULES_BY_ID } from "../../src/rules/index.ts";
+import { pagePlacement, settlePlacement } from "../../src/rules/placement.ts";
+import { declined, targetEvaluation } from "../../src/rules/shared.ts";
+import { loadCorpus } from "../fixtures/corpus.ts";
 
 const PAGE_W = 793.69;
 const PAGE_H = 1122.52;
@@ -299,5 +302,72 @@ describe("targets outside their page", () => {
   it("decides nothing on a page without a recorded page box (legacy snapshot)", () => {
     const snap = residueDocument(false);
     assert.deepEqual(pagePlacement(snap).offPage, []);
+  });
+});
+
+/**
+ * The rules that read the page around a target, or key a source-level fact to one of its records,
+ * read the PRINTED records only: a copy beside the page is neither the record a text run or a
+ * reference belongs to, nor content after a heading, nor a fragment of a table or of a page's flow.
+ * Each case is built so that the copy, left in, changes the verdict; the control is the same
+ * document with the copy removed.
+ */
+describe("rules read the printed records, not the copies beside the page", () => {
+  const judgeWith = (snap: Snapshot, id: string) => runDocument({ path: "residue.html", snapshot: snap, infrastructure: [] },
+    { activeRules: [RULES_BY_ID.get(id)!], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+  const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
+  const PAINT = { decoration: ["background-color" as const, "border-left" as const], inkElements: 0 };
+  /** A paragraph Paged.js moved whole from page 1 to page 2, its copy left beside page 1 and recorded first. */
+  const moved = (sid: string) => [
+    prose(block(sid, 0, 2, 1, box(RESIDUE_X, top(1) + 600, 704, 60))),
+    prose(block(sid, 1, 2, 2, box(44.84, top(2) + 52.91, 704, 60))),
+  ];
+  const textRun = (blockKey: string, text: string): TextRun =>
+    ({ blockKey, text, nodeType: "#text", ancestorTags: ["p", "body"], lang: "de", excluded: false });
+
+  /** A table whose header is not repeated on page 2; `copy` adds the page-2 fragment's copy beside page 1. */
+  function table(copy: boolean): Snapshot {
+    const cell = (sid: string, text: string, i: number, x: number, y: number) => ({ sid: `${sid}-${i}`, tag: sid === "head" ? "th" : "td", text,
+      box: box(x + i * 180, y, 180, 24), visible: true, colSpan: 1, rowSpan: 1 });
+    const row = (sid: string, words: string[], x: number, y: number) => ({ sid, cells: words.map((w, i) => cell(sid, w, i, x, y)) });
+    const source = [row("head", ["Name", "Value"], 0, 0), row("row-a", ["Alpha", "1"], 0, 0), row("row-b", ["Beta", "2"], 0, 0)];
+    const lead = { page: 1, flowReason: null, visible: true, box: box(44.84, top(1) + 900, 360, 48),
+      rows: [row("head", ["Name", "Value"], 44.84, top(1) + 900), row("row-a", ["Alpha", "1"], 44.84, top(1) + 924)] };
+    const residue = { page: 1, flowReason: null, visible: true, box: box(RESIDUE_X, top(1) + 52.91, 360, 24),
+      rows: [row("row-b", ["Beta", "2"], RESIDUE_X, top(1) + 52.91)] };
+    const continued = { page: 2, flowReason: null, visible: true, box: box(44.84, top(2) + 52.91, 360, 24),
+      rows: [row("row-b", ["Beta", "2"], 44.84, top(2) + 52.91)] };
+    const tableBlock = (n: number, pageNumber: number, at: Box) => ({ ...block("s-table", n, copy ? 3 : 2, pageNumber, at), tag: "table", display: "table", lines: null });
+    const blocks = [tableBlock(0, 1, lead.box), ...(copy ? [tableBlock(1, 1, residue.box)] : []), tableBlock(copy ? 2 : 1, 2, continued.box)];
+    const snap = snapshot([page(1), page(2, { isLast: true })], blocks, []);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-table", headerRowSids: ["head"], rows: source,
+      fragments: copy ? [lead, residue, continued] : [lead, continued] }] };
+    return snap;
+  }
+
+  /** A heading at the foot of page 1. `room` is what is left below it, in px; `after` is recorded below it on page 1. */
+  function heading(room: number, after: BlockRecord[]): Snapshot {
+    const bottom = top(1) + 52.91 + 994.02;
+    const h = { ...block("s-h", 0, 1, 1, box(44.84, bottom - room - 30, 704, 30)), tag: "h2", display: "block", lineHeight: 30 };
+    const next = prose(block("s-next", 0, 1, 2, box(44.84, top(2) + 52.91, 704, 60)));
+    const blocks = [h, ...after, next];
+    const p1 = page(1, { fill: { vertical: (bottom - room - top(1) - 52.91) / 994.02, topGap: 0, net: 0.5, area: 1 } });
+    return snapshot([p1, page(2, { isLast: true })], blocks, blocks.filter((b) => b.lines !== null && b.lines.length > 0).map(line));
+  }
+
+  it("declines a decorated split box nothing of which printed, instead of crashing", () => {
+    for (const sid of ["s-box", null]) {
+      const records = [
+        { ...block("s-box", 0, 2, 1, box(RESIDUE_X, top(1) + 900, 704, 40)), lines: [], paint: PAINT },
+        { ...block("s-box", 1, 2, 1, box(RESIDUE_X, top(1) + 52.91, 704, 60)), paint: PAINT },
+      ].map((b) => ({ ...b, tag: "div", display: "block", sid }));
+      const prose1 = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)));
+      const snap = snapshot([page(1, { isLast: true })], [prose1, ...records], [line(prose1), line(records[1]!)]);
+      const report = run(snap);
+      assert.deepEqual(report.infrastructure.filter((event) => event.kind === "checker-crashed").map((event) => event.detail), [], String(sid));
+      const empty = report.coverage["layout/empty-box-fragment"]!;
+      assert.deepEqual([empty.candidates, empty.measured], [2, 0], String(sid));
+      assert.ok(report.notMeasured.some((n) => n.ruleId === "layout/empty-box-fragment" && n.reason === "env/target-outside-page" && n.count === 2), String(sid));
+    }
   });
 });
