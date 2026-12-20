@@ -35,9 +35,8 @@ the checked PDF. The JSON report records each evidence file's byte length and SH
 `code` (`infrastructure/<kind>`, `coverage/below-floor`, `gate/error`, …), `verdict`, `exitCode`,
 `ruleId`, `document`, `count`, `detail` and a `hint`. Errors behind an exit 4
 decide exit 1 once coverage is restored.
-`summary.gateTriggeredBy` names the gating severity whatever decided the verdict. Console, Markdown,
-HTML, `agent` and `github` print one `why exit N:` line from it; all but `github` add a
-`first issue` line naming the most severe gating finding. Content Paged.js could not place is listed with page and source id.
+`summary.gateTriggeredBy` names the gating severity. Every human format prints one `why exit N:`
+line; all but `github` add a `first issue` line naming the most severe gating finding.
 
 ## What every human-readable format shows first
 
@@ -76,11 +75,8 @@ counts sum `documents[].notMeasured[].count`. Entries without a rule are labelle
 Declines stay visible when coverage meets its floor: meeting a floor does not erase what was not
 measured.
 
-No block or SVG text is judged where Paged.js left it beside the page, in its overflow column. A
-copy of content that printed on a page is `excluded` from every rule with `rule/overflow-residue`
-in `evaluations`, outside coverage. A block or SVG text that printed on no page is declined as
-`env/target-outside-page` and counts against coverage: for the two error rules, one such decline
-ends the run with exit 4.
+Overflow-column copies of printed content are `excluded` (`rule/overflow-residue`); content printed
+on no page is declined (`env/target-outside-page`) and counts against coverage.
 
 ## One finding
 
@@ -201,9 +197,8 @@ kept unchanged. [`revision-comparison.md`](revision-comparison.md) describes the
 | 4 | `compare` only: the after report is `insufficient-coverage`, or findings exist and none can be matched: no stable identity, or no document of the same comparison scope |
 
 A before report that ended `infrastructure` or `insufficient-coverage` produces a warning on
-stderr and does not change the exit code. Each subcommand's `--help` lists only the codes it can
-return. A file written with `--out` is confirmed on stdout with its absolute path; a path under
-the home directory is shown as `~/…`, as in every message.
+stderr and does not change the exit code. Each subcommand's `--help` lists only its own codes. A
+file written with `--out` is confirmed on stdout with its absolute path, home shown as `~/…`.
 
 ## Screen reports
 

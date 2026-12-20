@@ -53,10 +53,9 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
 - **Multi-column bodies and `display: contents` headings.** A print `column-count` or
   `column-width` on `body`, or a non-empty heading with `display: contents`, ends with exit 3:
   Paged.js can silently lose content in both cases.
-- **Content the paginator could not place.** Paged.js can leave content in an overflow column
-  beside the page. No block or SVG text there is judged: a copy of printed content is excluded
-  (`rule/overflow-residue`), content printed nowhere is declined (`env/target-outside-page`).
-  Table rows there can change the PDF: exit 3.
+- **Content the paginator could not place.** Blocks and SVG text Paged.js leaves beside the page
+  are not judged: printed copies are excluded (`rule/overflow-residue`), unprinted content declined
+  (`env/target-outside-page`). Table rows there can change the PDF: exit 3.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a
   block split into three or more pieces. A block split into exactly two pieces is reported only if
   the first piece alone exceeds the page.
