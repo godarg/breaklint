@@ -99,10 +99,17 @@ export const OFF_BY_DEFAULT_RULE_IDS: ReadonlySet<string> = new Set(["layout/hal
  * default in 0.12.0, they therefore start at floor 0 there: every decline stays listed in
  * `notMeasured` and in the report's declined candidates, it just does not decide the exit code.
  * `profile: "strict"` (floor 1) and an explicit `coverageFloor` in the config are unchanged.
+ *
+ * `layout/empty-box-fragment` is new in 0.12.0 and on by default for the same reason, and it
+ * declines on its own grounds: a split box in multicolumn flow (`env/multicolumn`) or with an
+ * unusable measurement (`env/invalid-measurement`). At the warning floor those declines would end
+ * exit 4 on a document 0.11.1 passed, for a rule the user never asked for; floor 0 lists them
+ * without letting them decide the exit code.
  */
 export const DEFAULT_PROFILE_COVERAGE_FLOORS: Readonly<Record<string, number>> = Object.freeze({
   "layout/table-header-not-repeated": 0,
   "layout/table-column-drift": 0,
+  "layout/empty-box-fragment": 0,
 });
 
 export const PROFILES: Readonly<Record<ProfileName, ProfileDefinition>> = Object.freeze({

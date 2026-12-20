@@ -12,8 +12,8 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
 - **`breaklint rules`** lists every rule with its severity, whether it runs by default and the
   model panel's result (`--json` for tools). [docs/model-panel.md](docs/model-panel.md) gives the
   method, the per-rule table and its limits.
-- **New rule `layout/empty-box-fragment`** (warning, on by default): a bordered or shaded box breaks
-  at a page and leaves a fragment with no line and no image in it. The panel saw this defect
+- **New rule `layout/empty-box-fragment`** (warning, on by default at coverage floor 0): a bordered
+  or shaded box breaks at a page and leaves a fragment with no line and no image in it. The panel saw this defect
   where no rule reported it, then confirmed all 20 of the new rule's findings.
   `layout/heading-at-page-bottom` also reports a heading followed on its page only by such a stub.
 - **The two table checks run by default.** `layout/table-header-not-repeated` (44 of 44 confirmed)

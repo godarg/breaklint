@@ -66,7 +66,7 @@ There are exactly two profiles:
 
 | profile | finding gate | coverage floors | rules enabled |
 |---|---|---|---|
-| `default` | `error` | by severity: error 1, warning 0.5, info 0; the two table checks 0 | 15 of 18 rules; half-empty-page and both figure checks are off |
+| `default` | `error` | by severity: error 1, warning 0.5, info 0; the table checks and empty-box-fragment 0 | 15 of 18 rules; half-empty-page and both figure checks are off |
 | `strict` | `warn` | 1 for every rule | all 18 rules, including the three optional checks; experimental half-empty-page never gates |
 
 A config-file `failOn` can replace a profile's gate, and `--fail-on` can replace the file.

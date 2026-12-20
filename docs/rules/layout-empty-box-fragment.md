@@ -33,7 +33,8 @@ outside the coverage base; multicolumn and vertical flow are declined.
 
 ## Calibration
 
-`calibrated: false`. It runs by default. Maintainer record:
+`calibrated: false`. It runs by default at coverage floor 0: declines are listed, never exit 4.
+Maintainer record:
 [rule notes](https://github.com/godarg/breaklint/blob/v0.12.0/maintainers/rule-notes/layout-empty-box-fragment.md).
 
 <!-- begin generated model panel: layout/empty-box-fragment -->
