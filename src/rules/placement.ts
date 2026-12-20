@@ -55,6 +55,12 @@ export interface PagePlacement {
    */
   printedFragments(nodeKey: string): number;
   /**
+   * The record a source-level fact about this record's element belongs to (a text run, a
+   * reference, a caption): the record itself, unless it is overflow residue — then the first
+   * printed record of the same element.
+   */
+  printedRecord(nodeKey: string): string;
+  /**
    * The position of a record in its element's PRINTED chain: its rank among the records of its
    * element that lie on a page, and how many there are. A record whose element has no residue, an
    * off-page record, a record whose element cannot be told, and one whose element does not account
@@ -164,6 +170,10 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
       const printed = printedOf(block);
       if (printed === null) return off.has(nodeKey) ? 0 : block.fragmentCount;
       return printed.length;
+    },
+    printedRecord(nodeKey) {
+      if (placementByKey.get(nodeKey) !== "overflow-residue") return nodeKey;
+      return printedOf(byKey.get(nodeKey)!)![0]!.nodeKey;
     },
     chain(block) {
       const raw = { index: block.fragmentIndex, count: block.fragmentCount };

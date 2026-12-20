@@ -2,6 +2,7 @@ import type { Snapshot, TextRun } from "../../core/types.ts";
 import type { RuleContext } from "../../core/rule.ts";
 import { runMatchesLocale } from "../../core/locale.ts";
 import { NON_RENDERED_TEXT_TAGS } from "../../core/enums.ts";
+import { pagePlacement } from "../placement.ts";
 
 /**
  * What the language rules never look at.
@@ -64,6 +65,17 @@ export function exclusionReason(
 
 export function runsOf(snapshot: Snapshot): TextRun[] {
   return snapshot.textRuns;
+}
+
+/**
+ * The record a text run is judged on. A run is keyed to the first record of its source element,
+ * and when Paged.js moved that element whole to a later page, the first record is the copy it left
+ * beside the page it came from (overflow residue, src/rules/placement.ts): the run is judged on the
+ * element's first printed record instead, so the copy's exclusion does not take the text with it.
+ * Resolved here, at rule time, so that a stored snapshot is judged the same way.
+ */
+export function runBlockKey(snapshot: Snapshot, run: Pick<TextRun, "blockKey">): string {
+  return pagePlacement(snapshot).printedRecord(run.blockKey);
 }
 
 export function pageOfBlock(snapshot: Snapshot, blockKey: string): number {

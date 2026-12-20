@@ -325,6 +325,36 @@ describe("rules read the printed records, not the copies beside the page", () =>
   const textRun = (blockKey: string, text: string): TextRun =>
     ({ blockKey, text, nodeType: "#text", ancestorTags: ["p", "body"], lang: "de", excluded: false });
 
+  it("judges the text of a moved paragraph on its printed record when its runs are keyed to the copy", () => {
+    for (const [id, text] of [["type/straight-quotes", 'Er sagte "ja".'], ["type/spaced-hyphen", "Der Bahnhof - direkt am Fluss - wurde saniert."]] as const) {
+      const blocks = moved("s-moved");
+      const snap = snapshot([page(1), page(2, { isLast: true })], blocks, blocks.map(line));
+      // As assembleSnapshot keys them: to the first record of the sid, which is the copy.
+      snap.textRuns = [textRun("bl:s-moved:0", text)];
+      const report = judgeWith(snap, id);
+      assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-moved:1@2"], id);
+      assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [1, 1], id);
+    }
+  });
+
+  it("judges a reference in a moved paragraph on its printed record", () => {
+    const blocks = moved("s-ref");
+    const snap = snapshot([page(1), page(2, { isLast: true })], blocks, blocks.map(line));
+    snap.figureIndex = { complete: true, ids: {}, namedAnchors: {}, figures: [],
+      referenceBlocks: [{ sid: "s-ref", references: [{ href: "#plot", targetId: "plot" }] }] };
+    const report = judgeWith(snap, "figure/dangling-reference");
+    assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-ref:1@2"]);
+  });
+
+  it("judges a moved caption on its printed record, not as two captions", () => {
+    const captions = moved("s-caption").map((b) => ({ ...b, tag: "figcaption" }));
+    const snap = snapshot([page(1), page(2, { isLast: true })], captions, captions.map(line));
+    snap.figureIndex = { complete: true, ids: { plot: 1, caption: 1 }, referenceBlocks: [], figures: [{ sid: "s-plot", captionSids: ["s-caption"],
+      body: { tag: "img", identity: "authored-image" }, bodyFragments: [{ page: 1, box: box(60, top(1) + 100, 100, 60), visible: true, identity: "authored-image" }] }] };
+    const report = judgeWith(snap, "figure/caption-separated");
+    assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-caption:1@2"]);
+  });
+
   /** A table whose header is not repeated on page 2; `copy` adds the page-2 fragment's copy beside page 1. */
   function table(copy: boolean): Snapshot {
     const cell = (sid: string, text: string, i: number, x: number, y: number) => ({ sid: `${sid}-${i}`, tag: sid === "head" ? "th" : "td", text,
