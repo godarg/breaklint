@@ -3,6 +3,7 @@ import { blockKey } from "../../core/fingerprint.ts";
 import {
   closingOwnLines, declined, fragmentNeighbours, isBlockContainer, layoutOutOfScope, lineOwnership, makeFinding, num, openingOwnLines, pageByNumber, sourceOf, targetEvaluation,
 } from "../shared.ts";
+import { pagePlacement } from "../placement.ts";
 
 /**
  * layout/orphan — the closing lines of a block on a page are fewer than the author asked for.
@@ -29,7 +30,7 @@ export const orphan = defineRule(
     unit: "lines",
     defaultOptions: { extraLines: 0 },
     summary: "The last fragment of a block on a page has fewer lines than its own orphans value.",
-    declines: ["env/multicolumn", "env/vertical-writing", "env/forced-break", "env/invalid-measurement"],
+    declines: ["env/multicolumn", "env/vertical-writing", "env/forced-break", "env/invalid-measurement", "env/target-outside-page"],
     remediation: {
       advice:
         "A block fragment ENDS at a page break carrying fewer lines than the block's own 'orphans' value (plus any configured extra lines) asks for. Chromium applies a paragraph's 'widows' and 'orphans' when Paged.js splits it, and moves the whole paragraph to the next page when the page has room for fewer lines than 'orphans'; CSS Fragmentation Level 3 still permits a split that keeps fewer, so this rule is only a warning. Changing the block's 'orphans' moves the threshold with it and is not a fix. For paragraphs, move the block onto the next page with 'break-inside: avoid' or 'break-before: page', or reword/re-space the text. If this occurs inside a table row, keep the row together with 'tr { break-inside: avoid; }'.",
@@ -47,10 +48,13 @@ export const orphan = defineRule(
     // Block containers: `widows` and `orphans` govern a container's line boxes.
     const ownership = lineOwnership(snapshot, { containers: true });
     const neighbours = fragmentNeighbours(snapshot);
+    const placement = pagePlacement(snapshot);
 
     for (const block of snapshot.blocks) {
-      // Only a fragment that has a successor can strand lines at the foot of a page.
-      if (block.fragmentCount < 2 || block.fragmentIndex >= block.fragmentCount - 1) continue;
+      // Only a fragment that has a successor can strand lines at the foot of a page — a successor
+      // in the PRINTED chain (`pagePlacement`), not a copy Paged.js left beside the page.
+      const chain = placement.chain(block);
+      if (chain.count < 2 || chain.index >= chain.count - 1) continue;
       candidates += 1;
 
       const outOfScope = layoutOutOfScope(block.effectiveStyle);

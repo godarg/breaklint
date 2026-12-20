@@ -26,7 +26,7 @@ export const headingAtPageBottom = defineRule(
     unit: "line heights",
     defaultOptions: { minTrailingLineHeights: 2 },
     summary: "A heading is the last thing on a page; what it introduces begins on the next.",
-    declines: ["env/multicolumn", "env/vertical-writing", "env/invalid-measurement"],
+    declines: ["env/multicolumn", "env/vertical-writing", "env/invalid-measurement", "env/target-outside-page"],
     remediation: {
       advice:
         "A heading sits at the bottom of the page with less room than the uncalibrated threshold following it. Add 'break-after: avoid;' to the heading style rule so it advances with its following content, or insert an explicit 'break-before: page;' before the heading.",

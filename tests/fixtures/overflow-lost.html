@@ -1,0 +1,48 @@
+<!doctype html>
+<!--
+  Synthetic. Nothing here is copied from a product; the shape repeats the one measured on a shipped
+  print document: a heading near the foot of a page, then a `break-inside: avoid` figure — a tall
+  chart and its data table, `tr { break-inside: avoid }` — taller than an A4 content box.
+  Paged.js 0.4.3 lays the figure into the overflow column beside the page (one column pitch to the
+  right, invisible: the sheet is `overflow: hidden`), and the collector records what sits there as
+  fragments of the page.
+
+  WHAT IT MUST MAKE RED. Here the paginator stops after two pages: the figure and the trailing
+  paragraphs stay in the overflow column and print on no page. Breaklint 0.11.1 measured them there
+  and came back clean at exit 0 for a document whose figure is missing from the PDF. With nothing
+  of the element on a page, the targets are declined (`env/target-outside-page`), counted against
+  coverage, and the run cannot be clean.
+
+  The counts are load-bearing: 8 paragraphs, 3 rows and 3 trailing paragraphs. More rows or more
+  trailing prose let Paged.js make further pages, and the copies get printed twins.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>Overflow lost</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+h2 { break-after: avoid; }
+figure { margin: 1.8em 0; break-inside: avoid; }
+.chart { height: 800px; background: #eee; border: 1px solid #999; }
+table { border-collapse: collapse; width: 100%; break-inside: auto; }
+tr { break-inside: avoid; }
+td, th { padding: 6px; border-bottom: 1px solid #ccc; }
+</style></head><body>
+<p>Paragraph 1 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 2 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 3 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 4 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 5 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 6 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 7 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 8 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<h2 id="heading">What a cycle cost</h2>
+<figure id="figure"><div class="chart"></div>
+<figcaption>Fig. 1 — a tall chart followed by its data table.
+<table id="ledger"><thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>Note</th></tr></thead><tbody>
+<tr><td>2026-07-11</td><td>entry 1</td><td>+1.00</td><td>a note that is long enough to wrap in its cell 1</td></tr>
+<tr><td>2026-07-12</td><td>entry 2</td><td>+2.00</td><td>a note that is long enough to wrap in its cell 2</td></tr>
+<tr><td>2026-07-13</td><td>entry 3</td><td>+3.00</td><td>a note that is long enough to wrap in its cell 3</td></tr>
+</tbody></table></figcaption></figure>
+<p>After 1: prose that follows the figure and gives the paginator further pages to make.</p>
+<p>After 2: prose that follows the figure and gives the paginator further pages to make.</p>
+<p>After 3: prose that follows the figure and gives the paginator further pages to make.</p>
+</body></html>

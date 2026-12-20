@@ -44,16 +44,18 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
 
 ## Print documents
 
-- **Footnotes.** A document that uses Paged.js footnotes does not reach the rules: the paginator's
-  per-run identifiers make the control run differ, and the run ends with exit 3.
+- **Footnotes.** Paged.js footnotes end the run with exit 3: per-run identifiers make the control
+  run differ.
 - **Margin boxes and fixed elements.** Nothing printed in a page margin box (running headers and
   footers) is measured by block, line or page rules, and `position: fixed` elements are not
   measured at all.
 - **Multi-column bodies and `display: contents` headings.** A print `column-count` or
   `column-width` on `body`, or a non-empty heading with `display: contents`, ends with exit 3:
   Paged.js can silently lose content in both cases.
-- **Content the paginator could not place.** When Paged.js leaves content in an overflow column,
-  the PDF no longer matches what was measured, and the run ends with exit 3 (`render-unstable`).
+- **Content the paginator could not place.** Paged.js can leave content in an overflow column
+  beside the page. No block or SVG text there is judged: a copy of printed content is excluded
+  (`rule/overflow-residue`), content printed nowhere is declined (`env/target-outside-page`).
+  Table rows there can change the PDF: exit 3.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a
   block split into three or more pieces. A block split into exactly two pieces is reported only if
   the first piece alone exceeds the page.
@@ -64,8 +66,7 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
 - **Figures and tables** are checked conservatively and only when enabled. Anything the checks
   cannot match exactly between source and pages — several bodies or captions, split images,
   missing source addresses, irregular `colspan`, `rowspan` in a table header, documents whose
-  scripts change the DOM — is declined with its reason rather than judged. The decline names what was
-  observed.
+  scripts change the DOM — is declined with its reason rather than judged.
 
 ### The break cause of a page boundary
 

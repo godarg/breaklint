@@ -31,6 +31,7 @@ const isFatalInfra = (event: InfraEvent): boolean => !IS.nonFatalInfraEventKind.
 import { fingerprint } from "./fingerprint.ts";
 import type { Rule, RuleOptions } from "./rule.ts";
 import { aggregateNotMeasured } from "./rule.ts";
+import { settlePlacement } from "../rules/placement.ts";
 import type {
   DocumentReport,
   DocumentRenderArtifact,
@@ -168,6 +169,9 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
         options: config.optionsByRule[rule.id] ?? rule.defaultOptions,
         fingerprint,
       });
+      // Nothing is judged that did not print on a page: a copy Paged.js left beside the page leaves
+      // the candidate set, and a target nothing of which printed is declined (`settlePlacement`).
+      result = settlePlacement(rule, result, snapshot);
     } catch (error) {
       // A crashed checker may have swallowed findings, so the document cannot be called clean.
       // This is exit 3, not "0 findings" — the difference is the whole point.

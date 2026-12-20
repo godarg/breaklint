@@ -98,7 +98,7 @@ export const captionSeparated = defineRule({
   unit: "pages", defaultOptions: { maxPageDistance: 0 },
   optionBounds: { maxPageDistance: { integer: true, maximum: Number.MAX_SAFE_INTEGER } },
   summary: "A standard figure's measured image or source-matched table body and its caption exceed the page-distance allowance.",
-  declines: ["env/figure-index-unavailable", "env/figure-body-unsupported", "env/multicolumn", "env/vertical-writing"],
+  declines: ["env/figure-index-unavailable", "env/figure-body-unsupported", "env/multicolumn", "env/vertical-writing", "env/target-outside-page"],
   remediation: { advice: "Inspect the measured body boundary and caption on the named pages. For a short image or table with a short caption, try 'break-inside: avoid' on the figure or remove an unintended forced break on its caption. For a multi-page table, keep only the caption with the nearest body rows rather than keeping the entire table. These are untested suggestions: deliberate separation can be acceptable, and the rule does not prove the pagination cause or that a keep will fit.", tested: false },
 }, (snapshot, ctx) => {
   const index = snapshot.figureIndex;

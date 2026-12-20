@@ -27,7 +27,7 @@ export const spacedHyphen = defineRule(
     unit: "occurrences",
     defaultOptions: { locale: "de-DE", mathWindow: 12, maxOccurrences: 0, excludeTags: [] },
     summary: "A hyphen stands between spaces where the convention asks for a dash.",
-    declines: [],
+    declines: ["env/target-outside-page"],
     remediation: {
       advice:
         "A hyphen surrounded by whitespace (' - ') is used where a typographic dash is customary. Replace ' - ' with an en-dash (' &ndash; ' or ' – ') or an unspaced em-dash ('&mdash;' or '—').",

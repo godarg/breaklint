@@ -3,6 +3,7 @@ import { blockKey } from "../../core/fingerprint.ts";
 import {
   closingOwnLines, declined, fragmentNeighbours, isBlockContainer, layoutOutOfScope, lineOwnership, makeFinding, num, openingOwnLines, pageByNumber, sourceOf, targetEvaluation,
 } from "../shared.ts";
+import { pagePlacement } from "../placement.ts";
 
 /**
  * layout/widow — the opening fragment of a block carries fewer lines than the author asked for.
@@ -43,7 +44,7 @@ export const widow = defineRule(
     unit: "lines",
     defaultOptions: { extraLines: 0 },
     summary: "The first fragment of a block on a page has fewer lines than its own widows value.",
-    declines: ["env/multicolumn", "env/vertical-writing", "env/forced-break", "env/invalid-measurement"],
+    declines: ["env/multicolumn", "env/vertical-writing", "env/forced-break", "env/invalid-measurement", "env/target-outside-page"],
     remediation: {
       advice:
         "A block fragments across a page break and the fragment OPENING the next page carries fewer lines than the block's own 'widows' value (plus any configured extra lines) asks for. Chromium applies a paragraph's 'widows' and 'orphans' when Paged.js splits it; when the paragraph has too few lines at the break to satisfy both, the browser keeps 'orphans' and relaxes 'widows', as CSS Fragmentation Level 3 permits, so this rule is only a warning. Changing the block's 'widows' moves the threshold with it and is not a fix. For paragraphs, keep the block together with 'break-inside: avoid', force an earlier break with 'break-before: page', or reword/re-space the text. If this occurs inside a table row, keep the row together with 'tr { break-inside: avoid; }'.",
@@ -61,11 +62,15 @@ export const widow = defineRule(
     // Block containers: `widows` and `orphans` govern a container's line boxes.
     const ownership = lineOwnership(snapshot, { containers: true });
     const neighbours = fragmentNeighbours(snapshot);
+    const placement = pagePlacement(snapshot);
 
     for (const block of snapshot.blocks) {
       // Only continuation fragments can carry a widow: the first fragment of a block has no
-      // predecessor on the previous page, so the question does not arise.
-      if (block.fragmentIndex === 0 || block.fragmentCount < 2) continue;
+      // predecessor on the previous page, so the question does not arise. Counted in the PRINTED
+      // chain: a printed record whose only predecessor is a copy Paged.js left beside the page
+      // (`pagePlacement`) opens the element and is no continuation.
+      const chain = placement.chain(block);
+      if (chain.index === 0 || chain.count < 2) continue;
       candidates += 1;
 
       const outOfScope = layoutOutOfScope(block.effectiveStyle);

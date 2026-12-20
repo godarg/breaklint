@@ -20,7 +20,7 @@ export const straightQuotes = defineRule(
     unit: "occurrences",
     defaultOptions: { locale: "de-DE", maxOccurrences: 0, excludeTags: [] },
     summary: "A straight quotation mark or apostrophe appears in typeset prose.",
-    declines: [],
+    declines: ["env/target-outside-page"],
     remediation: {
       advice:
         "Straight typewriter quotation marks (' or \") appear in running prose. Replace them with the curly pair for the configured locale — '&bdquo;'/'&ldquo;' for 'de-DE' (the default), '&ldquo;'/'&rdquo;' for 'en-*' — or use the <q> tag with a matching CSS 'quotes' value. Where the straight mark is deliberate, put it inside <code>, <pre>, <kbd>, <samp> or <var> — this rule never measures those — or name further container tags in its 'excludeTags' option.",

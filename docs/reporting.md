@@ -61,6 +61,12 @@ counts sum `documents[].notMeasured[].count`. Entries without a rule are labelle
 Declines stay visible when coverage meets its floor: meeting a floor does not erase what was not
 measured.
 
+No block or SVG text is judged where Paged.js left it beside the page, in its overflow column. A
+copy of content that printed on a page is `excluded` from every rule with `rule/overflow-residue`
+in `evaluations`, outside coverage. A block or SVG text that printed on no page is declined as
+`env/target-outside-page` and counts against coverage: for the two error rules, one such decline
+ends the run with exit 4.
+
 ## One finding
 
 In the HTML report each finding is a vertical card, in this order:

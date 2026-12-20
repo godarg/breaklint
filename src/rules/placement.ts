@@ -1,0 +1,256 @@
+/**
+ * Whether a recorded block was printed on its page, and what a split block's printed chain is.
+ *
+ * THE MECHANISM, MEASURED. Paged.js lays a page out as a multi-column fragmentainer and moves what
+ * lands past the first column onto the next page (`src/measure/fragmentainer.ts`). When it fails to
+ * REMOVE what it moved, the element stays in the overflow column as well: a second copy, one column
+ * pitch (more than 1000 px) to the right of the page, invisible because the sheet is
+ * `overflow: hidden`, and inside the page area, so the collector records it as a fragment of the
+ * page it sits on. Measured on breaklint 0.11.1 over 579 findings of ten shipped print documents:
+ * 39 findings pointed at such copies — 37 `layout/orphan` and 2 `layout/unbreakable-block-too-tall`
+ * errors, all with a page-relative x of 1839 to 2542 px on a 794 px page — and 34 `layout/widow`
+ * findings on the PRINTED copies, judged as continuations of the copy beside the page. The same
+ * figure printed whole on the following pages; the page it was left beside shows empty space.
+ *
+ * Three placements, decided from geometry the snapshot already carries — the block's printed box
+ * (`renderedBox`) against the outer page box of the page it was recorded on (`PageRecord.pageBox`):
+ *   - `page`: the box touches the page box. Everything printed is here, full-bleed blocks included;
+ *     a box in the page margin is on the page.
+ *   - `overflow-residue`: the box lies entirely outside the page box AND another record of the same
+ *     source element (same `sid`) lies on a page. That record is what printed; this one is the copy
+ *     Paged.js left behind. It is excluded from every rule with the reason `rule/overflow-residue`
+ *     and removed from the element's fragment chain, so the printed fragments are judged as the
+ *     chain they are.
+ *   - `outside-page`: entirely outside the page box and no record of the element is on a page.
+ *     Nothing shows it printed anywhere, so nothing is judged on it: a rule's measured candidate
+ *     becomes `not-measured` with `env/target-outside-page`, which counts against coverage. It is
+ *     never dropped — a document whose content went missing must not come back clean.
+ *
+ * A page without a recorded page box (a snapshot written before the field existed) places every
+ * block on the page: nothing can be decided, so nothing changes.
+ *
+ * Computed once per snapshot and shared by the engine and the rules that walk fragment chains.
+ */
+
+import type { Rule, RuleResult } from "../core/rule.ts";
+import type { BlockRecord, Box, NotMeasured, Snapshot, TargetEvaluation } from "../core/types.ts";
+import { renderedBox } from "./shared.ts";
+
+export type Placement = "page" | "overflow-residue" | "outside-page";
+
+export interface PagePlacement {
+  /** The placement of a block record of this snapshot; `page` for one it has not seen. */
+  of(block: Pick<BlockRecord, "nodeKey">): Placement;
+  /** The placement of the block record with this node key, or null when no block has it. */
+  byNodeKey(nodeKey: string): Placement | null;
+  /** How many records of the source element of the block with this node key lie on a page. */
+  printedFragments(nodeKey: string): number;
+  /**
+   * The position of a record in its element's PRINTED chain: its rank among the records of its sid
+   * that lie on a page, and how many there are. A record whose sid has no residue, an off-page
+   * record, and a record whose sid does not account for exactly `fragmentCount` records keep the
+   * collector's own `fragmentIndex` and `fragmentCount`.
+   */
+  chain(block: BlockRecord): { index: number; count: number };
+  /** Every block record placed off the page, in snapshot order. */
+  readonly offPage: readonly BlockRecord[];
+  /**
+   * The placement of an evaluation or finding target, and how many printed records its element has:
+   * a block record by its node key, an SVG by the node key its `svg-text` targets carry. An SVG
+   * beside the page is a copy when one of its text source ids is in an SVG on a page. Null for any
+   * other target (a page, a resource, generated content).
+   */
+  target(keyType: string, nodeKey: string): { placement: Placement; printed: number } | null;
+}
+
+/** Whether two boxes share no point. Touching counts as on the page: only clear separation is off. */
+function disjoint(box: Box, page: Box): boolean {
+  return box.x > page.x + page.width || box.x + box.width < page.x ||
+    box.y > page.y + page.height || box.y + box.height < page.y;
+}
+
+const CACHE = new WeakMap<Snapshot, PagePlacement>();
+
+export function pagePlacement(snapshot: Snapshot): PagePlacement {
+  const cached = CACHE.get(snapshot);
+  if (cached) return cached;
+
+  const pageBoxes = new Map<number, Box>();
+  for (const page of snapshot.pages) {
+    if (page.pageBox && page.pageBox.width > 0 && page.pageBox.height > 0) pageBoxes.set(page.pageNumber, page.pageBox);
+  }
+  const off = new Set<string>();
+  for (const block of snapshot.blocks) {
+    const pageBox = pageBoxes.get(block.page);
+    if (!pageBox) continue;
+    const box = renderedBox(snapshot, block);
+    if (box !== null && disjoint(box, pageBox)) off.add(block.nodeKey);
+  }
+
+  const bySid = new Map<string, BlockRecord[]>();
+  for (const block of snapshot.blocks) {
+    if (block.sid === null) continue;
+    const group = bySid.get(block.sid) ?? [];
+    group.push(block);
+    bySid.set(block.sid, group);
+  }
+  const printedBySid = new Map<string, BlockRecord[]>();
+  for (const [sid, group] of bySid) {
+    printedBySid.set(sid, group.filter((block) => !off.has(block.nodeKey)).sort((a, b) => a.fragmentIndex - b.fragmentIndex));
+  }
+
+  const byKey = new Map(snapshot.blocks.map((block) => [block.nodeKey, block]));
+  const placementByKey = new Map<string, Placement>();
+  const offPage: BlockRecord[] = [];
+  for (const block of snapshot.blocks) {
+    if (!off.has(block.nodeKey)) {
+      placementByKey.set(block.nodeKey, "page");
+      continue;
+    }
+    const printed = block.sid === null ? 0 : printedBySid.get(block.sid)?.length ?? 0;
+    placementByKey.set(block.nodeKey, printed > 0 ? "overflow-residue" : "outside-page");
+    offPage.push(block);
+  }
+
+  // SVG roots, by their viewport. Their text targets carry source ids (`sourceAddressKey`); a copy
+  // shares them with the SVG that printed.
+  const offSvg = new Set<string>();
+  for (const svg of snapshot.svg) {
+    const pageBox = pageBoxes.get(svg.page);
+    if (pageBox && disjoint(svg.viewportScreen, pageBox)) offSvg.add(svg.nodeKey);
+  }
+  const svgTextSids = (svg: Snapshot["svg"][number]) => svg.texts.map((text) => text.sourceAddressKey).filter((sid): sid is string => !!sid);
+  const svgByKey = new Map<string, { placement: Placement; printed: number }>();
+  for (const svg of snapshot.svg) {
+    if (!offSvg.has(svg.nodeKey)) {
+      svgByKey.set(svg.nodeKey, { placement: "page", printed: 1 });
+      continue;
+    }
+    const sids = new Set(svgTextSids(svg));
+    const printed = snapshot.svg.filter((other) => !offSvg.has(other.nodeKey) && svgTextSids(other).some((sid) => sids.has(sid))).length;
+    svgByKey.set(svg.nodeKey, { placement: printed > 0 ? "overflow-residue" : "outside-page", printed });
+  }
+
+  const result: PagePlacement = {
+    of: (block) => placementByKey.get(block.nodeKey) ?? "page",
+    byNodeKey: (nodeKey) => placementByKey.get(nodeKey) ?? null,
+    printedFragments(nodeKey) {
+      const block = byKey.get(nodeKey);
+      if (!block) return 0;
+      if (block.sid === null) return off.has(nodeKey) ? 0 : 1;
+      return printedBySid.get(block.sid)?.length ?? 0;
+    },
+    chain(block) {
+      const raw = { index: block.fragmentIndex, count: block.fragmentCount };
+      if (block.sid === null || off.has(block.nodeKey)) return raw;
+      const group = bySid.get(block.sid)!;
+      const printed = printedBySid.get(block.sid)!;
+      if (printed.length === group.length) return raw;
+      // Only a chain the collector recorded completely can be renumbered: the same rule the rules'
+      // own join (`fragmentNeighbours`) applies. Anything else keeps the collector's numbers.
+      const indices = new Set(group.map((item) => item.fragmentIndex));
+      const complete = group.length === block.fragmentCount && indices.size === group.length &&
+        group.every((item) => item.fragmentCount === block.fragmentCount);
+      if (!complete) return raw;
+      return { index: printed.indexOf(block), count: printed.length };
+    },
+    offPage,
+    target(keyType, nodeKey) {
+      if (keyType === "svg-text") return svgByKey.get(nodeKey) ?? null;
+      if (keyType !== "block") return null;
+      const placement = placementByKey.get(nodeKey);
+      return placement === undefined ? null : { placement, printed: result.printedFragments(nodeKey) };
+    },
+  };
+  CACHE.set(snapshot, result);
+  return result;
+}
+
+/**
+ * The engine's half: settle one rule's result against the placement of its targets. Every rule gets
+ * it, so no rule — present or future — can report on a copy beside the page or count it as judged.
+ *
+ *   - A target that is `overflow-residue` leaves the candidate set: every evaluation on it becomes
+ *     `excluded` (`rule/overflow-residue`, outside coverage), whatever the rule decided, and any
+ *     finding on it is withdrawn. A decline it had counted is withdrawn with it.
+ *   - A target that is `outside-page` is not judged: a measured evaluation becomes `not-measured`
+ *     (`env/target-outside-page`); counted, it moves from `measured` to the declines and stays in the
+ *     coverage base. Any finding on it is withdrawn. Evaluations that already declined or excluded
+ *     it keep their own reason.
+ *
+ * A target is matched by the node key of the block record or SVG it names; page, resource and
+ * generated targets are left as they are. The result's own books are checked again afterwards: a
+ * settlement that does not add up throws, which the engine turns into `checker-crashed`.
+ */
+export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: RuleResult, snapshot: Snapshot): RuleResult {
+  if (result.evaluations === undefined) return result;
+  const ruleId = rule.id;
+  const placement = pagePlacement(snapshot);
+  let candidates = result.candidates;
+  let measured = result.measured;
+  const withdrawn = new Map<string, number>();
+  const outside = new Map<NotMeasured["scope"], number>();
+  const offTargets = new Set<string>();
+  const evaluations: TargetEvaluation[] = result.evaluations.map((row) => {
+    const located = placement.target(row.targetRef.keyType, row.targetRef.nodeKey);
+    if (located === null || located.placement === "page") return row;
+    const where = located.placement;
+    offTargets.add(`${row.targetRef.keyType}\u0000${row.targetRef.nodeKey}`);
+    const count = row.targetCount ?? 1;
+    const counted = row.status !== "excluded" && row.countsTowardCoverage !== false;
+    const measurements: TargetEvaluation["measurements"] = [
+      { name: "target-on-page", value: false, unit: null, operator: "=", threshold: true },
+      { name: "printed-fragments-of-element", value: located.printed, unit: "fragments", operator: ">", threshold: 0 },
+    ];
+    if (where === "overflow-residue") {
+      if (counted) {
+        candidates -= count;
+        if (row.status === "measured") measured -= count;
+        else if (row.reason !== null) withdrawn.set(row.reason, (withdrawn.get(row.reason) ?? 0) + count);
+      }
+      return {
+        ...row, status: "excluded", countsTowardCoverage: false, reason: "rule/overflow-residue",
+        measurements, predicate: { connective: "all", violated: null },
+      };
+    }
+    if (row.status !== "measured") return row;
+    if (counted) {
+      measured -= count;
+      const scope: NotMeasured["scope"] = row.targetRef.keyType === "svg-text" ? "svgText" : "block";
+      outside.set(scope, (outside.get(scope) ?? 0) + count);
+    }
+    return { ...row, status: "not-measured", reason: "env/target-outside-page", measurements, predicate: { connective: "all", violated: null } };
+  });
+  if (offTargets.size === 0) return result;
+
+  const notMeasured: NotMeasured[] = [];
+  for (const row of result.notMeasured) {
+    const take = Math.min(row.count, withdrawn.get(row.reason) ?? 0);
+    if (take > 0) withdrawn.set(row.reason, (withdrawn.get(row.reason) ?? 0) - take);
+    if (row.count - take > 0) notMeasured.push({ ...row, count: row.count - take, target: row.count - take > 1 ? null : row.target });
+  }
+  // The reason is declared by every rule it can reach, like any other decline: a rule that judges
+  // block or SVG targets without declaring it has had nobody review what its coverage now means.
+  if (outside.size > 0 && !rule.declines.includes("env/target-outside-page")) {
+    throw new Error(`${ruleId}: a target outside its page must be declined with env/target-outside-page, which this rule does not declare`);
+  }
+  for (const [scope, count] of outside) {
+    notMeasured.push({ scope, ruleId, reason: "env/target-outside-page", target: null, count });
+  }
+  const unsettled = [...withdrawn.values()].reduce((sum, n) => sum + n, 0);
+  const accounted = measured + notMeasured.reduce((sum, n) => sum + n.count, 0);
+  if (unsettled !== 0 || accounted !== candidates || measured < 0 || candidates < 0) {
+    throw new Error(
+      `${ruleId}: settling targets outside their page does not add up — ${measured} measured plus ` +
+        `${accounted - measured} declined for ${candidates} candidates, ${unsettled} declines unmatched`,
+    );
+  }
+  return {
+    ...result,
+    candidates,
+    measured,
+    notMeasured,
+    evaluations,
+    findings: result.findings.filter((finding) => !offTargets.has(`${finding.target.keyType}\u0000${finding.target.nodeKey}`)),
+  };
+}

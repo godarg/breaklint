@@ -25,7 +25,9 @@ One of two rules that carry `error`. Two directly measured heights, a structural
   the page; from three fragments on, the summed height is reported. See
   [known limits](../known-limits.md).
 - Fragments are found by page structure, not coordinates: a fragment bleeding into the margin
-  still counts, while content in a page margin box is not measured. Hidden blocks and
+  still counts, while content in a page margin box is not measured. A copy Paged.js left in the
+  overflow column beside the page is not a fragment: it is excluded (`rule/overflow-residue`) and
+  not summed. Hidden blocks and
   `display: contents` blocks are outside coverage; a zero-size block that printed visible lines
   anyway is declined.
 - A block is judged at its first fragment that printed; hiding only that fragment does not hide
