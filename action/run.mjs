@@ -728,6 +728,16 @@ async function runAction(inputs) {
   writeFileSync(files.junit, rendered.junit);
   writeFileSync(files.markdown, rendered.markdown);
   printUntrusted(reporters.render(report, "console", { colour: false }));
+  // The Action's own annotation first: GitHub shows at most 10 error and 10 warning annotations
+  // per step, and per-finding ones printed before it could push the gate statement out of view.
+  if (status !== 0) {
+    annotate(
+      inputs.failOnExit.has(status) ? "error" : "warning",
+      `breaklint: exit ${status}`,
+      `${EXIT_MEANING[status]} — verdict ${report.runVerdict}, ${report.findings?.length ?? 0} finding(s), ` +
+        `${report.pagesAnalysed} page(s) analysed.${inputs.failOnExit.has(status) ? "" : " Not gated by this step."}`,
+    );
+  }
   if (inputs.annotations) emitAnnotations(reporters, report);
 
   setOutput("verdict", report.runVerdict);
@@ -738,14 +748,6 @@ async function runAction(inputs) {
   if (existsSync(evidenceDir)) setOutput("evidence-dir", evidenceDir);
 
   const trailer = gateSentence(status, inputs.failOnExit);
-  if (status !== 0) {
-    annotate(
-      inputs.failOnExit.has(status) ? "error" : "warning",
-      `breaklint: exit ${status}`,
-      `${EXIT_MEANING[status]} — verdict ${report.runVerdict}, ${report.findings?.length ?? 0} finding(s), ` +
-        `${report.pagesAnalysed} page(s) analysed.${inputs.failOnExit.has(status) ? "" : " Not gated by this step."}`,
-    );
-  }
   finish(status, inputs.failOnExit, summaryText(rendered.summary, trailer));
 }
 

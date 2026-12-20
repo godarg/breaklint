@@ -952,6 +952,19 @@ describe("per-finding annotations", () => {
     }
   });
 
+  it("come after the Action's own exit annotation, so GitHub's 10-per-step cap cannot hide the gate", BASH_GLOBSTAR_REQUIRED, () => {
+    for (const [failOnExit, level] of [["1,2,3,4", "error"], ["2,3,4", "warning"]] as const) {
+      const run = withReport("findings", 1, { "fail-on-exit": failOnExit });
+      const commands = run.stdout.split("\n").filter((line) => /^::(?:error|warning)[ :]/u.test(line));
+      assert.ok(commands.length > 1, `fail-on-exit ${failOnExit}: no per-finding annotations to order:\n${run.stdout}`);
+      assert.ok(
+        commands[0]!.startsWith(`::${level} title=breaklint%3A exit 1::`),
+        `fail-on-exit ${failOnExit}: the first annotation is not the Action's own: ${commands[0]}`,
+      );
+      assert.equal(commands.filter((line) => line.includes("title=breaklint%3A exit 1::")).length, 1);
+    }
+  });
+
   it("leave a clean run clean when the project install is a breaklint older than 0.12.0", BASH_GLOBSTAR_REQUIRED, () => {
     const workspace = mkdtempSync(join(scratch, "ws-"));
     writeFileSync(join(workspace, "doc.html"), "<!doctype html><p>x</p>");
