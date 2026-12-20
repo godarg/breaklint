@@ -561,4 +561,91 @@ describe("a copy beside the page changes no decision (second audit round)", () =
     }
   });
 
+  /**
+   * A figure whose body is a table, printed on page 1, its caption on page 2 (authored after the
+   * table): one separated caption. `copy` adds a copy of the table beside page 2, recorded in the
+   * table index like a fragment. `candidates` reads the table through `bodyCandidates` (beside a
+   * display:none image alternative) instead of `body`.
+   */
+  function tableFigure(copy: boolean, candidates: boolean): Snapshot {
+    const caption = { ...prose(block("s-tcap", 0, 1, 2, box(44.84, top(2) + 300, 704, 24))), tag: "figcaption" };
+    const snap = snapshot([page(1), page(2, { isLast: true })], [caption], [line(caption)]);
+    const cell = (rowSid: string, text: string, x: number, y: number) => ({ sid: `${rowSid}-c`, tag: "td", text, colSpan: 1, rowSpan: 1, box: box(x, y, 180, 24), visible: true });
+    const at = (x: number, y: number) => [
+      { sid: "r1", cells: [cell("r1", "Alpha", x, y)] },
+      { sid: "r2", cells: [cell("r2", "Beta", x, y + 24)] },
+    ];
+    const printed = { page: 1, flowReason: null, visible: true, box: box(44.84, top(1) + 600, 180, 48), rows: at(44.84, top(1) + 600) };
+    const residue = { page: 2, flowReason: null, visible: true, box: box(RESIDUE_X, top(2) + 600, 180, 48), rows: at(RESIDUE_X, top(2) + 600) };
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-tt", headerRowSids: [],
+      rows: [{ sid: "r1", cells: [{ sid: "r1-c", tag: "td", text: "Alpha", colSpan: 1, rowSpan: 1 }] }, { sid: "r2", cells: [{ sid: "r2-c", tag: "td", text: "Beta", colSpan: 1, rowSpan: 1 }] }],
+      fragments: copy ? [printed, residue] : [printed] }] };
+    const tableBody = { tag: "table" as const, tableSid: "s-tt", identity: "table:s-tt" };
+    snap.figureIndex = { complete: true, ids: {}, referenceBlocks: [], figures: [{ sid: "s-tfig", captionSids: ["s-tcap"], captionPosition: "after",
+      body: candidates ? null : tableBody,
+      ...(candidates ? { bodyCandidates: [tableBody, { tag: "img" as const, identity: "image:alt" }] } : {}),
+      bodyFragments: candidates ? [{ page: 1, box: box(0, 0, 0, 0), visible: false, nonRendered: true, identity: "image:alt" }] : [] }] };
+    return snap;
+  }
+
+  it("judges a table-backed figure on the table fragments that printed, through body and bodyCandidates", () => {
+    const id = "figure/caption-separated";
+    for (const candidates of [false, true]) {
+      const control = judgeWith(tableFigure(false, candidates), id);
+      assert.deepEqual(control.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-tcap:0@2"], `control, candidates=${candidates}`);
+      const report = judgeWith(tableFigure(true, candidates), id);
+      assert.deepEqual(report.notMeasured, [], `candidates=${candidates}`);
+      assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-tcap:0@2"], `candidates=${candidates}`);
+      assert.deepEqual(rows(report, id), rows(control, id), `candidates=${candidates}`);
+      assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [1, 1], `candidates=${candidates}`);
+    }
+  });
+
+  it("decides a table with a display:none fragment the same on every page (nonRendered fragments are kept)", () => {
+    // A nonRendered fragment has no layout box (0,0,0,0). On page 1 that box touches the page box,
+    // on page 2 it does not: a filter that judged it by position kept it on one page and dropped it
+    // on the other, and the figure was declined on page 1 but measured on page 2.
+    const id = "figure/caption-separated";
+    const decide = (pageNumber: number) => {
+      const snap = tableFigure(false, false);
+      const table = snap.tableIndex!.tables[0]!;
+      table.fragments.push({ page: pageNumber, flowReason: null, visible: false, nonRendered: true, box: box(0, 0, 0, 0), rows: [] });
+      return rows(judgeWith(snap, id), id);
+    };
+    assert.deepEqual(decide(2), decide(1));
+    assert.deepEqual(decide(2), ["bl:s-tcap:0#0:not-measured:env/figure-body-unsupported"]);
+  });
+
+  /**
+   * A responsive figure Paged.js moved whole from page 1 to page 2: a visible image `image:a` and a
+   * display:none alternative `image:b`, both recorded again for the copy beside page 1. `records`
+   * adds the figure's own block records (the copy beside page 1, the printed figure on page 2).
+   */
+  function responsiveFigure(copy: boolean, records: boolean): Snapshot {
+    const caption = { ...prose(block("s-cap", 0, 1, 2, box(44.84, top(2) + 300, 704, 24))), tag: "figcaption" };
+    const figureRecords = [
+      ...(copy ? [{ ...block("s-fig", 0, 2, 1, box(RESIDUE_X, top(1) + 590, 704, 240)), tag: "figure", display: "block", lines: null }] : []),
+      { ...block("s-fig", copy ? 1 : 0, copy ? 2 : 1, 2, box(44.84, top(2) + 52.91, 704, 280)), tag: "figure", display: "block", lines: null },
+    ];
+    const snap = snapshot([page(1), page(2, { isLast: true })], [...(records ? figureRecords : []), caption], [line(caption)]);
+    const printed = { page: 2, box: box(60, top(2) + 60, 300, 200), visible: true, identity: "image:a" };
+    const hidden = { page: 2, box: box(0, 0, 0, 0), visible: false, nonRendered: true, identity: "image:b" };
+    const copies = [{ ...printed, page: 1, box: box(RESIDUE_X, top(1) + 600, 300, 200) }, { ...hidden, page: 1 }];
+    snap.figureIndex = { complete: true, ids: {}, referenceBlocks: [], figures: [{ sid: "s-fig", captionSids: ["s-cap"], captionPosition: "after",
+      body: null, bodyCandidates: [{ tag: "img" as const, identity: "image:a" }, { tag: "img" as const, identity: "image:b" }],
+      bodyFragments: [...(copy ? copies : []), printed, hidden] }] };
+    return snap;
+  }
+
+  it("judges a moved responsive figure without the hidden alternative its copy repeats", () => {
+    const id = "figure/caption-separated";
+    for (const records of [false, true]) {
+      const control = judgeWith(responsiveFigure(false, records), id);
+      assert.deepEqual(rows(control, id), ["bl:s-cap:0#0:measured:"], `control, records=${records}`);
+      const report = judgeWith(responsiveFigure(true, records), id);
+      assert.deepEqual(rows(report, id), rows(control, id), `records=${records}`);
+      assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [1, 1], `records=${records}`);
+    }
+  });
+
 });

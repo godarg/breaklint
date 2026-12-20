@@ -4,7 +4,7 @@ import { SNAPSHOT_ROUNDING_PX } from "../../core/enums.ts";
 import type { FigureBodyCandidate, FigureBodyFragment, Snapshot } from "../../core/types.ts";
 import { declined, isNotRendered, layoutOutOfScope, makeFinding, renderedBox, sourceOf, targetEvaluation } from "../shared.ts";
 import { blocksFor, unavailable } from "./shared.ts";
-import { printedFigureBodyFragments } from "../placement.ts";
+import { printedFigureBodyFragments, printedTableFragments } from "../placement.ts";
 import { sourceTableMatches, measuredTableBodyFragments } from "../../source/table-index.ts";
 const ID = "figure/caption-separated";
 
@@ -18,12 +18,18 @@ function resolveFigureBody(
 } {
   // An image copy a figure moved whole leaves beside the page is recorded as a body fragment like
   // the printed image; read only the printed ones, or the figure has two bodies (declined as
-  // unsupported) or one outside the content box. Table bodies are read from the table index.
-  const bodyFragments = printedFigureBodyFragments(snapshot, figure.bodyFragments);
+  // unsupported) or one outside the content box. Table bodies are read from the table index, and
+  // from its printed fragments for the same reason: a table copy repeats data rows (source
+  // membership fails) and lies outside the content box. Every later check reads the filtered table.
+  const bodyFragments = printedFigureBodyFragments(snapshot, figure.sid, figure.bodyFragments);
+  const printedTable = (sid: string | undefined) => {
+    const table = snapshot.tableIndex?.tables.find(item => item.sid === sid);
+    return table ? { ...table, fragments: printedTableFragments(snapshot, table.fragments) } : undefined;
+  };
   if (figure.body !== null) {
     const isTable = figure.body.tag === "table";
     const table = isTable && snapshot.tableIndex?.complete
-      ? snapshot.tableIndex.tables.find(item => item.sid === figure.body?.tableSid) ?? null
+      ? printedTable(figure.body.tableSid) ?? null
       : null;
     const fragments = (isTable && table
       ? measuredTableBodyFragments(table, figure.body.identity)
@@ -59,7 +65,7 @@ function resolveFigureBody(
   if (tableCandidates.length > 0) {
     if (!snapshot.tableIndex?.complete) return { body: null, table: null, fragments: [] };
     for (const candidate of tableCandidates) {
-      const table = snapshot.tableIndex.tables.find(item => item.sid === candidate.tableSid);
+      const table = printedTable(candidate.tableSid);
       if (!table || table.fragments.length === 0) return { body: null, table: null, fragments: [] };
       if (table.fragments.some(fragment => fragment.nonRendered === true && fragment.visible)) {
         return { body: null, table: null, fragments: [] };

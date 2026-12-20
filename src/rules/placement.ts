@@ -107,35 +107,55 @@ function pageBoxesOf(snapshot: Pick<Snapshot, "pages">): Map<number, Box> {
  * The fragments of a table (`Snapshot.tableIndex`) that printed. A fragment whose box lies entirely
  * outside its page box is a copy beside the page when another fragment of the table lies on a
  * page, and is left out: it repeats rows the table printed elsewhere, and a table judged with it
- * has duplicated data rows (declined as unsupported) or a copy as its first fragment. With no
+ * has duplicated data rows (declined as unsupported) or a copy as its first fragment. A
+ * `nonRendered` fragment (display: none, no layout box) has no position to judge and is always
+ * kept, as for figure bodies: its zero box touches the page box of page 1 and of no later page, so
+ * judging it by position decided the same table differently on page 1 and page 2. With no rendered
  * fragment on a page, every fragment is kept; the engine declines their targets.
  */
 export function printedTableFragments(snapshot: Pick<Snapshot, "pages">, fragments: readonly TableFragment[]): TableFragment[] {
   const pageBoxes = pageBoxesOf(snapshot);
   const off = (fragment: TableFragment) => {
-    const pageBox = pageBoxes.get(fragment.page);
-    return pageBox !== undefined && disjoint(fragment.box, pageBox);
-  };
-  const printed = fragments.filter((fragment) => !off(fragment));
-  return printed.length > 0 ? printed : [...fragments];
-}
-
-/**
- * The image or SVG body fragments of a figure (`FigureIndex.figures[].bodyFragments`) that printed,
- * by the rule of `printedTableFragments`: a rendered fragment entirely outside its page box is the
- * copy a figure moved whole leaves beside the page, and is left out when another rendered fragment
- * lies on a page. A `nonRendered` fragment (display: none, no layout box) has no position to judge
- * and is always kept. With no rendered fragment on a page, every fragment is kept.
- */
-export function printedFigureBodyFragments(snapshot: Pick<Snapshot, "pages">, fragments: readonly FigureBodyFragment[]): FigureBodyFragment[] {
-  const pageBoxes = pageBoxesOf(snapshot);
-  const off = (fragment: FigureBodyFragment) => {
     if (fragment.nonRendered === true) return false;
     const pageBox = pageBoxes.get(fragment.page);
     return pageBox !== undefined && disjoint(fragment.box, pageBox);
   };
   const printed = fragments.filter((fragment) => !off(fragment));
   return printed.some((fragment) => fragment.nonRendered !== true) ? printed : [...fragments];
+}
+
+/**
+ * The image or SVG body fragments of a figure (`FigureIndex.figures[].bodyFragments`) that printed,
+ * by the rule of `printedTableFragments`: a rendered fragment entirely outside its page box is the
+ * copy a figure moved whole leaves beside the page, and is left out when another rendered fragment
+ * lies on a page. With no rendered fragment on a page, every fragment is kept.
+ *
+ * A `nonRendered` fragment (display: none, no layout box) has no position of its own: it goes with
+ * the figure fragment that holds it. The copy repeats every body of the figure, the hidden
+ * alternatives of a responsive figure included, and the collector records a body on the page whose
+ * area holds it. So a `nonRendered` fragment is left out with the copy when its page holds only a
+ * copy of the figure: every record of the figure (`figureSid`) on that page lies off the page or,
+ * with no record of the figure there, every rendered body fragment on it does. On any other page
+ * it is kept; a page holding both a printed fragment and a copy cannot say which one holds it.
+ */
+export function printedFigureBodyFragments(snapshot: Snapshot, figureSid: string, fragments: readonly FigureBodyFragment[]): FigureBodyFragment[] {
+  const pageBoxes = pageBoxesOf(snapshot);
+  const offRendered = (fragment: FigureBodyFragment) => {
+    if (fragment.nonRendered === true) return false;
+    const pageBox = pageBoxes.get(fragment.page);
+    return pageBox !== undefined && disjoint(fragment.box, pageBox);
+  };
+  const printed = fragments.filter((fragment) => !offRendered(fragment));
+  if (!printed.some((fragment) => fragment.nonRendered !== true)) return [...fragments];
+  const placement = pagePlacement(snapshot);
+  const records = snapshot.blocks.filter((block) => block.sid === figureSid);
+  const onlyCopies = (pageNumber: number) => {
+    const here = records.filter((block) => block.page === pageNumber);
+    if (here.length > 0) return here.every((block) => placement.of(block) !== "page");
+    const rendered = fragments.filter((fragment) => fragment.page === pageNumber && fragment.nonRendered !== true);
+    return rendered.length > 0 && rendered.every(offRendered);
+  };
+  return printed.filter((fragment) => fragment.nonRendered !== true || !onlyCopies(fragment.page));
 }
 
 const CACHE = new WeakMap<Snapshot, PagePlacement>();
