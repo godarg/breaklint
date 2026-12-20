@@ -899,6 +899,24 @@ describe("a hidden record proves nothing printed (third audit round)", () => {
     }
   });
 
+  it("binds the evidence of a table fragment without a record to nothing, not to a record of another page", () => {
+    // The page-1 fragment has no record; the page-2 record has fragment index 0, as the page-1
+    // fragment's address does. Only page 2 binds. Red before: the page-1 decline bound on page 2.
+    const snap = snapshot([page(1), page(2, { isLast: true })], [tableBlock(0, 1, 2, continued(2, 44.84).box)], []);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"], rows: sourceRows,
+      fragments: [lead(1, 44.84, top(1) + 900), continued(2, 44.84)] }] };
+    const evidence = [1, 2].map((n) => ({
+      key: `table#${n}`, page: n, path: `evidence/table-page-00${n}.png`, origin: "pdf-raster" as const,
+      pdfConformance: "verified" as const, conformance: null,
+      overlayCheck: { styleViolations: 0, rasterDiffPx: 0, removed: false },
+      bindsFinding: n === 2,
+    }));
+    const id = "layout/table-header-not-repeated";
+    const report = judgeWith(snap, id, { evidence, boundSids: ["s-t"] });
+    assert.deepEqual(report.evaluations.filter((e) => e.ruleId === id).map((e) => `${e.targetRef.nodeKey}:${e.evidenceBound}`),
+      ["table:s-t:1:false", "bl:s-t:0:true"]);
+  });
+
   it("renumbers only a chain whose fragment indices lie inside its fragment count, like fragmentNeighbours", () => {
     // Three records claiming a count of three, one of them a copy beside the page, indices 0, 1, 5:
     // not a chain the collector recorded completely. Red before: the printed records were renumbered.

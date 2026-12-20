@@ -263,10 +263,18 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   // findings they produced. A page finding binds to its page. A block finding additionally needs
   // its exact SID in the conformance set, so one good mark cannot lend evidence to another block.
   const boundSids = new Set(input.boundSids ?? []);
+  const blockByKey = new Map(snapshot.blocks.map(b => [b.nodeKey, b]));
   for (const evaluation of evaluations) {
     const sid = evaluation.targetRef.sid;
     evaluation.stableIdentity = sid ? input.sourceIdentity?.bySid[sid] ?? { status: "unavailable", value: null, candidates: [] } : { status: "unavailable", value: null, candidates: [] };
-    const block = snapshot.blocks.find(b => b.sid === sid && b.fragmentIndex === evaluation.targetRef.fragmentIndex);
+    // A block target binds on the page of the record it names. Its (sid, fragmentIndex) can name
+    // another record of the same element: a table fragment without a record is addressed by its
+    // position, which may equal the index of a record on another page. Such a target names no
+    // record and binds nowhere. Other targets keep the (sid, fragmentIndex) lookup.
+    const named = evaluation.targetRef.nodeKey ? blockByKey.get(evaluation.targetRef.nodeKey) : undefined;
+    const block = named ?? (evaluation.targetRef.keyType === "block" && evaluation.targetRef.nodeKey
+      ? undefined
+      : snapshot.blocks.find(b => b.sid === sid && b.fragmentIndex === evaluation.targetRef.fragmentIndex));
     const svg = snapshot.svg.find(s => s.texts.some(t => t.sourceAddressKey === sid));
     const page = block?.page ?? svg?.page;
     evaluation.evidenceBound = sid !== null && boundSids.has(sid) && page !== undefined &&
