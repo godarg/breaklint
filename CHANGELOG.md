@@ -45,8 +45,9 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   split by its printed fragments, judge text, references, captions and tables on the record that
   printed (typography evidence binds there too, a table-backed or responsive figure keeps its
   caption check, two table fragments beside one page are declined instead of exit 3), and
-  recognise a copy without source ids by the collector's fragment identity. Only a painted record on
-  a page makes another a copy: content that printed nowhere stays in the coverage base.
+  recognise a copy without source ids by the collector's fragment identity. Only positive evidence
+  that the element printed (on a page, painted, opacity included) makes another record a copy:
+  content that printed nowhere stays in the coverage base.
 - **Only printed text is judged.** Text inside `<script>`, `<style>`, hidden or fully transparent
   elements and running headers no longer reaches `type/straight-quotes`, `type/spaced-hyphen`,
   `type/short-last-line` or `type/excessive-word-spacing`; text runs are placed by position.
@@ -67,9 +68,10 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   `documents[].evaluations`. Readers accept
   Report 4, 5 and 6. Screen 2, context pack 2, comparison 1 and Configuration Contract 1 are
   unchanged.
-- **Snapshot 8** adds per-fragment paint facts (`BlockRecord.paint`); readers accept Snapshot 5–8.
-  A stored snapshot without them declines `layout/empty-box-fragment` as
-  `env/block-paint-unavailable`, outside the coverage base.
+- **Snapshot 8** adds per-fragment paint facts (`BlockRecord.paint`, optional `BlockRecord.painted`);
+  readers accept Snapshot 5–8. A stored snapshot without `paint` declines `layout/empty-box-fragment`
+  as `env/block-paint-unavailable`, outside the coverage base; without `painted`, a copy beside the
+  page whose element shows no visible line or ink is declined, not excluded.
 - **Default runs change.** 15 of 18 rules run by default (was 12 of 17). Config fingerprints of
   default runs change because `effective.locale` is now `auto`; `compare` treats reports with a
   different resolved locale as environment-incompatible. Pass `--locale de-DE` for the 0.11
