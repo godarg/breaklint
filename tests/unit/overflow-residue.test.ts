@@ -1318,3 +1318,29 @@ describe("a copy needs a witness on a later page (fifth audit round)", () => {
     assert.deepEqual(pagePlacement(svgSnap).target("svg-text", "svg:beside"), { placement: "outside-page", printed: 0 });
   });
 });
+
+describe("SVG evidence binds on the page of the SVG the target names (fifth audit round)", () => {
+  const judgeWith = (snap: Snapshot, extra: Partial<Parameters<typeof runDocument>[0]>) =>
+    runDocument({ path: "residue.html", snapshot: snap, infrastructure: [], ...extra },
+      { activeRules: [RULES_BY_ID.get("svg/text-overflows-viewport")!], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+  const evidence = (binds: number) => [1, 2].map((n) => ({
+    key: `residue#${n}`, page: n, path: `evidence/residue-page-00${n}.png`, origin: "pdf-raster" as const,
+    pdfConformance: "verified" as const, conformance: null,
+    overlayCheck: { styleViolations: 0, rasterDiffPx: 0, removed: false }, bindsFinding: n === binds,
+  }));
+
+  it("binds a printed SVG's evaluation on its own page, never on the page of its copy recorded first", () => {
+    // Red before: the engine took the first SVG carrying the label's source id — the copy beside
+    // page 1 — so the evaluation claimed the evidence of page 1 while its finding, on page 2, did not.
+    const snap = snapshot([page(1), page(2, { isLast: true })], [], [], [chart("svg:copy", 1, RESIDUE_X, "s-label"), chart("svg:printed", 2, 60, "s-label")]);
+    for (const binds of [1, 2]) {
+      const report = judgeWith(snap, { evidence: evidence(binds), boundSids: ["s-label"] });
+      const measured = report.evaluations.filter((e) => e.targetRef.nodeKey === "svg:printed" && e.status === "measured");
+      assert.equal(measured.length, 1, `binds=${binds}`);
+      const finding = report.findings.find((f) => f.target.nodeKey === "svg:printed");
+      assert.ok(finding, `binds=${binds}: no finding on the printed SVG`);
+      assert.equal(measured[0]!.evidenceBound, binds === 2, `binds=${binds}: evaluation`);
+      assert.equal(finding.evidence?.bindsFinding, binds === 2, `binds=${binds}: finding`);
+    }
+  });
+});

@@ -32,7 +32,7 @@ import { fingerprint } from "./fingerprint.ts";
 import { LOCALE_AUTO, resolveDocumentLocale } from "./locale.ts";
 import type { Rule, RuleOptions } from "./rule.ts";
 import { aggregateNotMeasured } from "./rule.ts";
-import { settlePlacement } from "../rules/placement.ts";
+import { pagePlacement, settlePlacement } from "../rules/placement.ts";
 import type {
   DocumentReport,
   DocumentRenderArtifact,
@@ -264,6 +264,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   // its exact SID in the conformance set, so one good mark cannot lend evidence to another block.
   const boundSids = new Set(input.boundSids ?? []);
   const blockByKey = new Map(snapshot.blocks.map(b => [b.nodeKey, b]));
+  const placement = pagePlacement(snapshot);
   for (const evaluation of evaluations) {
     const sid = evaluation.targetRef.sid;
     evaluation.stableIdentity = sid ? input.sourceIdentity?.bySid[sid] ?? { status: "unavailable", value: null, candidates: [] } : { status: "unavailable", value: null, candidates: [] };
@@ -275,9 +276,15 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
     const block = named ?? (evaluation.targetRef.keyType === "block" && evaluation.targetRef.nodeKey
       ? undefined
       : snapshot.blocks.find(b => b.sid === sid && b.fragmentIndex === evaluation.targetRef.fragmentIndex));
-    // An SVG binds only an SVG target: a block target that names no record binds nowhere.
-    const svg = evaluation.targetRef.keyType === "block" ? undefined : snapshot.svg.find(s => s.texts.some(t => t.sourceAddressKey === sid));
-    const page = block?.page ?? svg?.page;
+    // An SVG binds only an SVG target: a block target that names no record binds nowhere. An
+    // `svg-text` target binds on the page of the SVG its node key names: a copy beside another page
+    // carries the same text source ids and is recorded first, and binding by the id took the copy's
+    // page. Only a target whose node key names no SVG falls back to the id, and then never to an SVG
+    // beside its page (overflow residue or outside the page): nothing printed there.
+    const namedSvg = evaluation.targetRef.keyType === "svg-text" ? snapshot.svg.find(s => s.nodeKey === evaluation.targetRef.nodeKey) : undefined;
+    const svg = evaluation.targetRef.keyType === "block" ? undefined : namedSvg ?? snapshot.svg.find(s =>
+      placement.target("svg-text", s.nodeKey)?.placement === "page" && s.texts.some(t => t.sourceAddressKey === sid));
+    const page = namedSvg?.page ?? block?.page ?? svg?.page;
     evaluation.evidenceBound = sid !== null && boundSids.has(sid) && page !== undefined &&
       (input.evidence ?? []).some(e => e.page === page && e.bindsFinding);
   }
