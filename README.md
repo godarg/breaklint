@@ -124,8 +124,8 @@ Print: eighteen rules. Two fail a build by default; the others warn, and four ru
 | [`layout/half-empty-page`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-half-empty-page.md) | a page left mostly empty (experimental, never gates) | off |
 | [`figure/caption-separated`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/figure-caption-separated.md) | a figure or table on another page than its caption | off |
 | [`figure/dangling-reference`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/figure-dangling-reference.md) | a local figure link without a target | off |
-| [`layout/table-header-not-repeated`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-table-header-not-repeated.md) | a continued table without its header || warn |
-| [`layout/table-column-drift`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-table-column-drift.md) | continued columns shifting against the header || warn |
+| [`layout/table-header-not-repeated`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-table-header-not-repeated.md) | a continued table without its header | warn |
+| [`layout/table-column-drift`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-table-column-drift.md) | continued columns shifting against the header | warn |
 
 `--fail-on warn` lets warnings fail the run; `--profile strict` enables all eighteen.
 
