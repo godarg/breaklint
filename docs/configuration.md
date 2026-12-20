@@ -23,9 +23,10 @@ exported input schema. They are described in [`screen-checks.md`](screen-checks.
 
 ```json
 {
+  "$schema": "./node_modules/breaklint/breaklint.schema.json",
   "profile": "default",
   "failOn": "warn",
-  "locale": "de-DE",
+  "locale": "auto",
   "documentTimeoutMs": 600000,
   "rules": {
     "layout/half-empty-page": true,
@@ -74,6 +75,18 @@ are present. The value must be an integer from 30000 to 1800000 ms. Invalid valu
 Chrome starts with exit 2. Exceeding the budget ends with exit 3 and names the
 effective budget. A larger budget is not a page-count or memory guarantee.
 
+## Locale
+
+`locale` decides which language `type/straight-quotes` and `type/spaced-hyphen` check. The default
+is `auto`: each document uses the primary language of its root `<html lang>` (`en-GB` becomes
+`en`). Without a usable root `lang`, `auto` falls back to `de-DE`, the default before 0.12.0, and
+the report says so. A language tag such as `en-US`, in the file or as `--locale`, applies to every
+document instead. Either way, text whose nearest `lang` names another language is skipped, so a
+German quotation in an English document stays unchecked. `auto` is case-sensitive; anything that
+is neither `auto` nor a language tag is exit 2. Adding `auto` and making it the default keeps
+Configuration Contract v1: every v1 file stays valid, and the new default shows in
+`config.effective.locale` and therefore in the fingerprint.
+
 ## Rules and options
 
 A rule value is either `true`, `false`, or an options object. `false` disables the rule; any other
@@ -119,7 +132,12 @@ The canonical document JSON report uses report schema 5 and records:
 - the selected profile and its `profileSource`, plus the finding gate and rule enablement;
 - every effective rule option and coverage floor;
 - a source for every effective leaf: `default`, `profile`, `config`, or `cli`;
-- a 64-character SHA-256 `config.fingerprint`.
+- a 64-character SHA-256 `config.fingerprint`;
+- `config.file`: the file read, or `null` (not fingerprinted);
+- `documents[].locale`: per document, the `setting`, the root `htmlLang`, the `resolved` locale, how
+  it was chosen (`resolvedFrom`: `setting`, `html-lang` or `fallback`), the languages of its text
+  (`textLanguages`), and a `note` for a fallback. A stored snapshot records no root `lang`, so
+  `--demo` reports a fallback.
 
 The profile is reported with its source but excluded from `config.effective`, because its effects
 already appear as `failOn` and per-rule floors. The fingerprint covers canonicalised effective

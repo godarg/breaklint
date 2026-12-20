@@ -101,8 +101,9 @@ When iterating on document repairs:
 Each item names only levers its rule's own `remediation.advice` proposes; the advice in the finding is the full text.
 
 1. **Punctuation (`type/straight-quotes`):** replace straight quotes with the curly pair for the
-   configured locale — `&bdquo;`…`&ldquo;` for `de-DE`, `&ldquo;`…`&rdquo;` for `en-*`. The rule
-   defaults to `de-DE`; check `--locale` before you substitute.
+   language checked — `&bdquo;`…`&ldquo;` for German, `&ldquo;`…`&rdquo;` for English. Read it from
+   the report's `documents[].locale.resolved` (by default the root `<html lang>`, else `de-DE`)
+   before you substitute.
 2. **Dashes (`type/spaced-hyphen`):** replace a spaced hyphen ` - ` with a spaced en dash
    (`&ndash;`) or an unspaced em dash (`&mdash;`).
 3. **Split paragraphs and table rows (`layout/widow`, `layout/orphan`):** inside a table row, keep

@@ -11,8 +11,8 @@ not establish. Exit 3 means the checker could not finish; exit 4 that too little
   `layout/unbreakable-block-too-tall` and `svg/text-overflows-viewport`.
 - **Remediation advice is untested.** No test shows a suggested change removing its finding. Run
   breaklint again after any repair.
-- **Typography is checked in one language.** The `type/*` rules follow `locale` (default `de-DE`;
-  `--locale en-US` for English) and skip text whose `lang` differs.
+- **Typography is checked in one language per document:** `<html lang>`, else `de-DE`, or
+  `--locale`. The `type/*` rules skip text whose `lang` differs.
 
 ## Environment
 
