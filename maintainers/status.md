@@ -4,16 +4,76 @@ This page exists because the alternative is worse. A layout checker whose green 
 nothing is more dangerous than no checker at all, so what has been measured and what has not is
 stated here rather than left to be inferred from a passing test suite.
 
+## Version 0.12.0: model panel, printed-only judging, agent and CI output
+
+**Publication state:** prepared, not yet tagged.
+
+Version 0.12.0 registers 18 print rules, 15 of them enabled by default; `layout/half-empty-page`,
+`figure/caption-separated` and `figure/dangling-reference` stay off by default. Live document output
+is Report 6 (readers accept Report 4, 5 and 6): `summary.exitReasons` is new,
+`summary.gateTriggeredBy` is always set and the root `Report.evaluations` copy is removed. The live
+measurement stamp is Snapshot 8 (readers accept Snapshot 5, 6, 7 and 8), which adds per-fragment
+paint facts (`BlockRecord.paint`); a stored snapshot without them declines
+`layout/empty-box-fragment` as `env/block-paint-unavailable`, outside the coverage base. Screen 2,
+context pack 2, comparison 1 and Configuration Contract 1 are unchanged.
+
+Model panel (`MODEL_PANEL` in `src/rules/model-panel.ts`, dated 2026-12-20): a blind panel of three
+models from three vendors — `gpt-6.2-sol` (OpenAI), `gemini-helium-high` (Google) and Claude Opus
+5.5 (Anthropic) — re-read every finding 0.12.0 reported on 920 pages of ten print editions of the
+maintainers' own guides and books (German and English, Paged.js 0.4.3, Chrome 159). Where the three
+disagreed, `gpt-6.3-astra` and `gemini-4-neon-xhigh` broke the tie. The panel majority answered all
+8 gold items correctly (8/8); on 45 decoys the three judges answered a false yes 2, 3 and 3 times.
+The record says `calibrated: false`, and every rule keeps `calibrated: false`: a second reading by
+models is not a threshold fitted against human judgements. What the panel rejected was traced to its
+cause and fixed; per-rule results print on each rule page, in `breaklint rules` and in
+`docs/model-panel.md`.
+
+Print fixes: content Paged.js left beside the page (overflow residue) is no longer judged as
+printed, and rules number a split by its printed fragments — on the panel corpus this removed 37 of
+38 `layout/orphan`, 34 `layout/widow` and 2 `layout/unbreakable-block-too-tall` findings, all of
+which the panel had rejected. Only printed text is judged: text inside `<script>`, `<style>`,
+hidden or fully transparent elements and running headers no longer reaches the `type/*` rules, and
+text runs are placed by position. Inline badges (key caps, inline-block and inline-flex labels)
+stay in their line. Evidence is stable: pages are rasterised with pdf.js's `print` intent, and
+pixels the unmarked PDF also produces are no longer blamed on the overlay, so the same document no
+longer flips between exit 1 and exit 4 (`coverage/evidence-incomplete`). Capped projections
+(console, Markdown, agent) always keep the gating findings.
+
+New rule and defaults: `layout/empty-box-fragment` (warning, on by default) reports a bordered or
+shaded box that breaks at a page and leaves a fragment with no line and no image; the panel
+confirmed all 20 of its findings, and `layout/heading-at-page-bottom` also reports a heading
+followed on its page only by such a stub. `layout/table-header-not-repeated` (44 of 44 confirmed)
+and `layout/table-column-drift` (32 of 35) run by default at coverage floor 0, so a table they
+cannot follow is listed as declined and never ends a run with exit 4. `locale` defaults to `auto`
+(each document's `<html lang>` decides; German and English are checked, without `lang` `de-DE`), so
+English documents are no longer skipped by the `type/*` rules, config fingerprints of default runs
+change and `compare` treats a different resolved locale as environment-incompatible.
+
+CLI & surfaces: `breaklint rules` (`--json`), `breaklint render` and the public
+`formatReport(report, format)`, `breaklint doctor`, `--format agent` and `--format github` (the
+Action emits annotations by default, input `annotations`), a `why exit N:` line at the top of every
+human format, Playwright `assertCleanPage` and `formatScreenFailure`, configuration found upward to
+the repository root (`$schema` accepted), per-subcommand exit codes in `--help`, absolute "written
+to" paths, Markdown output capped at 60 000 characters, and experimental findings counted per rule
+in console and Markdown. Evidence path: since the `print` intent the rasteriser answers with a
+content page open as well (measured below), and a new live case,
+`R9_rasteriserReproducesItself`, requires the same PDF bytes to rasterise to the same pixels.
+
 ## Version 0.11.0: print coverage, Screen Profile v2, and CLI subcommands
 
-**Publication state (2026-11-21):** the tag `v0.11.0` exists, but its release workflow failed at
-the npm publish step, so 0.11.0 is not on npm and has no GitHub Release. The installable version is
-0.10.0 (Action `@v0.10.0`). 0.11.1 will be the first published 0.11 release.
+**Publication state:** 0.11.1 was published on 2026-11-21 and is the first published 0.11 release.
+The record of that day, kept as history: the tag `v0.11.0` exists, but its release workflow failed
+at the npm publish step, so 0.11.0 is not on npm and has no GitHub Release; until 0.11.1, the
+installable version was 0.10.0 (Action `@v0.10.0`).
+
+<!-- docs-truth: historical -->
 
 Version 0.11.0 keeps the 17 registered print rules (12 enabled by default), Report 5 (readers accept
 Report 4 and 5), context pack 2, comparison 1 and Configuration Contract 1 unchanged. Snapshot 7
 remains the live measurement stamp (readers accept Snapshot 5, 6 and 7). `PublicScreenReport` moves
 to `schemaVersion: 2` (`SCREEN_REPORT_SCHEMA_VERSION = 2`); screen readers accept versions 1 and 2.
+
+<!-- docs-truth: end -->
 
 Print improvements: runtime-verified figure-index unlock for non-executing data scripts and
 mutation-free executable scripts / `on*` handlers (verified against `MutationObserver`, exact
@@ -58,9 +118,13 @@ conventions. Experimental whitespace checks retain their limited role: observed 
 is reported separately from unknown cause and author intent. Coverage text separates applicable
 rule-candidate evaluations from exclusions and unavailable tool capabilities.
 
+<!-- docs-truth: historical -->
+
 Snapshot 7 adds a source-bound table inventory and printed flow witnesses. Readers accept Snapshot
 5, 6 and 7, declining missing inventories for the checks that need them. Report 5 (readers accept
 Report 4 and 5), context pack 2, comparison 1 and Configuration Contract 1 remain unchanged.
+
+<!-- docs-truth: end -->
 
 The font-loading boundary repair preserves quiescence, declared-font and geometry checks. Successful
 font acquisition does not mean an entire product passed. Infrastructure failures remain exit 3;
@@ -227,8 +291,8 @@ publication state. The candidate adds two source-bound, opt-in figure
 warning checks and clearer next-check navigation with counted declined candidates. It has
 15 registered rules and retains 12 default checks; none is calibrated. In 0.9.0, Snapshot 6 added a
 figure/ID inventory; legacy Snapshot 5 remains readable for existing checks, with explicit declines
-when requested figure measurements are unavailable. Report 5, context pack 2 and Configuration
-Contract 1 retain their stamps.
+when requested figure measurements are unavailable. 0.9.0 kept Report 5, context pack 2 and
+Configuration Contract 1 at their stamps.
 
 This is the focused completion authorized by the maintainer on 2026-10-07. It does not claim
 the original exhaustive product label-set precision/recall study or blind all-product A/B
@@ -279,12 +343,16 @@ arm64 ran `npx breaklint --demo` to exit 1, and its JSON report arrived through 
 same 86 161 bytes as with `--out`. The record below was written at release preparation; where it
 says "not published" it describes that moment.
 
+<!-- docs-truth: historical -->
+
 | | |
 |---|---|
 | version | `0.7.0` in `package.json`, both root fields of `package-lock.json` and the `release.yml` trigger |
 | document report | 5, unchanged; readers accept Report 4 and 5 |
 | measurement snapshot | **4 → 5**; the engine refuses any other stamp, and a stamp-5 snapshot missing a required field, with exit 3 |
 | agent context pack · comparison · Configuration Contract | 2 · 1 · 1, unchanged |
+
+<!-- docs-truth: end -->
 
 ### What 0.7.0 changes
 
@@ -355,9 +423,13 @@ completed. The window is now fifteen minutes.
 
 ### What 0.6.0 changed, and what it measured
 
+<!-- docs-truth: historical -->
+
 0.6.0 moves the canonical document report to schema 5 (one optional property, `Finding.remediation`)
 and the agent context pack to 2 (one new required key, three new finding-card keys). Snapshot stays
 4, Configuration Contract 1 is untouched, readers accept Report 4 and 5.
+
+<!-- docs-truth: end -->
 
 Thirteen rules now carry advice on what to change. **All thirteen declare `tested: false`**, and
 the terminal and the HTML report say so at the finding. That flag is a claim about evidence, not
@@ -700,7 +772,8 @@ exit 1 and `no measurement report was written`; with it, exit 0 with no promoted
 | Rasteriser | `pdfjs-dist`, on a second page of the same browser instance, served over a loopback origin. No native canvas binding, no poppler in the product. |
 | Rasteriser version | read from the library that loaded, and compared against the declared one |
 | Local file access | measured, not declared: a document loaded from disk cannot read a neighbouring file (`BLOCKED: TypeError: Failed to fetch`). The browser-wide switch that used to allow it is gone, and the check is in the suite because removing the *reason* for a switch and leaving the switch is a mistake that was actually made here. |
-| Ordering | measured at this product: with a content page open the rasteriser did not answer within the suite's 15 s window; with every page closed the same PDF came back with its pages, in 90 ms and 111 ms on the last measured pair of runs |
+| Ordering | measured at this product, both ways: since 0.12.0 renders with pdf.js's `print` intent, the rasteriser answers with a content page open as well — 58 ms with a content page open and 56 ms with every page closed, two pages each, on the last measured run (until 0.12.0 it did not answer within the suite's 15 s window with a content page open). The guard still refuses a rasterisation while a content page is open, now as an ordering rule rather than a hang guard. |
+| Self-reproduction | `R9_rasteriserReproducesItself`: the same PDF bytes, rasterised again four times, give the same pixels (`repeats: [0, 0, 0, 0]` on a 12-page document whose system UI face Chrome on macOS embeds as Type 3). Under the earlier `display` intent such a document differed from itself on every repeat, and every verdict here compares two rasterisations. |
 | Baseline | the unmarked PDF is produced BEFORE the overlay has ever existed, not by detaching it again |
 | Binding | marked PDF against baseline PDF, compared on the PDF raster — not on a screenshot |
 | Detach, not hide | the layer leaves the tree, so a presence selector stops matching |
@@ -711,11 +784,11 @@ exit 1 and `no measurement report was written`; with it, exit 0 with no promoted
 the machine-checked figures marker below; every scalar and every empty object or array counts as
 one leaf, and no path appears in one run and not the other.
 
-<!-- breaklint-status-figures-v1 unitTests=900 aggregateTests=1067 liveTests=146 liveReportLeaves=226 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
+<!-- breaklint-status-figures-v1 unitTests=1038 aggregateTests=1221 liveTests=161 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
 
 The number of leaves that DIFFER between two runs is not a constant of this tool, and saying "one"
 flatly was wrong. It is one when nothing outside the run changes: a wall-clock time (90 ms against
-111 ms in the last measured pair — the value moves from run to run, which is the point). A later pair of runs differed in two, because Chrome updated itself between them and
+111 ms in one earlier measured pair — the value moves from run to run, which is the point). A later pair of runs differed in two, because Chrome updated itself between them and
 `browserVersion` is in the report — which is the report doing its job. What the tool actually gates
 is SHAPE: `tests/tools/leaves.mjs` exits non-zero when a path appears in one run and not the other,
 and zero when only values move. A differing value can be a fact about the environment; a missing
@@ -750,8 +823,8 @@ values outside the marker.
 | layer background attacked | 0 | 0 | kept — the inline isolation absorbs it |
 | document uses our own class names | 0 | 0 | kept, 11 of 11 source blocks bound |
 | pseudo-element on the layer | 16 006 | 0 | lost |
-| `:has()` on the layer's presence | 84 711 | 0 | lost |
-| document mutates itself when the layer arrives | 54 969 | 0 | lost |
+| `:has()` on the layer's presence | 84 628 | 0 | lost |
+| document mutates itself when the layer arrives | 54 923 | 0 | lost |
 | document deletes our layer as fast as we attach it | 0 | 20 | lost |
 | script rewrites the marks' style | 200 | 20 | lost |
 
