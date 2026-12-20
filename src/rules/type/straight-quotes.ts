@@ -61,7 +61,7 @@ export const straightQuotes = defineRule(
       }
       const permitted = Number(ctx.options.maxOccurrences ?? 0);
       const block = snapshot.blocks.find((b) => b.nodeKey === runKey);
-      evaluations.push(targetEvaluation({ ruleId: "type/straight-quotes", keyType: "block", nodeKey: runKey, sid: block?.sid ?? null, occurrenceKey: String(runIndex), boxScreen: block?.box ?? null, status: "measured", measurements: [{ name: "straight-quote-occurrences", value: hits, unit: "occurrences", operator: ">", threshold: permitted }], violated: hits > permitted }));
+      evaluations.push(targetEvaluation({ ruleId: "type/straight-quotes", keyType: "block", nodeKey: runKey, sid: block?.sid ?? null, fragmentIndex: block?.fragmentIndex ?? 0, occurrenceKey: String(runIndex), boxScreen: block?.box ?? null, status: "measured", measurements: [{ name: "straight-quote-occurrences", value: hits, unit: "occurrences", operator: ">", threshold: permitted }], violated: hits > permitted }));
       if (hits <= permitted) continue;
 
       findings.push(
@@ -80,6 +80,9 @@ export const straightQuotes = defineRule(
           }),
           nodeKey: runKey,
           sid: block?.sid ?? null,
+          // The printed record's own fragment: evidence is bound by sid and fragment, and a run keyed
+          // to a copy beside the page is judged on the record that printed (`runBlockKey`).
+          fragmentIndex: block?.fragmentIndex ?? 0,
           boxScreen: block?.box ?? null,
           source: sourceOf(snapshot, block?.sid ?? null),
           value: hits,

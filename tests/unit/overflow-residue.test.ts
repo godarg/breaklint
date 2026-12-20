@@ -523,3 +523,42 @@ describe("rules read the printed records, not the copies beside the page", () =>
     assert.deepEqual(settled.notMeasured.map((n) => [n.target?.nodeKey, n.count]), [["bl:s-a:0", 1]]);
   });
 });
+
+/**
+ * Re-audit of the 0.12.0 residue fixes (Codex and Gemini, second round). Every case is judged
+ * against the same document without the copy beside the page: a copy must not change a decision.
+ */
+describe("a copy beside the page changes no decision (second audit round)", () => {
+  const judgeWith = (snap: Snapshot, id: string, extra: Partial<Parameters<typeof runDocument>[0]> = {}) =>
+    runDocument({ path: "residue.html", snapshot: snap, infrastructure: [], ...extra },
+      { activeRules: [RULES_BY_ID.get(id)!], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+  const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
+  const PAINT = { decoration: ["background-color" as const, "border-left" as const], inkElements: 0 };
+  const rows = (report: ReturnType<typeof judgeWith>, id: string) =>
+    report.evaluations.filter((e) => e.ruleId === id).map((e) => `${e.targetRef.nodeKey}#${e.targetRef.fragmentIndex}:${e.status}:${e.reason ?? ""}`);
+
+  it("binds the evidence of a moved paragraph's typography finding on the page it printed on", () => {
+    for (const [id, text] of [["type/straight-quotes", 'Er sagte "ja".'], ["type/spaced-hyphen", "Der Bahnhof - direkt am Fluss - wurde saniert."]] as const) {
+      const blocks = [
+        prose(block("s-moved", 0, 2, 1, box(RESIDUE_X, top(1) + 600, 704, 60))),
+        prose(block("s-moved", 1, 2, 2, box(44.84, top(2) + 52.91, 704, 60))),
+      ];
+      const snap = snapshot([page(1), page(2, { isLast: true })], blocks, blocks.map(line));
+      snap.textRuns = [{ blockKey: "bl:s-moved:0", text, nodeType: "#text", ancestorTags: ["p", "body"], lang: "de", excluded: false }];
+      const evidence = [1, 2].map((n) => ({
+        key: `residue#${n}`, page: n, path: `evidence/residue-page-00${n}.png`, origin: "pdf-raster" as const,
+        pdfConformance: "verified" as const, conformance: null,
+        overlayCheck: { styleViolations: 0, rasterDiffPx: 0, removed: false },
+        // Only the page that printed the paragraph binds; the page its copy sits beside does not.
+        bindsFinding: n === 2,
+      }));
+      const report = judgeWith(snap, id, { evidence, boundSids: ["s-moved"] });
+      assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}#${f.target.fragmentIndex}@${f.page}`), ["bl:s-moved:1#1@2"], id);
+      assert.deepEqual(report.findings[0]!.evidence, { ref: "evidence/residue-page-002.png", bindsFinding: true }, id);
+      const evaluation = report.evaluations.find((e) => e.ruleId === id)!;
+      assert.equal(evaluation.targetRef.fragmentIndex, 1, id);
+      assert.equal(evaluation.evidenceBound, true, `${id}: the evaluation must bind where the finding binds`);
+    }
+  });
+
+});
