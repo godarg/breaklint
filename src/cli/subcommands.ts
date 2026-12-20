@@ -1,36 +1,61 @@
 import { randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { compareReports, type ReportComparison } from "../api/compare.ts";
 import { CONTEXT_MAX_FINDINGS, CONTEXT_MAX_TEXT, CONTEXT_MIN_TEXT, createContextPack } from "../api/context.ts";
 import { writeReportBundle } from "../api/bundle.ts";
-import { physicalPath } from "../api/output-path.ts";
+import { physicalPath, shownPath } from "../api/output-path.ts";
 import { UsageError } from "../config/resolve.ts";
 import type { Report } from "../core/types.ts";
-import type { ReadableScreenReport } from "../web/types.ts";
+import { READABLE_SCREEN_REPORT_SCHEMA_VERSIONS, type ReadableScreenReport } from "../web/types.ts";
+import { OUTPUT_FORMATS, READABLE_REPORT_SCHEMA_VERSIONS, type OutputFormat } from "../core/enums.ts";
+import { formatReport } from "../api/format-report.ts";
+import { doctorHelp, runDoctor } from "./doctor.ts";
 import { err, notice, out } from "./out.ts";
 import { assertReadableReport } from "./report-input.ts";
 
-export const CLI_SUBCOMMANDS = new Set(["compare", "context", "bundle"]);
+export const CLI_SUBCOMMANDS = new Set(["compare", "context", "bundle", "render", "doctor"]);
 
 /**
  * The exit contract of the subcommands, in one place so the help texts and the code cannot drift.
  * It is a contract about THIS invocation: whether the requested output was written, and for
  * `compare` whether the comparison can state anything about a repair. The verdicts of the input
- * reports are data inside the output.
+ * reports are data inside the output. Each help text lists only the codes its own subcommand can
+ * return. Exit 3 for a stdout reader that closed early comes from the entry point and applies to
+ * every subcommand.
  */
-const SUBCOMMAND_EXIT_CODES = `exit codes
-  0  the output was written completely
-  1  compare --fail-on-new only: at least one comparison result is "new"
-  2  invalid invocation or input: unknown option, a file that is not a breaklint report of a
-     readable version, an output that would overwrite an input, a non-empty bundle directory
-  3  the output could not be written, or compare's after report is "infrastructure"
-  4  compare only: the after report is "insufficient-coverage", or findings exist and none of
-     them can be matched: no stable identity, or no document of the same comparison scope
-  A before report that ended with "infrastructure" or "insufficient-coverage" is a warning on
-  stderr; it does not change the exit code.
-`;
+const WRITTEN = "the output was written completely";
+const BAD_INPUT = "invalid invocation or input: unknown option, a file that is not a breaklint report of a\n" +
+  "     readable version, an output that would overwrite an input";
+const NOT_WRITTEN = "the output could not be written";
+
+export const SUBCOMMAND_EXIT_CODES: Readonly<Record<string, readonly (readonly [code: number, meaning: string])[]>> = {
+  compare: [
+    [0, WRITTEN],
+    [1, "--fail-on-new only: at least one comparison result is \"new\""],
+    [2, BAD_INPUT],
+    [3, `${NOT_WRITTEN}, or the after report is "infrastructure"`],
+    [4, "the after report is \"insufficient-coverage\", or findings exist and none of them can be\n" +
+      "     matched: no stable identity, or no document of the same comparison scope"],
+  ],
+  context: [[0, WRITTEN], [2, BAD_INPUT], [3, NOT_WRITTEN]],
+  bundle: [[0, WRITTEN], [2, `${BAD_INPUT}, a non-empty --out-dir`], [3, NOT_WRITTEN]],
+  render: [[0, WRITTEN], [2, `${BAD_INPUT}, a missing or unknown --format, a screen report`], [3, NOT_WRITTEN]],
+  doctor: [
+    [0, "every check a print run needs passed"],
+    [2, "at least one check failed (its line names a fix), or an invalid invocation"],
+    [3, NOT_WRITTEN],
+  ],
+};
+
+function exitCodeHelp(name: string): string {
+  const rows = (SUBCOMMAND_EXIT_CODES[name] ?? []).map(([code, meaning]) => `  ${code}  ${meaning}`);
+  const trailer = name === "compare"
+    ? "\n  A before report that ended with \"infrastructure\" or \"insufficient-coverage\" is a warning on\n  stderr; it does not change the exit code.\n"
+    : "\n";
+  return `exit codes\n${rows.join("\n")}${trailer}`;
+}
 
 function readJsonFile(path: string, label: string): unknown {
   if (!existsSync(path)) throw new UsageError(`${label} not found: ${path}`);
@@ -50,7 +75,10 @@ function readReportFile(path: string, label: string, accept: "document" | "docum
   try {
     return assertReadableReport(raw, accept);
   } catch (error) {
-    const wanted = accept === "document" ? "document report of schema 4 or 5" : "document report of schema 4 or 5, or a screen report of schema 1 or 2";
+    const documentVersions = READABLE_REPORT_SCHEMA_VERSIONS.join(" or ");
+    const wanted = accept === "document"
+      ? `document report of schema ${documentVersions}`
+      : `document report of schema ${documentVersions}, or a screen report of schema ${READABLE_SCREEN_REPORT_SCHEMA_VERSIONS.join(" or ")}`;
     throw new UsageError(`${label} is not a breaklint report (${path}): ${error instanceof Error ? error.message : String(error)}; expected a ${wanted}.`);
   }
 }
@@ -198,14 +226,21 @@ function writeOutputFile(outFile: string, content: string): void {
   }
 }
 
-function emitJson(payload: unknown, outFile: string | undefined, kind: string): void {
-  const rendered = `${JSON.stringify(payload, null, 2)}\n`;
+/**
+ * Writes the output to `--out` or stdout. The confirmation names the written file by its absolute
+ * path (`shownPath()`), so a CI log says where it is whatever the step's working directory was.
+ */
+function emitText(rendered: string, outFile: string | undefined, kind: string): void {
   if (outFile) {
     writeOutputFile(outFile, rendered);
-    notice(`breaklint: ${kind} written to ${relative(process.cwd(), outFile)}\n`);
+    notice(`breaklint: ${kind} written to ${shownPath(outFile)}\n`);
   } else {
     out(rendered);
   }
+}
+
+function emitJson(payload: unknown, outFile: string | undefined, kind: string): void {
+  emitText(`${JSON.stringify(payload, null, 2)}\n`, outFile, kind);
 }
 
 /**
@@ -245,7 +280,7 @@ compare as "unmatchable".
                        effect on reports without a verified revision.
   --fail-on-new        End with exit 1 when at least one result is "new".
 
-${SUBCOMMAND_EXIT_CODES}`;
+${exitCodeHelp(name)}`;
   }
   if (name === "context") {
     return `usage: breaklint context <report.json> [--out <file>] [--max-findings <n>] [--max-text <n>] [--comparison <file>]
@@ -257,7 +292,21 @@ Builds a bounded AI/reader context pack from a canonical document or screen repo
   --max-text <n>        Characters kept per document-supplied text field, ${CONTEXT_MIN_TEXT}–${CONTEXT_MAX_TEXT} (default 400).
   --comparison <file>   A comparison whose after report is this report.
 
-${SUBCOMMAND_EXIT_CODES}`;
+${exitCodeHelp(name)}`;
+  }
+  if (name === "render") {
+    return `usage: breaklint render <report.json> --format <format> [--out <file>]
+
+Projects a canonical document report (schema ${READABLE_REPORT_SCHEMA_VERSIONS.join(" or ")}) into another reporter format without
+rendering or measuring anything again. The verdict, findings and coverage are the report's own.
+
+  --format <format>     ${OUTPUT_FORMATS.join(" | ")} (required). json writes the report back unchanged.
+  --out <file>          Write the projection to a file instead of stdout. It must not be the input.
+
+${exitCodeHelp(name)}`;
+  }
+  if (name === "doctor") {
+    return doctorHelp(exitCodeHelp(name));
   }
   return `usage: breaklint bundle <report.json> --out-dir <dir> [--evidence-dir <dir>] [--title <text>] [--theme light|dark] [--comparison <file>] [--max-findings <n>]
 
@@ -272,7 +321,7 @@ verified assets).
   --comparison <file>   A comparison whose after report is this report; written as comparison.json.
   --max-findings <n>    Finding cards kept, 1–${CONTEXT_MAX_FINDINGS} (default 40).
 
-${SUBCOMMAND_EXIT_CODES}`;
+${exitCodeHelp(name)}`;
 }
 
 async function runCompare(argv: readonly string[]): Promise<number> {
@@ -460,7 +509,40 @@ function runBundle(argv: readonly string[]): number {
   if (evidenceDir === undefined) {
     err("breaklint: no --evidence-dir given, so no evidence was copied into the bundle. Pass --evidence-dir <dir> where the run wrote its evidence (a live run's --out-dir, by default ./breaklint-report).\n");
   }
-  notice(`breaklint: bundle written to ${relative(process.cwd(), result.outDir) || "."} (${result.assets.length} verified asset${result.assets.length === 1 ? "" : "s"})\n`);
+  notice(`breaklint: bundle written to ${result.outDir} (${result.assets.length} verified asset${result.assets.length === 1 ? "" : "s"})\n`);
+  return 0;
+}
+
+function runRender(argv: readonly string[]): number {
+  const files: string[] = [];
+  let outFile: string | undefined;
+  let format: OutputFormat | undefined;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i] ?? "";
+    if (arg === "--out") {
+      outFile = requirePathValue(argv[++i], "--out");
+    } else if (arg === "--format") {
+      const value = requireTextValue(argv[++i], "--format");
+      if (!(OUTPUT_FORMATS as readonly string[]).includes(value)) {
+        throw new UsageError(`--format must be one of ${OUTPUT_FORMATS.join(", ")}; got ${JSON.stringify(value)}.`);
+      }
+      format = value as OutputFormat;
+    } else if (arg.startsWith("-")) {
+      throw new UsageError(`unknown option ${arg} for render. Try breaklint render --help.`);
+    } else {
+      files.push(arg);
+    }
+  }
+  if (files.length !== 1) {
+    throw new UsageError("render requires exactly one report file: breaklint render <report.json> --format <format>");
+  }
+  if (format === undefined) {
+    throw new UsageError(`render requires --format <format> (${OUTPUT_FORMATS.join(" | ")}).`);
+  }
+  const report = readReportFile(files[0]!, "report", "document");
+  if (outFile) assertOutputIsNotAnInput(outFile, [{ label: "report", path: files[0]! }]);
+  const rendered = formatReport(report, format, { colour: outFile === undefined && process.stdout.isTTY === true });
+  emitText(rendered, outFile, `${format} report`);
   return 0;
 }
 
@@ -473,6 +555,8 @@ export async function runSubcommand(name: string, argv: readonly string[]): Prom
     if (name === "compare") return await runCompare(argv);
     if (name === "context") return runContext(argv);
     if (name === "bundle") return runBundle(argv);
+    if (name === "render") return runRender(argv);
+    if (name === "doctor") return await runDoctor(argv);
     throw new UsageError(`unknown subcommand ${name}`);
   } catch (error) {
     if (error instanceof UsageError) {

@@ -412,7 +412,7 @@ export interface LaunchResult {
   userDataDir?: string | null;
 }
 
-const UNSAFE_DRIVER_ENV = [
+export const UNSAFE_DRIVER_ENV = [
   "PUPPETEER_DANGEROUS_NO_SANDBOX",
   "PUPPETEER_TEST_EXPERIMENTAL_CHROME_FEATURES",
 ] as const;
