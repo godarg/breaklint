@@ -29,6 +29,7 @@ import { produceEvidence } from "../../src/render/evidence.ts";
 import { OVERLAY_GLOBALS, OVERLAY_SOURCE } from "../../src/render/overlay.ts";
 import type { PlacedMark, UnplacedMark } from "../../src/render/overlay.ts";
 import type { PdfTextPage, RasterDiff, RasterPage, Rasterizer } from "../../src/render/rasterizer.ts";
+import { diffRasterPages } from "../../src/render/rasterizer.ts";
 
 const PX_PER_MM = 96 / 25.4;
 const PT_PER_MM = 72 / 25.4;
@@ -489,5 +490,159 @@ describe("the evidence verdict", () => {
     assert.equal(r.deliveredWithOverlay, false);
     assert.equal(r.boundSids.size, 0);
     assert.equal(r.notMeasured.some((n) => n.reason === "env/evidence-overlay-removed"), true);
+  });
+});
+
+/**
+ * The rasteriser is not guaranteed to reproduce its own pixels, and the verdict must not blame the
+ * overlay for that.
+ *
+ * Measured 2026-12-20 (Chrome 159, pdf.js 6.2.108, macOS): the same PDF bytes, rasterised twice,
+ * differed by 18 px on one page and 15 px on another in about half the attempts — anti-aliasing on
+ * Type 3 glyph edges. Every document whose comparison caught one of those pairs lost its whole
+ * binding as `mark-raster-diff`, and the run flipped between exit 1 and exit 4 on identical input.
+ *
+ * The fakes below answer by KEY, because the decision depends on which rasterisations are compared:
+ * marked against baseline, baseline against a second baseline, and the three together.
+ */
+describe("rasteriser noise is measured, not blamed on the overlay", () => {
+  let outDir: string;
+  beforeEach(() => {
+    outDir = mkdtempSync(join(tmpdir(), "breaklint-noise-"));
+  });
+  afterEach(() => {
+    rmSync(outDir, { recursive: true, force: true });
+  });
+
+  interface NoiseScenario {
+    /** marked vs baseline, the comparison the verdict has always made */
+    raw: number;
+    /** baseline vs the second baseline: the rasteriser disagreeing with itself */
+    selfNoise: number;
+    /** marked vs baseline, counting only pixels that also differ from the second baseline */
+    attributable: number;
+    failSecondBaseline?: boolean;
+  }
+
+  function keyedRasterizer(s: NoiseScenario, calls: string[]): Rasterizer {
+    const base = fakeRasterizer({ diff: 0, textItems: MATCHING_TEXT });
+    const held = new Set<string>();
+    return {
+      ...base,
+      async rasterise(key: string): Promise<RasterPage[]> {
+        calls.push(`rasterise ${key}`);
+        if (s.failSecondBaseline && held.has(key.replace(/:baseline-again$/u, ":baseline")) && key.endsWith(":baseline-again")) {
+          throw new Error("second baseline failed");
+        }
+        held.add(key);
+        return [{ width: 1, height: 1 }];
+      },
+      async diff(a: string, b: string, noise?: string): Promise<RasterDiff> {
+        calls.push(`diff ${a} ${b}${noise ? ` ${noise}` : ""}`);
+        for (const k of [a, b, noise]) if (k !== undefined && !held.has(k)) throw new Error(`not rasterised: ${k}`);
+        const pixels = a.endsWith(":marked")
+          ? (noise === undefined ? s.raw : s.attributable)
+          : s.selfNoise;
+        return { pagesA: 1, pagesB: 1, pixels };
+      },
+      async release(key: string): Promise<void> {
+        calls.push(`release ${key}`);
+        held.delete(key);
+      },
+    };
+  }
+
+  const run = async (s: NoiseScenario, calls: string[] = []) => {
+    const page = new FakePage({ marks: MARKS, layers: 1, staticPageAreas: 0, detached: 1, violations: [] });
+    return produceEvidence({
+      page,
+      closePage: async () => page.close(),
+      rasterizer: keyedRasterizer(s, calls),
+      options: { outDir, documentKey: "noise", binding: true },
+    });
+  };
+
+  it("a difference the baseline also shows against itself keeps the binding", async () => {
+    // Red before 0.12.0: 18 raw pixels removed the overlay although the baseline alone produced them.
+    const calls: string[] = [];
+    const r = await run({ raw: 18, selfNoise: 18, attributable: 0 }, calls);
+    assert.equal(r.deliveredWithOverlay, true, "rasteriser noise removed the overlay");
+    assert.deepEqual([...r.boundSids].sort(), ["b1", "b2"]);
+    assert.equal(r.evidence[0]?.overlayCheck.rasterDiffPx, 0);
+    assert.equal(r.evidence[0]?.overlayCheck.removed, false);
+    assert.equal(r.infrastructure.some((e) => e.kind === "mark-raster-diff"), false);
+    assert.ok(calls.includes("rasterise noise:baseline-again"), "the noise was never measured");
+    assert.ok(calls.includes("release noise:baseline-again"), "the second baseline was kept resident");
+  });
+
+  it("a stable baseline leaves every counted pixel on the overlay", async () => {
+    const calls: string[] = [];
+    const r = await run({ raw: 200, selfNoise: 0, attributable: 0 }, calls);
+    assert.equal(r.deliveredWithOverlay, false);
+    assert.equal(r.boundSids.size, 0);
+    assert.equal(r.evidence[0]?.overlayCheck.rasterDiffPx, 200);
+    assert.equal(calls.some((c) => c.startsWith("diff noise:marked noise:baseline noise:baseline-again")), false,
+      "with no self-noise there is nothing to discount; the three-way count must not run");
+  });
+
+  it("noise elsewhere does not excuse pixels only the overlay explains", async () => {
+    const r = await run({ raw: 200, selfNoise: 18, attributable: 182 });
+    assert.equal(r.deliveredWithOverlay, false);
+    assert.equal(r.boundSids.size, 0);
+    assert.equal(r.evidence[0]?.overlayCheck.rasterDiffPx, 182);
+    const event = r.infrastructure.find((e) => e.kind === "mark-raster-diff");
+    assert.ok(event, "the overlay's own pixels went unreported");
+    assert.equal(event.measured?.rasterDiffPx, 182);
+    assert.equal(event.measured?.unattributedDiffPx, 200);
+    assert.equal(event.measured?.baselineSelfDiffPx, 18);
+  });
+
+  it("a zero comparison never pays for a second baseline", async () => {
+    const calls: string[] = [];
+    const r = await run({ raw: 0, selfNoise: 99, attributable: 99 }, calls);
+    assert.equal(r.deliveredWithOverlay, true);
+    assert.equal(calls.some((c) => c.includes("baseline-again")), false);
+  });
+
+  it("a second baseline that cannot be produced fails closed", async () => {
+    const r = await run({ raw: 18, selfNoise: 18, attributable: 0, failSecondBaseline: true });
+    assert.equal(r.deliveredWithOverlay, false);
+    assert.equal(r.boundSids.size, 0);
+    assert.ok(r.infrastructure.some((e) => e.kind === "checker-crashed"));
+  });
+});
+
+describe("the in-page comparison counts only what every baseline disagrees with", () => {
+  const px = (...rgb: number[]) => ({ width: rgb.length / 3, height: 1, data: Uint8ClampedArray.from(rgb.flatMap((v, i) => (i % 3 === 2 ? [v, 255] : [v]))) });
+
+  it("without a noise rasterisation it is the plain RGB count", () => {
+    const r = diffRasterPages([px(1, 2, 3, 4, 5, 6)], [px(1, 2, 3, 4, 5, 7)]);
+    assert.deepEqual(r, { pagesA: 1, pagesB: 1, pixels: 1 });
+  });
+
+  it("a pixel that matches the second baseline is noise; one that matches neither is counted", () => {
+    // pixel 0: A matches neither baseline  -> counted
+    // pixel 1: A differs from B, matches N -> rasteriser noise, not counted
+    // pixel 2: identical everywhere        -> not counted
+    const A = [px(9, 9, 9, 5, 5, 5, 1, 1, 1)];
+    const B = [px(0, 0, 0, 6, 6, 6, 1, 1, 1)];
+    const N = [px(0, 0, 0, 5, 5, 5, 1, 1, 1)];
+    assert.equal(diffRasterPages(A, B, N).pixels, 1);
+  });
+
+  it("a noise page of another shape is ignored for that page rather than trusted", () => {
+    const A = [px(9, 9, 9)];
+    const B = [px(0, 0, 0)];
+    const N = [px(9, 9, 9, 9, 9, 9)];
+    assert.equal(diffRasterPages(A, B, N).pixels, 1);
+  });
+
+  it("an incomparable pair stays -1 whatever the noise says", () => {
+    assert.equal(diffRasterPages([px(1, 1, 1)], [px(1, 1, 1), px(1, 1, 1)], [px(1, 1, 1)]).pixels, -1);
+    assert.equal(diffRasterPages([px(1, 1, 1)], [px(1, 1, 1, 1, 1, 1)]).pixels, -1);
+  });
+
+  it("dropped pixel buffers are an error, never a zero", () => {
+    assert.match(String(diffRasterPages([{ width: 1, height: 1, data: null }], [px(1, 1, 1)]).error), /dropped/u);
   });
 });
