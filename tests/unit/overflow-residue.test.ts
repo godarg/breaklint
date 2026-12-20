@@ -355,6 +355,31 @@ describe("rules read the printed records, not the copies beside the page", () =>
     return snapshot([p1, page(2, { isLast: true })], blocks, blocks.filter((b) => b.lines !== null && b.lines.length > 0).map(line));
   }
 
+  it("reports an empty fragment of a split box that has no source id, by the collector's own chain", () => {
+    const corpusTrigger = structuredClone(loadCorpus().find((entry) => entry.name === "empty-box-fragment-trigger")!.snapshot);
+    for (const b of corpusTrigger.blocks) b.sid = null;
+    const report = judgeWith(corpusTrigger, "layout/empty-box-fragment");
+    assert.equal(report.findings.length, 1);
+    assert.deepEqual([report.coverage["layout/empty-box-fragment"]!.candidates, report.coverage["layout/empty-box-fragment"]!.measured], [2, 2]);
+  });
+
+  it("recognises a copy beside the page without source ids, by the collector's fragment identity", () => {
+    // --no-source-map: no sid, and the collector's node key carries the paginator's data-ref.
+    const snap = residueDocument();
+    for (const b of snap.blocks) {
+      b.nodeKey = b.nodeKey.replace(/^bl:/u, "bl:ref:");
+      b.sid = null;
+    }
+    snap.textLines = snap.blocks.filter((b) => b.tag === "td").map(line);
+    const placement = pagePlacement(snap);
+    assert.deepEqual(snap.blocks.map((b) => placement.of(b)),
+      ["page", "overflow-residue", "page", "page", "overflow-residue", "page", "overflow-residue", "page"]);
+    assert.deepEqual(placement.chain(snap.blocks[5]!), { index: 0, count: 1 });
+    const report = run(snap);
+    assert.deepEqual(report.notMeasured.filter((n) => n.reason === "env/target-outside-page"), []);
+    assert.ok(!report.infrastructure.some((event) => event.kind === "checker-crashed"));
+  });
+
   it("declines a decorated split box nothing of which printed, instead of crashing", () => {
     for (const sid of ["s-box", null]) {
       const records = [

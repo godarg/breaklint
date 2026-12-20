@@ -26,6 +26,11 @@
  *     becomes `not-measured` with `env/target-outside-page`, which counts against coverage. It is
  *     never dropped — a document whose content went missing must not come back clean.
  *
+ * "The same source element" is the record's source id or, without one (`--no-source-map`, content a
+ * script built), the collector's own fragment identity, which the record's node key carries
+ * (`bl:<identity>:<n>`; the identity is the paginator's `data-ref`, which a copy keeps). A record
+ * with neither is its own element: its chain is the collector's `fragmentIndex`/`fragmentCount`.
+ *
  * A page without a recorded page box (a snapshot written before the field existed) places every
  * block on the page: nothing can be decided, so nothing changes.
  *
@@ -43,13 +48,17 @@ export interface PagePlacement {
   of(block: Pick<BlockRecord, "nodeKey">): Placement;
   /** The placement of the block record with this node key, or null when no block has it. */
   byNodeKey(nodeKey: string): Placement | null;
-  /** How many records of the source element of the block with this node key lie on a page. */
+  /**
+   * How many records of the source element of the block with this node key lie on a page. For a
+   * record whose element cannot be told (no source id, no collector identity), the collector's own
+   * `fragmentCount` when the record is on the page, 0 when it is not.
+   */
   printedFragments(nodeKey: string): number;
   /**
-   * The position of a record in its element's PRINTED chain: its rank among the records of its sid
-   * that lie on a page, and how many there are. A record whose sid has no residue, an off-page
-   * record, and a record whose sid does not account for exactly `fragmentCount` records keep the
-   * collector's own `fragmentIndex` and `fragmentCount`.
+   * The position of a record in its element's PRINTED chain: its rank among the records of its
+   * element that lie on a page, and how many there are. A record whose element has no residue, an
+   * off-page record, a record whose element cannot be told, and one whose element does not account
+   * for exactly `fragmentCount` records keep the collector's own `fragmentIndex` and `fragmentCount`.
    */
   chain(block: BlockRecord): { index: number; count: number };
   /** Every block record placed off the page, in snapshot order. */
@@ -67,6 +76,16 @@ export interface PagePlacement {
 function disjoint(box: Box, page: Box): boolean {
   return box.x > page.x + page.width || box.x + box.width < page.x ||
     box.y > page.y + page.height || box.y + box.height < page.y;
+}
+
+/**
+ * The source element a record is a fragment of: its source id or, without one, the collector's
+ * fragment identity from its node key (`bl:<identity>:<n>`). Null when neither is there.
+ */
+function elementOf(block: Pick<BlockRecord, "sid" | "nodeKey">): string | null {
+  if (block.sid !== null) return `sid\u0000${block.sid}`;
+  const identity = /^bl:(.+):\d+$/u.exec(block.nodeKey)?.[1];
+  return identity === undefined ? null : `key\u0000${identity}`;
 }
 
 const CACHE = new WeakMap<Snapshot, PagePlacement>();
@@ -87,17 +106,22 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
     if (box !== null && disjoint(box, pageBox)) off.add(block.nodeKey);
   }
 
-  const bySid = new Map<string, BlockRecord[]>();
+  const byElement = new Map<string, BlockRecord[]>();
   for (const block of snapshot.blocks) {
-    if (block.sid === null) continue;
-    const group = bySid.get(block.sid) ?? [];
+    const element = elementOf(block);
+    if (element === null) continue;
+    const group = byElement.get(element) ?? [];
     group.push(block);
-    bySid.set(block.sid, group);
+    byElement.set(element, group);
   }
-  const printedBySid = new Map<string, BlockRecord[]>();
-  for (const [sid, group] of bySid) {
-    printedBySid.set(sid, group.filter((block) => !off.has(block.nodeKey)).sort((a, b) => a.fragmentIndex - b.fragmentIndex));
+  const printedByElement = new Map<string, BlockRecord[]>();
+  for (const [element, group] of byElement) {
+    printedByElement.set(element, group.filter((block) => !off.has(block.nodeKey)).sort((a, b) => a.fragmentIndex - b.fragmentIndex));
   }
+  const printedOf = (block: BlockRecord): BlockRecord[] | null => {
+    const element = elementOf(block);
+    return element === null ? null : printedByElement.get(element)!;
+  };
 
   const byKey = new Map(snapshot.blocks.map((block) => [block.nodeKey, block]));
   const placementByKey = new Map<string, Placement>();
@@ -107,7 +131,7 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
       placementByKey.set(block.nodeKey, "page");
       continue;
     }
-    const printed = block.sid === null ? 0 : printedBySid.get(block.sid)?.length ?? 0;
+    const printed = printedOf(block)?.length ?? 0;
     placementByKey.set(block.nodeKey, printed > 0 ? "overflow-residue" : "outside-page");
     offPage.push(block);
   }
@@ -137,14 +161,16 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
     printedFragments(nodeKey) {
       const block = byKey.get(nodeKey);
       if (!block) return 0;
-      if (block.sid === null) return off.has(nodeKey) ? 0 : 1;
-      return printedBySid.get(block.sid)?.length ?? 0;
+      const printed = printedOf(block);
+      if (printed === null) return off.has(nodeKey) ? 0 : block.fragmentCount;
+      return printed.length;
     },
     chain(block) {
       const raw = { index: block.fragmentIndex, count: block.fragmentCount };
-      if (block.sid === null || off.has(block.nodeKey)) return raw;
-      const group = bySid.get(block.sid)!;
-      const printed = printedBySid.get(block.sid)!;
+      const element = elementOf(block);
+      if (element === null || off.has(block.nodeKey)) return raw;
+      const group = byElement.get(element)!;
+      const printed = printedByElement.get(element)!;
       if (printed.length === group.length) return raw;
       // Only a chain the collector recorded completely can be renumbered: the same rule the rules'
       // own join (`fragmentNeighbours`) applies. Anything else keeps the collector's numbers.
