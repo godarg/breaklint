@@ -9,6 +9,15 @@ The default file is `breaklint.config.json`. A different JSON file can be select
 `--config <file>`. JavaScript configuration is intentionally unsupported because loading it would
 execute repository code inside the checking process.
 
+## Checking the environment
+
+`breaklint doctor` reads, without rendering, what a print run needs: platform, Node version, the
+three renderer peers against the versions `package.json` supports, the browser the checker would
+use, inherited variables its launcher refuses, this configuration file (or `--config <file>`),
+and whether the evidence directory can be written. Each failed check prints one fix command.
+`--launch` also starts and closes the browser once; `--json` prints the checklist as JSON. It
+ends with exit 0 when every check passed and exit 2 otherwise.
+
 ## Screen checks
 
 `checkPage(page, options)`, the API for an already opened Playwright page, takes its options in
