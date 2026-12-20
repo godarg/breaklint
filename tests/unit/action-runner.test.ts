@@ -925,4 +925,33 @@ describe("per-finding annotations", () => {
     assert.match(text, /no per-finding annotations/u);
     assert.doesNotMatch(text, /^::/mu);
   });
+
+  it("go on without annotations when an older breaklint's render returns no text for github", () => {
+    // 0.11.x: renderRaw() has no `github` case and no default, so render() returns undefined.
+    for (const value of [undefined, null, 42, { text: "x" }]) {
+      const { result, text } = captured(() => emitAnnotations({ render: () => value }, {}));
+      assert.equal(result, false, `render() returning ${JSON.stringify(value)} counted as annotations`);
+      assert.match(text, /no per-finding annotations/u);
+      assert.equal(text.split("\n").filter(Boolean).length, 1, "the gap is said more than once");
+      assert.doesNotMatch(text, /^::/mu);
+    }
+  });
+
+  it("leave a clean run clean when the project install is a breaklint older than 0.12.0", BASH_GLOBSTAR_REQUIRED, () => {
+    const workspace = mkdtempSync(join(scratch, "ws-"));
+    writeFileSync(join(workspace, "doc.html"), "<!doctype html><p>x</p>");
+    const real = JSON.stringify(pathToFileURL(join(ROOT, "src/report/index.ts")).href);
+    fakePackage(workspace, "0.11.1",
+      `import { render as current } from ${real};\n` +
+      `export function render(report, format, options) { return format === "github" ? undefined : current(report, format, options); }\n`);
+    const run = runAction({ workspace, inputs: { paths: "doc.html" }, env: { FAKE_REPORT: reports.clean, FAKE_EXIT: "0" } });
+    assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+    assert.equal(run.outputs["exit-code"], "0");
+    assert.equal(run.outputs.verdict, "clean");
+    assert.equal(run.outputs["breaklint-version"], "0.11.1");
+    assert.ok(run.outputs["sarif-file"] && existsSync(run.outputs["sarif-file"]), "sarif-file is not set");
+    assert.ok(run.outputs["markdown-file"] && existsSync(run.outputs["markdown-file"]), "markdown-file is not set");
+    assert.match(run.stdout, /no per-finding annotations/u);
+    assert.doesNotMatch(run.stdout, /breaklint Action: exit 3/u);
+  });
 });
