@@ -384,6 +384,19 @@ describe("rules read the printed records, not the copies beside the page", () =>
     assert.equal(exitCodeFor(report.verdict), 1);
   });
 
+  it("keys the lead fragment of a table to its printed record when the copy is recorded after it on the same page", () => {
+    // table(true) records the copy of the page-2 fragment beside page 1 AFTER the lead's record, so
+    // both share the key s-table:1. Taking the last record for that key would key the lead's
+    // evaluation to the copy, and the copy's evaluation is settled as excluded: the lead, which
+    // printed and was measured, would drop out of coverage.
+    for (const id of ["layout/table-header-not-repeated", "layout/table-column-drift"]) {
+      const report = judgeWith(table(true), id);
+      const rows = report.evaluations.filter((e) => e.ruleId === id).map((e) => `${e.targetRef.nodeKey}:${e.status}`);
+      assert.deepEqual(rows, ["bl:s-table:0:measured", "bl:s-table:2:measured"], id);
+      assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [2, 2], id);
+    }
+  });
+
   /** A heading at the foot of page 1. `room` is what is left below it, in px; `after` is recorded below it on page 1. */
   function heading(room: number, after: BlockRecord[]): Snapshot {
     const bottom = top(1) + 52.91 + 994.02;
