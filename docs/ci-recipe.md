@@ -137,7 +137,7 @@ missing report, the Action ends with exit 3; an invalid input is exit 2.
 | `report-json` | `breaklint.json`, the canonical report |
 | `sarif-file` | `breaklint.sarif`, SARIF 2.1.0 for `upload-sarif` |
 | `junit-file` | `breaklint.junit.xml` |
-| `markdown-file` | `breaklint.md`, the uncut Markdown report |
+| `markdown-file` | `breaklint.md`, the uncut Markdown report; the step summary is capped |
 | `evidence-dir` | evidence images and PDFs, when the run produced any |
 | `output-dir` | the directory all of the above are in |
 | `breaklint-version`, `chrome-path` | what ran, and with which browser |

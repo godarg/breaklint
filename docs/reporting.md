@@ -22,8 +22,9 @@ leaves out.
 
 JSON is the truth. Every other format is deliberately lossy: it drops what its consumer cannot
 represent, such as coverage floors or declined candidates. Console, Markdown and `agent` count
-experimental findings per rule instead of listing them. Markdown above its cap cuts finding detail
-and says so; GitHub shows only ten errors and ten warnings per step. When a projection and the JSON
+experimental findings per rule instead of listing them, and list gating findings first, errors
+before warnings. Markdown above its cap cuts from the end and says so; GitHub shows only ten errors
+and ten warnings per step. When a projection and the JSON
 seem to disagree, read the JSON.
 
 A live run also writes evidence to `--out-dir` (default `./breaklint-report`): one PNG per page and
@@ -36,8 +37,8 @@ the checked PDF. The JSON report records each evidence file's byte length and SH
 `exitCode` it produces, `ruleId`, `document`, `count`, `detail` and a reading `hint`. Entries after
 the deciding ones stand behind it: errors behind an exit 4 decide exit 1 once coverage is restored.
 `summary.gateTriggeredBy` names the gating severity whatever decided the verdict. Console, Markdown,
-HTML, `agent` and `github` print one `why exit N:` line from it, and `first issue` names the first
-gating finding. An `infrastructure` event with content Paged.js could not place lists those
+HTML, `agent` and `github` print one `why exit N:` line from it; all but `github` add a
+`first issue` line naming the most severe gating finding. An `infrastructure` event with content Paged.js could not place lists those
 elements with page and source id.
 
 ## What every human-readable format shows first

@@ -657,10 +657,16 @@ function pdfPageWords(pdfPath, page) {
  * coverage alert, which carry no result on their line.
  */
 function coverageRowAnchors(words) {
+  // The result cell is one of three two-word phrases. A lone "floor" right of a rule id is prose:
+  // the report's why-exit line ("layout/widow below its coverage floor") was read as a 14th row.
+  const result = { met: "Coverage", candidates: "No", floor: "Below" };
+  const sameLine = (a, b) => Math.abs(a.yMin - b.yMin) < 2;
   return words
     // A rule id is namespace/name, each at least two characters: "n/a" in a value column is not.
     .filter((word) => /^[a-z][a-z0-9]+\/[a-z][a-z0-9-]+$/u.test(word.text))
-    .filter((id) => words.some((word) => /^(?:met|floor|candidates)$/u.test(word.text) && Math.abs(word.yMin - id.yMin) < 2 && word.xMin > id.xMax))
+    .filter((id) => words.some((word) => Object.hasOwn(result, word.text) && sameLine(word, id) && word.xMin > id.xMax &&
+      words.some((first) => first.text === result[word.text] && sameLine(first, word) && first.xMax < word.xMin && first.xMin > id.xMax &&
+        !words.some((between) => sameLine(between, word) && between.xMin > first.xMax && between.xMax < word.xMin))))
     .sort((a, b) => a.yMin - b.yMin);
 }
 

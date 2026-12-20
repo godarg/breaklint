@@ -5,7 +5,7 @@ import { summaryLine } from "./mandatory.ts";
 import { emptyStateSentence, infraLines } from "./infra.ts";
 import { projectDecisions } from "./decisions.ts";
 import { experimentalCounts } from "./console.ts";
-import { compareFindingPosition, whyExitLine } from "./exit.ts";
+import { compareFindingPosition, firstIssueLine, whyExitLine } from "./exit.ts";
 
 /**
  * `--format agent`: a compact plain-text projection for a coding agent's context window.
@@ -20,6 +20,7 @@ import { compareFindingPosition, whyExitLine } from "./exit.ts";
 export const AGENT_MAX_BYTES = 9_500;
 const MAX_HINT_CHARS = 220;
 const MAX_APPARATUS_LINES = 12;
+const SEVERITY_RANK: Record<string, number> = { error: 0, warn: 1, info: 2 };
 
 const bytes = (text: string): number => Buffer.byteLength(text, "utf8");
 const flat = (text: string): string => text.replace(/[\u0000-\u001F\u007F]+/gu, " ").trim();
@@ -91,6 +92,7 @@ export function renderAgent(report: Report): string {
   const head: string[] = [
     `breaklint ${report.tool.version} verdict=${report.runVerdict} exit=${report.exitCode} pages=${report.pagesAnalysed} documents=${report.inputsFound} fail-on=${failOn}`,
     whyExitLine(report),
+    ...(firstIssueLine(report) ? [firstIssueLine(report)!] : []),
     summaryLine(report),
   ];
   const apparatus = infraLines(report);
@@ -109,10 +111,12 @@ export function renderAgent(report: Report): string {
 
   const visible = report.findings.filter((finding) => !finding.experimental);
   const grouped = groups(visible, failOn);
-  const gating = grouped.filter((group) => group.gating);
-  const other = grouped.filter((group) => !group.gating)
-    .sort((a, b) => ({ error: 0, warn: 1, info: 2 }[a.findings[0]!.severity] - { error: 0, warn: 1, info: 2 }[b.findings[0]!.severity]) ||
-      compareFindingPosition(a.findings[0]!, b.findings[0]!));
+  // Errors before warnings in BOTH lists, then reading order. Under fail-on warn the gating list in
+  // page order spent the budget on page-1 warnings and dropped the errors on pages 201 and 214.
+  const bySeverity = (a: Group, b: Group) => (SEVERITY_RANK[a.findings[0]!.severity] ?? 3) - (SEVERITY_RANK[b.findings[0]!.severity] ?? 3) ||
+    compareFindingPosition(a.findings[0]!, b.findings[0]!);
+  const gating = grouped.filter((group) => group.gating).sort(bySeverity);
+  const other = grouped.filter((group) => !group.gating).sort(bySeverity);
 
   const tail: string[] = [];
   const experimental = experimentalCounts(report.findings);

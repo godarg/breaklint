@@ -3,7 +3,8 @@ import { describe, it } from "node:test";
 
 import { buildReport } from "../../src/core/build-report.ts";
 import { runDocument } from "../../src/core/engine.ts";
-import { RESIDUE_HINT } from "../../src/core/exit-reasons.ts";
+import { CROSS_CHECK_RESIDUE_HINT, RESIDUE_HINT } from "../../src/core/exit-reasons.ts";
+import { crossCheckEvent } from "../../src/measure/cross-check.ts";
 import { render } from "../../src/report/index.ts";
 import { MARKDOWN_MAX_CHARS } from "../../src/report/markdown.ts";
 import { pdfReconciliationDetail } from "../../src/acquire/render-run.ts";
@@ -45,6 +46,61 @@ describe("console, Markdown and HTML name what decides the exit", () => {
   });
 });
 
+describe("the first issue on every human surface", () => {
+  it("names the first gating finding in Markdown, HTML and agent, as on the console", () => {
+    const expected = "first issue: error layout/unbreakable-block-too-tall on page 2 (examples/demo.html) · reaches fail-on error";
+    const report = demoReport();
+    assert.ok(render(report, "markdown").split("\n").includes(expected), "markdown");
+    assert.ok(render(report, "html").includes(`<p class="first-issue">${expected}</p>`), "html");
+    assert.ok(render(report, "agent").split("\n").includes(expected), "agent");
+    assert.ok(render(report, "console").split("\n").includes(expected), "console");
+  });
+
+  it("keeps the why-exit line out of the HTML header, which may not break in print", () => {
+    const html = render(demoReport(), "html");
+    const header = /<header class="report-header[\s\S]*?<\/header>/u.exec(html)?.[0] ?? "";
+    assert.ok(header.length > 0);
+    assert.doesNotMatch(header, /why exit|first issue/u);
+    assert.match(html, /<main id="report">\n<div class="exit-explanation">\n<p class="exit-reason">why exit 4: /u);
+  });
+});
+
+describe("Markdown never drops the findings that gate", () => {
+  const errorRows = (md: string) => md.split("\n").filter((line) => line.startsWith("| error |"));
+
+  it("keeps both errors of a 1 475-finding book whose errors sit on the last pages", () => {
+    const report = bookSizedReport({ warnings: 1120 });
+    assert.equal(report.findings.filter((finding) => !finding.experimental).length, 1122, "premise: more than 1 000 non-experimental findings");
+    const md = render(report, "markdown");
+    assert.ok(md.length <= MARKDOWN_MAX_CHARS, `${md.length} characters`);
+    assert.match(md, /^> \*\*Truncated:\*\*/mu, "premise: the cap cut this Markdown");
+    // Measured before the fix: 0 error rows, the two errors cut from the end of the table.
+    assert.equal(errorRows(md).length, 2);
+    const table = md.split("\n").filter((line) => /^\| (?:error|warn|info) \|/u.test(line));
+    assert.match(table[0]!, /^\| error \| `layout\/unbreakable-block-too-tall` \| 201 \|/u);
+    assert.match(table[1]!, /^\| error \| `svg\/text-overflows-viewport` \| 214 \|/u);
+  });
+
+  it("orders table and detail gating first, then severity, then reading order", () => {
+    // The demo's report order opens with a page-1 warning; its two errors gate.
+    const md = render(demoReport(), "markdown");
+    const rows = md.split("\n").filter((line) => /^\| (?:error|warn|info) \|/u.test(line)).map((line) => line.split(" | ").slice(0, 3).join(" | "));
+    assert.deepEqual(rows.slice(0, 2), ["| error | `layout/unbreakable-block-too-tall` | 2", "| error | `svg/text-overflows-viewport` | 5"]);
+    const details = [...md.matchAll(/^### \S+ — (\S+), page (\d+)$/gmu)].map((match) => `${match[1]} p${match[2]}`);
+    assert.deepEqual(details.slice(0, 2), ["layout/unbreakable-block-too-tall p2", "svg/text-overflows-viewport p5"]);
+  });
+
+  it("keeps the errors first under fail-on warn, where every warning gates too", () => {
+    const report = bookSizedReport({ warnings: 1120, failOn: "warn" });
+    const md = render(report, "markdown");
+    assert.ok(md.length <= MARKDOWN_MAX_CHARS);
+    assert.equal(errorRows(md).length, 2);
+    const table = md.split("\n").filter((line) => /^\| (?:error|warn|info) \|/u.test(line));
+    assert.deepEqual(table.slice(0, 2).map((line) => line.split(" | ")[2]), ["201", "214"]);
+    assert.match(table[2]!, /^\| warn \| /u);
+  });
+});
+
 describe("markdown size cap", () => {
   it("cuts finding detail at the cap, keeps counters and coverage, and points at the JSON", () => {
     const report = bookSizedReport();
@@ -77,7 +133,8 @@ describe("unplaced-content residue on the console", () => {
     assert.equal(report.exitCode, 3);
     assert.equal(report.summary.exitReasons![0]!.hint, RESIDUE_HINT);
     const text = render(report, "console");
-    assert.match(text, /^ {2}detail {5}the PDF does not reproduce the state the rules measured: freeze component\(s\) boxes changed across final PDF production\. Unplaced content is listed below\.$/mu);
+    // The residue sentence is replaced; the producer's closing sentence after it stays, uncut.
+    assert.match(text, /^ {2}detail {5}the PDF does not reproduce the state the rules measured: freeze component\(s\) boxes changed across final PDF production\. Unplaced content is listed below\. The PDF is rendered in print media, where Paged\.js re-sizes the fragmentainer, so that content is laid out somewhere else than where it was measured\.$/mu);
     assert.doesNotMatch(text, /detail .*… \(\d+ chars\)/u);
     assert.match(text, /^ {2}unplaced {3}14 element\(s\) left in an overflow column on page\(s\) 3, 7; 4 unsplittable table box\(es\)$/mu);
     assert.match(text, /^ {2}unplaced {3}page 3 <tr> display=table-row sourceId=s-12 "Zeile 0 der Tabelle mit sehr langem Inhalt"$/mu);
@@ -86,5 +143,34 @@ describe("unplaced-content residue on the console", () => {
     assert.match(text, /^ {2}hint {7}content could not be placed: allow breaks inside \/ shrink the element$/mu);
     assert.doesNotMatch(text, /fragmentainerResidue=\{/u);
     assert.match(text, /^why exit 3: render-unstable in book\.html$/mu);
+  });
+
+  it("keeps a failed cross-check's closing sentence and words its hint for a probe disagreement", () => {
+    const residue = { pages: [4], count: 2, atomicCount: 0, pitchPx: 1816,
+      sample: [{ page: 4, column: 1, tag: "P", display: "block", sourceId: "s-4", text: "Absatz" }] };
+    const event = crossCheckEvent({ checked: 8, required: 8, candidates: 8, eligible: 8, excludedSvgDescendants: 0,
+      excludedInlineBlockContainers: 0, maxDelta: 1816, ok: false,
+      disagreements: [{ key: "s-4", field: "x", inPage: 0, outOfProcess: 1816, delta: 1816 }] }, residue);
+    assert.match(event.detail, /so the report is not written\.$/u, "premise: the producer closes with what the event did");
+    const outcome = runDocument({ path: "book.html", snapshot: null, infrastructure: [event] },
+      { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} });
+    const base = demoReport();
+    const report = buildReport({ outcomes: [outcome], mode: "live", source: "rendered", toolVersion: "0.0.0-test", commit: null,
+      startedAt: new Date(0).toISOString(), durationMs: 0, rulesRun: 0, failOn: "error", environment: base.environment, config: base.config });
+    const text = render(report, "console");
+    assert.match(text, /^ {2}detail {5}the in-page probe and the browser's layout tree disagree about 1 measurement\(s\) of 8 element\(s\) sampled, by up to 1816\.0000 px against a tolerance of [\d.]+ px\. Unplaced content is listed below\. Every number in the report comes from the probe, so the report is not written\.$/mu);
+    assert.match(text, new RegExp(`^ {2}hint {7}${CROSS_CHECK_RESIDUE_HINT.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}$`, "mu"));
+    assert.ok(!text.includes(RESIDUE_HINT), "the placement hint belongs to render-unstable");
+    assert.equal(report.summary.exitReasons![0]!.hint, CROSS_CHECK_RESIDUE_HINT);
+  });
+});
+
+describe("console wording", () => {
+  it("does not promise that experimental findings are listed below", () => {
+    const report = bookSizedReport();
+    const text = render(report, "console");
+    assert.match(text, /^Findings by rule \(non-experimental findings are listed below; experimental ones are counted\)$/mu);
+    assert.doesNotMatch(text, /every finding remains below/u);
+    assert.doesNotMatch(render(report, "markdown"), /Every individual finding remains below/u);
   });
 });

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildReport } from "../../src/core/build-report.ts";
-import { runDocument } from "../../src/core/engine.ts";
+import { gateTriggeredBy, runDocument } from "../../src/core/engine.ts";
 import { computeExitReasons } from "../../src/core/exit-reasons.ts";
 import type { Finding, Report, Snapshot } from "../../src/core/types.ts";
 import { resolveConfig, toReportConfig } from "../../src/config/resolve.ts";
@@ -52,9 +52,16 @@ export function demoReport(): Report {
   });
 }
 
-/** A book-sized report: 228 pages, 579 findings, 61% experimental, two errors on late pages. */
-export function bookSizedReport(): Report {
+/**
+ * A book-sized report: 228 pages, 579 findings, 61% experimental, two errors on late pages.
+ * `warnings` raises the non-experimental warning count (the reviewer's probe used 1 120 for 1 475
+ * findings); `failOn: "warn"` makes every one of them gate, so the two errors compete with them.
+ */
+export function bookSizedReport(options: { warnings?: number; failOn?: Report["config"]["failOn"] } = {}): Report {
+  const warnings = options.warnings ?? 224;
+  const failOn = options.failOn ?? "error";
   const report = demoReport();
+  report.config = { ...report.config, failOn, effective: { ...report.config.effective, failOn } };
   const document = report.documents[0]!;
   const seed = report.findings.find((finding) => finding.ruleId === "layout/unbreakable-block-too-tall")!;
   const make = (index: number, ruleId: string, severity: Finding["severity"], experimental: boolean, page: number, file: string, line: number): Finding => {
@@ -69,7 +76,7 @@ export function bookSizedReport(): Report {
   const findings: Finding[] = [];
   let index = 0;
   for (let i = 0; i < 353; i += 1) findings.push(make(index++, "layout/half-empty-page", "warn", true, 1 + (i % 228), "07-anhang", 10));
-  for (let i = 0; i < 224; i += 1) {
+  for (let i = 0; i < warnings; i += 1) {
     const rule = ["layout/widow", "layout/orphan", "type/spaced-hyphen", "type/straight-quotes"][i % 4]!;
     // Many findings share a rule and a source line (a repeated template), so they group.
     findings.push(make(index++, rule, "warn", false, 1 + ((i * 7) % 228), `${String(1 + (i % 12)).padStart(2, "0")}-kapitel-verfahrensdokumentation`, 40 + (i % 9)));
@@ -80,7 +87,7 @@ export function bookSizedReport(): Report {
   report.findings = findings;
   report.pagesAnalysed = 228;
   document.pages = 228;
-  report.summary = { ...report.summary, error: 2, warn: 577, experimental: 353, gateTriggeredBy: "error",
-    exitReasons: computeExitReasons({ inputsFound: 1, failOn: "error", documents: report.documents }) };
+  report.summary = { ...report.summary, error: 2, warn: 353 + warnings, experimental: 353, gateTriggeredBy: gateTriggeredBy(findings, failOn),
+    exitReasons: computeExitReasons({ inputsFound: 1, failOn, documents: report.documents }) };
   return report;
 }

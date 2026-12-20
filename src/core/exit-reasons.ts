@@ -39,11 +39,27 @@ export function eventResidueCount(event: Pick<InfraEvent, "measured">): number {
   return typeof residue?.count === "number" && residue.count > 0 ? residue.count : 0;
 }
 
-/** The hint printed beside an unplaceable-content residue, in every projection. */
+/** The hint printed beside a render-unstable event's unplaceable-content residue, in every projection. */
 export const RESIDUE_HINT = "content could not be placed: allow breaks inside / shrink the element";
 
+/**
+ * The same residue behind a failed geometry cross-check. The event is a disagreement between the
+ * probe and the layout tree first; the residue explains it, so the hint says both.
+ */
+export const CROSS_CHECK_RESIDUE_HINT =
+  "the probe and the layout tree disagree because Paged.js left content unplaced; make the listed elements fit a page, then rerun";
+
+/** The residue hint for an event of this kind, or null when the kind has none. */
+export function residueHint(event: Pick<InfraEvent, "kind" | "measured">): string | null {
+  if (eventResidueCount(event) === 0) return null;
+  if (event.kind === "render-unstable") return RESIDUE_HINT;
+  if (event.kind === "geometry-cross-check-failed") return CROSS_CHECK_RESIDUE_HINT;
+  return null;
+}
+
 function infraHint(event: InfraEvent): string {
-  if (eventResidueCount(event) > 0) return RESIDUE_HINT;
+  const residue = residueHint(event);
+  if (residue) return residue;
   switch (event.kind) {
     case "render-unstable":
       return "the PDF did not reproduce the measured layout; read the event's drift sample before changing the document";
@@ -79,7 +95,11 @@ export function computeExitReasons(input: ExitReasonInput): ExitReason[] {
     const infrastructure = Array.isArray(document.infrastructure) ? document.infrastructure : [];
     const fatal = infrastructure.filter((event) => !IS.nonFatalInfraEventKind.has(event.kind));
     const byKind = new Map<string, InfraEvent[]>();
-    for (const event of fatal) byKind.set(event.kind, [...(byKind.get(event.kind) ?? []), event]);
+    for (const event of fatal) {
+      const group = byKind.get(event.kind);
+      if (group) group.push(event);
+      else byKind.set(event.kind, [event]);
+    }
     let infraReasons = 0;
     for (const [kind, events] of byKind) {
       const first = events[0]!;
@@ -136,7 +156,11 @@ export function computeExitReasons(input: ExitReasonInput): ExitReason[] {
     for (const finding of Array.isArray(document.findings) ? document.findings : []) {
       if (!isGatingFinding(finding, input.failOn)) continue;
       const key = `${finding.severity}\u0000${finding.ruleId}`;
-      gating.set(key, [...(gating.get(key) ?? []), finding]);
+      // Push into the existing group: copying the array per finding made this quadratic (80 000
+      // gating findings took 9.6 s on every buildReport).
+      const group = gating.get(key);
+      if (group) group.push(finding);
+      else gating.set(key, [finding]);
     }
     for (const findings of gating.values()) {
       const first = findings[0]!;

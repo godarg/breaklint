@@ -3,8 +3,7 @@ import { summaryLine } from "./mandatory.ts";
 import { emptyStateSentence, infraLines } from "./infra.ts";
 import { VALIDATION_RULES_BY_ID } from "../rules/index.ts";
 import { COVERAGE_COUNT_NOTICE, coverageAccounting, coverageAccountingText, projectDecisions } from "./decisions.ts";
-import { isGatingFinding } from "../core/engine.ts";
-import { firstIssue, whyExitLine } from "./exit.ts";
+import { firstIssueLine, whyExitLine } from "./exit.ts";
 
 const ESC = "\u001b[";
 const RESET = `${ESC}0m`;
@@ -78,11 +77,7 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
 
   // The first issue is the first finding that GATES, else the most severe one. Reading order
   // alone named a warning on page 1 while an error on page 2 decided the exit.
-  const first = firstIssue(report);
-  const firstLine = first
-    ? `first issue: ${first.severity}${first.experimental ? " (experimental)" : ""} ${first.ruleId} on page ${first.page} (${first.document})` +
-      (isGatingFinding(first, report.config.failOn) ? ` · reaches fail-on ${report.config.failOn}` : "")
-    : null;
+  const firstLine = firstIssueLine(report);
   if (report.runVerdict === "clean") {
     out.push("all requested checks ran and passed");
   } else if (report.runVerdict === "findings") {
@@ -111,7 +106,7 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
     out.push("");
   }
   if (decisions.groups.length > 1 || decisions.groups.some((group) => group.findingIds.length > 1)) {
-    out.push("Findings by rule (every finding remains below)");
+    out.push("Findings by rule (non-experimental findings are listed below; experimental ones are counted)");
     for (const group of decisions.groups) out.push(`  ${group.ruleId}: ${group.findingIds.length} finding${group.findingIds.length === 1 ? "" : "s"}`);
     out.push("");
   }

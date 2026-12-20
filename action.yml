@@ -82,7 +82,7 @@ outputs:
     description: JUnit XML. Empty when breaklint wrote no report.
     value: ${{ steps.breaklint.outputs.junit-file }}
   markdown-file:
-    description: The Markdown report that was appended to the step summary, uncut. Empty when breaklint wrote no report.
+    description: The complete Markdown report, uncut; the step summary shows it capped. Empty when breaklint wrote no report.
     value: ${{ steps.breaklint.outputs.markdown-file }}
   evidence-dir:
     description: Evidence images and PDFs, when the run produced any.

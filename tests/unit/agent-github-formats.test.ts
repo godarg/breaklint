@@ -32,6 +32,22 @@ describe("--format agent", () => {
     assert.ok(render(report, "json").length > 100 * Buffer.byteLength(text));
   });
 
+  it("lists the errors first under fail-on warn, where every warning gates as well", () => {
+    // Measured before: the gating list ran in page order from p1, and the error lines for p201 and
+    // p214 were cut by the byte budget.
+    const report = bookSizedReport({ warnings: 1120, failOn: "warn" });
+    assert.ok(report.findings.filter((finding) => !finding.experimental).length > 1000, "premise: more than 1 000 non-experimental findings");
+    const text = render(report, "agent");
+    assert.ok(Buffer.byteLength(text) <= AGENT_MAX_BYTES + 512, `${Buffer.byteLength(text)} bytes`);
+    const lines = text.trimEnd().split("\n");
+    const gating = lines.findIndex((line) => line.startsWith("gating ("));
+    assert.ok(gating > 0);
+    assert.match(lines[gating + 1]!, /^E p201 layout\/unbreakable-block-too-tall /u);
+    assert.match(lines[gating + 2]!, /^E p214 svg\/text-overflows-viewport /u);
+    assert.match(lines[gating + 3]!, /^W p\d/u);
+    assert.match(text, /^omitted: \d+ findings/mu, "premise: the budget cut the listing");
+  });
+
   it("is a real --format on the CLI", () => {
     const run = cli(["--demo", "--format", "agent"]);
     assert.equal(run.code, 1);

@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -54,17 +54,35 @@ describe("stated exit reasons (Report 6)", () => {
     const reasons = computeExitReasons({ inputsFound: 1, failOn: "error", documents: [outcome.report] });
     assert.deepEqual(reasons.map((reason) => [reason.code, reason.exitCode]), [["infrastructure/pagination-aborted", 3]]);
   });
+
+  it("groups 80 000 gating findings in linear time", () => {
+    // Measured before: one array copy per finding made this quadratic, 9.6 s for 80 000 findings,
+    // on every buildReport and every why-exit line of a stored report.
+    const seed = demoReport().findings.find((finding) => finding.severity === "error")!;
+    const findings = Array.from({ length: 80_000 }, (_, index) => ({ ...seed, page: 1 + (index % 500), runFindingId: `f:${index}` }));
+    const document = { ...demoReport().documents[0]!, findings };
+    const started = performance.now();
+    const reasons = computeExitReasons({ inputsFound: 1, failOn: "warn", documents: [document] });
+    const elapsed = performance.now() - started;
+    assert.equal(reasons.find((reason) => reason.code === "gate/error")?.count, 80_000);
+    assert.ok(elapsed < 1_000, `computeExitReasons took ${Math.round(elapsed)} ms for 80 000 gating findings`);
+  });
 });
 
 describe("Report 6 migration", () => {
-  it("drops the root evaluations copy, which was byte-identical to documents[].evaluations", () => {
+  it("drops the root evaluations copy, which the old emitters wrote byte-identical to documents[].evaluations", () => {
     const six = demoReport();
     assert.equal(REPORT_SCHEMA_VERSION, 6);
     assert.deepEqual([...READABLE_REPORT_SCHEMA_VERSIONS], [4, 5, 6]);
     assert.equal("evaluations" in six, false);
-    const five = asStoredReport5(six);
-    assert.equal(JSON.stringify(five.evaluations), JSON.stringify(six.documents.flatMap((document) => document.evaluations)));
-    assert.ok(JSON.stringify(six).length < JSON.stringify(five).length);
+    // The oracle is what released versions WROTE: stored emissions of 0.5.0 (Report 4) and 0.10.0
+    // (Report 5), not a copy this test builds itself.
+    for (const name of ["report4-v0.5.0-demo.json", "report5-v0.10.0-demo.json"]) {
+      const stored = JSON.parse(readFileSync(new URL(`../fixtures/reports/${name}`, import.meta.url), "utf8")) as Report;
+      assert.ok(Array.isArray(stored.evaluations) && stored.evaluations.length > 0, `${name}: premise, a root copy exists`);
+      assert.equal(JSON.stringify(stored.evaluations), JSON.stringify(stored.documents.flatMap((document) => document.evaluations)), name);
+    }
+    assert.ok(JSON.stringify(six).length < JSON.stringify(asStoredReport5(six)).length);
   });
 
   it("reads a stored Report 5 exactly like the Report 6 it was written from", async () => {

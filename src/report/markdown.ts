@@ -4,7 +4,7 @@ import { emptyStateSentence, infraLines } from "./infra.ts";
 import { COVERAGE_COUNT_NOTICE, coverageAccounting, coverageAccountingText, projectDecisions } from "./decisions.ts";
 import { VALIDATION_RULES_BY_ID } from "../rules/index.ts";
 import { experimentalCounts } from "./console.ts";
-import { whyExitLine } from "./exit.ts";
+import { byPriority, firstIssueLine, whyExitLine } from "./exit.ts";
 
 /**
  * Hard ceiling for the Markdown projection. GitHub refuses a job summary above 1 MiB and a comment
@@ -20,7 +20,16 @@ function text(value: string): string {
     .replace(/\|/gu, "\\|");
 }
 
-export function renderMarkdown(report: Report): string {
+export interface MarkdownOptions {
+  /**
+   * Internal, for the GitHub Action's `markdown-file` output only: no `MARKDOWN_MAX_CHARS` cap.
+   * The step summary and anything posted as a comment stay capped; the file is the complete
+   * projection the Action's contract promises.
+   */
+  uncapped?: boolean;
+}
+
+export function renderMarkdown(report: Report, options: MarkdownOptions = {}): string {
   const f = mandatoryFacts(report);
   const out: string[] = [];
   const middle: string[] = [];
@@ -36,6 +45,8 @@ export function renderMarkdown(report: Report): string {
   out.push(`| ${LABELS.failOn} | ${f.failOn} |`);
   out.push(`| ${LABELS.gateTriggeredBy} | ${f.gateTriggeredBy} |`, "");
   out.push(`**${text(whyExitLine(report))}**`, "");
+  const firstLine = firstIssueLine(report);
+  if (firstLine) out.push(text(firstLine), "");
   out.push(`Coverage counts: ${coverageAccountingText(coverageAccounting(report.documents.flatMap(doc => Object.values(doc.coverage))))}.`,
     "", COVERAGE_COUNT_NOTICE, "");
 
@@ -46,7 +57,8 @@ export function renderMarkdown(report: Report): string {
     out.push("");
   }
   if (decisions.groups.length > 1 || decisions.groups.some((group) => group.findingIds.length > 1)) {
-    out.push("## Findings by rule", "", "Every individual finding remains below.", "", "| rule | findings |", "|---|---:|");
+    out.push("## Findings by rule", "", "Non-experimental findings are listed below, gating ones first; experimental ones are counted.", "",
+      "| rule | findings |", "|---|---:|");
     for (const group of decisions.groups) out.push(`| ${text(group.ruleId)} | ${group.findingIds.length} |`);
     out.push("");
   }
@@ -74,7 +86,10 @@ export function renderMarkdown(report: Report): string {
     out.push("");
   }
 
-  const shown = report.findings.filter((finding) => !finding.experimental);
+  // Gating first, then severity, then reading order: the cap cuts from the end, so the findings
+  // that decide the exit are the last ones it may reach. In report order a 1 475-finding book kept
+  // 0 of its 2 gating errors.
+  const shown = byPriority(report.findings.filter((finding) => !finding.experimental), report.config.failOn);
   const experimental = experimentalCounts(report.findings);
   if (report.findings.length === 0) {
     out.push(emptyStateSentence(report), "");
@@ -131,20 +146,20 @@ export function renderMarkdown(report: Report): string {
       );
     }
   }
-  return fitMarkdown(out.join("\n") + "\n", middle, tail.join("\n") + "\n");
+  return fitMarkdown(out.join("\n") + "\n", middle, tail.join("\n") + "\n", options.uncapped ? Infinity : MARKDOWN_MAX_CHARS);
 }
 
 /**
  * Head, finding detail and coverage, within `MARKDOWN_MAX_CHARS`. The detail is cut at a line
  * boundary first; only a head and coverage table that alone exceed the cap are cut themselves.
  */
-function fitMarkdown(head: string, middle: readonly string[], tail: string): string {
+function fitMarkdown(head: string, middle: readonly string[], tail: string, cap: number): string {
   const full = head + (middle.length > 0 ? middle.join("\n") + "\n" : "") + tail;
-  if (full.length <= MARKDOWN_MAX_CHARS) return full;
-  const note = (shown: number) => `\n> **Truncated:** this Markdown is capped at ${MARKDOWN_MAX_CHARS} characters and shows ` +
+  if (full.length <= cap) return full;
+  const note = (shown: number) => `\n> **Truncated:** this Markdown is capped at ${cap} characters and shows ` +
     `${shown} of ${full.length}. The JSON report (\`--format json\`) is the complete record.\n\n`;
   const reserve = note(full.length).length;
-  let budget = MARKDOWN_MAX_CHARS - head.length - tail.length - reserve;
+  let budget = cap - head.length - tail.length - reserve;
   if (budget >= 0) {
     const kept: string[] = [];
     for (const line of middle) {
@@ -156,7 +171,7 @@ function fitMarkdown(head: string, middle: readonly string[], tail: string): str
     return head + body + note(head.length + body.length + tail.length) + tail;
   }
   const both = head + tail;
-  const cut = both.lastIndexOf("\n", MARKDOWN_MAX_CHARS - reserve);
+  const cut = both.lastIndexOf("\n", cap - reserve);
   const kept = both.slice(0, Math.max(0, cut + 1));
   return kept + note(kept.length);
 }

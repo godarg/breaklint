@@ -37,10 +37,34 @@ export function gatingFindings(report: Report): Finding[] {
   return report.findings.filter((finding) => isGatingFinding(finding, report.config.failOn));
 }
 
-/** The first gating finding in reading order, else the highest-severity one, else null. */
+const SEVERITY_RANK: Record<string, number> = { error: 0, warn: 1, info: 2 };
+
+/**
+ * Gating first, then severity, experimental last, then reading order. A new array. Severity counts
+ * INSIDE the gating group too: under fail-on warn every warning gates, and page order alone put a
+ * thousand warnings before the two errors.
+ */
+export function byPriority(findings: readonly Finding[], failOn: Report["config"]["failOn"]): Finding[] {
+  const gate = (finding: Finding) => (isGatingFinding(finding, failOn) ? 0 : 1);
+  return [...findings].sort((a, b) => gate(a) - gate(b) || (SEVERITY_RANK[a.severity] ?? 3) - (SEVERITY_RANK[b.severity] ?? 3) ||
+    findingRank(a, failOn) - findingRank(b, failOn) || compareFindingPosition(a, b));
+}
+
+/** The most severe gating finding in reading order, else the most severe one, else null. */
 export function firstIssue(report: Report): Finding | null {
-  const failOn = report.config.failOn;
-  return [...report.findings].sort((a, b) => findingRank(a, failOn) - findingRank(b, failOn) || compareFindingPosition(a, b))[0] ?? null;
+  return byPriority(report.findings, report.config.failOn)[0] ?? null;
+}
+
+/**
+ * `first issue: <severity> <rule> on page N (<document>)[ · reaches fail-on X]`, or null without
+ * findings. One wording for console, Markdown, HTML and agent, so the line cannot drift between them.
+ */
+export function firstIssueLine(report: Report): string | null {
+  const first = firstIssue(report);
+  if (!first) return null;
+  return (`first issue: ${first.severity}${first.experimental ? " (experimental)" : ""} ${first.ruleId} on page ${first.page} (${first.document})` +
+    (isGatingFinding(first, report.config.failOn) ? ` · reaches fail-on ${report.config.failOn}` : ""))
+    .replace(/[\u0000-\u001F\u007F]+/gu, " ");
 }
 
 function plural(count: number, word: string): string {

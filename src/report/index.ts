@@ -26,18 +26,28 @@ import { redactReport } from "./redact.ts";
  * time. Applied to the report, there is nothing between `homedir()` and the match, so a seventh
  * reporter or a new escape cannot reopen it. See `redact.ts` for the measurement.
  */
-export function render(report: Report, format: OutputFormat, opts: { colour?: boolean } = {}): string {
+export interface RenderOptions {
+  colour?: boolean;
+  /**
+   * Internal: Markdown without its `MARKDOWN_MAX_CHARS` cap. Only the GitHub Action passes it, for
+   * its `markdown-file` output; every other Markdown a reader sees (stdout, step summary) is capped.
+   * An older reporter module ignores the option, and its Markdown was never capped.
+   */
+  uncapped?: boolean;
+}
+
+export function render(report: Report, format: OutputFormat, opts: RenderOptions = {}): string {
   return renderRaw(redactReport(report), format, opts);
 }
 
-function renderRaw(report: Report, format: OutputFormat, opts: { colour?: boolean }): string {
+function renderRaw(report: Report, format: OutputFormat, opts: RenderOptions): string {
   switch (format) {
     case "json":
       return renderJson(report);
     case "console":
       return renderConsole(report, opts);
     case "markdown":
-      return renderMarkdown(report);
+      return renderMarkdown(report, { uncapped: opts.uncapped === true });
     case "junit":
       return renderJunit(report);
     case "sarif":
