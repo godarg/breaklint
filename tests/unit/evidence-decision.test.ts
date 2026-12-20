@@ -597,6 +597,25 @@ describe("rasteriser noise is measured, not blamed on the overlay", () => {
     assert.equal(event.measured?.baselineSelfDiffPx, 18);
   });
 
+  it("records the raw count and the baseline's self-difference when the second baseline excuses every pixel", async () => {
+    // Red before 0.12.0 shipped: both numbers reached only the mark-raster-diff event, which a
+    // fully excused comparison never emits, so the report could not show the verdict leaned on it.
+    const r = await run({ raw: 15, selfNoise: 15, attributable: 0 });
+    assert.equal(r.deliveredWithOverlay, true, "premise: the noise was excused");
+    assert.equal(r.infrastructure.some((e) => e.kind === "mark-raster-diff"), false, "premise: no event");
+    for (const page of r.evidence) {
+      assert.equal(page.overlayCheck.rasterDiffPx, 0);
+      assert.equal(page.overlayCheck.unattributedDiffPx, 15);
+      assert.equal(page.overlayCheck.baselineSelfDiffPx, 15);
+    }
+  });
+
+  it("states a zero raw count and no second baseline when the comparison found nothing", async () => {
+    const r = await run({ raw: 0, selfNoise: 99, attributable: 99 });
+    assert.equal(r.evidence[0]?.overlayCheck.unattributedDiffPx, 0);
+    assert.equal("baselineSelfDiffPx" in r.evidence[0]!.overlayCheck, false, "no second baseline was rasterised");
+  });
+
   it("a zero comparison never pays for a second baseline", async () => {
     const calls: string[] = [];
     const r = await run({ raw: 0, selfNoise: 99, attributable: 99 }, calls);

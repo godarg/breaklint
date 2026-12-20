@@ -2,8 +2,7 @@
 
 A breaklint run produces one canonical record, the JSON report. Every other format is a
 projection of it for a particular reader: a person in a terminal, a reviewer opening a file, a CI
-system or a coding agent. This page says what each format contains, how to produce it, and what it
-leaves out.
+system or a coding agent.
 
 ## Choosing a format
 
@@ -27,7 +26,10 @@ before warnings. Capped Markdown says so; GitHub shows ten errors and ten warnin
 projection and the JSON disagree, read the JSON.
 
 A live run also writes evidence to `--out-dir` (default `./breaklint-report`): one PNG per page and
-the checked PDF. The JSON report records each evidence file's byte length and SHA-256.
+the checked PDF. The JSON report records each evidence file's byte length and SHA-256. Each
+record's `overlayCheck.rasterDiffPx` counts the pixels only the evidence overlay explains; any
+removes the overlay. Optional `unattributedDiffPx` is that count before the rasteriser's own noise
+was excused, `baselineSelfDiffPx` that noise: the unmarked PDF rasterised twice.
 
 ## Why this exit code
 
@@ -122,10 +124,8 @@ printing.
   the verdict, exit code and run id. A clean report prints its findings section too, with
   "0 findings". Chrome before 131 prints no page numbers.
 
-The report ships no font file. It declares three system-font roles with different generic
-families — a serif for headings, a sans-serif for body text, a monospace for identifiers and
-values — so the hierarchy survives a missing face. Rendering is therefore deliberately not
-identical across operating systems.
+The report ships no font file: three system-font roles (serif headings, sans-serif body, monospace
+identifiers) keep the hierarchy when a face is missing, so rendering differs across systems.
 
 ## Context packs, bundles and comparisons
 

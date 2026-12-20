@@ -50,7 +50,9 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   `type/short-last-line`, `layout/widow` and `layout/orphan` no longer see phantom lines.
 - **Stable evidence.** The same document no longer flips between exit 1 and exit 4
   (`coverage/evidence-incomplete`): pages are rasterised with pdf.js's `print` intent, and pixels
-  the unmarked PDF also produces are no longer blamed on the evidence overlay.
+  the unmarked PDF also produces are no longer blamed on the evidence overlay. Each evidence
+  record's `overlayCheck` states the count before that excusal (`unattributedDiffPx`) and the
+  rasteriser's own noise (`baselineSelfDiffPx`), both optional.
 - Capped projections (console, Markdown, agent) always keep the gating findings.
 
 ### Upgrading from 0.11
