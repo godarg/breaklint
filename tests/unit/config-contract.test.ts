@@ -133,8 +133,8 @@ describe("Configuration Contract v1", () => {
     assert.equal(strictButDisabled.activeRules.some((rule) => rule.id === OFF), false);
 
     // Naming the rule with only OPTIONS turns it on too. `rules` reads as "the caller has an
-    // opinion about this rule": false disables, anything else enables. For the twelve rules that
-    // run anyway this is invisible; for the five that do not, tuning one also activates it. That
+    // opinion about this rule": false disables, anything else enables. For the fifteen rules that
+    // run anyway this is invisible; for the three that do not, tuning one also activates it. That
     // is the intended reading, and it is pinned here so it stays a decision rather than a surprise.
     const byOptionsOnly = resolve({ rules: { [OFF]: { minNetFill: 0.4 } } });
     assert.equal(byOptionsOnly.activeRules.some((rule) => rule.id === OFF), true, "an options object must not leave the rule off");

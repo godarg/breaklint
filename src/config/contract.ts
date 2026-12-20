@@ -67,7 +67,7 @@ export interface ProfileDefinition {
  * `netFill` sums glyph-box heights, not line boxes, and so never counts leading or block margins;
  * full prose pages at line-height 1.5 read 0.58–0.72 against a threshold of 0.60 — so most of
  * those 37 are pages a reader calls full. A warning that appears on nine documents out of ten
- * teaches its reader to skip warnings, and that cost is paid by the twelve rules that are right.
+ * teaches its reader to skip warnings, and that cost is paid by every other rule in the run.
  *
  * It is not retired and not renamed: `layout/half-empty-page` has been a public rule id since
  * 0.5.0 and lives in configurations, `--disable` invocations, stored reports and fingerprints.

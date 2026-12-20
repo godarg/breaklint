@@ -65,7 +65,7 @@ describe("docs/configuration.md: which values enable a rule", () => {
   it("strict enables it, as the profile table says", () => {
     const run = enabledUnder({ profile: "strict" }, "strict");
     assert.equal(run.enabled, true);
-    assert.equal(run.rulesRun, 18, "strict includes the two optional table continuation checks and empty-box-fragment");
+    assert.equal(run.rulesRun, 18, "strict adds layout/half-empty-page and the two figure checks to the fifteen default rules");
     assert.deepEqual(run.figureChecks, ["figure/caption-separated", "figure/dangling-reference"].map(id => ({
       id, enabled: true, measured: 0, reasons: ["env/figure-index-unavailable"],
     })));
