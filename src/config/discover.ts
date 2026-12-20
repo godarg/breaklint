@@ -36,9 +36,16 @@ export interface ConfigFileRecord {
   redacted?: true;
 }
 
-/** Absolute path of the nearest `breaklint.config.json`, or null when the walk found none. */
+/**
+ * Absolute path of the nearest `breaklint.config.json`, or null when the walk found none. The walk
+ * starts from the working directory resolved by the file system: its parents are the ones a process
+ * started there sees (`process.cwd()` is physical). Walking the caller's spelling of a symlinked
+ * directory went up beside the link and took a configuration from outside the repository. The file
+ * is returned in that physical spelling; `configFileRecord` compares both spellings, so the report
+ * still records it relative to the working directory.
+ */
 export function discoverConfigFile(cwd: string): string | null {
-  let dir = resolve(cwd);
+  let dir = physicalPath(resolve(cwd));
   for (;;) {
     const candidate = join(dir, CONFIG_FILE_NAME);
     if (existsSync(candidate)) return candidate;
