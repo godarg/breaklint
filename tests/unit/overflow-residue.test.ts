@@ -395,4 +395,16 @@ describe("rules read the printed records, not the copies beside the page", () =>
       assert.ok(report.notMeasured.some((n) => n.ruleId === "layout/empty-box-fragment" && n.reason === "env/target-outside-page" && n.count === 2), String(sid));
     }
   });
+
+  it("withdraws the decline of a copy by its target, keeping the decline of the printed element", () => {
+    const blocks = [prose(block("s-a", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 60))), ...moved("s-b")];
+    const snap = snapshot([page(1), page(2, { isLast: true })], blocks, blocks.map(line));
+    const reason = "env/figure-body-unsupported" as const;
+    const row = (b: BlockRecord) => targetEvaluation({ ruleId: "figure/caption-separated", keyType: "block", nodeKey: b.nodeKey, sid: b.sid, status: "not-measured", reason });
+    const decline = (b: BlockRecord) => declined({ scope: "block", ruleId: "figure/caption-separated", reason, target: { keyType: "block", nodeKey: b.nodeKey, sid: b.sid } });
+    const settled = settlePlacement(RULES_BY_ID.get("figure/caption-separated")!, {
+      findings: [], candidates: 2, measured: 0, notMeasured: [decline(blocks[0]!), decline(blocks[1]!)], evaluations: [row(blocks[0]!), row(blocks[1]!)],
+    }, snap);
+    assert.deepEqual(settled.notMeasured.map((n) => [n.target?.nodeKey, n.count]), [["bl:s-a:0", 1]]);
+  });
 });

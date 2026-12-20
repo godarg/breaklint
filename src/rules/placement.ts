@@ -214,7 +214,9 @@ export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: Rul
   const placement = pagePlacement(snapshot);
   let candidates = result.candidates;
   let measured = result.measured;
-  const withdrawn = new Map<string, number>();
+  // A decline withdrawn with its target, by the target it named: the report's decline rows must go
+  // on naming the printed element that was not judged, never the copy.
+  const withdrawn: { reason: string; target: string; count: number }[] = [];
   const outside = new Map<NotMeasured["scope"], number>();
   const offTargets = new Set<string>();
   const evaluations: TargetEvaluation[] = result.evaluations.map((row) => {
@@ -232,7 +234,7 @@ export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: Rul
       if (counted) {
         candidates -= count;
         if (row.status === "measured") measured -= count;
-        else if (row.reason !== null) withdrawn.set(row.reason, (withdrawn.get(row.reason) ?? 0) + count);
+        else if (row.reason !== null) withdrawn.push({ reason: row.reason, target: `${row.targetRef.keyType}\u0000${row.targetRef.nodeKey}`, count });
       }
       return {
         ...row, status: "excluded", countsTowardCoverage: false, reason: "rule/overflow-residue",
@@ -249,12 +251,25 @@ export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: Rul
   });
   if (offTargets.size === 0) return result;
 
-  const notMeasured: NotMeasured[] = [];
-  for (const row of result.notMeasured) {
-    const take = Math.min(row.count, withdrawn.get(row.reason) ?? 0);
-    if (take > 0) withdrawn.set(row.reason, (withdrawn.get(row.reason) ?? 0) - take);
-    if (row.count - take > 0) notMeasured.push({ ...row, count: row.count - take, target: row.count - take > 1 ? null : row.target });
-  }
+  // Matched first to the row that names the same target, then to rows that name none (aggregated),
+  // and only then, so that the books still balance, to any row with the same reason.
+  const rows = result.notMeasured.map((row) => ({ row, left: row.count }));
+  const settle = (matches: (row: NotMeasured, target: string) => boolean) => {
+    for (const item of withdrawn) {
+      for (const entry of rows) {
+        if (item.count === 0) break;
+        if (entry.left === 0 || entry.row.reason !== item.reason || !matches(entry.row, item.target)) continue;
+        const take = Math.min(entry.left, item.count);
+        entry.left -= take;
+        item.count -= take;
+      }
+    }
+  };
+  settle((row, target) => row.target !== null && `${row.target.keyType}\u0000${row.target.nodeKey}` === target);
+  settle((row) => row.target === null);
+  settle(() => true);
+  const notMeasured: NotMeasured[] = rows.filter((entry) => entry.left > 0)
+    .map(({ row, left }) => ({ ...row, count: left, target: left > 1 ? null : row.target }));
   // The reason is declared by every rule it can reach, like any other decline: a rule that judges
   // block or SVG targets without declaring it has had nobody review what its coverage now means.
   if (outside.size > 0 && !rule.declines.includes("env/target-outside-page")) {
@@ -263,7 +278,7 @@ export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: Rul
   for (const [scope, count] of outside) {
     notMeasured.push({ scope, ruleId, reason: "env/target-outside-page", target: null, count });
   }
-  const unsettled = [...withdrawn.values()].reduce((sum, n) => sum + n, 0);
+  const unsettled = withdrawn.reduce((sum, item) => sum + item.count, 0);
   const accounted = measured + notMeasured.reduce((sum, n) => sum + n.count, 0);
   if (unsettled !== 0 || accounted !== candidates || measured < 0 || candidates < 0) {
     throw new Error(
