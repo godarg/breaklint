@@ -1386,6 +1386,19 @@ describe("SVG evidence binds on the page of the SVG the target names (fifth audi
       assert.equal(finding.evidence?.bindsFinding, binds === 2, `binds=${binds}: finding`);
     }
   });
+
+  it("binds an SVG target by the SVG its node key names when another printed SVG carries the same text source id", () => {
+    // Two printed SVGs, on pages 1 and 2, share the label's source id. The source-id fallback alone
+    // takes the first SVG on a page — page 1 — for the target on page 2. Red if the node-key lookup
+    // (`namedSvg`) is dropped: the evaluation of svg:second claimed page 1's evidence.
+    const snap = snapshot([page(1), page(2, { isLast: true })], [], [], [chart("svg:first", 1, 60, "s-label"), chart("svg:second", 2, 60, "s-label")]);
+    for (const binds of [1, 2]) {
+      const report = judgeWith(snap, { evidence: evidence(binds), boundSids: ["s-label"] });
+      const bound = (nodeKey: string) => report.evaluations.filter((e) => e.targetRef.nodeKey === nodeKey && e.status === "measured").map((e) => e.evidenceBound);
+      assert.deepEqual(bound("svg:second"), [binds === 2], `binds=${binds}: svg:second`);
+      assert.deepEqual(bound("svg:first"), [binds === 1], `binds=${binds}: svg:first`);
+    }
+  });
 });
 
 /**
