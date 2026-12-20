@@ -37,7 +37,9 @@ was excused, `baselineSelfDiffPx` that noise: the unmarked PDF rasterised twice.
 `code` (`infrastructure/<kind>`, `coverage/below-floor`, `gate/error`, …), `verdict`, `exitCode`,
 `ruleId`, `document`, `count`, `detail` and a `hint`. Errors behind an exit 4
 decide exit 1 once coverage is restored.
-`summary.gateTriggeredBy` names the gating severity. Every human format prints one `why exit N:`
+`summary.gateTriggeredBy` names the gating severity whatever verdict decided: an exit 3 or 4
+report with a gating error says `error`, where Report 5 said `null`. Report 6 drops the root
+`evaluations` copy; read `documents[].evaluations`. Every human format prints one `why exit N:`
 line; all but `github` add a `first issue` line naming the most severe gating finding.
 
 ## What every human-readable format shows first
@@ -132,8 +134,7 @@ identifiers) keep the hierarchy when a face is missing, so rendering differs acr
 Four subcommands, and the matching API functions, work on finished reports. They accept a
 canonical document report — readers accept Report 4, 5 and 6 — and `context` and `bundle` also
 accept the separate screen-report profile (readers accept Screen 1 and 2). They never acquire
-documents, start a browser, or turn report strings into commands. Target evaluations live in
-`documents[].evaluations`; a legacy Report 5 also carries a root copy, which readers still accept.
+documents, start a browser, or turn report strings into commands.
 
 ```sh
 breaklint render report.json --format sarif --out report.sarif

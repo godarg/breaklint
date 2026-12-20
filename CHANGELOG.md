@@ -57,8 +57,10 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
 
 ### Upgrading from 0.11
 
-- **Report schema 6.** `summary.exitReasons` is new and `summary.gateTriggeredBy` is always set;
-  the root `Report.evaluations` copy is removed: read `documents[].evaluations`. Readers accept
+- **Report schema 6.** `summary.exitReasons` is new. `summary.gateTriggeredBy` names the gating
+  severity whatever verdict decided: an exit 3 or 4 report with a gating error now says `"error"`
+  where Report 5 said `null`. The root `Report.evaluations` copy is removed: read
+  `documents[].evaluations`. Readers accept
   Report 4, 5 and 6. Screen 2, context pack 2, comparison 1 and Configuration Contract 1 are
   unchanged.
 - **Snapshot 8** adds per-fragment paint facts (`BlockRecord.paint`); readers accept Snapshot 5–8.
