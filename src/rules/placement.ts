@@ -38,7 +38,7 @@
  */
 
 import type { Rule, RuleResult } from "../core/rule.ts";
-import type { BlockRecord, Box, NotMeasured, Snapshot, TargetEvaluation } from "../core/types.ts";
+import type { BlockRecord, Box, NotMeasured, Snapshot, TableFragment, TargetEvaluation } from "../core/types.ts";
 import { renderedBox } from "./shared.ts";
 
 export type Placement = "page" | "overflow-residue" | "outside-page";
@@ -94,16 +94,39 @@ function elementOf(block: Pick<BlockRecord, "sid" | "nodeKey">): string | null {
   return identity === undefined ? null : `key\u0000${identity}`;
 }
 
+/** Recorded page boxes by page number; a page without one (or with an empty one) is absent. */
+function pageBoxesOf(snapshot: Pick<Snapshot, "pages">): Map<number, Box> {
+  const pageBoxes = new Map<number, Box>();
+  for (const page of snapshot.pages) {
+    if (page.pageBox && page.pageBox.width > 0 && page.pageBox.height > 0) pageBoxes.set(page.pageNumber, page.pageBox);
+  }
+  return pageBoxes;
+}
+
+/**
+ * The fragments of a table (`Snapshot.tableIndex`) that printed. A fragment whose box lies entirely
+ * outside its page box is a copy beside the page when another fragment of the table lies on a
+ * page, and is left out: it repeats rows the table printed elsewhere, and a table judged with it
+ * has duplicated data rows (declined as unsupported) or a copy as its first fragment. With no
+ * fragment on a page, every fragment is kept; the engine declines their targets.
+ */
+export function printedTableFragments(snapshot: Pick<Snapshot, "pages">, fragments: readonly TableFragment[]): TableFragment[] {
+  const pageBoxes = pageBoxesOf(snapshot);
+  const off = (fragment: TableFragment) => {
+    const pageBox = pageBoxes.get(fragment.page);
+    return pageBox !== undefined && disjoint(fragment.box, pageBox);
+  };
+  const printed = fragments.filter((fragment) => !off(fragment));
+  return printed.length > 0 ? printed : [...fragments];
+}
+
 const CACHE = new WeakMap<Snapshot, PagePlacement>();
 
 export function pagePlacement(snapshot: Snapshot): PagePlacement {
   const cached = CACHE.get(snapshot);
   if (cached) return cached;
 
-  const pageBoxes = new Map<number, Box>();
-  for (const page of snapshot.pages) {
-    if (page.pageBox && page.pageBox.width > 0 && page.pageBox.height > 0) pageBoxes.set(page.pageNumber, page.pageBox);
-  }
+  const pageBoxes = pageBoxesOf(snapshot);
   const off = new Set<string>();
   for (const block of snapshot.blocks) {
     const pageBox = pageBoxes.get(block.page);

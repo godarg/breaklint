@@ -375,6 +375,15 @@ describe("rules read the printed records, not the copies beside the page", () =>
     return snap;
   }
 
+  it("reports a table whose continuation lacks its header although a copy of that continuation sits beside the page before", () => {
+    const control = judgeWith(table(false), "layout/table-header-not-repeated");
+    assert.deepEqual(control.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-table:1@2"]);
+    const report = judgeWith(table(true), "layout/table-header-not-repeated");
+    assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-table:2@2"]);
+    assert.deepEqual(report.notMeasured, []);
+    assert.equal(exitCodeFor(report.verdict), 1);
+  });
+
   /** A heading at the foot of page 1. `room` is what is left below it, in px; `after` is recorded below it on page 1. */
   function heading(room: number, after: BlockRecord[]): Snapshot {
     const bottom = top(1) + 52.91 + 994.02;

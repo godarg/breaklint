@@ -99,8 +99,21 @@ describe("targets outside their page, live", () => {
     const offPage = report.findings.filter((finding) => finding.target.renderBox !== undefined &&
       (finding.target.renderBox.x > finding.target.renderBox.pageWidth || finding.target.renderBox.x + finding.target.renderBox.width < 0));
     assert.deepEqual(offPage.map((finding) => `${finding.ruleId}@${finding.target.nodeKey}`), []);
+    // On the elements that left copies, the only findings are the table checks on the table's
+    // printed continuation: its header is not repeated there and its column tracks moved. Both are
+    // true of the printed pages. Judged with the copy, the table's rows counted twice and the whole
+    // table was declined, so the two findings went missing.
     const copiedSids = new Set(copies.map((block) => block.sid));
-    assert.deepEqual(report.findings.filter((finding) => copiedSids.has(finding.target.sid)).map((finding) => `${finding.ruleId}@${finding.target.nodeKey}`), []);
+    const table = copies.find((block) => block.tag === "table");
+    assert.ok(table, "the table left no copy");
+    const printedTable = snapshot.blocks.filter((block) => block.sid === table.sid && placement.of(block) === "page");
+    const continuation = printedTable.at(-1)!;
+    assert.ok(printedTable.length === 2 && continuation.page === printedTable[0]!.page + 1, "the table no longer prints over two pages");
+    assert.deepEqual(report.findings.filter((finding) => copiedSids.has(finding.target.sid)).map((finding) => `${finding.ruleId}@${finding.target.nodeKey}`), [
+      `layout/table-header-not-repeated@${continuation.nodeKey}`,
+      `layout/table-column-drift@${continuation.nodeKey}`,
+    ]);
+    // Warnings: the default gate stays clean.
     assert.equal(report.verdict, "clean");
 
     const copyKeys = new Set(copies.map((block) => block.nodeKey));

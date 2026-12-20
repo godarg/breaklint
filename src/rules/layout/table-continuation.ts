@@ -1,7 +1,8 @@
 import { sourceTableMatches, tableGridColumns } from "../../source/table-index.ts";
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
-import type { Snapshot, TableFragment, TableIndex } from "../../core/types.ts";
+import type { BlockRecord, Snapshot, TableFragment, TableIndex } from "../../core/types.ts";
+import { pagePlacement, printedTableFragments } from "../placement.ts";
 import { declined, isNotRendered, layoutOutOfScope, makeFinding, renderedBox, sourceOf, targetEvaluation } from "../shared.ts";
 
 type Table = TableIndex["tables"][number];
@@ -42,8 +43,20 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
       evaluations: [targetEvaluation({ ruleId: id, keyType: "generated", nodeKey: "table-inventory", sid: null,
         occurrenceKey: "unaddressable-rest:table-inventory", status: "not-measured", reason })] };
   }
-  const blocks = new Map(snapshot.blocks.map(block => [`${block.sid}:${block.page}`, block]));
-  for (const table of index.tables) {
+  // The table record of each page is the one that printed: a copy Paged.js left beside the page
+  // (overflow residue) is recorded on the same page as a printed fragment could be, and must not
+  // stand in for it. A record off the page is kept only where no printed one exists.
+  const placement = pagePlacement(snapshot);
+  const blocks = new Map<string, BlockRecord>();
+  for (const block of snapshot.blocks) {
+    const key = `${block.sid}:${block.page}`;
+    if (!blocks.has(key) || placement.of(block) === "page") blocks.set(key, block);
+  }
+  for (const authored of index.tables) {
+    // Row membership, the lead fragment and the continuations are read from the fragments that
+    // printed: a copy repeats rows printed elsewhere, which declined the whole table as
+    // structurally unsupported, and a copy on an earlier page became its first fragment.
+    const table = { ...authored, fragments: printedTableFragments(snapshot, authored.fragments) };
     const fragments = [...table.fragments].filter(fragment => fragment.visible).sort((a, b) => a.page - b.page);
     const lead = fragments[0];
     if (!fragments.length) {
