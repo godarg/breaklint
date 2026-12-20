@@ -1,6 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import { declined, layoutOutOfScope, linesOfBlock, makeFinding, num, sourceOf, targetEvaluation } from "../shared.ts";
+import { pagePlacement } from "../placement.ts";
 
 /**
  * type/short-last-line — a paragraph ends on a stub of a line.
@@ -42,12 +43,16 @@ export const shortLastLine = defineRule(
     let measured = 0;
     const maxRatio = num(ctx.options.maxWidthRatio, 0.15);
     const maxEms = num(ctx.options.maxEms, 2);
+    const placement = pagePlacement(snapshot);
 
     for (const block of snapshot.blocks) {
       if (block.tag.toLowerCase() !== "p") continue;
       if (/center/u.test(block.effectiveStyle.textAlign)) continue;
-      // A fragment with a successor does not end here; its last line is a page boundary.
-      if (block.fragmentCount > 1 && block.fragmentIndex < block.fragmentCount - 1) continue;
+      // A fragment with a successor does not end here; its last line is a page boundary. Read in
+      // the PRINTED chain (src/rules/placement.ts): a copy beside the page recorded after the last
+      // printed fragment is no successor.
+      const chain = placement.chain(block);
+      if (chain.count > 1 && chain.index < chain.count - 1) continue;
 
       // The paragraph's own text flow only (`TextLine.ownText`): a block-level descendant's lines
       // are recorded under the paragraph too, and the last of them is that block's closing line,

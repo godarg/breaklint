@@ -603,9 +603,12 @@ export function fragmentContent(
 /**
  * A fragment of a split block that holds nothing on its page while the block's content continues
  * on a later page: the stub a box leaves behind at a page end. Decoration is not required here: an
- * undecorated stub prints nothing, and is still not content after a heading.
+ * undecorated stub prints nothing, and is still not content after a heading. "Continues" is read in
+ * the PRINTED chain (src/rules/placement.ts): a copy beside the page recorded after the last
+ * printed fragment is no continuation.
  */
-export function isEmptyLeadingFragment(snapshot: Pick<Snapshot, "textLines">, block: BlockRecord): boolean {
-  return block.fragmentCount > 1 && block.fragmentIndex < block.fragmentCount - 1
+export function isEmptyLeadingFragment(snapshot: Snapshot, block: BlockRecord): boolean {
+  const chain = pagePlacement(snapshot).chain(block);
+  return chain.count > 1 && chain.index < chain.count - 1
     && fragmentContent(snapshot, block) === "empty";
 }

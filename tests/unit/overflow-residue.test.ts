@@ -688,4 +688,59 @@ describe("a copy beside the page changes no decision (second audit round)", () =
     }
   });
 
+  it("ends a paragraph's chain at its last printed fragment, whatever copy is recorded after it (short-last-line)", () => {
+    const id = "type/short-last-line";
+    const paragraph = (copy: boolean) => {
+      const printed = prose(block("s-runt", 0, copy ? 2 : 1, 1, box(44.84, top(1) + 52.91, 704, 40), { lines: [0, 1] }));
+      const lines: TextLine[] = [
+        { blockKey: printed.nodeKey, index: 0, box: box(44.84, top(1) + 52.91, 704, 20), visible: true, ownText: true, width: 704, wordBoxes: null },
+        { blockKey: printed.nodeKey, index: 1, box: box(44.84, top(1) + 72.91, 20, 20), visible: true, ownText: true, width: 20, wordBoxes: null },
+      ];
+      const residue = prose(block("s-runt", 1, 2, 1, box(RESIDUE_X, top(1) + 600, 704, 40), { lines: [] }));
+      return snapshot([page(1, { isLast: true })], copy ? [printed, residue] : [printed], lines);
+    };
+    const control = judgeWith(paragraph(false), id);
+    assert.deepEqual(control.findings.map((f) => f.target.nodeKey), ["bl:s-runt:0"]);
+    const report = judgeWith(paragraph(true), id);
+    assert.deepEqual(report.findings.map((f) => f.target.nodeKey), ["bl:s-runt:0"]);
+    assert.deepEqual(rows(report, id).filter((row) => !row.includes("overflow-residue")), rows(control, id));
+  });
+
+  it("does not count the last printed fragment as handing over to a page because a copy follows it (hyphen-across-page)", () => {
+    const id = "layout/hyphen-across-page";
+    const paragraph = (copy: boolean) => {
+      const count = copy ? 3 : 2;
+      const blocks = [
+        prose(block("s-hy", 0, count, 1, box(44.84, top(1) + 900, 704, 140))),
+        prose(block("s-hy", 1, count, 2, box(44.84, top(2) + 52.91, 704, 60), { boundaryHyphen: true })),
+        ...(copy ? [prose(block("s-hy", 2, 3, 2, box(RESIDUE_X, top(2) + 600, 704, 60), { boundaryHyphen: true }))] : []),
+      ];
+      return snapshot([page(1), page(2, { isLast: true })], blocks, blocks.map(line));
+    };
+    const control = judgeWith(paragraph(false), id);
+    assert.deepEqual(rows(control, id), ["bl:s-hy:0#0:measured:"]);
+    const report = judgeWith(paragraph(true), id);
+    assert.deepEqual(rows(report, id), rows(control, id));
+    assert.deepEqual(report.findings, []);
+    assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [1, 1]);
+  });
+
+  it("does not take the last printed fragment for a leading stub because a copy follows it (heading-at-page-bottom)", () => {
+    const id = "layout/heading-at-page-bottom";
+    const bottom = top(1) + 52.91 + 994.02;
+    const document = (copy: boolean) => {
+      const h = { ...block("s-h", 0, 1, 1, box(44.84, bottom - 300 - 30, 704, 30)), tag: "h2", display: "block", lineHeight: 30 };
+      // An empty, decorated frame below the heading that ends its element's printed chain.
+      const frame = { ...block("s-box", 0, copy ? 2 : 1, 1, box(44.84, bottom - 280, 704, 20)), tag: "div", display: "block", lines: [], paint: PAINT };
+      const residue = { ...block("s-box", 1, 2, 1, box(RESIDUE_X, top(1) + 52.91, 704, 60)), tag: "div", display: "block", lines: [], paint: PAINT };
+      const next = prose(block("s-next", 0, 1, 2, box(44.84, top(2) + 52.91, 704, 60)));
+      const blocks = [h, frame, ...(copy ? [residue] : []), next];
+      const p1 = page(1, { fill: { vertical: (bottom - 300 - top(1) - 52.91) / 994.02, topGap: 0, net: 0.5, area: 1 } });
+      return snapshot([p1, page(2, { isLast: true })], blocks, blocks.filter((b) => b.lines !== null && b.lines.length > 0).map(line));
+    };
+    const control = judgeWith(document(false), id);
+    const report = judgeWith(document(true), id);
+    assert.deepEqual(report.findings.map((f) => f.target.nodeKey), control.findings.map((f) => f.target.nodeKey));
+    assert.deepEqual(rows(report, id).filter((row) => !row.includes("overflow-residue")), rows(control, id));
+  });
 });

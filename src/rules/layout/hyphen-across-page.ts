@@ -1,6 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import { declined, layoutOutOfScope, makeFinding, num, pageByNumber, sourceOf, targetEvaluation } from "../shared.ts";
+import { pagePlacement } from "../placement.ts";
 
 /**
  * layout/hyphen-across-page — a word was hyphenated across a page boundary.
@@ -52,10 +53,14 @@ export const hyphenAcrossPage = defineRule(
     const evaluations = [];
     let candidates = 0;
     let measured = 0;
+    const placement = pagePlacement(snapshot);
 
     for (const block of snapshot.blocks) {
-      // Only a fragment that hands over to a following page can hyphenate across one.
-      if (block.fragmentCount < 2 || block.fragmentIndex >= block.fragmentCount - 1) continue;
+      // Only a fragment that hands over to a following page can hyphenate across one, read in the
+      // PRINTED chain (src/rules/placement.ts): a copy beside the page recorded after the last
+      // printed fragment is not a following page.
+      const chain = placement.chain(block);
+      if (chain.count < 2 || chain.index >= chain.count - 1) continue;
       candidates += 1;
 
       const outOfScope = layoutOutOfScope(block.effectiveStyle);
