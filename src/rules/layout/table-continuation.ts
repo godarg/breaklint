@@ -1,7 +1,8 @@
 import { sourceTableMatches, tableGridColumns } from "../../source/table-index.ts";
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
-import type { BlockRecord, Snapshot, TableFragment, TableIndex } from "../../core/types.ts";
+import type { BlockRecord, Box, Snapshot, TableFragment, TableIndex } from "../../core/types.ts";
+import { SNAPSHOT_ROUNDING_PX } from "../../core/enums.ts";
 import { pagePlacement, printedTableFragments } from "../placement.ts";
 import { declined, isNotRendered, layoutOutOfScope, makeFinding, renderedBox, sourceOf, targetEvaluation } from "../shared.ts";
 
@@ -43,15 +44,27 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
       evaluations: [targetEvaluation({ ruleId: id, keyType: "generated", nodeKey: "table-inventory", sid: null,
         occurrenceKey: "unaddressable-rest:table-inventory", status: "not-measured", reason })] };
   }
-  // The table record of each page is the one that printed: a copy Paged.js left beside the page
-  // (overflow residue) is recorded on the same page as a printed fragment could be, and must not
-  // stand in for it. A record off the page is kept only where no printed one exists.
+  // Each table fragment is matched to its own collector record. Both come from the same element on
+  // the same page and carry the same box (src/measure/snapshot.ts measures both with one `box()`),
+  // so the record with the fragment's box is its record. Without one, the record of the page that
+  // printed stands in: a copy Paged.js left beside the page (overflow residue) is recorded on the
+  // same page as a printed fragment could be, and must not stand in for it. No record serves two
+  // fragments — two fragments beside one page, nothing of the table printed, once shared one record,
+  // and the duplicate evaluation crashed both table rules (exit 3). A fragment left without a record
+  // is declined on its own, below.
   const placement = pagePlacement(snapshot);
-  const blocks = new Map<string, BlockRecord>();
-  for (const block of snapshot.blocks) {
-    const key = `${block.sid}:${block.page}`;
-    if (!blocks.has(key) || placement.of(block) === "page") blocks.set(key, block);
-  }
+  const recordsOf = (sid: string) => snapshot.blocks.filter(block => block.sid === sid);
+  const sameBox = (a: Box, b: Box) => Math.abs(a.x - b.x) <= SNAPSHOT_ROUNDING_PX && Math.abs(a.y - b.y) <= SNAPSHOT_ROUNDING_PX
+    && Math.abs(a.width - b.width) <= SNAPSHOT_ROUNDING_PX && Math.abs(a.height - b.height) <= SNAPSHOT_ROUNDING_PX;
+  const matchRecords = (sid: string, fragments: readonly TableFragment[]): (BlockRecord | undefined)[] => {
+    const records = recordsOf(sid);
+    const used = new Set<BlockRecord>();
+    const take = (block: BlockRecord | undefined) => { if (block) used.add(block); return block; };
+    const byBox = fragments.map(fragment => take(records.find(block => !used.has(block) && block.page === fragment.page && sameBox(block.box, fragment.box))));
+    return fragments.map((fragment, at) => byBox[at] ?? take(
+      records.find(block => !used.has(block) && block.page === fragment.page && placement.of(block) === "page")
+        ?? records.find(block => !used.has(block) && block.page === fragment.page)));
+  };
   for (const authored of index.tables) {
     // Row membership, the lead fragment and the continuations are read from the fragments that
     // printed: a copy repeats rows printed elsewhere, which declined the whole table as
@@ -118,10 +131,15 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
           status: "not-measured", reason }));
       }
     }
+    const records = matchRecords(table.sid, fragments);
+    const recordedIndices = new Set(records.flatMap(block => block ? [block.fragmentIndex] : []));
     for (const [at, fragment] of fragments.entries()) {
-      const block = blocks.get(`${table.sid}:${fragment.page}`);
+      const block = records[at];
+      // A fragment without a record is addressed by its position; should that collide with the
+      // fragment index of a record of the same table, its position also names the occurrence.
+      const occurrence = !block && recordedIndices.has(at) ? { occurrenceKey: `table-fragment:${at}` } : {};
       const target = { ruleId: id, keyType: "block" as const, nodeKey: block?.nodeKey ?? `table:${table.sid}:${fragment.page}`,
-        sid: table.sid, fragmentIndex: block?.fragmentIndex ?? at, boxScreen: block ? renderedBox(snapshot, block) : fragment.box };
+        sid: table.sid, fragmentIndex: block?.fragmentIndex ?? at, boxScreen: block ? renderedBox(snapshot, block) : fragment.box, ...occurrence };
       candidates += 1;
       const reason = fragment.flowReason || (block ? layoutOutOfScope(block.effectiveStyle) : null)
         || (!block || unsupported ? "env/table-structure-unsupported" as const : null);

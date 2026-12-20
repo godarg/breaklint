@@ -616,6 +616,46 @@ describe("a copy beside the page changes no decision (second audit round)", () =
     assert.deepEqual(decide(2), ["bl:s-tcap:0#0:not-measured:env/figure-body-unsupported"]);
   });
 
+  it("matches each table fragment to its own record: two fragments beside one page never crash", () => {
+    // Both fragments of a split table sit beside page 1 and nothing of the table printed.
+    const cell = (rowSid: string, text: string, y: number, tag = "td") => ({ sid: `${rowSid}-c`, tag, text, colSpan: 1, rowSpan: 1, box: box(RESIDUE_X, y, 180, 24), visible: true });
+    const first = { page: 1, flowReason: null, visible: true, box: box(RESIDUE_X, top(1) + 600, 180, 48),
+      rows: [{ sid: "h", cells: [cell("h", "Name", top(1) + 600, "th")] }, { sid: "r1", cells: [cell("r1", "Alpha", top(1) + 624)] }] };
+    const second = { page: 1, flowReason: null, visible: true, box: box(RESIDUE_X, top(1) + 52.91, 180, 24),
+      rows: [{ sid: "r2", cells: [cell("r2", "Beta", top(1) + 52.91)] }] };
+    const tableBlock = (n: number, at: Box) => ({ ...block("s-off", n, 2, 1, at), tag: "table", display: "table", lines: null });
+    const text = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)));
+    const tableIndex = { complete: true, tables: [{ sid: "s-off", headerRowSids: ["h"],
+      rows: [{ sid: "h", cells: [{ sid: "h-c", tag: "th", text: "Name", colSpan: 1, rowSpan: 1 }] },
+        { sid: "r1", cells: [{ sid: "r1-c", tag: "td", text: "Alpha", colSpan: 1, rowSpan: 1 }] },
+        { sid: "r2", cells: [{ sid: "r2-c", tag: "td", text: "Beta", colSpan: 1, rowSpan: 1 }] }],
+      fragments: [first, second] }] };
+    // The records in fragment order, and in the other order: a fragment is matched by its box, not
+    // by taking the next record of its page.
+    for (const records of [[tableBlock(0, first.box), tableBlock(1, second.box)], [tableBlock(1, second.box), tableBlock(0, first.box)]]) {
+      const snap = snapshot([page(1, { isLast: true })], [text, ...records], [line(text)]);
+      snap.tableIndex = structuredClone(tableIndex);
+      for (const id of ["layout/table-header-not-repeated", "layout/table-column-drift"]) {
+        const report = judgeWith(snap, id);
+        assert.deepEqual(report.infrastructure.filter((event) => event.kind === "checker-crashed").map((event) => event.detail), [], id);
+        assert.notEqual(exitCodeFor(report.verdict), 3, id);
+        // In fragment order: the lead (first) fragment, then the second, each on its own record.
+        assert.deepEqual(rows(report, id), ["bl:s-off:0#0:not-measured:env/target-outside-page", "bl:s-off:1#1:not-measured:env/target-outside-page"], id);
+        assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [2, 0], id);
+      }
+    }
+    const snap = snapshot([page(1, { isLast: true })], [text, tableBlock(0, first.box), tableBlock(1, second.box)], [line(text)]);
+    snap.tableIndex = structuredClone(tableIndex);
+    // Without the collector records the two fragments are declined distinctly, too.
+    const bare = structuredClone(snap);
+    bare.blocks = [text];
+    for (const id of ["layout/table-header-not-repeated", "layout/table-column-drift"]) {
+      const report = judgeWith(bare, id);
+      assert.deepEqual(report.infrastructure.filter((event) => event.kind === "checker-crashed").map((event) => event.detail), [], id);
+      assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [2, 0], id);
+    }
+  });
+
   /**
    * A responsive figure Paged.js moved whole from page 1 to page 2: a visible image `image:a` and a
    * display:none alternative `image:b`, both recorded again for the copy beside page 1. `records`
