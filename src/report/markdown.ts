@@ -22,9 +22,9 @@ function text(value: string): string {
 
 export interface MarkdownOptions {
   /**
-   * Internal, for the GitHub Action's `markdown-file` output only: no `MARKDOWN_MAX_CHARS` cap.
-   * The step summary and anything posted as a comment stay capped; the file is the complete
-   * projection the Action's contract promises.
+   * No `MARKDOWN_MAX_CHARS` cap: the complete projection. Public through
+   * `formatReport(report, "markdown", { uncapped: true })`; the GitHub Action's `markdown-file`
+   * output uses it too, while its step summary and anything posted as a comment stay capped.
    */
   uncapped?: boolean;
 }
@@ -80,7 +80,7 @@ export function renderMarkdown(report: Report, options: MarkdownOptions = {}): s
       out.push(
         `| ${line.level} | \`${line.kind}\` | ${text(line.document)} | ${text(line.detail)} | ` +
           `${[...line.residue.map((entry) => `unplaced: ${text(entry)}`), ...(line.hint ? [`hint: ${text(line.hint)}`] : []),
-            ...line.measured.map((entry) => entry.replace(/\|/gu, "\\|"))].join("; ") || "—"} |`,
+            ...line.measured.map((entry) => text(entry))].join("; ") || "—"} |`,
       );
     }
     out.push("");

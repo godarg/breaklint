@@ -29,9 +29,9 @@ import { redactReport } from "./redact.ts";
 export interface RenderOptions {
   colour?: boolean;
   /**
-   * Internal: Markdown without its `MARKDOWN_MAX_CHARS` cap. Only the GitHub Action passes it, for
-   * its `markdown-file` output; every other Markdown a reader sees (stdout, step summary) is capped.
-   * An older reporter module ignores the option, and its Markdown was never capped.
+   * Markdown without its `MARKDOWN_MAX_CHARS` cap. Public through `formatReport(..., { uncapped })`;
+   * the GitHub Action passes it for its `markdown-file` output. The CLI's stdout and the step
+   * summary stay capped. An older reporter module ignores the option, and its Markdown was never capped.
    */
   uncapped?: boolean;
 }

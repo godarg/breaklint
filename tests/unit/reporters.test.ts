@@ -822,7 +822,9 @@ describe("output formats", () => {
       {
         path: `doc ${hostileText}.html`,
         snapshot: null,
-        infrastructure: [{ kind: "checker-crashed", detail: `detail ${hostileText} | pipe`, measured: null }],
+        // `measured` values come from the same places (an event may carry a document-derived string),
+        // and its cell was escaped for `|` only.
+        infrastructure: [{ kind: "checker-crashed", detail: `detail ${hostileText} | pipe`, measured: { note: `m ${hostileText} | m-pipe` } }],
       },
       { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} },
     );
@@ -845,6 +847,8 @@ describe("output formats", () => {
     assert.ok(apparatus.includes("detail a&lt;b&gt;B&lt;/b&gt;"), apparatus);
     assert.ok(apparatus.includes("\\| pipe"), `the pipe is not escaped once: ${apparatus}`);
     assert.ok(!apparatus.includes("\\\\|"), `the pipe is escaped twice: ${apparatus}`);
+    assert.ok(apparatus.includes("note=m a&lt;b&gt;B&lt;/b&gt;"), `the measured cell is not escaped: ${apparatus}`);
+    assert.ok(apparatus.includes("\\| m-pipe"), `the measured pipe is not escaped once: ${apparatus}`);
   });
 
   /**
