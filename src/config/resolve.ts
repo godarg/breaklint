@@ -143,11 +143,16 @@ function resolveValidated(
   const failOnRaw = cli.failOn ?? file.failOn ?? profileDefinition.failOn;
   if (!IS.failOn.has(failOnRaw)) {
     // Counted from the registry, never written down: a literal count went stale once rules were added.
+    // Experimental rules are counted apart: they never break a build, whatever --fail-on asks.
     const proven = ALL_RULES.filter((rule) => rule.proofSource !== null).length;
+    const experimental = ALL_RULES.filter((rule) => rule.proofSource === null && rule.experimental).length;
+    const heuristic = ALL_RULES.length - proven - experimental;
     throw new UsageError(
       `--fail-on ${failOnRaw} is not one of ${FAIL_ON_VALUES.join(", ")}. ` +
         `The default is "error": ${countWord(proven)} ${proven === 1 ? "rule carries" : "rules carry"} a named proof source, ` +
-        `and the other ${countWord(ALL_RULES.length - proven)} are heuristics that should not break a build unless you ask them to.`,
+        `and ${countWord(heuristic)} ${heuristic === 1 ? "other rule is a heuristic" : "others are heuristics"} ` +
+        `that should not break a build unless you ask ${heuristic === 1 ? "it" : "them"} to` +
+        (experimental === 0 ? "." : `; ${countWord(experimental)} experimental ${experimental === 1 ? "rule never breaks" : "rules never break"} a build.`),
     );
   }
   const failOn = failOnRaw as FailOn;

@@ -127,11 +127,17 @@ describe("rule registry", () => {
     } catch (error) {
       message = (error as Error).message;
     }
-    const counted = /: (\w+) rules? carr(?:y|ies) a named proof source, and the other (\w+) are heuristics/u.exec(message);
+    // Red before the third audit round: "the other sixteen are heuristics that should not break a
+    // build unless you ask them to" counted layout/half-empty-page, which is experimental and never
+    // breaks a build, whatever --fail-on asks.
+    const counted = /: (\w+) rules? carr(?:y|ies) a named proof source, and (\w+) (?:other rules? is a heuristic|others are heuristics) that should not break a build unless you ask (?:it|them) to; (\w+) experimental rules? never breaks? a build\./u.exec(message);
     assert.ok(counted, `the usage error no longer counts the rules: ${message}`);
     const proven = ALL_RULES.filter((rule) => rule.severity === "error").length;
+    const experimental = ALL_RULES.filter((rule) => rule.experimental).length;
+    assert.ok(experimental > 0, "the registry has no experimental rule left: drop the clause");
     assert.equal(number(counted[1]!), proven, message);
-    assert.equal(number(counted[2]!), ALL_RULES.length - proven, message);
+    assert.equal(number(counted[2]!), ALL_RULES.length - proven - experimental, message);
+    assert.equal(number(counted[3]!), experimental, message);
   });
 
   it("a shipped page that counts the released rules, or names the release it describes, agrees with the package", () => {
