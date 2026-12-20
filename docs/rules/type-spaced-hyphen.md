@@ -23,6 +23,8 @@ Configuration may add ancestor tag names with `excludeTags`, for example
 `{"rules":{"type/spaced-hyphen":{"excludeTags":["samp"]}}}`. These are HTML tag names, not CSS
 selectors; they are lower-cased and deduplicated before the rule runs.
 
+Under the default locale `auto`, only German and English documents are checked: a root `lang` naming another language (Hebrew, for instance, types gershayim as `"`) is not judged, and `documents[].locale.note` says so. An explicit `--locale` checks any language with this rule's convention.
+
 ## Calibration
 
 `calibrated: false`. The threshold has not been fitted to a corpus of real documents with

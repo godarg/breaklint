@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import { makeFinding, sourceOf, targetEvaluation } from "../shared.ts";
-import { isExcludedRun, pageOfBlock } from "./shared-type.ts";
+import { exclusionReason, pageOfBlock } from "./shared-type.ts";
 import { concreteLocale } from "../../core/locale.ts";
 
 /**
@@ -41,9 +41,10 @@ export const straightQuotes = defineRule(
 
     for (const [runIndex, run] of snapshot.textRuns.entries()) {
       candidates += 1;
-      if (isExcludedRun(run, locale, extra)) {
+      const excludedBecause = exclusionReason(run, locale, extra, ctx.documentLocale);
+      if (excludedBecause !== null) {
         candidates -= 1;
-        evaluations.push(targetEvaluation({ ruleId: "type/straight-quotes", keyType: "block", nodeKey: run.blockKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: "configured-or-semantic-text-exclusion" }));
+        evaluations.push(targetEvaluation({ ruleId: "type/straight-quotes", keyType: "block", nodeKey: run.blockKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: excludedBecause }));
         continue;
       }
       measured += 1;

@@ -1,4 +1,5 @@
 import type { Snapshot, TextRun } from "../../core/types.ts";
+import type { RuleContext } from "../../core/rule.ts";
 import { runMatchesLocale } from "../../core/locale.ts";
 
 /**
@@ -34,6 +35,20 @@ export function isExcludedRun(run: TextRun, locale: string, extraTags: readonly 
   if (!runMatchesLocale(run.lang, locale)) return true;
   if (extraTags.length > 0 && run.ancestorTags.some((t) => extraTags.includes(t.toLowerCase()))) return true;
   return false;
+}
+
+/** Reason a text run is not a candidate for this document, or null when it is one. */
+export function exclusionReason(
+  run: TextRun,
+  locale: string,
+  extraTags: readonly string[],
+  documentLocale: RuleContext["documentLocale"],
+): string | null {
+  if (isExcludedRun(run, locale, extraTags)) return "configured-or-semantic-text-exclusion";
+  // Locale `auto` resolved to a language without a documented convention (src/core/locale.ts):
+  // the run is in the document's language, but the rules have no standard to judge it by.
+  if (documentLocale?.typeConvention === false) return "language-without-type-convention";
+  return null;
 }
 
 export function runsOf(snapshot: Snapshot): TextRun[] {

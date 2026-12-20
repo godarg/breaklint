@@ -41,6 +41,8 @@ const missing = [
 const EN = '<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>locale auto</title></head><body>' +
   '<h1>Quotes</h1><p id="en-quote">She said "yes" and left the room.</p>' +
   '<p id="mixed">The German reply was <span lang="de">"Ja, gern."</span> and nothing more.</p></body></html>';
+const HE = '<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><title>he</title></head><body>' +
+  '<h1>גרשיים</h1><p id="he-quote">הוא שירת בצה"ל שלוש שנים.</p></body></html>';
 const PLAIN = '<!doctype html><html><head><meta charset="utf-8"><title>no lang</title></head><body>' +
   '<h1>Zitat</h1><p id="de-quote">Er sagte "ja" und ging.</p></body></html>';
 
@@ -49,6 +51,7 @@ interface LocaleRecord {
   htmlLang: string | null;
   resolved: string;
   resolvedFrom: string;
+  typeConvention: boolean;
   textLanguages: { language: string; runs: number; matchesLocale: boolean }[];
   note: string | null;
 }
@@ -82,6 +85,7 @@ describe("locale auto on rendered documents, live", () => {
     symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"));
     writeFileSync(join(root, "en.html"), EN);
     writeFileSync(join(root, "plain.html"), PLAIN);
+    writeFileSync(join(root, "he.html"), HE);
   });
 
   after(() => {
@@ -95,7 +99,7 @@ describe("locale auto on rendered documents, live", () => {
     assert.equal(report.environment.locale, "auto");
     const locale = report.documents[0]!.locale;
     assert.deepEqual(locale && { ...locale, textLanguages: undefined }, {
-      setting: "auto", htmlLang: "en-GB", resolved: "en", resolvedFrom: "html-lang", textLanguages: undefined, note: null,
+      setting: "auto", htmlLang: "en-GB", resolved: "en", resolvedFrom: "html-lang", typeConvention: true, textLanguages: undefined, note: null,
     });
     assert.deepEqual(locale!.textLanguages.map((entry) => [entry.language, entry.matchesLocale]), [["de", false], ["en", true]]);
     const quoteFindings = report.findings.filter((finding) => finding.ruleId === RULE);
@@ -123,6 +127,18 @@ describe("locale auto on rendered documents, live", () => {
     assert.equal(status, 1);
   });
 
+  it("a Hebrew document is not judged under auto (no documented convention) but is under an explicit --locale", () => {
+    const auto = liveRun("he.html");
+    const locale = auto.report.documents[0]!.locale;
+    assert.deepEqual([locale?.resolved, locale?.resolvedFrom, locale?.typeConvention], ["he", "html-lang", false]);
+    assert.match(locale?.note ?? "", /"he", a language without a documented type\/ convention/u);
+    assert.equal(auto.report.findings.filter((finding) => finding.ruleId === RULE).length, 0, "gershayim must not be a straight-quote finding under auto");
+    assert.equal(auto.report.documents[0]!.coverage[RULE]?.candidates, 0);
+    const pinned = liveRun("he.html", ["--locale", "he-IL"]);
+    assert.equal(pinned.report.documents[0]!.locale?.typeConvention, true);
+    assert.equal(pinned.report.findings.filter((finding) => finding.ruleId === RULE).length, 1, "an explicit locale keeps the 0.11 behaviour");
+  });
+
   it("a document without <html lang> keeps de-DE and says that it was a fallback", () => {
     const { status, report } = liveRun("plain.html");
     const locale = report.documents[0]!.locale;
@@ -130,7 +146,7 @@ describe("locale auto on rendered documents, live", () => {
     assert.equal(locale?.htmlLang, null);
     assert.equal(locale?.resolved, "de-DE");
     assert.equal(locale?.resolvedFrom, "fallback");
-    assert.match(locale?.note ?? "", /checked as de-DE \(fallback\)/u);
+    assert.match(locale?.note ?? "", /de-DE applies \(fallback\); the type\/ rules checked \d+ of \d+ text runs as de-DE/u);
     assert.equal(report.findings.filter((finding) => finding.ruleId === RULE).length, 1);
     assert.equal(status, 1);
   });

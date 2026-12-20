@@ -189,6 +189,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
       result = rule.run(snapshot, {
         documentPath: input.path,
         options: optionsFor(rule),
+        documentLocale,
         fingerprint,
       });
     } catch (error) {

@@ -11,7 +11,16 @@
  * (the root included), and a run whose language differs from the document's resolved language is
  * not a candidate, exactly as a run in another language was never a candidate under an explicit
  * locale. So `<html lang="en">` with a `<span lang="de">` quotation checks the English and skips
- * the German.
+ * the German; the German is not checked in German either (docs/known-limits.md).
+ *
+ * `auto` only checks languages for which the type/ rules document a convention: German and
+ * English (`TYPE_CONVENTION_LANGUAGES`). A root `lang` naming any other language resolves to that
+ * language, but the rules judge none of the document's text, and the report says so in `note`
+ * (Hebrew, for instance, types gershayim as `"`). An explicit locale is taken at its word.
+ *
+ * An underscore is read as a hyphen before the root `lang` is validated (`en_US` -> `en`): it is
+ * the common POSIX spelling of a tag, and rejecting it would silently skip every run that
+ * inherits it.
  *
  * This module has no imports on purpose: the contract, the engine and the rules all read it.
  */
@@ -28,9 +37,17 @@ export function isLanguageTag(value: string): boolean {
   return LOCALE_PATTERN.test(value);
 }
 
-/** The primary language subtag, lower-cased: `en-GB` -> `en`. */
+/** Languages whose typographic convention the type/ rules document (primary subtags). */
+export const TYPE_CONVENTION_LANGUAGES: readonly string[] = ["de", "en"];
+
+/** `en_US` -> `en-US`: the POSIX underscore spelling read as the BCP 47 hyphen. */
+export function normaliseLanguageTag(tag: string): string {
+  return tag.trim().replace(/_/gu, "-");
+}
+
+/** The primary language subtag, lower-cased: `en-GB` -> `en`, `en_US` -> `en`. */
 export function primaryLanguage(tag: string): string {
-  return (tag.split("-")[0] ?? "").toLowerCase();
+  return (normaliseLanguageTag(tag).split("-")[0] ?? "").toLowerCase();
 }
 
 /**
@@ -60,10 +77,22 @@ export interface DocumentLocale {
   resolved: string;
   /** `setting` for an explicit locale; under `auto`, `html-lang` or `fallback`. */
   resolvedFrom: DocumentLocaleSource;
+  /**
+   * Whether the type/ rules judged text in `resolved`. False only under `auto` for a root `lang`
+   * outside `TYPE_CONVENTION_LANGUAGES`: then no run is a candidate and `note` says why.
+   */
+  typeConvention: boolean;
   /** Languages of the document's text runs (nearest-ancestor `lang`), and whether each was in the locale. */
   textLanguages: { language: string; runs: number; matchesLocale: boolean }[];
-  /** Why a fallback was taken; null otherwise. */
+  /** Why a fallback was taken or nothing was judged; null otherwise. */
   note: string | null;
+}
+
+/** What the type/ rules did with the document's text, worded from the counted runs. */
+function outcomeOf(resolved: string, total: number, checked: number): string {
+  if (total === 0) return "the document has no text for the type/ rules to judge";
+  if (checked === 0) return `no text run is in ${resolved}, so the type/ rules judged no text`;
+  return `the type/ rules checked ${checked} of ${total} text runs as ${resolved}`;
 }
 
 export function resolveDocumentLocale(input: {
@@ -74,19 +103,17 @@ export function resolveDocumentLocale(input: {
   const htmlLang = typeof input.htmlLang === "string" && input.htmlLang.trim() !== "" ? input.htmlLang.trim() : null;
   let resolved: string;
   let resolvedFrom: DocumentLocaleSource;
-  let note: string | null = null;
+  let typeConvention = true;
   if (input.setting !== LOCALE_AUTO) {
     resolved = input.setting;
     resolvedFrom = "setting";
-  } else if (htmlLang !== null && isLanguageTag(htmlLang)) {
+  } else if (htmlLang !== null && isLanguageTag(normaliseLanguageTag(htmlLang))) {
     resolved = primaryLanguage(htmlLang);
     resolvedFrom = "html-lang";
+    typeConvention = TYPE_CONVENTION_LANGUAGES.includes(resolved);
   } else {
     resolved = LOCALE_FALLBACK;
     resolvedFrom = "fallback";
-    note = htmlLang === null
-      ? `locale auto: no lang on the root <html> element was observed, so text without a nearer lang was checked as ${LOCALE_FALLBACK} (fallback). Set <html lang> or pass --locale.`
-      : `locale auto: the root <html> lang ${JSON.stringify(htmlLang)} is not a language tag, so text without a nearer lang was checked as ${LOCALE_FALLBACK} (fallback). Fix <html lang> or pass --locale.`;
   }
   const counts = new Map<string, { runs: number; matchesLocale: boolean }>();
   for (const runLang of input.runLanguages) {
@@ -98,5 +125,16 @@ export function resolveDocumentLocale(input: {
   const textLanguages = [...counts.entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([language, entry]) => ({ language, runs: entry.runs, matchesLocale: entry.matchesLocale }));
-  return { setting: input.setting, htmlLang, resolved, resolvedFrom, textLanguages, note };
+  const total = input.runLanguages.length;
+  const checked = textLanguages.filter((entry) => entry.matchesLocale).reduce((sum, entry) => sum + entry.runs, 0);
+  let note: string | null = null;
+  if (resolvedFrom === "fallback") {
+    const why = htmlLang === null
+      ? "no lang on the root <html> element was observed"
+      : `the root <html> lang ${JSON.stringify(htmlLang)} is not a language tag`;
+    note = `locale auto: ${why}, so ${LOCALE_FALLBACK} applies (fallback); ${outcomeOf(resolved, total, checked)}. ${htmlLang === null ? "Set" : "Fix"} <html lang> or pass --locale.`;
+  } else if (!typeConvention) {
+    note = `locale auto: the root <html> lang ${JSON.stringify(htmlLang)} names ${JSON.stringify(resolved)}, a language without a documented type/ convention (${TYPE_CONVENTION_LANGUAGES.join(", ")} only), so the type/ rules judged none of this document's text. Pass --locale to check it anyway.`;
+  }
+  return { setting: input.setting, htmlLang, resolved, resolvedFrom, typeConvention, textLanguages, note };
 }

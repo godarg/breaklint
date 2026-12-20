@@ -15,6 +15,7 @@
 
 import type { EnvId, ProofSource, Severity } from "./enums.ts";
 import type { Finding, NotMeasured, Snapshot, TargetEvaluation } from "./types.ts";
+import type { DocumentLocale } from "./locale.ts";
 
 /**
  * These two receipt-bound ink definitions are deliberately outside the production registry.
@@ -34,6 +35,11 @@ export type RuleOptions = Readonly<Record<string, number | string | boolean | re
 export interface RuleContext {
   readonly documentPath: string;
   readonly options: RuleOptions;
+  /**
+   * The document's resolved locale, set by the engine (src/core/locale.ts). The type/ rules read
+   * `typeConvention`: false means locale `auto` met a language they document no convention for.
+   */
+  readonly documentLocale?: Pick<DocumentLocale, "resolved" | "resolvedFrom" | "typeConvention">;
   /** Builds the stable fingerprint. Injected so a rule cannot invent its own keying. */
   readonly fingerprint: (input: {
     ruleId: string;
