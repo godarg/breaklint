@@ -1,4 +1,5 @@
 import { defineRule } from "../../core/rule.ts";
+import { pagePlacement } from "../placement.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import { SNAPSHOT_ROUNDING_PX } from "../../core/enums.ts";
 import type { BlockRecord, TargetEvaluation } from "../../core/types.ts";
@@ -25,7 +26,8 @@ const RULE_ID = "layout/empty-box-fragment";
  * stub is usually the first fragment at a page end, but a box whose padding and border alone run
  * on to the next page leaves one at the top of it, and both print an empty frame.
  *
- * Registered default-off until a panel has checked its findings on the corpus.
+ * On by default since its first release, after the model panel judged its findings on the corpus
+ * (src/rules/model-panel.ts).
  */
 export const emptyBoxFragment = defineRule(
   {
@@ -54,8 +56,17 @@ export const emptyBoxFragment = defineRule(
     let measured = 0;
     const empty: BlockRecord[] = [];
 
+    const placement = pagePlacement(snapshot);
+    const chainOf = new Map<string, { index: number; count: number }>();
     for (const block of snapshot.blocks) {
       if (block.fragmentCount < 2) continue;
+      // Split as printed, not as recorded: a box Paged.js moved whole to the next page leaves a copy
+      // of its first fragment beside the page (overflow residue). That copy is not a fragment, so
+      // the box that printed is one piece and leaves no stub. The copy itself is settled by the
+      // engine (`rule/overflow-residue`).
+      const chain = placement.of(block) === "page" ? placement.chain(block) : { index: block.fragmentIndex, count: block.fragmentCount };
+      if (placement.of(block) === "page" && placement.printedFragments(block.nodeKey) < 2) continue;
+      chainOf.set(block.nodeKey, chain);
       if (isNotRendered(snapshot, block)) {
         evaluations.push(notRenderedEvaluation(RULE_ID, block));
         continue;
@@ -139,9 +150,10 @@ export const emptyBoxFragment = defineRule(
       measured -= 1;
     }
     for (const block of outermost) {
-      const where = block.fragmentIndex === 0
+      const chain = chainOf.get(block.nodeKey) ?? { index: block.fragmentIndex, count: block.fragmentCount };
+      const where = chain.index === 0
         ? `at the bottom of page ${block.page}; its content starts on the next page`
-        : block.fragmentIndex === block.fragmentCount - 1
+        : chain.index === chain.count - 1
           ? `at the top of page ${block.page}; its content ended on the page before`
           : `on page ${block.page}, between content on the pages before and after`;
       findings.push(makeFinding({
@@ -151,7 +163,7 @@ export const emptyBoxFragment = defineRule(
         message:
           `This box leaves an empty fragment ${where}: ${block.box.height.toFixed(1)} px of ` +
           `${block.paint!.decoration.join(", ")} with no line and no image in it ` +
-          `(fragment ${block.fragmentIndex + 1} of ${block.fragmentCount}).`,
+          `(fragment ${chain.index + 1} of ${chain.count}).`,
         page: block.page,
         keyType: "block",
         key: blockKey({ authorId: block.authorId, blockSignature: block.blockSignature }),

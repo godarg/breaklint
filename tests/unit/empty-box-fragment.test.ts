@@ -44,6 +44,28 @@ describe("layout/empty-box-fragment", () => {
     assert.equal(report.coverage[RULE]!.measured, 3);
   });
 
+  it("does not report a box that printed whole, when its other recorded fragment is a copy beside the page", () => {
+    // Paged.js moved the box whole to the next page and left a copy of its first fragment beside
+    // the page it came from. The printed box is one piece; the copy is no fragment of it.
+    const snapshot = sample("empty-box-fragment-trigger");
+    const [stub, rest] = snapshot.blocks;
+    assert.equal(stub!.sid, rest!.sid, "premise: both records belong to one element");
+    // Each page box spans the page's records, so only the record moved beside it falls outside.
+    for (const page of snapshot.pages) {
+      const boxes = snapshot.blocks.filter((block) => block.page === page.pageNumber).map((block) => block.box);
+      const top = Math.min(...boxes.map((box) => box.y)) - 10;
+      const bottom = Math.max(...boxes.map((box) => box.y + box.height)) + 10;
+      page.pageBox = { x: 0, y: top, width: 800, height: bottom - top };
+    }
+    rest!.box = { ...rest!.box, x: 900 };
+    snapshot.textLines = snapshot.textLines.map((line) => line.blockKey === rest!.nodeKey
+      ? { ...line, box: { ...line.box, x: line.box.x + 900 } } : line);
+    const report = judge(snapshot, RULE);
+    assert.deepEqual(report.findings, []);
+    // Control: on its page, the same record is a stub and is reported.
+    assert.equal(judge(sample("empty-box-fragment-trigger"), RULE).findings.length, 1);
+  });
+
   it("names a stub at the top of a page, left by a box whose last line ended the page before", () => {
     const snapshot = sample("empty-box-fragment-trigger");
     // Swap the roles: the first fragment holds the lines, the second is the empty stub.

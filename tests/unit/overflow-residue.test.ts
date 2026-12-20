@@ -19,7 +19,7 @@ import { describe, it } from "node:test";
 
 import { runDocument } from "../../src/core/engine.ts";
 import { coverageFloorMap, resolveConfig } from "../../src/config/resolve.ts";
-import { SNAPSHOT_SCHEMA_VERSION } from "../../src/core/enums.ts";
+import { NON_APPLICABLE_ENV_IDS, SNAPSHOT_SCHEMA_VERSION, TOOL_CAPABILITY_ENV_IDS } from "../../src/core/enums.ts";
 import type { BlockRecord, Box, PageRecord, Snapshot, SvgRecord, TextLine } from "../../src/core/types.ts";
 import { pagePlacement } from "../../src/rules/placement.ts";
 
@@ -190,9 +190,13 @@ describe("targets outside their page", () => {
       const printed = row.targetRef.nodeKey === "bl:s-fig:0" ? 2 : 1;
       assert.deepEqual(row.measurements.map((m) => [m.name, m.value]), [["target-on-page", false], ["printed-fragments-of-element", printed]]);
     }
-    // No rule measured or declined a copy: the coverage base holds printed targets only.
+    // No rule measured or declined a copy: the coverage base holds printed targets only. Declines
+    // the engine takes out of the base (a capability of the build, a question that does not arise)
+    // are left out here the same way.
+    const outsideBase = new Set<string>([...TOOL_CAPABILITY_ENV_IDS, ...NON_APPLICABLE_ENV_IDS]);
     for (const [ruleId, coverage] of Object.entries(report.coverage)) {
-      const counted = report.evaluations.filter((e) => e.ruleId === ruleId && e.status !== "excluded" && e.countsTowardCoverage !== false)
+      const counted = report.evaluations.filter((e) => e.ruleId === ruleId && e.status !== "excluded" && e.countsTowardCoverage !== false
+        && !(e.status === "not-measured" && e.reason !== null && outsideBase.has(e.reason)))
         .reduce((n, e) => n + (e.targetCount ?? 1), 0);
       assert.equal(coverage.candidates, counted, ruleId);
     }
