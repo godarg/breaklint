@@ -52,7 +52,7 @@ A warning never establishes an objective defect, and no threshold here has been 
 a corpus of real documents with human-checked truth. Never sacrifice document design or readability
 to satisfy one.
 
-What separates the two `error` rules from the fifteen candidate warnings is `measurement.proofSource`, not
+What separates the two `error` rules from the sixteen candidate warnings is `measurement.proofSource`, not
 calibration: their threshold is structural — zero occurrences, or the page box itself — rather than
 chosen. `svg/text-overflows-viewport` and `layout/unbreakable-block-too-tall` are the two, and they
 are the only rules that gate by default. See `docs/known-limits.md` for what "uncalibrated" carries.
@@ -73,15 +73,17 @@ spacing need human/source context. Do not inflate fonts, stretch leading or add 
 a fill ratio. Verify the following image, table or keep chain before trying a small change, then
 check both pages and downstream layout. Suggestions remain untested unless the report says otherwise.
 
-### Coverage and optional checks
+### Coverage and default checks
 
 Coverage totals sum applicable rule-candidate evaluations, not unique objects. Not-applicable
 exclusions and unavailable tool capabilities are outside the denominator; applicable declines
 remain inside it. A copy Paged.js left beside the page whose element printed elsewhere is
 `excluded` (`rule/overflow-residue`): it is not a candidate of any rule. A shared rule ID does not prove a shared cause. JSON retains canonical counts.
 
-Strict enables all 18 registered checks. Default enables 12; half-empty-page, empty-box-fragment,
-both figure and both table checks are off. Legacy snapshots lacking their source inventories explicitly decline.
+Strict enables all 18 registered checks. Default enables 15; `layout/half-empty-page`,
+`figure/caption-separated` and `figure/dangling-reference` are off, and `layout/table-header-not-repeated`,
+`layout/table-column-drift` and `layout/empty-box-fragment` run at coverage floor 0: their declines
+are listed but never end a run with exit 4. Legacy snapshots lacking their source inventories explicitly decline.
 A missing target is not proved by an old ID inventory that lacks legacy named anchors. Table
 checks require exact source/runtime row/cell membership and content, visible existing headers,
 `rowSpan === 1` with uniform column-grid width (supporting simple regular `colspan` rows) and
