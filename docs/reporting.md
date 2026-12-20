@@ -38,7 +38,7 @@ was excused, `baselineSelfDiffPx` that noise: the unmarked PDF rasterised twice.
 `ruleId`, `document`, `count`, `detail` and a `hint`. Errors behind an exit 4
 decide exit 1 once coverage is restored.
 `summary.gateTriggeredBy` names the gating severity whatever verdict decided: an exit 3 or 4
-report with a gating error says `error`, where Report 5 said `null`. Report 6 drops the root
+report with a gating error says `error`; a legacy Report 5 said `null`. Report 6 drops the root
 `evaluations` copy; read `documents[].evaluations`. Every human format prints one `why exit N:`
 line; all but `github` add a `first issue` line naming the most severe gating finding.
 
