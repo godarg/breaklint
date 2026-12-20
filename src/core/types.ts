@@ -757,10 +757,11 @@ export interface ReportConfig {
   /**
    * The JSON configuration file the run read: `origin` "cli" for `--config`, "discovered" for the
    * nearest `breaklint.config.json` between the working directory and the repository root; `path`
-   * is relative to the working directory. Null when no file was read. Absent in reports written
+   * is relative to the working directory and never names a directory outside it (otherwise the
+   * file name alone, with `redacted: true`). Null when no file was read. Absent in reports written
    * before 0.12.0. Not part of `effective` or `fingerprint`.
    */
-  file?: { path: string; origin: "cli" | "discovered" } | null;
+  file?: { path: string; origin: "cli" | "discovered"; redacted?: true } | null;
   fingerprint: string;
   profile: ProfileName;
   profileSource: ConfigSource;

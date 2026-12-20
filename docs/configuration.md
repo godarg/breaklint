@@ -8,7 +8,8 @@ unknown is rejected with exit 2 before an input document is opened.
 Without `--config <file>`, breaklint uses the nearest `breaklint.config.json`, searching from the
 working directory upward and stopping at the first directory that contains `.git`, or at the
 filesystem root. The report's `config.file` names the file used (`origin` `cli` or `discovered`,
-path relative to the working directory), or is `null`. JavaScript configuration is intentionally
+path relative to the working directory; a path naming a directory outside it is reduced to the
+file name with `redacted: true`), or is `null`. JavaScript configuration is intentionally
 unsupported because loading it would execute repository code inside the checking process.
 
 ## Screen checks

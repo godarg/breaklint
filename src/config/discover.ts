@@ -13,7 +13,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export const CONFIG_FILE_NAME = "breaklint.config.json";
 
@@ -21,9 +21,17 @@ export type ConfigFileOrigin = "cli" | "discovered";
 
 /** The configuration file a run used, as the report records it. */
 export interface ConfigFileRecord {
-  /** Relative to the working directory, with `/` separators; never an absolute home path. */
+  /**
+   * Relative to the working directory, with `/` separators. It never names a directory outside
+   * the working directory: a path inside it, or a pure `../` chain to an ancestor's file (what
+   * discovery finds), is kept; anything else (absolute, another drive, or `../other/dir/…`) is
+   * reduced to the file name and `redacted` is set. Reports are uploaded as CI artifacts, and a
+   * path such as `../../Users/<name>/…` would publish a home directory.
+   */
   path: string;
   origin: ConfigFileOrigin;
+  /** Present (true) when `path` was reduced to the file name. */
+  redacted?: true;
 }
 
 /** Absolute path of the nearest `breaklint.config.json`, or null when the walk found none. */
@@ -40,6 +48,13 @@ export function discoverConfigFile(cwd: string): string | null {
 }
 
 export function configFileRecord(absolutePath: string, origin: ConfigFileOrigin, cwd: string): ConfigFileRecord {
-  const path = relative(resolve(cwd), resolve(absolutePath)).split(sep).join("/");
+  const relativePath = relative(resolve(cwd), resolve(absolutePath));
+  const segments = relativePath.split(sep);
+  // Inside the working directory, or only ".." before the file name: no outside directory named.
+  const namesNoOutsideDirectory = segments[0] !== ".." || segments.slice(0, -1).every((segment) => segment === "..");
+  if (isAbsolute(relativePath) || !namesNoOutsideDirectory) {
+    return { path: basename(absolutePath), origin, redacted: true };
+  }
+  const path = segments.join("/");
   return { path: path === "" ? "." : path, origin };
 }

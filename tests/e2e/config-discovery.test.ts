@@ -36,7 +36,7 @@ function write(path: string, value: unknown): void {
 
 interface DemoReport {
   config: {
-    file?: { path: string; origin: string } | null;
+    file?: { path: string; origin: string; redacted?: boolean } | null;
     failOn: string;
     sources: Record<string, string>;
     effective: Record<string, unknown>;
@@ -119,6 +119,30 @@ describe("configuration discovery from the working directory to the repository r
     assert.notEqual(run.status, 2, run.stderr);
     assert.deepEqual(run.report?.config.file, { path: "ci/strict.json", origin: "cli" });
     assert.equal(run.report?.config.failOn, "warn");
+  });
+
+  it("never records a path that names a directory outside the working directory", () => {
+    const root = tree();
+    mkdirSync(join(root, ".git"));
+    const elsewhere = tree();
+    write(join(root, "private-name", "shared.json"), { failOn: "warn" });
+    write(join(elsewhere, "home-like", "abs.json"), { failOn: "warn" });
+    write(join(root, "work", "ci", "inside.json"), { failOn: "warn" });
+    const cwd = join(root, "work");
+    for (const [arg, expected] of [
+      // `..` followed by a named directory would publish that name: reduced to the file name.
+      ["../private-name/shared.json", { path: "shared.json", origin: "cli", redacted: true }],
+      // An absolute path outside the working directory: never recorded as such.
+      [join(elsewhere, "home-like", "abs.json"), { path: "abs.json", origin: "cli", redacted: true }],
+      // An absolute path inside the working directory names nothing outside it.
+      [join(cwd, "ci", "inside.json"), { path: "ci/inside.json", origin: "cli" }],
+    ] as const) {
+      const run = demo(cwd, ["--config", arg]);
+      assert.notEqual(run.status, 2, run.stderr);
+      assert.deepEqual(run.report?.config.file, expected, arg);
+      const text = readFileSync(join(cwd, "report.json"), "utf8");
+      assert.ok(!text.includes("private-name") && !text.includes("home-like") && !text.includes(elsewhere), `report leaks the path of ${arg}`);
+    }
   });
 });
 
