@@ -275,7 +275,8 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
     const block = named ?? (evaluation.targetRef.keyType === "block" && evaluation.targetRef.nodeKey
       ? undefined
       : snapshot.blocks.find(b => b.sid === sid && b.fragmentIndex === evaluation.targetRef.fragmentIndex));
-    const svg = snapshot.svg.find(s => s.texts.some(t => t.sourceAddressKey === sid));
+    // An SVG binds only an SVG target: a block target that names no record binds nowhere.
+    const svg = evaluation.targetRef.keyType === "block" ? undefined : snapshot.svg.find(s => s.texts.some(t => t.sourceAddressKey === sid));
     const page = block?.page ?? svg?.page;
     evaluation.evidenceBound = sid !== null && boundSids.has(sid) && page !== undefined &&
       (input.evidence ?? []).some(e => e.page === page && e.bindsFinding);
