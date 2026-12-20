@@ -48,7 +48,8 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   recognise a copy without source ids by the collector's fragment identity. Only positive evidence
   that the element printed (on a page, painted, opacity included) on a later page makes another
   record a copy: content that printed nowhere, or only on or before its page, stays in the coverage
-  base.
+  base. A record or table fragment that touches its page while a line or painted cell of it lies
+  beside the page did not print whole: it is declined, never measured, and proves no copy.
 - **Only printed text is judged.** Text inside `<script>`, `<style>`, hidden or fully transparent
   elements and running headers no longer reaches `type/straight-quotes`, `type/spaced-hyphen`,
   `type/short-last-line` or `type/excessive-word-spacing`; text runs are placed by position.

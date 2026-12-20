@@ -1224,7 +1224,7 @@ describe("a copy lies beside the page its element was moved from (fourth audit r
     const table = { sid: "s-t", fragments: [printedTable, lostTable] };
     assert.deepEqual(printedTableFragments(snap, table).map((f) => f.page), [1, 2]);
     // Control: the same fragment beside page 1 with the table printed on page 2 is its copy.
-    assert.deepEqual(printedTableFragments(snap, { sid: "s-t", fragments: [{ ...lostTable, page: 1, box: box(RESIDUE_X, top(1) + 60, 180, 24) }, { ...printedTable, page: 2, box: box(44.84, top(2) + 600, 180, 24) }] })
+    assert.deepEqual(printedTableFragments(snap, { sid: "s-t", fragments: [{ ...lostTable, page: 1, box: box(RESIDUE_X, top(1) + 60, 180, 24) }, { ...printedTable, page: 2, box: box(44.84, top(2) + 600, 180, 24), rows: [{ sid: "r1", cells: [cell(44.84, top(2) + 600)] }] }] })
       .map((f) => `${f.page}@${f.box.x}`), [`2@44.84`]);
 
     const images = [
@@ -1342,5 +1342,112 @@ describe("SVG evidence binds on the page of the SVG the target names (fifth audi
       assert.equal(measured[0]!.evidenceBound, binds === 2, `binds=${binds}: evaluation`);
       assert.equal(finding.evidence?.bindsFinding, binds === 2, `binds=${binds}: finding`);
     }
+  });
+});
+
+/**
+ * Fifth audit round. A record or table fragment whose box TOUCHES the page while part of what it
+ * painted lies entirely beside the page did not print whole: Paged.js stopped inside it and left
+ * the rest in the overflow column. Measuring it as printed, or taking it for a print witness,
+ * judges content no reader sees.
+ */
+describe("a straddling record or fragment did not print whole (fifth audit round)", () => {
+  const TABLE_RULES = ["layout/table-header-not-repeated", "layout/table-column-drift"];
+  const judgeWith = (snap: Snapshot, ids: string[]) => runDocument({ path: "residue.html", snapshot: snap, infrastructure: [] },
+    { activeRules: ids.map((id) => RULES_BY_ID.get(id)!), optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+  const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
+  const rows = (report: ReturnType<typeof judgeWith>, id: string) =>
+    report.evaluations.filter((e) => e.ruleId === id).map((e) => `${e.targetRef.nodeKey}:${e.status}:${e.reason ?? ""}`);
+  const cell = (rowSid: string, text: string, x: number, y: number, tag = "td") =>
+    ({ sid: `${rowSid}-c`, tag, text, colSpan: 1, rowSpan: 1, box: box(x, y, 180, 24), visible: true });
+  const sourceRows = [
+    { sid: "h", cells: [{ sid: "h-c", tag: "th", text: "Name", colSpan: 1, rowSpan: 1 }] },
+    { sid: "r1", cells: [{ sid: "r1-c", tag: "td", text: "Alpha", colSpan: 1, rowSpan: 1 }] },
+    { sid: "r2", cells: [{ sid: "r2-c", tag: "td", text: "Beta", colSpan: 1, rowSpan: 1 }] },
+  ];
+
+  /** Paged.js stopped on page 2 (the last) inside table s-t: Beta lies beside the page, printed nowhere. */
+  function straddlingTable(straddle: boolean): Snapshot {
+    const text = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)));
+    const y = top(2) + 52.91;
+    const betaX = straddle ? RESIDUE_X : 44.84;
+    const betaY = straddle ? y : y + 48;
+    const tableBox = straddle ? box(44.84, y, RESIDUE_X + 180 - 44.84, 48) : box(44.84, y, 180, 72);
+    const fragment = { page: 2, flowReason: null, visible: true, box: tableBox,
+      rows: [{ sid: "h", cells: [cell("h", "Name", 44.84, y, "th")] }, { sid: "r1", cells: [cell("r1", "Alpha", 44.84, y + 24)] },
+        { sid: "r2", cells: [cell("r2", "Beta", betaX, betaY)] }] };
+    const tableRecord: BlockRecord = { ...block("s-t", 0, 1, 2, tableBox), tag: "table", display: "table", lines: null };
+    const cellRecords = fragment.rows.map((row) => block(`${row.sid}-c`, 0, 1, 2, row.cells[0]!.box));
+    const snap = snapshot([page(1), page(2, { isLast: true })], [text, tableRecord, ...cellRecords], [line(text), ...cellRecords.map(line)]);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"], rows: sourceRows, fragments: [fragment] }] };
+    return snap;
+  }
+
+  it("declines a table whose fragment touches the page while one of its painted cells lies beside it", () => {
+    // Red before: the fragment's box touched page 2, so the whole fragment counted as printed and
+    // both table rules reported 1 of 1 measured, clean, for a table that lost its Beta row.
+    const control = judgeWith(straddlingTable(false), TABLE_RULES);
+    for (const id of TABLE_RULES) assert.deepEqual(rows(control, id), ["bl:s-t:0:measured:"], id);
+    const report = judgeWith(straddlingTable(true), TABLE_RULES);
+    for (const id of TABLE_RULES) {
+      assert.deepEqual(rows(report, id), ["bl:s-t:0:not-measured:env/table-structure-unsupported"], id);
+      assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [1, 0], id);
+    }
+  });
+
+  it("takes no straddling table fragment for a witness: a copy of the table beside an earlier page stays a candidate", () => {
+    // The straddling fragment on page 2 was the table's only witness; with it a fragment beside
+    // page 1 was taken for its copy and left out.
+    const snap = straddlingTable(true);
+    const table = snap.tableIndex!.tables[0]!;
+    const beside = { page: 1, flowReason: null, visible: true, box: box(RESIDUE_X, top(1) + 600, 180, 48),
+      rows: [{ sid: "h", cells: [cell("h", "Name", RESIDUE_X, top(1) + 600, "th")] }, { sid: "r1", cells: [cell("r1", "Alpha", RESIDUE_X, top(1) + 624)] }] };
+    assert.deepEqual(printedTableFragments(snap, { sid: table.sid, fragments: [beside, ...table.fragments] }).map((f) => f.page), [1, 2]);
+  });
+
+  /** A paragraph of 3 lines whose last line lies beside page `pageNumber`: one wide record. */
+  function straddlingParagraph(pageNumber: number, fragmentIndex: number, fragmentCount: number): { record: BlockRecord; lines: TextLine[] } {
+    const y = top(pageNumber) + 900;
+    const record = prose(block("s-q", fragmentIndex, fragmentCount, pageNumber, box(44.84, y, RESIDUE_X + 704 - 44.84, 60), { lines: [0, 1, 2] }));
+    const at = (index: number, x: number, ly: number): TextLine => ({ blockKey: record.nodeKey, index, box: box(x, ly, 700, 20), visible: true, ownText: true, width: 700, wordBoxes: null });
+    return { record, lines: [at(0, 44.84, y), at(1, 44.84, y + 20), at(2, RESIDUE_X, top(pageNumber) + 52.91)] };
+  }
+
+  it("declines a block record whose visible line lies entirely beside its page, never measures it as printed", () => {
+    // Red before: the record's box touched page 2, so it was placed on the page and judged with a
+    // line no reader sees.
+    const a = prose(block("s-a", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)));
+    const { record, lines } = straddlingParagraph(2, 0, 1);
+    const snap = snapshot([page(1), page(2, { isLast: true })], [a, record], [line(a), ...lines]);
+    assert.equal(pagePlacement(snap).of(record), "outside-page");
+    const report = run(snap);
+    const rowsOf = report.evaluations.filter((e) => e.targetRef.nodeKey === record.nodeKey);
+    assert.ok(rowsOf.some((e) => e.reason === "env/target-outside-page"), rowsOf.map((e) => `${e.ruleId}:${e.status}:${e.reason}`).join(", "));
+    assert.ok(!rowsOf.some((e) => e.status === "measured"), rowsOf.map((e) => `${e.ruleId}:${e.status}:${e.reason}`).join(", "));
+    // Control: the same paragraph with its third line on the page is on the page.
+    const whole = snapshot([page(1), page(2, { isLast: true })], [a, record], [line(a), ...lines.slice(0, 2), { ...lines[2]!, box: box(44.84, top(2) + 940, 700, 20) }]);
+    assert.equal(pagePlacement(whole).of(record), "page");
+  });
+
+  it("takes no straddling block record for a witness, and excuses a line inside a copy beside the page", () => {
+    // The copy of s-q beside page 1 was excluded as residue on the witness of a record on page 2
+    // that did not print whole.
+    const copy = prose(block("s-q", 0, 2, 1, box(RESIDUE_X, top(1) + 600, 704, 60)));
+    const { record, lines } = straddlingParagraph(2, 1, 2);
+    const snap = snapshot([page(1), page(2, { isLast: true })], [copy, record], [line(copy), ...lines]);
+    assert.equal(pagePlacement(snap).of(copy), "outside-page");
+    // Control: a wrapper on page 2 whose descendant line lies inside a copy beside page 2 (its
+    // element printed on page 3) did print: the line is the copy's, judged on its own.
+    const wrapper: BlockRecord = { ...block("s-w", 0, 1, 2, box(44.84, top(2) + 52.91, RESIDUE_X + 704 - 44.84, 600)), tag: "section", display: "block", lines: [0, 1] };
+    const figCopy = prose(block("s-f", 0, 2, 2, box(RESIDUE_X, top(2) + 300, 704, 100)));
+    const figPrinted = prose(block("s-f", 1, 2, 3, box(44.84, top(3) + 52.91, 704, 100)));
+    const wrapperLines: TextLine[] = [
+      { blockKey: wrapper.nodeKey, index: 0, box: box(50, top(2) + 60, 600, 20), visible: true, ownText: true, width: 600, wordBoxes: null },
+      { blockKey: wrapper.nodeKey, index: 1, box: box(RESIDUE_X + 6, top(2) + 306, 600, 20), visible: true, ownText: false, width: 600, wordBoxes: null },
+    ];
+    const nested = snapshot([page(1), page(2), page(3, { isLast: true })], [wrapper, figCopy, figPrinted], [...wrapperLines, line(figCopy), line(figPrinted)]);
+    const placement = pagePlacement(nested);
+    assert.equal(placement.of(wrapper), "page");
+    assert.equal(placement.of(figCopy), "overflow-residue");
   });
 });

@@ -32,7 +32,7 @@
  * `printedTableFragments`, `printedFigureBodyFragments`, the table rules' fragment chain and the
  * table body of `figure/caption-separated` (`paintedCellsBox`), so that no two of them can disagree
  * about whether an element printed. A record or fragment is a witness only on POSITIVE evidence of
- * all three:
+ * all three, and only when it printed whole (PRINTED WHOLE, below):
  *   1. rendered: not display: none, not a running element's in-flow original;
  *   2. positioned on its page with real geometry: its own box or, without one (display: contents),
  *      the union of its painted descendant boxes — visible line boxes for a block record, painted
@@ -62,6 +62,18 @@
  * has a witness on a later page and is taken for a copy. Geometry cannot tell it from one; telling
  * them apart needs the text of the records compared (docs/known-limits.md).
  *
+ * PRINTED WHOLE. A box that touches the page says only that something of it printed. Paged.js can
+ * stop INSIDE an element on the last page and leave the rest in the overflow column: one record
+ * (or one table fragment) whose box spans the page and the column beside it. So the parts a record
+ * or fragment painted are judged one by one (`PrintEvidence.parts`: a block record's visible
+ * lines, a table fragment's painted cells). One of them entirely outside the page box makes it
+ * `partlyOff`: no witness, and never measured as printed — a block record is placed
+ * `outside-page`, a table with such a fragment is declined by the table rules
+ * (`env/table-structure-unsupported`). A line of a block record that lies inside another record
+ * entirely beside the same page belongs to that record (a copy or lost content nested in a
+ * wrapper), which is placed and judged on its own; it does not make the wrapper partly off. A
+ * table fragment's cells are not excused that way: the table rules measure every row of it.
+ *
  * Unknown is never a witness. Where the evidence is missing or ambiguous — paint unknown, no
  * geometry, no page box, or two sources about one element that disagree (a table's block records
  * and its table fragments: when both exist, both must show a witness) — nothing is a copy: every
@@ -82,7 +94,7 @@
 
 import type { Rule, RuleResult } from "../core/rule.ts";
 import type { BlockRecord, Box, FigureBodyFragment, NotMeasured, Snapshot, TableFragment, TargetEvaluation } from "../core/types.ts";
-import { hasLayoutBox, renderedBox } from "./shared.ts";
+import { hasLayoutBox, linesOfBlock, renderedBox } from "./shared.ts";
 
 export type Placement = "page" | "overflow-residue" | "outside-page";
 
@@ -155,13 +167,20 @@ export interface PrintEvidence {
   /** Where it lies: its own box, or the union of its painted descendant boxes; null without one. */
   geometry: Box | null;
   paint: Paint;
+  /**
+   * What it painted, part by part (PRINTED WHOLE, header): a block record's visible lines that no
+   * other record beside the page accounts for, a table fragment's painted cells. Absent: none known.
+   */
+  parts?: readonly Box[];
 }
 
 /** What `judgePrint` decides for one piece of evidence. */
 export interface PrintJudgement {
   /** Positively off its page: a position entirely outside a recorded page box. */
   off: boolean;
-  /** Positively printed: rendered, positioned on a recorded page box, and painted. */
+  /** Touching its page while a part it painted lies entirely outside the page box: not printed whole. */
+  partlyOff: boolean;
+  /** Positively printed: rendered, positioned on a recorded page box, painted, and printed whole. */
   witness: boolean;
 }
 
@@ -171,9 +190,10 @@ export interface PrintJudgement {
  */
 export function judgePrint(pageBoxes: ReadonlyMap<number, Box>, evidence: PrintEvidence): PrintJudgement {
   const pageBox = pageBoxes.get(evidence.page);
-  if (evidence.geometry === null || pageBox === undefined) return { off: false, witness: false };
+  if (evidence.geometry === null || pageBox === undefined) return { off: false, partlyOff: false, witness: false };
   const off = disjoint(evidence.geometry, pageBox);
-  return { off, witness: !off && evidence.paint === "painted" };
+  const partlyOff = !off && (evidence.parts ?? []).some((part) => disjoint(part, pageBox));
+  return { off, partlyOff, witness: !off && !partlyOff && evidence.paint === "painted" };
 }
 
 /**
@@ -204,9 +224,14 @@ function union(boxes: readonly Box[]): Box | null {
  * the position of a table fragment without a box of its own.
  */
 export function paintedCellsBox(fragment: TableFragment): Box | null {
-  if (fragment.nonRendered === true) return null;
-  return union(fragment.rows.flatMap((row) => row.cells)
-    .filter((cell) => cell.visible && cell.box.width > 0 && cell.box.height > 0).map((cell) => cell.box));
+  return union(paintedCells(fragment));
+}
+
+/** The boxes of a table fragment's painted cells; none for a `nonRendered` fragment. */
+function paintedCells(fragment: TableFragment): Box[] {
+  if (fragment.nonRendered === true) return [];
+  return fragment.rows.flatMap((row) => row.cells)
+    .filter((cell) => cell.visible && cell.box.width > 0 && cell.box.height > 0).map((cell) => cell.box);
 }
 
 /**
@@ -223,7 +248,16 @@ export function tableFragmentEvidence(fragment: TableFragment): PrintEvidence {
     page: fragment.page,
     geometry: hasLayoutBox(fragment.box) ? fragment.box : cells,
     paint: fragment.visible || cells !== null ? "painted" : "unpainted",
+    parts: paintedCells(fragment),
   };
+}
+
+/**
+ * The print judgement of one table fragment (`judgePrint` over `tableFragmentEvidence`). The table
+ * rules decline a table with a `partlyOff` fragment: a painted cell of it lies beside the page.
+ */
+export function judgeTableFragment(snapshot: Pick<Snapshot, "pages">, fragment: TableFragment): PrintJudgement {
+  return judgePrint(pageBoxesOf(snapshot), tableFragmentEvidence(fragment));
 }
 
 /** An image or SVG body fragment's evidence: its own box (a zero box is none), painted when visible. */
@@ -259,12 +293,35 @@ function blockPaint(snapshot: Pick<Snapshot, "textLines">, block: BlockRecord): 
   return block.painted === false || hidden ? "unpainted" : "unknown";
 }
 
+const OFF_PAGE_BOXES = new WeakMap<Snapshot, Map<number, { nodeKey: string; box: Box }[]>>();
+/** The printed boxes of the records entirely outside their page box, by page; indexed once per snapshot. */
+function offPageBoxes(snapshot: Snapshot): Map<number, { nodeKey: string; box: Box }[]> {
+  let byPage = OFF_PAGE_BOXES.get(snapshot);
+  if (byPage === undefined) {
+    byPage = new Map();
+    const pageBoxes = pageBoxesOf(snapshot);
+    for (const block of snapshot.blocks) {
+      const pageBox = pageBoxes.get(block.page);
+      const at = renderedBox(snapshot, block);
+      if (pageBox === undefined || at === null || !disjoint(at, pageBox)) continue;
+      byPage.set(block.page, [...(byPage.get(block.page) ?? []), { nodeKey: block.nodeKey, box: at }]);
+    }
+    OFF_PAGE_BOXES.set(snapshot, byPage);
+  }
+  return byPage;
+}
+
 /**
  * A block record's evidence: its printed box (`renderedBox`: its own box or the union of its visible
- * lines; null for a record nothing printed from and for one without either) and its paint.
+ * lines; null for a record nothing printed from and for one without either), its paint, and its
+ * visible lines as its parts — less those inside another record entirely beside the same page,
+ * which that record accounts for (PRINTED WHOLE, header).
  */
 export function blockEvidence(snapshot: Snapshot, block: BlockRecord): PrintEvidence {
-  return { page: block.page, geometry: renderedBox(snapshot, block), paint: blockPaint(snapshot, block) };
+  const beside = (offPageBoxes(snapshot).get(block.page) ?? []).filter((other) => other.nodeKey !== block.nodeKey);
+  const parts = linesOfBlock(snapshot, block.nodeKey).map((line) => line.box)
+    .filter((part) => !beside.some((other) => !disjoint(part, other.box)));
+  return { page: block.page, geometry: renderedBox(snapshot, block), paint: blockPaint(snapshot, block), parts };
 }
 
 /**
@@ -360,6 +417,9 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
   const pageBoxes = pageBoxesOf(snapshot);
   const judged = new Map(snapshot.blocks.map((block) => [block.nodeKey, judgePrint(pageBoxes, blockEvidence(snapshot, block))]));
   const off = new Set(snapshot.blocks.filter((block) => judged.get(block.nodeKey)!.off).map((block) => block.nodeKey));
+  // Not printed whole (PRINTED WHOLE, header): on the page with a part beside it. Never a copy.
+  const partlyOff = new Set(snapshot.blocks.filter((block) => judged.get(block.nodeKey)!.partlyOff).map((block) => block.nodeKey));
+  const notOnPage = (nodeKey: string) => off.has(nodeKey) || partlyOff.has(nodeKey);
 
   // Only a witness (`judgePrint`) makes another record of the element a copy: a hidden record on
   // page 1 once turned the only visible fragment of a table, beside page 2, into residue, and strict
@@ -395,8 +455,13 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
   const placementByKey = new Map<string, Placement>();
   const offPage: BlockRecord[] = [];
   for (const block of snapshot.blocks) {
-    if (!off.has(block.nodeKey)) {
+    if (!notOnPage(block.nodeKey)) {
       placementByKey.set(block.nodeKey, "page");
+      continue;
+    }
+    if (partlyOff.has(block.nodeKey)) {
+      placementByKey.set(block.nodeKey, "outside-page");
+      offPage.push(block);
       continue;
     }
     const witnesses = copyWitnessesOf(block)?.length ?? 0;
@@ -441,8 +506,8 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
       const block = byKey.get(nodeKey);
       if (!block) return 0;
       const printed = printedOf(block);
-      if (printed === null) return off.has(nodeKey) ? 0 : block.fragmentCount;
-      return printed.filter((item) => !off.has(item.nodeKey)).length;
+      if (printed === null) return notOnPage(nodeKey) ? 0 : block.fragmentCount;
+      return printed.filter((item) => !notOnPage(item.nodeKey)).length;
     },
     printedRecord(nodeKey) {
       if (placementByKey.get(nodeKey) !== "overflow-residue") return nodeKey;
@@ -451,7 +516,7 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
     chain(block) {
       const raw = { index: block.fragmentIndex, count: block.fragmentCount };
       const element = elementOf(block);
-      if (element === null || off.has(block.nodeKey)) return raw;
+      if (element === null || notOnPage(block.nodeKey)) return raw;
       const group = byElement.get(element)!;
       const printed = printedByElement.get(element)!;
       if (printed.length === group.length) return raw;
@@ -470,8 +535,9 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
       const placement = placementByKey.get(nodeKey);
       if (placement === undefined) return null;
       // An off-page target counts the witnesses that decided its placement: none for a target
-      // outside the page, however many hidden records of its element are on one.
-      const witnesses = placement === "page" ? null : copyWitnessesOf(byKey.get(nodeKey)!);
+      // outside the page, however many hidden records of its element are on one. A record partly
+      // off its page counts its element's other printed records.
+      const witnesses = placement === "page" || partlyOff.has(nodeKey) ? null : copyWitnessesOf(byKey.get(nodeKey)!);
       return { placement, printed: witnesses === null ? result.printedFragments(nodeKey) : witnesses.length };
     },
   };

@@ -3,7 +3,7 @@ import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import type { BlockRecord, Box, Snapshot, TableFragment, TableIndex } from "../../core/types.ts";
 import { SNAPSHOT_ROUNDING_PX } from "../../core/enums.ts";
-import { pagePlacement, printedTableFragments, tableFragmentEvidence } from "../placement.ts";
+import { judgeTableFragment, pagePlacement, printedTableFragments, tableFragmentEvidence } from "../placement.ts";
 import { declined, hasLayoutBox, isNotRendered, layoutOutOfScope, makeFinding, renderedBox, sourceOf, targetEvaluation } from "../shared.ts";
 
 type Table = TableIndex["tables"][number];
@@ -117,12 +117,17 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
     // Header presence and column edges are read against each fragment's own box; a fragment without
     // one (display: contents) gives no geometry to compare, and the table is declined.
     const boxless = fragments.some(f => !hasLayoutBox(f.box));
+    // A fragment whose box touches its page while a painted cell of it lies entirely beside the page
+    // did not print whole (src/rules/placement.ts, PRINTED WHOLE): Paged.js stopped inside the table
+    // and left rows in the overflow column. Measuring its rows would judge rows no reader sees.
+    const partlyOff = fragments.some(f => judgeTableFragment(snapshot, f).partlyOff);
     const unsupported = !sourceTableMatches(table) || gridColumns === null || !lead || !table.headerRowSids.length
-      || !visibleHeader(table, lead) || columnTracksUnavailable || hiddenDataCell || boxless;
+      || !visibleHeader(table, lead) || columnTracksUnavailable || hiddenDataCell || boxless || partlyOff;
     // The first observed condition behind the decline, for the report (the code stays the same).
     const rowSpanned = (header: boolean) => table.rows.some(row => table.headerRowSids.includes(row.sid ?? "") === header
       && row.cells.some(cell => cell.rowSpan !== 1));
     const unsupportedDetail = !unsupported ? null
+      : partlyOff ? "a painted cell of a fragment lies beside its page (not printed)"
       : rowSpanned(true) ? "rowSpan > 1 in thead"
       : rowSpanned(false) ? "rowSpan > 1 in a data row"
       : !sourceTableMatches(table) ? "rendered rows or cells differ from the source (membership, order, text or span)"
