@@ -30,7 +30,6 @@ body:
       label: Rule or area
       options:
         - General installation or report
-        - svg/text-overflows-viewport
         - layout/widow
         - layout/orphan
         - layout/unbreakable-block-too-tall
@@ -38,11 +37,17 @@ body:
         - layout/half-empty-page
         - layout/orphaned-continuation-page
         - layout/hyphen-across-page
+        - svg/text-overflows-viewport
         - type/spaced-hyphen
         - type/straight-quotes
         - type/short-last-line
         - type/excessive-word-spacing
         - artifact/local-uri
+        - figure/caption-separated
+        - figure/dangling-reference
+        - layout/table-header-not-repeated
+        - layout/table-column-drift
+        - layout/empty-box-fragment
     validations:
       required: true
 
