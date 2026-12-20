@@ -4,6 +4,7 @@ import { SNAPSHOT_ROUNDING_PX } from "../../core/enums.ts";
 import type { FigureBodyCandidate, FigureBodyFragment, Snapshot } from "../../core/types.ts";
 import { declined, isNotRendered, layoutOutOfScope, makeFinding, renderedBox, sourceOf, targetEvaluation } from "../shared.ts";
 import { blocksFor, unavailable } from "./shared.ts";
+import { printedFigureBodyFragments } from "../placement.ts";
 import { sourceTableMatches, measuredTableBodyFragments } from "../../source/table-index.ts";
 const ID = "figure/caption-separated";
 
@@ -15,6 +16,10 @@ function resolveFigureBody(
   table: NonNullable<Snapshot["tableIndex"]>["tables"][number] | null;
   fragments: FigureBodyFragment[];
 } {
+  // An image copy a figure moved whole leaves beside the page is recorded as a body fragment like
+  // the printed image; read only the printed ones, or the figure has two bodies (declined as
+  // unsupported) or one outside the content box. Table bodies are read from the table index.
+  const bodyFragments = printedFigureBodyFragments(snapshot, figure.bodyFragments);
   if (figure.body !== null) {
     const isTable = figure.body.tag === "table";
     const table = isTable && snapshot.tableIndex?.complete
@@ -22,7 +27,7 @@ function resolveFigureBody(
       : null;
     const fragments = (isTable && table
       ? measuredTableBodyFragments(table, figure.body.identity)
-      : [...figure.bodyFragments]).sort((a, b) => a.page - b.page);
+      : bodyFragments).sort((a, b) => a.page - b.page);
     return { body: figure.body, table, fragments };
   }
   const candidates = figure.bodyCandidates;
@@ -37,7 +42,7 @@ function resolveFigureBody(
   }
   const renderedImgSvg: FigureBodyFragment[] = [];
   const nonRenderedById = new Map<string, number>();
-  for (const fragment of figure.bodyFragments) {
+  for (const fragment of bodyFragments) {
     if (!authoredImgSvgCount.has(fragment.identity)) return { body: null, table: null, fragments: [] };
     if (fragment.nonRendered === true) {
       if (fragment.visible) return { body: null, table: null, fragments: [] };

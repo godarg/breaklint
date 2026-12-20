@@ -355,6 +355,38 @@ describe("rules read the printed records, not the copies beside the page", () =>
     assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-caption:1@2"]);
   });
 
+  /**
+   * A figure Paged.js moved whole from page 1 to page 2, image and caption together; `copy` adds the
+   * image copy it left beside page 1, recorded as a body fragment like the printed one. `candidates`
+   * reads the body through `bodyCandidates` (a second, display:none alternative) instead of `body`.
+   */
+  function movedFigure(copy: boolean, candidates: boolean): Snapshot {
+    const caption = { ...prose(block("s-cap", 0, 1, 2, box(44.84, top(2) + 300, 704, 24))), tag: "figcaption" };
+    const snap = snapshot([page(1), page(2, { isLast: true })], [caption], [line(caption)]);
+    const printed = { page: 2, box: box(60, top(2) + 60, 300, 200), visible: true, identity: "image:a" };
+    const residue = { ...printed, page: 1, box: box(RESIDUE_X, top(1) + 600, 300, 200) };
+    const hidden = { page: 2, box: box(0, 0, 0, 0), visible: false, nonRendered: true, identity: "image:b" };
+    const bodyFragments = [...(copy ? [residue] : []), printed, ...(candidates ? [hidden] : [])];
+    snap.figureIndex = { complete: true, ids: {}, referenceBlocks: [], figures: [{ sid: "s-fig", captionSids: ["s-cap"], captionPosition: "after",
+      body: candidates ? null : { tag: "img", identity: "image:a" },
+      ...(candidates ? { bodyCandidates: [{ tag: "img" as const, identity: "image:a" }, { tag: "img" as const, identity: "image:b" }] } : {}),
+      bodyFragments }] };
+    return snap;
+  }
+
+  it("judges a moved figure on its printed image, not on the image copy beside the page", () => {
+    const id = "figure/caption-separated";
+    for (const candidates of [false, true]) {
+      const control = judgeWith(movedFigure(false, candidates), id);
+      assert.deepEqual(control.evaluations.filter((e) => e.ruleId === id).map((e) => `${e.targetRef.nodeKey}:${e.status}`), ["bl:s-cap:0:measured"], `control, candidates=${candidates}`);
+      const report = judgeWith(movedFigure(true, candidates), id);
+      assert.deepEqual(report.notMeasured, [], `candidates=${candidates}`);
+      assert.deepEqual(report.evaluations.filter((e) => e.ruleId === id).map((e) => `${e.targetRef.nodeKey}:${e.status}`), ["bl:s-cap:0:measured"], `candidates=${candidates}`);
+      assert.deepEqual(report.findings, [], `the image printed on the caption's page; candidates=${candidates}`);
+      assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [1, 1], `candidates=${candidates}`);
+    }
+  });
+
   /** A table whose header is not repeated on page 2; `copy` adds the page-2 fragment's copy beside page 1. */
   function table(copy: boolean): Snapshot {
     const cell = (sid: string, text: string, i: number, x: number, y: number) => ({ sid: `${sid}-${i}`, tag: sid === "head" ? "th" : "td", text,

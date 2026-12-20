@@ -38,7 +38,7 @@
  */
 
 import type { Rule, RuleResult } from "../core/rule.ts";
-import type { BlockRecord, Box, NotMeasured, Snapshot, TableFragment, TargetEvaluation } from "../core/types.ts";
+import type { BlockRecord, Box, FigureBodyFragment, NotMeasured, Snapshot, TableFragment, TargetEvaluation } from "../core/types.ts";
 import { renderedBox } from "./shared.ts";
 
 export type Placement = "page" | "overflow-residue" | "outside-page";
@@ -118,6 +118,24 @@ export function printedTableFragments(snapshot: Pick<Snapshot, "pages">, fragmen
   };
   const printed = fragments.filter((fragment) => !off(fragment));
   return printed.length > 0 ? printed : [...fragments];
+}
+
+/**
+ * The image or SVG body fragments of a figure (`FigureIndex.figures[].bodyFragments`) that printed,
+ * by the rule of `printedTableFragments`: a rendered fragment entirely outside its page box is the
+ * copy a figure moved whole leaves beside the page, and is left out when another rendered fragment
+ * lies on a page. A `nonRendered` fragment (display: none, no layout box) has no position to judge
+ * and is always kept. With no rendered fragment on a page, every fragment is kept.
+ */
+export function printedFigureBodyFragments(snapshot: Pick<Snapshot, "pages">, fragments: readonly FigureBodyFragment[]): FigureBodyFragment[] {
+  const pageBoxes = pageBoxesOf(snapshot);
+  const off = (fragment: FigureBodyFragment) => {
+    if (fragment.nonRendered === true) return false;
+    const pageBox = pageBoxes.get(fragment.page);
+    return pageBox !== undefined && disjoint(fragment.box, pageBox);
+  };
+  const printed = fragments.filter((fragment) => !off(fragment));
+  return printed.some((fragment) => fragment.nonRendered !== true) ? printed : [...fragments];
 }
 
 const CACHE = new WeakMap<Snapshot, PagePlacement>();
