@@ -892,6 +892,19 @@ export function loadCorpus(): CorpusEntry[] {
       }),
     },
     {
+      name: "short-last-line-clean-nested-block-line",
+      kind: "clean",
+      about: "type/short-last-line",
+      complication:
+        "The paragraph's own text flow ends on a 240 px line; a block-level descendant recorded " +
+        "under it ends on a 12 px line below. That line is the nested block's (ownText false), " +
+        "not the paragraph's closing line — judged as the last line it was a stub.",
+      snapshot: snapshot({
+        blocks: [block("p1", { lines: [0, 1, 2] })],
+        textLines: [line("p1", 0, 399), line("p1", 1, 240), { ...nestedLine("p1", 2), width: 12, box: box(48, 48 + 2 * 15.4, 12, 15.4) }],
+      }),
+    },
+    {
       name: "short-last-line-clean-centred",
       kind: "clean",
       about: "type/short-last-line",

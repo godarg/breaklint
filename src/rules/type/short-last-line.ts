@@ -12,7 +12,8 @@ import { declined, layoutOutOfScope, linesOfBlock, makeFinding, num, sourceOf, t
  *
  * Three exclusions, each for a reason rather than for tidiness: a single-line paragraph has no
  * last line in the relevant sense, centred text is set that way on purpose, and the last
- * fragment of a split block continues on the next page, so its "last" line is not one.
+ * fragment of a split block continues on the next page, so its "last" line is not one. Only the
+ * paragraph's own lines count: a nested block's lines are not its closing line.
  */
 export const shortLastLine = defineRule(
   {
@@ -48,7 +49,11 @@ export const shortLastLine = defineRule(
       // A fragment with a successor does not end here; its last line is a page boundary.
       if (block.fragmentCount > 1 && block.fragmentIndex < block.fragmentCount - 1) continue;
 
-      const lines = linesOfBlock(snapshot, block.nodeKey);
+      // The paragraph's own text flow only (`TextLine.ownText`): a block-level descendant's lines
+      // are recorded under the paragraph too, and the last of them is that block's closing line,
+      // not the paragraph's. Text in an inline-block badge or key cap is part of the line box it
+      // sits on; the collector groups it there instead of making it a line of its own.
+      const lines = linesOfBlock(snapshot, block.nodeKey).filter((line) => line.ownText);
       if (lines.length < 2) continue;
       candidates += 1;
 

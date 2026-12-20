@@ -19,6 +19,11 @@ A warning and nothing stronger: the same characters are legitimate as the inch m
 
 A digit immediately before the character exempts it. A program quotation inside `code` is excluded structurally.
 
+Only printed text is measured. Text inside `script`, `style`, `noscript`, `template`, `title` and
+SVG `desc`/`metadata`, and text the page does not print (`display: none`, `visibility: hidden` on
+every fragment of its block), is excluded with the evaluation reason `text-not-rendered` and is
+not a candidate.
+
 Configuration may add ancestor tag names with `excludeTags`, for example
 `{"rules":{"type/straight-quotes":{"excludeTags":["samp"]}}}`. These are HTML tag names, not CSS
 selectors; they are lower-cased and deduplicated before the rule runs.

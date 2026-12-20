@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import { makeFinding, sourceOf, targetEvaluation } from "../shared.ts";
-import { isExcludedRun, pageOfBlock } from "./shared-type.ts";
+import { exclusionReason, isExcludedRun, pageOfBlock } from "./shared-type.ts";
 
 /** Space, U+002D, space. Not an en dash, not an em dash — the character that is wrong here. */
 const SPACED_HYPHEN = / - /gu;
@@ -51,7 +51,7 @@ export const spacedHyphen = defineRule(
       // Counting it as declined would make coverage look worse than it is.
       if (isExcludedRun(run, locale, extra)) {
         candidates -= 1;
-        evaluations.push(targetEvaluation({ ruleId: "type/spaced-hyphen", keyType: "block", nodeKey: run.blockKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: "configured-or-semantic-text-exclusion" }));
+        evaluations.push(targetEvaluation({ ruleId: "type/spaced-hyphen", keyType: "block", nodeKey: run.blockKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: exclusionReason(run) }));
         continue;
       }
       measured += 1;

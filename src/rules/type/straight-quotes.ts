@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import { makeFinding, sourceOf, targetEvaluation } from "../shared.ts";
-import { isExcludedRun, pageOfBlock } from "./shared-type.ts";
+import { exclusionReason, isExcludedRun, pageOfBlock } from "./shared-type.ts";
 
 /**
  * type/straight-quotes — a typewriter quote in typeset German prose.
@@ -41,7 +41,7 @@ export const straightQuotes = defineRule(
       candidates += 1;
       if (isExcludedRun(run, locale, extra)) {
         candidates -= 1;
-        evaluations.push(targetEvaluation({ ruleId: "type/straight-quotes", keyType: "block", nodeKey: run.blockKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: "configured-or-semantic-text-exclusion" }));
+        evaluations.push(targetEvaluation({ ruleId: "type/straight-quotes", keyType: "block", nodeKey: run.blockKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: exclusionReason(run) }));
         continue;
       }
       measured += 1;

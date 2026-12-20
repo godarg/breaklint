@@ -34,6 +34,19 @@ export function isExcludedRun(run: TextRun, locale: string, extraTags: readonly 
   return false;
 }
 
+/**
+ * Why an excluded run is excluded, as the evaluation's `reason`: `text-not-rendered` for text the
+ * page never printed (inside `<script>`, `<style>`, `<noscript>`, `<template>`, `<title>` or SVG
+ * metadata, or hidden by the stylesheet — `TextRun.excludeReason` starts with `not-rendered:`), and
+ * `configured-or-semantic-text-exclusion` for everything `isExcludedRun` adds (code-like tags, a
+ * different language, `excludeTags`). Neither counts as a candidate.
+ */
+export function exclusionReason(run: TextRun): string {
+  return run.excluded && run.excludeReason?.startsWith("not-rendered:") === true
+    ? "text-not-rendered"
+    : "configured-or-semantic-text-exclusion";
+}
+
 export function runsOf(snapshot: Snapshot): TextRun[] {
   return snapshot.textRuns;
 }
