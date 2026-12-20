@@ -48,5 +48,6 @@ export function shadowingPeers(cwd: string): { name: string; dir: string; versio
 export function main(): Promise<void>;
 export const REPORTER_MODULE: string;
 export const PUBLIC_FORMAT_EXPORT: string;
-export function emitAnnotations(reporters: { render(report: unknown, format: string): string }, report: unknown): boolean;
-export function loadReporters(root: string): Promise<{ render(report: unknown, format: string, options?: { colour?: boolean }): string; source: "public" | "legacy" }>;
+/** `render` is the installed breaklint's: before 0.12.0 it may throw or return undefined for `github`. */
+export function emitAnnotations(reporters: { render(report: unknown, format: string): unknown }, report: unknown): boolean;
+export function loadReporters(root: string): Promise<{ render(report: unknown, format: string, options?: { colour?: boolean; uncapped?: boolean }): string; source: "public" | "legacy" }>;
