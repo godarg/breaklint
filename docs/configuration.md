@@ -122,7 +122,7 @@ For `type/spaced-hyphen` and `type/straight-quotes`, `excludeTags` is a list of 
 as `samp` or `span`. It is not a CSS selector list. Values are lower-cased, deduplicated and sorted
 before use and fingerprinting. The older misleading name `excludeSelectors` is not accepted.
 
-The optional table checks are `layout/table-header-not-repeated` (enablement only) and
+The table checks are `layout/table-header-not-repeated` (enablement only) and
 `layout/table-column-drift` (`maxColumnDriftPx`, default 2 CSS px). The latter accepts a finite
 non-negative number as a chosen warning tolerance. It does not relax the source-membership or
 geometry requirements. For example:

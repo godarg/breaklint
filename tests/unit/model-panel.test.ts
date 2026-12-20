@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { PROFILES } from "../../src/config/contract.ts";
+import { DEFAULT_PROFILE_COVERAGE_FLOORS, PROFILES } from "../../src/config/contract.ts";
 import { ALL_RULES, RULES_BY_ID } from "../../src/rules/index.ts";
 import {
   MODEL_PANEL,
@@ -83,6 +83,21 @@ describe("every surface renders the same record", () => {
       assert.equal(text.split(PANEL_BEGIN(rule.id)).length - 1, 1, `${rule.id}: begin marker`);
       assert.equal(text.split(PANEL_END(rule.id)).length - 1, 1, `${rule.id}: end marker`);
       assert.ok(text.includes(panelBlock(rule)), `docs/rules/${pageNameFor(rule)} is stale — run npm run docs:rules:write`);
+    }
+  });
+
+  it("a rule page calls its rule off by default or optional only when the default profile leaves it off", () => {
+    // Red in the 0.12.0 candidate: both table pages still said "Off in the default profile" and
+    // "This optional warning" after the table checks were turned on at floor 0.
+    const dir = new URL("../../docs/rules/", import.meta.url);
+    const OFF = /off in the default profile|off by default|default-off|optional (warning|check)/iu;
+    for (const rule of ALL_RULES) {
+      const text = readFileSync(new URL(pageNameFor(rule), dir), "utf8").replace(/\s+/gu, " ");
+      const on = PROFILES.default.enabledByDefault(rule);
+      assert.equal(OFF.test(text), !on, `docs/rules/${pageNameFor(rule)}: ${on ? "says off/optional, but the default profile runs it" : "never says it is off by default"}`);
+      if (Object.hasOwn(DEFAULT_PROFILE_COVERAGE_FLOORS, rule.id)) {
+        assert.match(text, new RegExp(`coverage floor ${DEFAULT_PROFILE_COVERAGE_FLOORS[rule.id]}\\b`, "u"), `docs/rules/${pageNameFor(rule)}: default floor`);
+      }
     }
   });
 

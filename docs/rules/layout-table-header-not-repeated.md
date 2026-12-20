@@ -1,6 +1,6 @@
 # layout/table-header-not-repeated
 
-This optional warning checks a table's existing authored header against its actual printed continuation fragments. It does not invent a header from the first data row. An explicit `thead`, or the initial contiguous all-`th` rows of an older table, supplies the reference. The first visible fragment must contain that header. Each continuation with visible data is checked for the same visible header cells.
+This warning checks a table's existing authored header against its actual printed continuation fragments. It does not invent a header from the first data row. An explicit `thead`, or the initial contiguous all-`th` rows of an older table, supplies the reference. The first visible fragment must contain that header. Each continuation with visible data is checked for the same visible header cells.
 
 The snapshot binds source row/cell identities, order, content and regular column spans (`rowSpan === 1` with uniform total column width per row) to measured cells. Repeated header clones and simple full-width or grouped `colspan` rows are allowed; duplicated or partly split data rows, `rowSpan > 1`, irregular column totals, missing source membership and changed content decline. A `rowspan` in the table header, the common grouped header with a spanning first column, still declines; the decline's `detail` names it as `rowSpan > 1 in thead`. Headerless tables decline rather than receive an invented missing-header warning. Table and ancestor multicolumn/vertical flow decline. A missing inventory in a stored snapshot is an explicit nonmeasurement. A wholly hidden authored table is excluded only with an observed hidden block witness.
 
@@ -10,7 +10,7 @@ When the initial fragment contains only the header, the finding also names that 
 first data-row page. Check a local header/first-row keep before addressing later repeated
 headers. This is measured context, not proof of the break cause.
 
-Off in the default profile; strict and explicit enablement run it. `calibrated: false`; source membership and PDF controls validate the bounded check, not population accuracy. Repair advice is untested.
+On in the default profile since 0.12.0, at coverage floor 0: declines are listed, never exit 4; strict runs it at floor 1. `calibrated: false`; source membership and PDF controls validate the bounded check, not population accuracy. Repair advice is untested.
 
 ## Model panel
 
