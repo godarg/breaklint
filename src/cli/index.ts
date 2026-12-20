@@ -229,9 +229,11 @@ usage
   breaklint bundle <report.json> --out-dir <dir> [--evidence-dir <dir>] [--title <text>] [--theme light|dark] [--comparison <file>] [--max-findings <n>]
   breaklint render <report.json> --format <format> [--out <file>]
   breaklint doctor [--json] [--launch] [--config <file>] [--out-dir <dir>]
+  breaklint rules [--json]
 
   The subcommands have their own options, ranges and exit codes:
-      breaklint compare --help, context --help, bundle --help, render --help, doctor --help
+      breaklint compare --help, context --help, bundle --help, render --help, doctor --help,
+      rules --help
 
   There is no directory recursion and no glob expansion in the tool. Use the shell:
       breaklint docs/**/*.html

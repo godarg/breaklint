@@ -114,3 +114,11 @@ A block fragments across a page break and the fragment OPENING the next page car
 </p>
 ```
 
+
+## History moved from the rule page (0.12.0)
+
+- The earlier justification for the warning-only severity was itself unmeasured: *in 230 runs no
+  violation occurred*. A run that fails to produce a case has not shown the case does not exist; the
+  6+3 split is now pinned by `tests/live/fragmentation-levers.test.ts`.
+- Earlier versions of the rule page and of the advice said Chromium ignores `widows` under Paged.js
+  without having asked the browser.

@@ -37,6 +37,10 @@ One of two rules that carry `error`. Two directly measured heights, a structural
 
 `calibrated: false`. The boundary is structural (the page's content box), not a fitted number.
 
+<!-- begin generated model panel: layout/unbreakable-block-too-tall -->
+**Model panel** (0.12.0): too few findings to judge; 0 of 2 confirmed (too few to judge), 3 missed on probe pages. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: layout/unbreakable-block-too-tall -->
+
 ## Remediation
 
 <!-- begin generated remediation: layout/unbreakable-block-too-tall -->

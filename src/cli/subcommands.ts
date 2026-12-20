@@ -12,10 +12,11 @@ import { READABLE_SCREEN_REPORT_SCHEMA_VERSIONS, type ReadableScreenReport } fro
 import { OUTPUT_FORMATS, READABLE_REPORT_SCHEMA_VERSIONS, type OutputFormat } from "../core/enums.ts";
 import { formatReport } from "../api/format-report.ts";
 import { doctorHelp, runDoctor } from "./doctor.ts";
+import { rulesHelp, runRules } from "./rules-list.ts";
 import { err, notice, out } from "./out.ts";
 import { assertReadableReport, assertRenderableReport } from "./report-input.ts";
 
-export const CLI_SUBCOMMANDS = new Set(["compare", "context", "bundle", "render", "doctor"]);
+export const CLI_SUBCOMMANDS = new Set(["compare", "context", "bundle", "render", "doctor", "rules"]);
 
 /**
  * The exit contract of the subcommands, in one place so the help texts and the code cannot drift.
@@ -47,6 +48,7 @@ export const SUBCOMMAND_EXIT_CODES: Readonly<Record<string, readonly (readonly [
     [2, "at least one check failed (its line names a fix), or an invalid invocation"],
     [3, NOT_WRITTEN],
   ],
+  rules: [[0, "the list was written"], [2, "an invalid invocation"], [3, NOT_WRITTEN]],
 };
 
 function exitCodeHelp(name: string): string {
@@ -310,6 +312,9 @@ ${exitCodeHelp(name)}`;
   if (name === "doctor") {
     return doctorHelp(exitCodeHelp(name));
   }
+  if (name === "rules") {
+    return rulesHelp(exitCodeHelp(name));
+  }
   return `usage: breaklint bundle <report.json> --out-dir <dir> [--evidence-dir <dir>] [--title <text>] [--theme light|dark] [--comparison <file>] [--max-findings <n>]
 
 Writes a self-contained offline report bundle (report.json, context.json, bundle.json, report.html,
@@ -559,6 +564,7 @@ export async function runSubcommand(name: string, argv: readonly string[]): Prom
     if (name === "bundle") return runBundle(argv);
     if (name === "render") return runRender(argv);
     if (name === "doctor") return await runDoctor(argv);
+    if (name === "rules") return runRules(argv);
     throw new UsageError(`unknown subcommand ${name}`);
   } catch (error) {
     if (error instanceof UsageError) {

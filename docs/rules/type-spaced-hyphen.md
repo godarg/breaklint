@@ -39,6 +39,10 @@ human-checked truth; no such corpus exists for this project. Every finding says 
 report says so in `measurement.calibrated`. That is the honest state, not a defect — but it is
 also why this rule ships with the severity it has.
 
+<!-- begin generated model panel: type/spaced-hyphen -->
+**Model panel** (0.12.0): not observed; no finding in the panel corpus. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: type/spaced-hyphen -->
+
 ## Remediation
 
 <!-- begin generated remediation: type/spaced-hyphen -->

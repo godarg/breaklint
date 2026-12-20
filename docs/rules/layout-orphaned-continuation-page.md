@@ -43,6 +43,10 @@ else opening the next page means the page ended early, and it is judged.
 
 `calibrated: false`: the threshold is not fitted to real documents.
 
+<!-- begin generated model panel: layout/orphaned-continuation-page -->
+**Model panel** (0.12.0): too few findings to judge; 2 of 2 confirmed (too few to judge), median impact 3 of 3, 1 missed on probe pages. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: layout/orphaned-continuation-page -->
+
 ## Remediation
 
 <!-- begin generated remediation: layout/orphaned-continuation-page -->
@@ -80,5 +84,5 @@ A continuation page holds only a tiny trailing fragment of an earlier block. Tig
 <h1 class="chapter">Chapter two</h1>
 ```
 
-Illustrative: the advice ships `tested: false`. The maintainers' record of the measurements behind this rule is
+Illustrative: the advice ships `tested: false`. The measurement record is
 [in the source repository](https://github.com/godarg/breaklint/blob/v0.11.1/maintainers/rule-notes/layout-orphaned-continuation-page.md).

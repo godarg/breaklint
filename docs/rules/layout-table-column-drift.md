@@ -11,6 +11,12 @@ a small difference can remain readable even when shared tracks would be more con
 
 Off in the default profile; strict and explicit enablement run it. `calibrated: false`; bounded geometry/PDF controls are separate from human evaluation and population calibration. Repair advice is untested.
 
+## Model panel
+
+<!-- begin generated model panel: layout/table-column-drift -->
+**Model panel** (0.12.0): supported; 32 of 35 confirmed (95 % interval 0.78–0.97), median impact 2 of 3. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: layout/table-column-drift -->
+
 ## Remediation
 
 <!-- begin generated remediation: layout/table-column-drift -->

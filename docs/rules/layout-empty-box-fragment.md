@@ -6,7 +6,6 @@
 | threshold | none: a fragment with no line and no image |
 | proof source | — |
 | calibrated | **no** |
-| default | off; `--profile strict` or `rules: { "layout/empty-box-fragment": true }` runs it |
 
 ## What is checked
 
@@ -14,8 +13,7 @@ A bordered or shaded box breaks at a page and leaves a fragment with no text or 
 
 ## Why
 
-A blind three-model panel found this on the maintainer's own books and rated it a defect every time: a
-quotation box breaks at the page end, and its left bar, background and top padding stay behind
+A quotation box breaks at the page end, and its left bar, background and top padding stay behind
 while every line moves to the next page. No other rule sees it, because the fragment has no line
 to judge. It usually happens when the box's first children are chained with `break-after: avoid`
 (a label and a stamp kept with the first paragraph): the paginator then carries all of them over.
@@ -35,8 +33,12 @@ outside the coverage base; multicolumn and vertical flow are declined.
 
 ## Calibration
 
-`calibrated: false`. Built from the panel's finding; its own findings have not yet been judged on
-the corpus, which is why it is off by default.
+`calibrated: false`. It runs by default. Maintainer record:
+[rule notes](https://github.com/godarg/breaklint/blob/v0.11.1/maintainers/rule-notes/layout-empty-box-fragment.md).
+
+<!-- begin generated model panel: layout/empty-box-fragment -->
+**Model panel** (0.12.0): supported; 20 of 20 confirmed (95 % interval 0.84–1.00), median impact 2 of 3. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: layout/empty-box-fragment -->
 
 ## Remediation
 

@@ -57,7 +57,7 @@ describe("docs/configuration.md: which values enable a rule", () => {
   it("the default profile leaves the off-by-default rule off", () => {
     const run = enabledUnder({}, "default");
     assert.equal(run.enabled, false);
-    assert.equal(run.rulesRun, 14);
+    assert.equal(run.rulesRun, 15);
     // On by default since 0.12.0, at a coverage floor of 0 (docs/configuration.md, profile table).
     assert.ok(run.tableChecks.every(check => check.enabled === true));
   });

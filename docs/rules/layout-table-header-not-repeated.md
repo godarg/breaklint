@@ -12,6 +12,12 @@ headers. This is measured context, not proof of the break cause.
 
 Off in the default profile; strict and explicit enablement run it. `calibrated: false`; source membership and PDF controls validate the bounded check, not population accuracy. Repair advice is untested.
 
+## Model panel
+
+<!-- begin generated model panel: layout/table-header-not-repeated -->
+**Model panel** (0.12.0): supported; 44 of 44 confirmed (95 % interval 0.92–1.00), median impact 2 of 3. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: layout/table-header-not-repeated -->
+
 ## Remediation
 
 <!-- begin generated remediation: layout/table-header-not-repeated -->

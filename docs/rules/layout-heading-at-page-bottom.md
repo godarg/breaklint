@@ -13,7 +13,7 @@ A heading is the last thing on a page; what it introduces begins on the next.
 
 ## Why
 
-The threshold is chosen. Using the heading's own line height rather than a fixed pixel count at least makes it scale with the typography instead of with the page size.
+The threshold is chosen; measured in the heading's own line heights, not pixels, it scales with the typography, not the page size.
 
 ## Limits and known false alarms
 
@@ -41,8 +41,12 @@ Headings inside a margin box are not measured. See [known limits](../known-limit
 
 `calibrated: false`. The threshold has not been fitted to a corpus of real documents with
 human-checked truth; no such corpus exists for this project. Every finding says so, and the
-report says so in `measurement.calibrated`. That is the honest state, not a defect — but it is
-also why this rule ships with the severity it has.
+report says so in `measurement.calibrated`. Maintainer record:
+[rule notes](https://github.com/godarg/breaklint/blob/v0.11.1/maintainers/rule-notes/layout-heading-at-page-bottom.md).
+
+<!-- begin generated model panel: layout/heading-at-page-bottom -->
+**Model panel** (0.12.0): supported; 25 of 25 confirmed (95 % interval 0.87–1.00), median impact 2 of 3, 2 missed on probe pages. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: layout/heading-at-page-bottom -->
 
 ## Remediation
 

@@ -15,7 +15,7 @@ The opening fragment of a block on a page carries fewer lines than the author as
 
 **`error` is permanently excluded.** CSS Fragmentation Level 3 §4.3 drops the widow/orphan rule when keeping it would leave too few break points. So `lines < widows` does not prove a defect — it may be exactly the relaxation the specification permits, and this version has no way to prove the relaxation was unwarranted.
 
-The earlier justification for the downgrade was itself unmeasured: *in 230 runs no violation occurred*. At `widows: 6; orphans: 6` a 9-line paragraph with room for 8 lines splits 6+3, which **is** a violation — a permitted one, because widows+orphans = 12 exceeds the 9 lines and no conforming split exists. The browser kept `orphans` and relaxed `widows`. A run that fails to produce a case has not shown the case does not exist; this one is now pinned by `tests/live/fragmentation-levers.test.ts`.
+At `widows: 6; orphans: 6` a 9-line paragraph with room for 8 lines splits 6+3, which **is** a violation — a permitted one, because widows+orphans = 12 exceeds the 9 lines and no conforming split exists. The browser kept `orphans` and relaxed `widows`; `tests/live/fragmentation-levers.test.ts` pins this case.
 
 ## Limits and known false alarms
 
@@ -25,6 +25,12 @@ The earlier justification for the downgrade was itself unmeasured: *in 230 runs 
   by its paragraph's lines, and unrecorded elements (custom elements) are not judged.
 - Nested inline layouts (a `<p>` in an `inline-block` span) can miscount lines; see the
   [measurement record](https://github.com/godarg/breaklint/blob/v0.11.1/maintainers/rule-notes/layout-widow.md).
+
+## Model panel
+
+<!-- begin generated model panel: layout/widow -->
+**Model panel** (0.12.0): supported; 20 of 21 confirmed (95 % interval 0.77–0.99), median impact 2 of 3. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: layout/widow -->
 
 ## Remediation
 
@@ -37,8 +43,7 @@ A block fragments across a page break and the fragment OPENING the next page car
 > property, but it cuts every page where the browser's own column fragmentation broke, and the
 > browser honours `widows` there: over one geometry, `widows` 1, the initial 2 and 5 split a
 > 9-line paragraph 8+1, 7+2 and 4+5. `tests/live/fragmentation-levers.test.ts` pins those splits
-> and goes red when the browser stops producing them. Earlier versions of this page and of the
-> advice said the opposite without having asked the browser.
+> and goes red when the browser stops producing them.
 >
 > The value is also this rule's threshold, so changing it moves the threshold and is not a fix.
 > What is left for this rule to report is a split the browser had to relax.

@@ -44,7 +44,7 @@ table { border-collapse: collapse; } th, td { border: 1px solid black; padding: 
       const report = runDocument(input, { activeRules: config.activeRules, optionsByRule: config.optionsByRule,
         coverageFloors: coverageFloorMap(config), failOn: config.failOn }).report;
       assert.notEqual(report.exitReason, "checker-crashed", variant.name);
-      assert.equal(Object.keys(report.coverage).length, 14, variant.name);
+      assert.equal(Object.keys(report.coverage).length, 15, variant.name);
       const tables = runDocument(input, { activeRules: [tableHeaderNotRepeated, tableColumnDrift], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
       if (variant.supported) {
         assert.equal(input.snapshot.tableIndex?.complete, true);

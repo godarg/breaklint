@@ -39,6 +39,10 @@ human-checked truth; no such corpus exists for this project. Every finding says 
 report says so in `measurement.calibrated`. That is the honest state, not a defect — but it is
 also why this rule ships with the severity it has.
 
+<!-- begin generated model panel: type/straight-quotes -->
+**Model panel** (0.12.0): too few findings to judge; 2 of 3 confirmed (too few to judge), median impact 1 of 3. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: type/straight-quotes -->
+
 ## Remediation
 
 <!-- begin generated remediation: type/straight-quotes -->

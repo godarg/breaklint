@@ -19,6 +19,7 @@
  */
 
 import { INTERACTION_LEVERS, INTERACTION_SCOPES, type Rule } from "../src/core/rule.ts";
+import { MODEL_PANEL, panelEntryFor, panelSummary, panelVerdict } from "../src/rules/model-panel.ts";
 
 export const BEGIN = (id: string) => `<!-- begin generated remediation: ${id} -->`;
 export const END = (id: string) => `<!-- end generated remediation: ${id} -->`;
@@ -52,6 +53,70 @@ export function generatedBlock(rule: Rule): string {
   return `${BEGIN(rule.id)}\n${body}\n${END(rule.id)}`;
 }
 
+export const PANEL_BEGIN = (id: string) => `<!-- begin generated model panel: ${id} -->`;
+export const PANEL_END = (id: string) => `<!-- end generated model panel: ${id} -->`;
+
+const VERDICT_WORDS = {
+  "supported": "supported",
+  "mixed": "mixed",
+  "not-supported": "not supported",
+  "too-few": "too few findings to judge",
+  "not-observed": "not observed",
+} as const;
+
+/**
+ * The page's model-panel line, rendered from `MODEL_PANEL` (src/rules/model-panel.ts) and nothing
+ * else, so the page, `breaklint rules` and docs/model-panel.md cannot state different numbers.
+ */
+export function panelBlockBody(rule: Pick<Rule, "id">): string {
+  const entry = panelEntryFor(rule.id);
+  const head = `**Model panel** (${MODEL_PANEL.release})`;
+  const method = "Not a calibration: [method](../model-panel.md).";
+  if (entry === undefined) return `${head}: not judged. ${method}`;
+  const verdict = panelVerdict(entry);
+  const facts = [panelSummary(entry)];
+  if (entry.medianImpact !== null) facts.push(`median impact ${entry.medianImpact} of 3`);
+  if (entry.missedOnProbes > 0) facts.push(`${entry.missedOnProbes} missed on probe pages`);
+  return `${head}: ${VERDICT_WORDS[verdict]}; ${facts.join(", ")}. ${method}`;
+}
+
+export function panelBlock(rule: Pick<Rule, "id">): string {
+  return `${PANEL_BEGIN(rule.id)}\n${panelBlockBody(rule)}\n${PANEL_END(rule.id)}`;
+}
+
+export const TABLE_BEGIN = "<!-- begin generated model panel table -->";
+export const TABLE_END = "<!-- end generated model panel table -->";
+
+/** The per-rule table of docs/model-panel.md, in registry order. */
+export function panelTable(rules: readonly Pick<Rule, "id">[]): string {
+  const rows = rules.map((rule) => {
+    const entry = panelEntryFor(rule.id);
+    if (entry === undefined) return `| [\`${rule.id}\`](rules/${pageNameFor(rule)}) | not judged | | | |`;
+    const decided = entry.confirmed + entry.rejected;
+    return `| [\`${rule.id}\`](rules/${pageNameFor(rule)}) | ${VERDICT_WORDS[panelVerdict(entry)]} | ${entry.judged === 0 ? "–" : `${entry.confirmed} / ${decided}${entry.undecided > 0 ? ` (+${entry.undecided} undecided)` : ""}`} | ${entry.medianImpact ?? "–"} | ${entry.missedOnProbes} |`;
+  });
+  const judges = MODEL_PANEL.judges.map((judge) => `${judge.vendor} ${judge.model}`).join(", ");
+  const tieBreak = MODEL_PANEL.tieBreak.map((judge) => `${judge.vendor} ${judge.model}`).join(", ");
+  const falseYes = MODEL_PANEL.decoys.falseYesPerJudge.join(", ");
+  return [
+    TABLE_BEGIN,
+    `Run of ${MODEL_PANEL.date} on the findings of ${MODEL_PANEL.release}. Corpus: ${MODEL_PANEL.corpus}, ` +
+      `${MODEL_PANEL.pages} pages, plus ${MODEL_PANEL.probePages} pairs of probe pages without findings. Judges: ${judges}; ` +
+      `tie-break: ${tieBreak}. Gold items answered correctly by the panel majority: ` +
+      `${MODEL_PANEL.gold.panelMajorityCorrect} of ${MODEL_PANEL.gold.items}. False "yes" on ` +
+      `${MODEL_PANEL.decoys.items} decoys, per judge: ${falseYes}.`,
+    "",
+    "| Rule | Panel | Confirmed / decided | Median impact | Missed on probes |",
+    "|---|---|---:|---:|---:|",
+    ...rows,
+    TABLE_END,
+  ].join("\n");
+}
+
+export function rewriteTableText(text: string, rules: readonly Pick<Rule, "id">[]): { text: string; status: PageStatus } {
+  return rewriteBlock(text, TABLE_BEGIN, TABLE_END, panelTable(rules));
+}
+
 export type PageStatus = "current" | "rewritten" | "no-markers";
 
 export function markerPairCount(text: string, rule: Rule): { begins: number; ends: number } {
@@ -59,17 +124,31 @@ export function markerPairCount(text: string, rule: Rule): { begins: number; end
   return { begins: count(BEGIN(rule.id)), ends: count(END(rule.id)) };
 }
 
-export function rewritePageText(text: string, rule: Rule): { text: string; status: PageStatus } {
+function rewriteBlock(
+  text: string,
+  begin: string,
+  end: string,
+  wanted: string,
+): { text: string; status: PageStatus } {
   // Exactly one pair, or none. `indexOf` would silently bind to the first pair and leave a second,
   // contradicting block below it untouched and unseen — a page could then carry the generated
   // advice and, further down, its opposite.
-  const pairs = markerPairCount(text, rule);
-  if (pairs.begins !== 1 || pairs.ends !== 1) return { text, status: "no-markers" };
-  const begin = text.indexOf(BEGIN(rule.id));
-  const end = text.indexOf(END(rule.id));
-  if (begin === -1 || end === -1 || end < begin) return { text, status: "no-markers" };
-  const current = text.slice(begin, end + END(rule.id).length);
-  const wanted = generatedBlock(rule);
+  const count = (needle: string) => text.split(needle).length - 1;
+  if (count(begin) !== 1 || count(end) !== 1) return { text, status: "no-markers" };
+  const from = text.indexOf(begin);
+  const to = text.indexOf(end);
+  if (to < from) return { text, status: "no-markers" };
+  const current = text.slice(from, to + end.length);
   if (current === wanted) return { text, status: "current" };
-  return { text: text.slice(0, begin) + wanted + text.slice(end + END(rule.id).length), status: "rewritten" };
+  return { text: text.slice(0, from) + wanted + text.slice(to + end.length), status: "rewritten" };
+}
+
+/** Both generated blocks: the remediation and the model-panel line. */
+export function rewritePageText(text: string, rule: Rule): { text: string; status: PageStatus } {
+  const remediation = rewriteBlock(text, BEGIN(rule.id), END(rule.id), generatedBlock(rule));
+  if (remediation.status === "no-markers") return remediation;
+  const panel = rewriteBlock(remediation.text, PANEL_BEGIN(rule.id), PANEL_END(rule.id), panelBlock(rule));
+  if (panel.status === "no-markers") return panel;
+  const status = remediation.status === "current" && panel.status === "current" ? "current" : "rewritten";
+  return { text: panel.text, status };
 }

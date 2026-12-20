@@ -106,13 +106,13 @@ describe("Configuration Contract v1", () => {
    * notion of "enabled" but the rule list an engine would actually run (`activeRules`) and its
    * complement (`disabledRuleIds`), which is what a report prints.
    */
-  it("keeps the four off-by-default rules disabled while preserving explicit enablement", () => {
+  it("keeps the three off-by-default rules disabled while preserving explicit enablement", () => {
     const OFF = "layout/half-empty-page";
 
     const defaults = resolve();
     assert.equal(defaults.activeRules.some((rule) => rule.id === OFF), false, "default profile still runs it");
-    assert.deepEqual(defaults.disabledRuleIds, [OFF, "figure/caption-separated", "figure/dangling-reference", "layout/empty-box-fragment"], "four measured registry rules are off by default");
-    assert.equal(defaults.activeRules.length, ALL_RULES.length - 4);
+    assert.deepEqual(defaults.disabledRuleIds, [OFF, "figure/caption-separated", "figure/dangling-reference"], "three measured registry rules are off by default");
+    assert.equal(defaults.activeRules.length, ALL_RULES.length - 3);
     assert.equal(defaults.sources[configPointer("rules", OFF, "enabled")], "default");
 
     const strict = resolve({ profile: "strict" });

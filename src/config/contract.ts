@@ -77,16 +77,17 @@ export interface ProfileDefinition {
  * The threshold was NOT lowered instead. 0.60 is uncalibrated; replacing it with a second
  * uncalibrated number would move the noise rather than account for it.
  *
- * `layout/empty-box-fragment` (0.12.0) is off for a different reason: it was built from a blind
- * panel's finding on our own products and has not yet had its own findings judged on that corpus.
- * The two figure rules are off because they never fired there, so nothing says how they read.
+ * The two figure rules are off because they never fired on the model panel's corpus, so nothing
+ * says how their findings read. `layout/empty-box-fragment` (0.12.0) was built from a defect that
+ * panel saw and no rule reported; its own 20 findings there were then judged blind, all confirmed,
+ * so it runs by default from its first release.
  *
  * `layout/table-header-not-repeated` and `layout/table-column-drift` were off until 0.12.0 for
  * want of evidence, not for evidence against them. The model panel of 0.12.0 (docs/model-panel.md,
  * src/rules/model-panel.ts) confirmed nearly all of their findings on ten printed guides, so they
  * run by default from 0.12.0 on. That is a reading of precision on one corpus, not a calibration.
  */
-export const OFF_BY_DEFAULT_RULE_IDS: ReadonlySet<string> = new Set(["layout/half-empty-page", "figure/caption-separated", "figure/dangling-reference", "layout/empty-box-fragment"]);
+export const OFF_BY_DEFAULT_RULE_IDS: ReadonlySet<string> = new Set(["layout/half-empty-page", "figure/caption-separated", "figure/dangling-reference"]);
 
 /**
  * Default-profile coverage floors that differ from the severity's floor.

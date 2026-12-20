@@ -48,6 +48,10 @@ run with exit 4 rather than a guessed result.
 [validation architecture](https://github.com/godarg/breaklint/blob/v0.11.1/maintainers/validation/architecture.md)
 describes how it is checked against an independent geometry implementation.
 
+<!-- begin generated model panel: svg/text-overflows-viewport -->
+**Model panel** (0.12.0): not observed; no finding in the panel corpus. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: svg/text-overflows-viewport -->
+
 ## Remediation
 
 <!-- begin generated remediation: svg/text-overflows-viewport -->

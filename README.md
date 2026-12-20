@@ -31,11 +31,12 @@ error svg/text-overflows-viewport  page 5
   detail     This text extends 72.00 px beyond the SVG viewport …
   …
 
-inputs found: 1 · pages analysed: 5 · rules run: 14 · …
+inputs found: 1 · pages analysed: 5 · rules run: 15 · …
 ```
 
-**No threshold is calibrated:** fixtures show that each rule does what it says, not that its
-threshold suits your documents.
+**No threshold is calibrated.** A blind panel of three AI models from three vendors re-read each
+rule's findings on ten printed guides; `npx breaklint rules` shows how often it agreed
+([model panel](https://github.com/godarg/breaklint/blob/v0.11.1/docs/model-panel.md)).
 
 ## Install
 
@@ -46,8 +47,7 @@ npm i -D breaklint puppeteer-core@^25.16.0 pagedjs@0.4.3 pdfjs-dist@6.2.108
 ```
 
 breaklint finds an installed Chrome or Chromium; otherwise set
-`BREAKLINT_CHROME=/path/to/chrome`. For `checkPage`, `npm i -D breaklint` is enough; the browser
-is Playwright's. `--demo` needs only `breaklint`; without `pdfjs-dist`, findings carry no page image.
+`BREAKLINT_CHROME=/path/to/chrome`. `checkPage` and `--demo` need only `breaklint`.
 
 ## Check HTML for PDF
 
@@ -65,11 +65,13 @@ error layout/unbreakable-block-too-tall  page 2
   source     …/before.html:24
 ```
 
-**Typography is checked as German (`de-DE`) by default.** For English, pass `--locale en-US` or
-set `"locale"` in `breaklint.config.json`; the `type/*` rules skip text in another `lang`.
+**Typography follows each document's `<html lang>`:** German and English are checked, other
+languages not; without `lang`, `de-DE`. `--locale` pins one.
 
-`--format` also takes html, sarif, junit and markdown. Each run writes one PNG per page and the
-checked PDF to `./breaklint-report`; `--out-dir` moves it. Options and profiles:
+`--format agent` is compact text for coding agents; `github` writes Actions annotations; also
+html, sarif, junit, markdown. `breaklint render report.json --format …` converts a saved report;
+`doctor` checks the setup. Evidence (one PNG per page, the PDF) goes to
+`./breaklint-report`. Options and profiles:
 [configuration](https://github.com/godarg/breaklint/blob/v0.11.1/docs/configuration.md).
 
 ## Check Playwright pages
@@ -105,7 +107,7 @@ options, rules and exceptions: [screen checks](https://github.com/godarg/breakli
 
 ## What is checked
 
-Print: eighteen rules. Two fail a build by default; the others warn, and four run only when enabled.
+Print: eighteen rules. Two fail a build by default; the others warn, and three run only when enabled.
 
 | rule | measures | default |
 |---|---|---|
@@ -126,6 +128,7 @@ Print: eighteen rules. Two fail a build by default; the others warn, and four ru
 | [`figure/dangling-reference`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/figure-dangling-reference.md) | a local figure link without a target | off |
 | [`layout/table-header-not-repeated`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-table-header-not-repeated.md) | a continued table without its header | warn |
 | [`layout/table-column-drift`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-table-column-drift.md) | continued columns shifting against the header | warn |
+| [`layout/empty-box-fragment`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-empty-box-fragment.md) | a split box leaving an empty fragment | warn |
 
 `--fail-on warn` lets warnings fail the run; `--profile strict` enables all eighteen.
 
@@ -144,8 +147,8 @@ All docs: [index](https://github.com/godarg/breaklint/blob/v0.11.1/docs/README.m
       dist/print/**/*.html
 ```
 
-The Action fails the step on breaklint's exit code and writes SARIF, JUnit and a step summary;
-it needs Bash 4 or newer with globstar.
+The Action fails the step on breaklint's exit code, marks each finding at its source line, and
+writes SARIF, JUnit and a step summary; it needs Bash 4 or newer with globstar.
 [CI recipe](https://github.com/godarg/breaklint/blob/v0.11.1/docs/ci-recipe.md): workflow,
 permissions, pinning.
 
@@ -159,15 +162,14 @@ permissions, pinning.
 | 3 | infrastructure: renderer, font, pagination or output failed |
 | 4 | too little was measured to judge |
 
-`checkPage` returns the same verdicts without exiting. The subcommands `compare`, `context` and
-`bundle` have their own codes:
+`checkPage` returns the same verdicts without exiting. Every report starts with `why exit N`.
+The subcommands have their own codes:
 [reporting](https://github.com/godarg/breaklint/blob/v0.11.1/docs/reporting.md#exit-codes-of-the-subcommands).
 
 ## Untrusted HTML
 
-breaklint runs the document's scripts in Chrome (fresh profile, sandbox on) and blocks page
-requests except to its own loopback origin. That is no egress control: WebSocket, WebRTC and the
-browser's own traffic pass. Check untrusted HTML in a container without network; see [SECURITY.md](https://github.com/godarg/breaklint/blob/v0.11.1/SECURITY.md).
+breaklint runs the document's scripts in Chrome and blocks page requests, but that is no egress
+control. Check untrusted HTML in a container without network; see [SECURITY.md](https://github.com/godarg/breaklint/blob/v0.11.1/SECURITY.md).
 
 ## Limits
 
@@ -176,7 +178,6 @@ browser's own traffic pass. Check untrusted HTML in a container without network;
 - **Footnotes.** A document using Paged.js footnotes ends with exit 3.
 - **macOS and Linux.** Live runs do not work on Windows.
 - **Fonts must load.** A failed font stops the run instead of producing phantom findings.
-- **Isolate foreign HTML.** The request blocking protects against mistakes, not against attacks.
 
 Not a PDF validator, visual diff or prose linter (see veraPDF, BackstopJS, vale). More
 limits: [known limits](https://github.com/godarg/breaklint/blob/v0.11.1/docs/known-limits.md).
@@ -185,8 +186,8 @@ limits: [known limits](https://github.com/godarg/breaklint/blob/v0.11.1/docs/kno
 
 breaklint was written with AI assistance: code, tests and documentation. Rules citing a CSS
 specification or the German orthography rules were checked against the published text and
-against measurements in a real browser. breaklint contains no language model and sends
-no document anywhere.
+against measurements in a real browser; the model panel used AI judges. breaklint itself
+contains no language model and sends no document anywhere.
 
 ## Help calibrate it
 
