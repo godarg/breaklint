@@ -595,6 +595,15 @@ export const SNAPSHOT_SOURCE = `(() => {
     fadedCache.set(el, value);
     return value;
   };
+  // Whether an element strictly between a text node and the block it is measured for has
+  // visibility: hidden or collapse.
+  const hiddenBetween = (node, el) => {
+    for (let at = P.parent(node); at && at !== el && P.nodeType(at) === 1; at = P.parent(at)) {
+      const visibility = P.style(at, null).visibility;
+      if (visibility === "hidden" || visibility === "collapse") return true;
+    }
+    return false;
+  };
   const shown = (el) => {
     if (!el || P.nodeType(el) !== 1) return false;
     const st = P.style(el, null);
@@ -764,6 +773,10 @@ export const SNAPSHOT_SOURCE = `(() => {
       // (p { visibility: hidden } span { visibility: visible } prints the span).
       const parentStyle = P.style(P.parent(node), null);
       const nodeVisible = shown(P.parent(node));
+      // Hidden text inside a hidden descendant forms no line, as before: a visibility: hidden span
+      // makes no visible line box of its own. Hidden because the block itself is hidden, it forms
+      // an invisible line (TextLine.visible false); shown again inside a hidden descendant, a line.
+      if (!nodeVisible && hiddenBetween(node, el)) { printed.set(node, false); continue; }
       let laidOut = false;
       for (const r of P.range(node)) {
         if (r.width <= 0 || r.height <= 0) continue;
