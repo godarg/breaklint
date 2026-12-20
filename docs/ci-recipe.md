@@ -107,7 +107,7 @@ Security for code scanning.
 step passes on exit 1 with a warning). `fail-on: never` instead changes breaklint's own gate, so
 the exit code no longer shows findings.
 
-Path expansion needs Bash 4 with globstar (macOS `/bin/bash` 3.2 lacks it). Without it, a
+Path expansion needs Bash 4 or newer with globstar (macOS `/bin/bash` 3.2 lacks it). Without it, a
 failed install, an unsupported runner or a missing report ends with exit 3; an invalid input, 2.
 
 ## Inputs

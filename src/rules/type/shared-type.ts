@@ -37,16 +37,23 @@ export function isExcludedRun(run: TextRun, locale: string, extraTags: readonly 
   return false;
 }
 
-/** Reason a text run is not a candidate for this document, or null when it is one. */
+/**
+ * Why a run is not a candidate for this document, as the evaluation's `reason`, or null when it is
+ * one: `text-not-rendered` for text the page never printed (inside `<script>`, `<style>`,
+ * `<noscript>`, `<template>`, `<title>` or SVG metadata, or hidden by the stylesheet —
+ * `TextRun.excludeReason` starts with `not-rendered:`); `configured-or-semantic-text-exclusion` for
+ * everything `isExcludedRun` adds (code-like tags, a different language, `excludeTags`); and
+ * `language-without-type-convention` when locale `auto` resolved to a language without a documented
+ * convention (src/core/locale.ts). None counts as a candidate.
+ */
 export function exclusionReason(
   run: TextRun,
   locale: string,
   extraTags: readonly string[],
   documentLocale: RuleContext["documentLocale"],
 ): string | null {
+  if (run.excluded && run.excludeReason?.startsWith("not-rendered:") === true) return "text-not-rendered";
   if (isExcludedRun(run, locale, extraTags)) return "configured-or-semantic-text-exclusion";
-  // Locale `auto` resolved to a language without a documented convention (src/core/locale.ts):
-  // the run is in the document's language, but the rules have no standard to judge it by.
   if (documentLocale?.typeConvention === false) return "language-without-type-convention";
   return null;
 }

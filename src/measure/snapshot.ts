@@ -82,6 +82,19 @@ export interface SourceModel {
   htmlLang?: string | null;
 }
 
+/**
+ * Elements whose text is part of the source but never printed: the contents of a script, a style
+ * sheet, a `<noscript>` (raw text while scripting is on, which it is under Paged.js), a
+ * `<template>` (parse5 keeps it outside the tree, listed for completeness), a `<title>` and SVG
+ * metadata (`<desc>`, `<metadata>`; an SVG `<title>` is the same tag). A text run inside one is
+ * recorded as `excluded` with `excludeReason` `not-rendered:<tag>`, so no text rule counts it.
+ * Measured before: an inline `<script>` in a chapter section made `type/straight-quotes` report
+ * 33, 198 and 39 "occurrences" of JavaScript string quotes on three real chapters.
+ */
+export const NON_RENDERED_TEXT_TAGS: ReadonlySet<string> = new Set([
+  "script", "style", "noscript", "template", "title", "desc", "metadata",
+]);
+
 const SOURCE_BLOCK_TAGS = new Set([
   "address", "article", "aside", "blockquote", "caption", "dd", "details", "div", "dl", "dt",
   "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6",
@@ -226,6 +239,7 @@ export function buildSourceModel(
     currentSid: string | null,
     currentSourceBlockIndex: number | null,
     inheritedLang: string,
+    nonRenderedTag: string | null = null,
   ): void => {
     if (isElement(node)) {
       elementCount += 1;
@@ -264,8 +278,10 @@ export function buildSourceModel(
       if (node.tagName.toLowerCase() === "style") {
         uriRefs.push(...cssUriParts(textOf(node), file, distributionRoot, "style-sheet"));
       }
+      const tag = node.tagName.toLowerCase();
+      const ownNonRendered = nonRenderedTag ?? (NON_RENDERED_TEXT_TAGS.has(tag) ? tag : null);
       for (const child of (node as { childNodes?: Node[] }).childNodes ?? []) {
-        walk(child, [node, ...ancestors], sid, ownSourceBlockIndex, lang);
+        walk(child, [node, ...ancestors], sid, ownSourceBlockIndex, lang, ownNonRendered);
       }
       return;
     }
@@ -280,12 +296,14 @@ export function buildSourceModel(
           nodeType: "text",
           ancestorTags: ancestors.map((a) => a.tagName.toLowerCase()),
           lang: inheritedLang,
-          excluded: false,
+          ...(nonRenderedTag === null
+            ? { excluded: false }
+            : { excluded: true, excludeReason: `not-rendered:${nonRenderedTag}` }),
         });
       }
     }
     for (const child of (node as { childNodes?: Node[] }).childNodes ?? []) {
-      walk(child, ancestors, currentSid, currentSourceBlockIndex, inheritedLang);
+      walk(child, ancestors, currentSid, currentSourceBlockIndex, inheritedLang, nonRenderedTag);
     }
   };
 
@@ -382,6 +400,18 @@ interface RawBlock extends Omit<BlockRecord, "authorId" | "blockSignature" | "fr
   sourceOrder: number;
   sourceIdentity: string;
   plainText: string;
+  /**
+   * The text this fragment printed, when it differs from `plainText` after `printedKey`: text in a
+   * `display: none` or `visibility: hidden` descendant, or with no laid-out box, is absent. Null
+   * when every text node printed. Absent on raw snapshots written before the field existed, which
+   * then count all of their text as printed, as before.
+   */
+  printedText?: string | null;
+}
+
+/** Whitespace, soft hyphens and Paged.js's split hyphen (U+2011) never decide whether text printed. */
+export function printedKey(value: string): string {
+  return value.replace(/[\s\u00ad\u2011]+/gu, "");
 }
 
 /**
@@ -660,9 +690,34 @@ export const SNAPSHOT_SOURCE = `(() => {
     // spacing and zoom are the block's (so no <code>, <em> or spaced <span> contributes), separated
     // only by collapsible whitespace (so no &nbsp;, no preserved double space).
     const sampleWords = [];
+    // The text this fragment prints: every text node with a laid-out, visible box. Text the source
+    // holds but the page does not (a hidden span, a visibility: hidden paragraph) is absent, and the
+    // source text runs are checked against it in Node (see printedTextOf in assembleSnapshot).
+    const printed = [];
+    // Text inside an atomic inline — an unrecorded inline-block, inline-flex, inline-grid or
+    // inline-table such as a badge or a <kbd> key cap — sits on the line box around it, but its own
+    // top is offset by the element's padding, font size and vertical-align, so grouping it by top
+    // edge made it a "line" of its own. Measured: a "(5)" badge mid-line, a round "4a" legend badge
+    // before a one-line caption and an "Esc" key cap at the end of a full line each became the
+    // paragraph's closing line for type/short-last-line (5 of 28 findings on real products). Such
+    // text is grouped after the other text, with the line whose glyph boxes overlap the atomic
+    // element's box most; it widens that line and never moves its top or bottom. Only when no line
+    // overlaps it (a line box holding nothing but atomic inlines) does it form a line, as before.
+    const deferred = [];
+    const atomBoxes = new Map();
+    const ATOMIC_INLINE = /^inline-(block|flex|grid|table)$/u;
+    const atomOf = (node) => {
+      let atom = null;
+      for (let at = P.parent(node); at && at !== el && P.nodeType(at) === 1; at = P.parent(at)) {
+        if (P.closest(at, SOURCE_BLOCK_SELECTOR) === at) break;
+        if (ATOMIC_INLINE.test(P.style(at, null).display || "")) atom = at;
+      }
+      return atom;
+    };
     for (const node of textNodes(el)) {
       const value = P.text(node) || "";
       const own = containerOf(node) === el;
+      const atom = atomOf(node);
       // Text set with a word-spacing of its own — an inline element's, not the block's — was
       // widened by the author on purpose. Its gaps are not judged: each of its line pieces is one
       // unit in the word boxes, so no gap falls inside it (the block-level rule already leaves a
@@ -673,8 +728,11 @@ export const SNAPSHOT_SOURCE = `(() => {
       // (p { visibility: hidden } span { visibility: visible } prints the span).
       const parentStyle = P.style(P.parent(node), null);
       const nodeVisible = (parentStyle && parentStyle.visibility) !== "hidden";
+      let laidOut = false;
       for (const r of P.range(node)) {
         if (r.width <= 0 || r.height <= 0) continue;
+        laidOut = true;
+        if (atom) { deferred.push({ r, atom, visible: nodeVisible, own }); continue; }
         const existing = groups.find((g) => Math.abs(g.y - r.y) <= 0.5);
         const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false };
         if (nodeVisible) entry.visible = true;
@@ -683,6 +741,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height);
         if (!existing) groups.push(entry);
       }
+      if (laidOut && nodeVisible) printed.push(value);
       if (ownSpacing) {
         for (const r of P.range(node)) {
           if (r.width > 0 && r.height > 0) words.push({ text: value.trim(), x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height) });
@@ -706,9 +765,31 @@ export const SNAPSHOT_SOURCE = `(() => {
         }
       }
     }
+    const textGroups = groups.slice();
+    for (const item of deferred) {
+      if (!atomBoxes.has(item.atom)) atomBoxes.set(item.atom, P.rect(item.atom));
+      const atomBox = atomBoxes.get(item.atom);
+      const top = atomBox.y, bottom = atomBox.y + atomBox.height;
+      let host = null, best = 0;
+      for (const g of textGroups) {
+        const overlap = Math.min(bottom, g.bottom) - Math.max(top, g.y);
+        if (overlap > best) { best = overlap; host = g; }
+      }
+      const r = item.r;
+      const existing = host || groups.find((g) => Math.abs(g.y - r.y) <= 0.5);
+      const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false };
+      if (item.visible) entry.visible = true;
+      if (item.own) entry.own = true;
+      entry.x = Math.min(entry.x, r.x); entry.right = Math.max(entry.right, r.x + r.width);
+      if (!host) { entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height); }
+      if (!existing) groups.push(entry);
+    }
     groups.sort((a, b) => a.y - b.y || a.x - b.x);
-    return { groups, words: justify ? words : null, sampleWords };
+    return { groups, words: justify ? words : null, sampleWords, printedText: printed.join("") };
   };
+  // Whitespace, soft hyphens and the paginator's split hyphen (U+2011, appended where Paged.js cut
+  // a word) do not decide whether a text was printed; the same normalisation runs in Node.
+  const printedKey = (value) => (value || "").replace(/[\\s\\u00ad\\u2011]+/gu, "");
 
   // Paged.js 0.4.3 marks a hyphen at a page split by appending its glyph (U+2011 unless configured;
   // breaklint never configures it) to the text node it cut and adding pagedjs_hyphen to that node's
@@ -727,6 +808,34 @@ export const SNAPSHOT_SOURCE = `(() => {
       if (at === el) break;
     }
     return false;
+  };
+  // What a fragment paints besides text (Snapshot 8, BlockRecord.paint). A colour is fully
+  // transparent when its alpha is 0, whichever notation the browser serialises it in.
+  const transparent = (color) => !color || transparentPaint(color);
+  const INK_SELECTOR = "img,svg,canvas,video,iframe,object,embed,input,select,textarea,button,meter,progress,hr";
+  const paintOf = (el, s) => {
+    const decoration = [];
+    for (const side of ["Top", "Right", "Bottom", "Left"]) {
+      const style = s["border" + side + "Style"] || "none";
+      if (style !== "none" && style !== "hidden" && number(s["border" + side + "Width"], 0) > 0
+        && !transparent(s["border" + side + "Color"])) decoration.push("border-" + side.toLowerCase());
+    }
+    if (!transparent(s.backgroundColor)) decoration.push("background-color");
+    if ((s.backgroundImage || "none") !== "none") decoration.push("background-image");
+    if ((s.boxShadow || "none") !== "none") decoration.push("box-shadow");
+    if ((s.outlineStyle || "none") !== "none" && number(s.outlineWidth, 0) > 0 && !transparent(s.outlineColor)) {
+      decoration.push("outline");
+    }
+    decoration.sort();
+    let inkElements = 0;
+    for (const ink of P.all(el, INK_SELECTOR)) {
+      const r = P.rect(ink);
+      if (r.width <= 0 || r.height <= 0) continue;
+      const inkStyle = P.style(ink, null);
+      if (inkStyle.visibility === "hidden" || inkStyle.visibility === "collapse") continue;
+      inkElements += 1;
+    }
+    return { decoration, inkElements };
   };
   fragments.forEach((item, sourceOrder) => {
     const { page, el, sid, sourceIdentity } = item;
@@ -769,8 +878,11 @@ export const SNAPSHOT_SOURCE = `(() => {
     });
     lineBaseBySid[sourceIdentity] = base + measured.groups.length;
     fonts.add(s.fontFamily);
+    const plainText = P.text(el) || "";
     blocks.push({
-      nodeKey, sid, sourceIdentity, sourceOrder, plainText: (P.text(el) || "").replace(/\\s+/g, " ").trim(),
+      nodeKey, sid, sourceIdentity, sourceOrder, plainText: plainText.replace(/\\s+/g, " ").trim(),
+      // Null when the fragment prints all of its text, which is the common case and costs nothing.
+      printedText: printedKey(measured.printedText) === printedKey(plainText) ? null : measured.printedText,
       page: pagesEls.indexOf(page) + 1, box: box(el), tag: el.tagName.toLowerCase(),
       classList: (P.attr(el, "class") || "").split(/\\s+/u).filter(Boolean), lineHeight,
       spaceWidth: 0, spaceFacts: facts,
@@ -781,7 +893,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         fontSize, lineHeight, lang: P.attr(el, "lang") || document.documentElement.lang || "" },
       display: s.display || "", marginCopies: sid ? (marginCopiesBySid[sid] || 0) : 0,
       float: s.float || s.cssFloat || "none", position: s.position || "static",
-      boundaryHyphen: boundaryHyphenOf(el),
+      boundaryHyphen: boundaryHyphenOf(el), paint: paintOf(el, s),
       lines: measured.groups.map((_, i) => base + i), inertBreak: null,
     });
     seenBySid[sourceIdentity] = (seenBySid[sourceIdentity] || 0) + 1;
@@ -1398,7 +1510,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     }
   }
   const mappedNodeKeys = new Set<string>();
-  const blocks: BlockRecord[] = input.raw.blocks.map(({ sourceOrder: _sourceOrder, sourceIdentity, plainText, ...raw }) => {
+  const blocks: BlockRecord[] = input.raw.blocks.map(({ sourceOrder: _sourceOrder, sourceIdentity, plainText, printedText: _printedText, ...raw }) => {
     const sid = raw.sid ?? "";
     const fragmentIndex = seen.get(sourceIdentity) ?? 0;
     seen.set(sourceIdentity, fragmentIndex + 1);
@@ -1474,12 +1586,45 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
       }
     }
   }
+  // What each source block printed, over all of its fragments in order. A source run whose text
+  // does not occur in it was not printed — a span or paragraph the stylesheet hides, a
+  // `visibility: hidden` one — and is excluded like a run inside a <script>. The in-flow original
+  // of a running element (`marginCopies > 0`) prints in the margin boxes instead, so all of its
+  // text counts as printed. The test is containment after `printedKey`: a hidden run whose text
+  // also appears printed in the same block stays measured, which is the earlier behaviour.
+  const fragmentsByIdentity = new Map<string, RawBlock[]>();
+  for (const raw of input.raw.blocks) {
+    const list = fragmentsByIdentity.get(raw.sourceIdentity) ?? [];
+    list.push(raw);
+    fragmentsByIdentity.set(raw.sourceIdentity, list);
+  }
+  const identityBySourceIndex = new Map<number, string>();
+  if (!input.sourceMapInjection) {
+    for (const [identity, source] of fallbackSourceByIdentity) identityBySourceIndex.set(source.sourceBlockIndex, identity);
+  }
+  const printedByIdentity = new Map<string, string | null>();
+  const printedTextOf = (identity: string): string | null => {
+    if (printedByIdentity.has(identity)) return printedByIdentity.get(identity) ?? null;
+    const fragments = fragmentsByIdentity.get(identity) ?? [];
+    const allPrinted = fragments.some((raw) => raw.marginCopies > 0)
+      || fragments.every((raw) => raw.printedText === null || raw.printedText === undefined);
+    const printed = allPrinted ? null : printedKey(fragments.map((raw) => raw.printedText ?? raw.plainText).join(""));
+    printedByIdentity.set(identity, printed);
+    return printed;
+  };
   const textRuns: TextRun[] = input.sourceModel.runs.flatMap((run) => {
     const blockKeyValue = input.sourceMapInjection
       ? run.sid ? firstBlockBySid.get(run.sid) : undefined
       : firstBlockBySourceIndex.get(run.sourceBlockIndex);
     if (!blockKeyValue) return [];
     const { sid: _sid, sourceBlockIndex: _sourceBlockIndex, ...textRun } = run;
+    if (!textRun.excluded) {
+      const identity = input.sourceMapInjection ? run.sid : identityBySourceIndex.get(run.sourceBlockIndex);
+      const printed = identity ? printedTextOf(identity) : null;
+      if (printed !== null && !printed.includes(printedKey(textRun.text))) {
+        return [{ ...textRun, excluded: true, excludeReason: "not-rendered:not-printed", blockKey: blockKeyValue }];
+      }
+    }
     return [{ ...textRun, blockKey: blockKeyValue }];
   });
   // SVG identity is joined here, not in the page: `svgRootKey` hashes the canonicalised markup

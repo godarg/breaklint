@@ -1,0 +1,45 @@
+<!doctype html>
+<!--
+  Atomic inlines inside a paragraph's line (tests/live/printed-lines.test.ts).
+
+  THE COMPLICATION is how the collector groups text into lines: every text rectangle whose top lies
+  within 0.5 px of another's is one line. Text inside an inline-block badge sits on the same line
+  box as the words around it, but its own top is offset by the badge's padding, font size and
+  vertical alignment, so it became a "line" of its own. Sorted by top edge it could come last, and
+  type/short-last-line then judged a 20 px badge as the paragraph's closing line — 5 of 28 findings
+  on our own products, all of this class.
+
+    - mid: a number badge "(5)" inside the last line of a two-line paragraph;
+    - legend: a round legend badge "4a" before a one-line caption, which made one line read as two;
+    - key: a <kbd> inline-block "Esc" at the end of a full last line;
+    - flex: the same as mid with an inline-flex badge;
+    - nested: a paragraph whose text flow ends on a full line, followed inside it by a
+      display: block span holding one word; that span's line is its own block's, not the
+      paragraph's closing line;
+    - runt: the positive control, a genuine closing line of one short word, which must still be
+      reported.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inline badges</title>
+<style>
+  @page { size: 148mm 210mm; margin: 15mm; }
+  body { font-family: serif; font-size: 12px; line-height: 1.5; }
+  p { width: 420px; margin: 0 0 12px; text-align: left; }
+  .badge { display: inline-block; padding: 3px 6px; border-radius: 9px; background: #e3e3e3; font: 9px/1 sans-serif; vertical-align: middle; }
+  .round { display: inline-block; width: 22px; height: 22px; border-radius: 50%; background: #222; color: #fff;
+    font: bold 10px/22px sans-serif; text-align: center; vertical-align: -6px; margin-right: 6px; }
+  kbd { display: inline-block; padding: 1px 5px 2px; border: 1px solid #888; border-radius: 3px; font: 10px/1.2 monospace; }
+  .flex { display: inline-flex; align-items: center; padding: 4px 6px; background: #e3e3e3; font: 9px/1 sans-serif; vertical-align: top; }
+</style>
+</head>
+<body>
+<p id="mid">The measurement collects every text rectangle of the paragraph and groups them into lines, and this closing line has a count <span class="badge">(5)</span> in its middle.</p>
+<p id="legend"><span class="round">4a</span>Legend caption for the fourth figure, set on one line.</p>
+<p id="key">Every text rectangle of the paragraph is grouped into lines before a rule looks at them, and the closing line of this one is long and ends with a key to press, which is <kbd>Esc</kbd></p>
+<p id="flex">The measurement collects every text rectangle of the paragraph and groups them into lines, and this closing line has a flex badge <span class="flex">(7)</span> in its middle.</p>
+<p id="nested">The paragraph's own text flow ends on this full line, and a block-level span follows it inside the paragraph element: <span style="display: block">note</span></p>
+<p id="runt">This paragraph is set so that its closing line holds a single short word and nothing else at all, so it ends on a stub of a line, exactly what the rule is for:<br>it.</p>
+</body>
+</html>

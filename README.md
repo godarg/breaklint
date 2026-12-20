@@ -105,7 +105,7 @@ options, rules and exceptions: [screen checks](https://github.com/godarg/breakli
 
 ## What is checked
 
-Print: seventeen rules. Two fail a build by default; the others warn, and five run only when enabled.
+Print: eighteen rules. Two fail a build by default; the others warn, and six run only when enabled.
 
 | rule | measures | default |
 |---|---|---|
@@ -127,7 +127,7 @@ Print: seventeen rules. Two fail a build by default; the others warn, and five r
 | [`layout/table-header-not-repeated`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-table-header-not-repeated.md) | a continued table without its header | off |
 | [`layout/table-column-drift`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-table-column-drift.md) | continued columns shifting against the header | off |
 
-`--fail-on warn` lets warnings fail the run; `--profile strict` enables all seventeen.
+`--fail-on warn` lets warnings fail the run; `--profile strict` enables all eighteen.
 
 Screen (`checkPage`): `web/unexpected-horizontal-overflow`, `web/content-clipped` and
 `web/svg-text-overflows-viewport` are errors and on by default; `web/sibling-overlap`,

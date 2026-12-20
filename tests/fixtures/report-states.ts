@@ -18,9 +18,10 @@ function clone(report: Report): Report {
 }
 
 // This presentation fixture keeps its original 13-rule baseline. New figure checks require
-// authored inventory; the source-less handwritten demo cannot fabricate that coverage.
+// authored inventory, and layout/empty-box-fragment the Snapshot 8 paint facts; the source-less
+// handwritten demo (a Snapshot 7) cannot fabricate either.
 const SURFACE_BASELINE_RULES = ALL_RULES.filter(rule => !rule.id.startsWith("figure/")
-  && !["layout/table-header-not-repeated", "layout/table-column-drift"].includes(rule.id));
+  && !["layout/table-header-not-repeated", "layout/table-column-drift", "layout/empty-box-fragment"].includes(rule.id));
 function findingsBase(): Report {
   const parsed = JSON.parse(readFileSync(new URL("../../examples/demo-snapshot.json", import.meta.url), "utf8")) as {
     snapshot: Snapshot;

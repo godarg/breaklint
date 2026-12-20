@@ -117,7 +117,7 @@ reports it:
 - **Margin-box content.** A widow, an oversized block or an unfilled band inside a running header or
   footer is not judged. Generated margin content (`@top-center { content: "…" }`) never was.
 - **A running element keeps exactly one record**: the in-flow original Paged.js leaves in the page
-  content with an inline `display: none`. Snapshot 7 retains each block's computed `display` and how
+  content with an inline `display: none`. Snapshot 8 retains each block's computed `display` and how
   many margin-box copies of it Paged.js printed (`marginCopies`), so the block rules that could
   select the original — `layout/unbreakable-block-too-tall`, `layout/heading-at-page-bottom`,
   `type/excessive-word-spacing` — record it as `excluded` with the reason
@@ -308,7 +308,7 @@ not in this release. None of these readings is a calibration.
 snapshot records a block's lines from every text node beneath it and carries no parent link, so a
 wrapper and the paragraph inside it hold the same line boxes. `layout/widow` and `layout/orphan`
 count a line as a block's own when the collector saw text on it whose nearest block container is
-that block (`TextLine.ownText`, retained in Snapshot 7), and count only the run of the block's own lines next to
+that block (`TextLine.ownText`, retained in Snapshot 8), and count only the run of the block's own lines next to
 the break. The run ends at an in-flow nested block and passes over a float, a positioned box or an
 inline-level box beside the block's text, which the recorded `display`, `float` and `position` tell
 apart; and a run is judged only when the run on the other side of the break, in the block's
@@ -401,7 +401,7 @@ Source-script presence alone does not prevent this bounded measurement, but an u
 table, a missing source row or changed content does. Missing inventory, headerless tables, split
 data rows, `rowSpan > 1` or irregular `colspan` totals, multicolumn/vertical flow and unusable geometry decline. An authored
 `thead` or an initial contiguous all-`th` row run supplies the header; a data row never does.
-Snapshot 7 represents positive integer spans. Valid `rowspan="0"` row-group growth and raw
+Snapshot 8 represents positive integer spans. Valid `rowspan="0"` row-group growth and raw
 attributes outside that representation withhold the optional table inventory; enabled table
 checks decline explicitly while unrelated default checks continue. Browser recovery of malformed
 span attributes is not modeled, and an unsupported zero is never replaced by a unit span.

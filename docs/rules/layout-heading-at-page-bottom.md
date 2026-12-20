@@ -17,7 +17,10 @@ The threshold is chosen. Using the heading's own line height rather than a fixed
 
 ## Limits and known false alarms
 
-A heading with a measured block under it on the same page is not reported. The finding records
+A heading with a measured block under it on the same page is not reported. An empty fragment of a
+box whose content continues on the next page (no line, no image; Snapshot 8 paint facts) is not
+such a block: a heading followed only by one is reported whatever room remains, because what it
+introduces demonstrably started there and moved on. The finding records
 the count of following blocks and remaining heading-line heights. Its message names the outgoing
 paginator break kind and determination method, while leaving cause and author intent unknown.
 Inspect the following page and verified source before applying a keep; the threshold does not

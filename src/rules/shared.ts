@@ -577,3 +577,35 @@ export function boxlessDeclined(ruleId: string, snapshot: Snapshot, block: {
     }),
   };
 }
+
+/**
+ * What one fragment of a block holds on its page (Snapshot 8): `content` when a visible line of its
+ * own or of a descendant, or a visible replaced/form/rule element (`BlockPaint.inkElements`), is in
+ * it; `empty` when neither is; `unknown` when the snapshot carries no `paint` for it (Snapshot 5–7,
+ * a hand-built snapshot) or did not record its lines. A fragment whose box is zero by zero holds
+ * nothing either way and is `empty`.
+ *
+ * Shared by `layout/empty-box-fragment`, which reports a decorated empty fragment of a split box,
+ * and `layout/heading-at-page-bottom`, for which such a fragment is not content after a heading.
+ */
+export type FragmentContent = "content" | "empty" | "unknown";
+
+export function fragmentContent(
+  snapshot: Pick<Snapshot, "textLines">,
+  block: Pick<BlockRecord, "nodeKey" | "lines" | "paint">,
+): FragmentContent {
+  if (block.paint === undefined || block.lines === null) return "unknown";
+  if (block.paint.inkElements > 0) return "content";
+  const visible = snapshot.textLines.some((line) => line.blockKey === block.nodeKey && line.visible);
+  return visible ? "content" : "empty";
+}
+
+/**
+ * A fragment of a split block that holds nothing on its page while the block's content continues
+ * on a later page: the stub a box leaves behind at a page end. Decoration is not required here: an
+ * undecorated stub prints nothing, and is still not content after a heading.
+ */
+export function isEmptyLeadingFragment(snapshot: Pick<Snapshot, "textLines">, block: BlockRecord): boolean {
+  return block.fragmentCount > 1 && block.fragmentIndex < block.fragmentCount - 1
+    && fragmentContent(snapshot, block) === "empty";
+}

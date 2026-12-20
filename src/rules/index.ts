@@ -35,6 +35,7 @@ import { localUri } from "./artifact/local-uri.ts";
 import { captionSeparated } from "./figure/caption-separated.ts";
 import { danglingReference } from "./figure/dangling-reference.ts";
 import { tableHeaderNotRepeated, tableColumnDrift } from "./layout/table-continuation.ts";
+import { emptyBoxFragment } from "./layout/empty-box-fragment.ts";
 
 export const ALL_RULES: readonly Rule[] = Object.freeze([
   widow,
@@ -54,6 +55,7 @@ export const ALL_RULES: readonly Rule[] = Object.freeze([
   danglingReference,
   tableHeaderNotRepeated,
   tableColumnDrift,
+  emptyBoxFragment,
 ]);
 
 const seen = new Set<string>();

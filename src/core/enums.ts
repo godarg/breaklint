@@ -42,8 +42,17 @@ export const ENV_IDS = [
   "env/figure-reference-ambiguous",
   "env/table-index-unavailable",
   "env/table-structure-unsupported",
+  /** The snapshot carries no `BlockRecord.paint` for the block (Snapshot 5–7, a hand-built one). */
+  "env/block-paint-unavailable",
 ] as const;
 export type EnvId = (typeof ENV_IDS)[number];
+
+/** The parts of a box's own decoration that paint, as recorded in `BlockPaint.decoration` (Snapshot 8). */
+export const BLOCK_DECORATIONS = [
+  "background-color", "background-image", "border-bottom", "border-left", "border-right", "border-top",
+  "box-shadow", "outline",
+] as const;
+export type BlockDecoration = (typeof BLOCK_DECORATIONS)[number];
 
 /**
  * The subset of `ENV_IDS` that describes a missing capability of THIS BUILD rather than a
@@ -63,8 +72,14 @@ export type EnvId = (typeof ENV_IDS)[number];
  *
  * The list is deliberately short and enumerated here rather than derived from a naming pattern:
  * a new `env/` id must be argued into this set, not fall into it because of what it is called.
+ *
+ * `env/block-paint-unavailable` (0.12.0) is argued in: a snapshot written before Snapshot 8 has no
+ * `BlockRecord.paint` because the build that measured it could not collect it. Whether a split
+ * box's empty fragment is drawn is a fact the document has; that it is unknown is a fact about the
+ * measuring build. Charged to coverage, every re-judged stored snapshot with one split empty
+ * fragment would end in exit 4 under `--profile strict`.
  */
-export const TOOL_CAPABILITY_ENV_IDS = ["env/pixel-oracle-unavailable"] as const;
+export const TOOL_CAPABILITY_ENV_IDS = ["env/pixel-oracle-unavailable", "env/block-paint-unavailable"] as const;
 
 /**
  * The subset of `ENV_IDS` that says the question does not arise for this target at all.
@@ -333,12 +348,14 @@ export const READABLE_REPORT_SCHEMA_VERSIONS: readonly number[] = [4, 5, 6];
  * The measurement snapshot's own shape. 5 adds the required `BlockRecord.display`,
  * `BlockRecord.marginCopies`, `BlockRecord.float`, `BlockRecord.position`,
  * `BlockRecord.boundaryHyphen` and `TextLine.ownText`. 6 adds the optional authored figure
- * inventory and separately measured body fragments. Readers retain 5: absent figure data stays
- * unknown and enabled figure rules decline it. Schemas before 5 are refused.
+ * inventory and separately measured body fragments. 7 adds the table inventory. 8 adds the
+ * optional `BlockRecord.paint` (decoration and ink elements per fragment); a block without it is
+ * declined by the rules that need it. Readers retain 5: absent figure data stays unknown and
+ * enabled figure rules decline it. Schemas before 5 are refused.
  */
-export const SNAPSHOT_SCHEMA_VERSION = 7;
+export const SNAPSHOT_SCHEMA_VERSION = 8;
 /** Old snapshots retain their old inventory limits; new rules decline absent figure data. */
-export const READABLE_SNAPSHOT_SCHEMA_VERSIONS: readonly number[] = [5, 6, 7];
+export const READABLE_SNAPSHOT_SCHEMA_VERSIONS: readonly number[] = [5, 6, 7, 8];
 
 const asSet = <T extends string>(values: readonly T[]): ReadonlySet<string> => new Set(values);
 

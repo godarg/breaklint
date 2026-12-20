@@ -19,6 +19,10 @@ Both conditions must hold. The relative test alone fires on narrow columns where
 
 Single-line paragraphs, centred text, and the non-final fragment of a split block are all out of scope.
 
+Only the paragraph's own lines count. An inline-block, inline-flex or similar badge or key cap
+belongs to the line it sits on and never forms a closing line of its own; the lines of a
+block-level descendant are that block's, not the paragraph's.
+
 ## Calibration
 
 `calibrated: false`. The threshold has not been fitted to a corpus of real documents with
