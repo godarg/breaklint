@@ -15,16 +15,41 @@
  * Three placements, decided from geometry the snapshot already carries — the block's printed box
  * (`renderedBox`) against the outer page box of the page it was recorded on (`PageRecord.pageBox`):
  *   - `page`: the box touches the page box. Everything printed is here, full-bleed blocks included;
- *     a box in the page margin is on the page.
- *   - `overflow-residue`: the box lies entirely outside the page box AND another record of the same
- *     source element (same `sid`) lies on a page. That record is what printed; this one is the copy
- *     Paged.js left behind. It is excluded from every rule with the reason `rule/overflow-residue`
- *     and removed from the element's fragment chain, so the printed fragments are judged as the
- *     chain they are.
- *   - `outside-page`: entirely outside the page box and no record of the element is on a page.
- *     Nothing shows it printed anywhere, so nothing is judged on it: a rule's measured candidate
- *     becomes `not-measured` with `env/target-outside-page`, which counts against coverage. It is
- *     never dropped — a document whose content went missing must not come back clean.
+ *     a box in the page margin is on the page. A record without a position (no box of its own and
+ *     no visible line) is placed here too: nothing can be decided about it, and the rules decline
+ *     it themselves (`boxlessDeclined`, `notRenderedEvaluation`).
+ *   - `overflow-residue`: the box lies entirely outside the page box AND the element (same `sid`)
+ *     has a PRINT WITNESS (below). The witness is what printed; this record is the copy Paged.js
+ *     left behind. It is excluded from every rule with the reason `rule/overflow-residue` and
+ *     removed from the element's fragment chain, so the printed fragments are judged as the chain
+ *     they are.
+ *   - `outside-page`: entirely outside the page box and no witness. Nothing shows it printed
+ *     anywhere, so nothing is judged on it: a rule's measured candidate becomes `not-measured` with
+ *     `env/target-outside-page`, which counts against coverage. It is never dropped — a document
+ *     whose content went missing must not come back clean.
+ *
+ * THE PRINT WITNESS — one predicate (`judgePrint`), used by `pagePlacement` (block records),
+ * `printedTableFragments`, `printedFigureBodyFragments`, the table rules' fragment chain and the
+ * table body of `figure/caption-separated` (`paintedCellsBox`), so that no two of them can disagree
+ * about whether an element printed. A record or fragment is a witness only on POSITIVE evidence of
+ * all three:
+ *   1. rendered: not display: none, not a running element's in-flow original;
+ *   2. positioned on its page with real geometry: its own box or, without one (display: contents),
+ *      the union of its painted descendant boxes — visible line boxes for a block record, painted
+ *      cell boxes for a table fragment — touching the page box of a page that recorded one;
+ *   3. painted (`paintOf*`): a visible line, painted ink (`BlockRecord.paint`: an image, SVG, rule
+ *      or other non-text descendant, or a decoration of its own box), or the browser's own answer
+ *      that the element is painted (`BlockRecord.painted`, `TableFragment.visible`, a cell's or a
+ *      body's `visible`: checkVisibility with visibility and opacity, an ancestor's opacity
+ *      included). `visibility: hidden` without a visible line or ink, and `opacity: 0` on the
+ *      element or an ancestor, are unpainted. A block record without `painted` (Snapshot 5–8
+ *      written before the field, hand-built snapshots) is UNKNOWN unless a line or ink shows paint.
+ * Unknown is never a witness. Where the evidence is missing or ambiguous — paint unknown, no
+ * geometry, no page box, or two sources about one element that disagree (a table's block records
+ * and its table fragments: when both exist, both must show a witness) — nothing is a copy: every
+ * record stays a candidate and an off-page one is declined (`env/target-outside-page`, or the
+ * table and figure rules' own `env/table-structure-unsupported` / `env/figure-body-unsupported`).
+ * The direction is fixed: missing evidence costs coverage, never a clean run.
  *
  * "The same source element" is the record's source id or, without one (`--no-source-map`, content a
  * script built), the collector's own fragment identity, which the record's node key carries
@@ -39,7 +64,7 @@
 
 import type { Rule, RuleResult } from "../core/rule.ts";
 import type { BlockRecord, Box, FigureBodyFragment, NotMeasured, Snapshot, TableFragment, TargetEvaluation } from "../core/types.ts";
-import { hasLayoutBox, isNotRendered, renderedBox } from "./shared.ts";
+import { hasLayoutBox, renderedBox } from "./shared.ts";
 
 export type Placement = "page" | "overflow-residue" | "outside-page";
 
@@ -103,75 +128,161 @@ function pageBoxesOf(snapshot: Pick<Snapshot, "pages">): Map<number, Box> {
   return pageBoxes;
 }
 
+/** Positive evidence that something painted, positive evidence that nothing did, or neither. */
+export type Paint = "painted" | "unpainted" | "unknown";
+
+/** What one record or fragment shows about its element printing on its page. */
+export interface PrintEvidence {
+  page: number;
+  /** Where it lies: its own box, or the union of its painted descendant boxes; null without one. */
+  geometry: Box | null;
+  paint: Paint;
+}
+
+/** What `judgePrint` decides for one piece of evidence. */
+export interface PrintJudgement {
+  /** Positively off its page: a position entirely outside a recorded page box. */
+  off: boolean;
+  /** Positively printed: rendered, positioned on a recorded page box, and painted. */
+  witness: boolean;
+}
+
 /**
- * Where a table fragment printed: its own box or, for a table without one (`display: contents`
- * lays out its cells but has a zero box at the origin), the union of its visible cell boxes. Null
- * when there is no position to judge — `nonRendered` (display: none), or a zero box without a
- * visible cell — and such a fragment is never judged by position: a zero box at the origin touches
- * the page box of page 1 and of no later page, so judging it decided the same table differently on
- * page 1 and on page 2.
+ * THE print-witness predicate (see the header). Without geometry nothing is decided: neither off
+ * nor a witness. Without a page box nothing is off and nothing is a witness.
  */
-function tableGeometry(fragment: TableFragment): Box | null {
-  if (fragment.nonRendered === true) return null;
-  if (hasLayoutBox(fragment.box)) return fragment.box;
-  const cells = fragment.rows.flatMap((row) => row.cells).filter((cell) => cell.visible && hasLayoutBox(cell.box));
-  if (cells.length === 0) return null;
-  const left = Math.min(...cells.map((cell) => cell.box.x));
-  const top = Math.min(...cells.map((cell) => cell.box.y));
-  const right = Math.max(...cells.map((cell) => cell.box.x + cell.box.width));
-  const bottom = Math.max(...cells.map((cell) => cell.box.y + cell.box.height));
+export function judgePrint(pageBoxes: ReadonlyMap<number, Box>, evidence: PrintEvidence): PrintJudgement {
+  const pageBox = pageBoxes.get(evidence.page);
+  if (evidence.geometry === null || pageBox === undefined) return { off: false, witness: false };
+  const off = disjoint(evidence.geometry, pageBox);
+  return { off, witness: !off && evidence.paint === "painted" };
+}
+
+/** The union of boxes, or null for none. */
+function union(boxes: readonly Box[]): Box | null {
+  if (boxes.length === 0) return null;
+  const left = Math.min(...boxes.map((b) => b.x));
+  const top = Math.min(...boxes.map((b) => b.y));
+  const right = Math.max(...boxes.map((b) => b.x + b.width));
+  const bottom = Math.max(...boxes.map((b) => b.y + b.height));
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-/** Whether a table fragment paints anything: the table, or one of its cells with a box. */
-function tablePaints(fragment: TableFragment): boolean {
-  return fragment.visible || fragment.rows.some((row) => row.cells.some((cell) => cell.visible && hasLayoutBox(cell.box)));
-}
-
-/** A fragment's position and whether it lies off its page and whether it shows the body printed. */
-interface Piece { page: number; off: boolean; witness: boolean }
-
-function pieceOf(pageBoxes: Map<number, Box>, page: number, box: Box | null, paints: boolean): Piece | null {
-  if (box === null) return null;
-  const pageBox = pageBoxes.get(page);
-  const off = pageBox !== undefined && disjoint(box, pageBox);
-  return { page, off, witness: !off && paints };
+/**
+ * Where a table fragment's cells painted: the union of its painted cell boxes (`visible`, which is
+ * checkVisibility with an ancestor's opacity, and a box of positive area). Null when no cell
+ * painted or the fragment is `nonRendered`. The table body `figure/caption-separated` measures, and
+ * the position of a table fragment without a box of its own.
+ */
+export function paintedCellsBox(fragment: TableFragment): Box | null {
+  if (fragment.nonRendered === true) return null;
+  return union(fragment.rows.flatMap((row) => row.cells)
+    .filter((cell) => cell.visible && cell.box.width > 0 && cell.box.height > 0).map((cell) => cell.box));
 }
 
 /**
- * The fragments of a table (`Snapshot.tableIndex`) that printed. A fragment whose box lies entirely
- * outside its page box is a copy beside the page when another fragment of the table WITNESSES that
- * the table printed — lies on a page, has a position (`tableGeometry`) and paints (`tablePaints`) —
- * and is left out: it repeats rows the table printed elsewhere, and a table judged with it has
- * duplicated data rows (declined as unsupported) or a copy as its first fragment. A fragment
- * without a position (display: none, a zero box without a visible cell) is always kept, as for
- * figure bodies. A hidden fragment is no witness: a display:none or visibility:hidden fragment on
- * page 1 once made the only visible fragment, beside page 2, a copy, and a table that printed
- * nowhere left the coverage base. With no witness, every fragment is kept; the rules decline them.
+ * A table fragment's evidence: its own box or, for a table without one (`display: contents` lays
+ * out its cells but has a zero box at the origin), its painted cells; painted when the table or one
+ * of its cells is. A `nonRendered` fragment (display: none) has no position and paints nothing. A
+ * zero box at the origin is never a position: it touches the page box of page 1 and of no later
+ * page, and judging it decided the same table differently on page 1 and on page 2.
  */
-export function printedTableFragments(snapshot: Pick<Snapshot, "pages">, fragments: readonly TableFragment[]): TableFragment[] {
+export function tableFragmentEvidence(fragment: TableFragment): PrintEvidence {
+  if (fragment.nonRendered === true) return { page: fragment.page, geometry: null, paint: "unpainted" };
+  const cells = paintedCellsBox(fragment);
+  return {
+    page: fragment.page,
+    geometry: hasLayoutBox(fragment.box) ? fragment.box : cells,
+    paint: fragment.visible || cells !== null ? "painted" : "unpainted",
+  };
+}
+
+/** An image or SVG body fragment's evidence: its own box (a zero box is none), painted when visible. */
+function bodyFragmentEvidence(fragment: FigureBodyFragment): PrintEvidence {
+  const positioned = fragment.nonRendered !== true && hasLayoutBox(fragment.box);
+  return { page: fragment.page, geometry: positioned ? fragment.box : null, paint: fragment.visible ? "painted" : "unpainted" };
+}
+
+const VISIBLE_LINE_KEYS = new WeakMap<object, Set<string>>();
+/** The node keys of the records with a visible line, indexed once per snapshot. */
+function visibleLineKeys(snapshot: Pick<Snapshot, "textLines">): Set<string> {
+  let keys = VISIBLE_LINE_KEYS.get(snapshot.textLines);
+  if (keys === undefined) {
+    keys = new Set(snapshot.textLines.filter((line) => line.visible).map((line) => line.blockKey));
+    VISIBLE_LINE_KEYS.set(snapshot.textLines, keys);
+  }
+  return keys;
+}
+
+/**
+ * Whether a block record painted. A visible line or painted ink (`paint`) is positive evidence: both
+ * are read on the descendants themselves, so a `visibility: hidden` wrapper with a visible image
+ * paints, and neither survives `opacity: 0` on the record or an ancestor. Otherwise the browser's
+ * own answer (`painted`) decides, `visibility: hidden` or `collapse` being unpainted whatever a
+ * hand-built record claims. A record without `painted` is unknown.
+ */
+function blockPaint(snapshot: Pick<Snapshot, "textLines">, block: BlockRecord): Paint {
+  if (visibleLineKeys(snapshot).has(block.nodeKey)) return "painted";
+  if (block.paint !== undefined && (block.paint.inkElements > 0 || block.paint.decoration.length > 0)) return "painted";
+  const visibility = block.effectiveStyle?.visibility;
+  const hidden = visibility === "hidden" || visibility === "collapse";
+  if (block.painted === true && !hidden) return "painted";
+  return block.painted === false || hidden ? "unpainted" : "unknown";
+}
+
+/**
+ * A block record's evidence: its printed box (`renderedBox`: its own box or the union of its visible
+ * lines; null for a record nothing printed from and for one without either) and its paint.
+ */
+export function blockEvidence(snapshot: Snapshot, block: BlockRecord): PrintEvidence {
+  return { page: block.page, geometry: renderedBox(snapshot, block), paint: blockPaint(snapshot, block) };
+}
+
+/**
+ * Whether the two sources about a table agree that it printed: a witness among its table fragments
+ * and, when the snapshot has block records of it, a witness among those too. A table both sources
+ * do not witness has no copy: every fragment and record of it stays a candidate.
+ */
+function tableWitnessed(snapshot: Snapshot, pageBoxes: ReadonlyMap<number, Box>, sid: string, fragments: readonly TableFragment[]): boolean {
+  if (!fragments.some((fragment) => judgePrint(pageBoxes, tableFragmentEvidence(fragment)).witness)) return false;
+  const records = snapshot.blocks.filter((block) => block.sid === sid);
+  return records.length === 0 || records.some((block) => judgePrint(pageBoxes, blockEvidence(snapshot, block)).witness);
+}
+
+/**
+ * The fragments of a table (`Snapshot.tableIndex`) that printed. A fragment whose position lies
+ * entirely outside its page box is a copy beside the page when the table is witnessed
+ * (`tableWitnessed`: a witness among its fragments and among its block records), and is left out:
+ * it repeats rows the table printed elsewhere, and a table judged with it has duplicated data rows
+ * (declined as unsupported) or a copy as its first fragment. A fragment without a position is
+ * always kept. Without a witness every fragment is kept, and the rules decline the ones off the
+ * page: a hidden fragment on page 1 once made the only visible fragment, beside page 2, a copy, and
+ * a table that printed nowhere left the coverage base.
+ */
+export function printedTableFragments(snapshot: Snapshot, table: { sid: string; fragments: readonly TableFragment[] }): TableFragment[] {
   const pageBoxes = pageBoxesOf(snapshot);
-  const pieces = fragments.map((fragment) => pieceOf(pageBoxes, fragment.page, tableGeometry(fragment), tablePaints(fragment)));
-  if (!pieces.some((piece) => piece?.witness === true)) return [...fragments];
-  return fragments.filter((_, at) => pieces[at]?.off !== true);
+  if (!tableWitnessed(snapshot, pageBoxes, table.sid, table.fragments)) return [...table.fragments];
+  return table.fragments.filter((fragment) => !judgePrint(pageBoxes, tableFragmentEvidence(fragment)).off);
 }
 
 /**
  * The image or SVG body fragments of a figure (`FigureIndex.figures[].bodyFragments`) that printed,
  * by the rule of `printedTableFragments`: a fragment entirely outside its page box is the copy a
  * figure moved whole leaves beside the page, and is left out when a witness shows the figure's
- * body printed — a visible body fragment with a box on its page, or a painting fragment of a table
- * the figure names as its body or a body candidate. The tables count: a responsive figure whose
- * printed body is a table and whose image alternative is display: none has no rendered image at
- * all. With no witness, every fragment is kept.
+ * body printed — a body fragment that witnesses, or a fragment of a witnessed table
+ * (`tableWitnessed`) the figure names as its body or a body candidate. The tables count: a
+ * responsive figure whose printed body is a table and whose image alternative is display: none has
+ * no rendered image at all. With no witness, every fragment is kept.
  *
  * A `nonRendered` fragment (display: none, no layout box) has no position of its own: it goes with
  * the figure fragment that holds it. The copy repeats every body of the figure, the hidden
  * alternatives of a responsive figure included, and the collector records a body on the page whose
  * area holds it. So a `nonRendered` fragment is left out with the copy when its page holds only a
- * copy of the figure: every rendered record of the figure (`figureSid`) on that page lies off the
- * page or, with no rendered record of the figure there, every positioned body or table fragment on
- * it does. On any other page it is kept.
+ * copy of the figure: every POSITIONED record of the figure (`figureSid`, with geometry) on that
+ * page lies off the page or, with no positioned record of the figure there, every positioned body
+ * or table fragment on it does. A record without a position (display: none, a running element's
+ * original, a `display: contents` figure without a visible line) says nothing about which figure
+ * fragment is on the page. On any other page the hidden fragment is kept.
  *
  * KNOWN LIMIT: a page holding both a printed fragment of the figure and a copy (a figure split
  * across the page whose copy sits beside the same page) cannot say which one holds a hidden
@@ -181,27 +292,29 @@ export function printedTableFragments(snapshot: Pick<Snapshot, "pages">, fragmen
  */
 export function printedFigureBodyFragments(snapshot: Snapshot, figureSid: string, fragments: readonly FigureBodyFragment[]): FigureBodyFragment[] {
   const pageBoxes = pageBoxesOf(snapshot);
-  const bodyPiece = (fragment: FigureBodyFragment) =>
-    pieceOf(pageBoxes, fragment.page, fragment.nonRendered === true || !hasLayoutBox(fragment.box) ? null : fragment.box, fragment.visible);
   const figure = snapshot.figureIndex?.figures.find((item) => item.sid === figureSid);
   const tableSids = new Set([figure?.body, ...(figure?.bodyCandidates ?? [])]
     .flatMap((candidate) => candidate?.tag === "table" && candidate.tableSid !== undefined ? [candidate.tableSid] : []));
-  const tablePieces = (snapshot.tableIndex?.tables ?? []).filter((table) => tableSids.has(table.sid))
-    .flatMap((table) => table.fragments.map((fragment) => pieceOf(pageBoxes, fragment.page, tableGeometry(fragment), tablePaints(fragment))));
-  const bodyPieces = fragments.map(bodyPiece);
-  const pieces = [...bodyPieces, ...tablePieces].filter((piece): piece is Piece => piece !== null);
+  const bodyPieces = fragments.map((fragment) => ({ page: fragment.page, ...judgePrint(pageBoxes, bodyFragmentEvidence(fragment)), positioned: bodyFragmentEvidence(fragment).geometry !== null }));
+  const tablePieces = (snapshot.tableIndex?.tables ?? []).filter((table) => tableSids.has(table.sid)).flatMap((table) => {
+    const witnessed = tableWitnessed(snapshot, pageBoxes, table.sid, table.fragments);
+    return table.fragments.map((fragment) => {
+      const evidence = tableFragmentEvidence(fragment);
+      const judged = judgePrint(pageBoxes, evidence);
+      return { page: fragment.page, off: judged.off, witness: judged.witness && witnessed, positioned: evidence.geometry !== null };
+    });
+  });
+  const pieces = [...bodyPieces, ...tablePieces].filter((piece) => piece.positioned);
   if (!pieces.some((piece) => piece.witness)) return [...fragments];
   const placement = pagePlacement(snapshot);
-  // A record nothing printed from (display: none, a running element's in-flow original) says
-  // nothing about which figure fragment is on the page.
-  const records = snapshot.blocks.filter((block) => block.sid === figureSid && !isNotRendered(snapshot, block));
+  const records = snapshot.blocks.filter((block) => block.sid === figureSid && renderedBox(snapshot, block) !== null);
   const onlyCopies = (pageNumber: number) => {
     const here = records.filter((block) => block.page === pageNumber);
     if (here.length > 0) return here.every((block) => placement.of(block) !== "page");
     const positioned = pieces.filter((piece) => piece.page === pageNumber);
     return positioned.length > 0 && positioned.every((piece) => piece.off);
   };
-  return fragments.filter((fragment, at) => bodyPieces[at]?.off !== true && (fragment.nonRendered !== true || !onlyCopies(fragment.page)));
+  return fragments.filter((fragment, at) => !bodyPieces[at]!.off && (fragment.nonRendered !== true || !onlyCopies(fragment.page)));
 }
 
 const CACHE = new WeakMap<Snapshot, PagePlacement>();
@@ -211,27 +324,14 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
   if (cached) return cached;
 
   const pageBoxes = pageBoxesOf(snapshot);
-  const off = new Set<string>();
-  for (const block of snapshot.blocks) {
-    const pageBox = pageBoxes.get(block.page);
-    if (!pageBox) continue;
-    const box = renderedBox(snapshot, block);
-    if (box !== null && disjoint(box, pageBox)) off.add(block.nodeKey);
-  }
+  const judged = new Map(snapshot.blocks.map((block) => [block.nodeKey, judgePrint(pageBoxes, blockEvidence(snapshot, block))]));
+  const off = new Set(snapshot.blocks.filter((block) => judged.get(block.nodeKey)!.off).map((block) => block.nodeKey));
 
-  // A witness is a record that shows the element printed: on its page, with a position to judge
-  // (`renderedBox`: not display:none, not a running element's in-flow original), and painted —
-  // not `visibility: hidden` without a visible line of its own. Only a witness makes another record
-  // of the element a copy: a hidden record on page 1 once turned the only visible fragment of a
-  // table, beside page 2, into residue, and strict coverage came back clean for a table that
-  // printed nowhere.
-  const witness = (block: BlockRecord): boolean => {
-    if (off.has(block.nodeKey) || renderedBox(snapshot, block) === null) return false;
-    const visibility = block.effectiveStyle?.visibility;
-    if (visibility !== "hidden" && visibility !== "collapse") return true;
-    return snapshot.textLines.some((line) => line.blockKey === block.nodeKey && line.visible);
-  };
-
+  // Only a witness (`judgePrint`) makes another record of the element a copy: a hidden record on
+  // page 1 once turned the only visible fragment of a table, beside page 2, into residue, and strict
+  // coverage came back clean for a table that printed nowhere. A table is witnessed only when its
+  // table fragments agree (`tableWitnessed`).
+  const tables = new Map((snapshot.tableIndex?.tables ?? []).map((table) => [table.sid, table.fragments]));
   const byElement = new Map<string, BlockRecord[]>();
   for (const block of snapshot.blocks) {
     const element = elementOf(block);
@@ -242,7 +342,12 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
   }
   const witnessesByElement = new Map<string, BlockRecord[]>();
   for (const [element, group] of byElement) {
-    witnessesByElement.set(element, group.filter(witness).sort((a, b) => a.fragmentIndex - b.fragmentIndex));
+    const sid = group[0]!.sid;
+    const fragments = sid === null ? undefined : tables.get(sid);
+    const agreed = fragments === undefined || fragments.length === 0 || tableWitnessed(snapshot, pageBoxes, sid!, fragments);
+    witnessesByElement.set(element, agreed
+      ? group.filter((block) => judged.get(block.nodeKey)!.witness).sort((a, b) => a.fragmentIndex - b.fragmentIndex)
+      : []);
   }
   const witnessesOf = (block: BlockRecord): BlockRecord[] | null => {
     const element = elementOf(block);

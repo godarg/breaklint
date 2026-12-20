@@ -24,7 +24,7 @@ function resolveFigureBody(
   const bodyFragments = printedFigureBodyFragments(snapshot, figure.sid, figure.bodyFragments);
   const printedTable = (sid: string | undefined) => {
     const table = snapshot.tableIndex?.tables.find(item => item.sid === sid);
-    return table ? { ...table, fragments: printedTableFragments(snapshot, table.fragments) } : undefined;
+    return table ? { ...table, fragments: printedTableFragments(snapshot, table) } : undefined;
   };
   if (figure.body !== null) {
     const isTable = figure.body.tag === "table";

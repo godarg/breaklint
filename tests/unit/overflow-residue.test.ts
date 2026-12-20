@@ -61,6 +61,9 @@ function block(sid: string, fragmentIndex: number, fragmentCount: number, pageNu
       fontFamily: "serif", fontSize: 16, lineHeight: 20, lang: "en",
     },
     display: "table-cell", marginCopies: 0, float: "none", position: "static", boundaryHyphen: false,
+    // What the Snapshot 8 collector records for an element the browser paints. Without it the
+    // record's paint is unknown and it witnesses nothing unless a line or ink shows paint.
+    painted: true,
     lines: [0],
     ...over,
   };
@@ -813,10 +816,10 @@ describe("a hidden record proves nothing printed (third audit round)", () => {
     const contents = (pageNumber: number, rowsAt: ReturnType<typeof lead>["rows"]) => ({ page: pageNumber, flowReason: null, visible: false, box: box(0, 0, 0, 0), rows: rowsAt });
     const fragments = [contents(1, lead(1, 44.84, top(1) + 900).rows), contents(2, continued(2, 44.84).rows)];
     const snap = snapshot([page(1), page(2, { isLast: true })], [], []);
-    assert.deepEqual(printedTableFragments(snap, fragments).map((f) => f.page), [1, 2]);
+    assert.deepEqual(printedTableFragments(snap, { sid: "s-t", fragments }).map((f) => f.page), [1, 2]);
     // And a zero box with no visible cell has no position at all: kept, not judged.
     const blank = { page: 2, flowReason: null, visible: false, box: box(0, 0, 0, 0), rows: [] };
-    assert.deepEqual(printedTableFragments(snap, [lead(1, 44.84, top(1) + 900), blank]).map((f) => f.page), [1, 2]);
+    assert.deepEqual(printedTableFragments(snap, { sid: "s-t", fragments: [lead(1, 44.84, top(1) + 900), blank] }).map((f) => f.page), [1, 2]);
   });
 
   /**
@@ -825,12 +828,14 @@ describe("a hidden record proves nothing printed (third audit round)", () => {
    * `records` adds the figure's own block records; `hiddenRecord` adds a display:none record of the
    * figure on page 1, which says nothing about where the figure printed.
    */
-  function mixedFigure(copy: boolean, records: boolean): Snapshot {
+  function mixedFigure(copy: boolean, records: boolean, contents = false): Snapshot {
     const caption = { ...prose(block("s-cap", 0, 1, 3, box(44.84, top(3) + 52.91, 704, 24))), tag: "figcaption" };
+    // `contents`: the figure is display: contents, so its records have no box and no line of their own.
+    const shape = (b: BlockRecord): BlockRecord => contents ? { ...b, display: "contents", box: box(0, 0, 0, 0), painted: false } : b;
     const figureRecords = [
       ...(copy ? [{ ...block("s-fig", 0, 2, 1, box(RESIDUE_X, top(1) + 590, 704, 120)), tag: "figure", display: "block", lines: null }] : []),
       { ...block("s-fig", copy ? 1 : 0, copy ? 2 : 1, 2, box(44.84, top(2) + 52.91, 704, 120)), tag: "figure", display: "block", lines: null },
-    ];
+    ].map(shape);
     const snap = snapshot([page(1), page(2), page(3, { isLast: true })], [...(records ? figureRecords : []), caption], [line(caption)]);
     const tableAt = (pageNumber: number, x: number, y: number) => ({ page: pageNumber, flowReason: null, visible: true, box: box(x, y, 180, 48),
       rows: [{ sid: "r1", cells: [cell("r1", "Alpha", x, y)] }, { sid: "r2", cells: [cell("r2", "Beta", x, y + 24)] }] });
@@ -983,5 +988,163 @@ describe("a hidden record proves nothing printed (third audit round)", () => {
     const placement = pagePlacement(snap);
     assert.equal(placement.of(copy), "overflow-residue");
     assert.equal(placement.printedRecord(copy.nodeKey), printed.nodeKey);
+  });
+
+  // Fourth audit round: one print witness for block records, table fragments, figure bodies and
+  // the table rules (src/rules/placement.ts, `judgePrint`). Every case below was red on 50bb666.
+
+  it("keeps a table painted at opacity 0 on its page in coverage: its only visible fragment beside the next page is no copy", () => {
+    // checkVisibility (opacity included) says the on-page record paints nothing; its cells agree.
+    // Red before: the record's visibility was 'visible', it witnessed the table, the fragment beside
+    // page 2 was excluded as residue, and both table rules reported 0 candidates — a clean run.
+    const text = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)));
+    const fadedBox = box(44.84, top(1) + 600, 180, 72);
+    const faded = { ...tableBlock(0, 2, 1, fadedBox), painted: false };
+    const hiddenCells = (fragment: ReturnType<typeof lead>) => ({ ...fragment, visible: false,
+      rows: fragment.rows.map((row) => ({ ...row, cells: row.cells.map((c) => ({ ...c, visible: false })) })) });
+    const fadedFragment = hiddenCells({ ...lead(1, 44.84, top(1) + 600), box: fadedBox });
+    const beside = { page: 2, flowReason: null, visible: true, box: box(RESIDUE_X, top(2) + 52.91, 180, 72),
+      rows: [{ sid: "h", cells: [cell("h", "Name", RESIDUE_X, top(2) + 52.91, "th")] }, { sid: "r1", cells: [cell("r1", "Alpha", RESIDUE_X, top(2) + 76.91)] },
+        { sid: "r2", cells: [cell("r2", "Beta", RESIDUE_X, top(2) + 100.91)] }] };
+    const snap = snapshot([page(1), page(2, { isLast: true })], [text, faded, tableBlock(1, 2, 2, beside.box)], [line(text)]);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"], rows: sourceRows, fragments: [fadedFragment, beside] }] };
+    assert.equal(pagePlacement(snap).of(snap.blocks[2]!), "outside-page");
+    assert.deepEqual(printedTableFragments(snap, snap.tableIndex.tables[0]!).map((f) => f.page), [1, 2]);
+    for (const id of TABLE_RULES) {
+      // Declined, counted: the faded rows repeat the copy's (unsupported), and the copy is off the page.
+      const report = judgeWith(snap, id);
+      assert.ok(rows(report, id).some((row) => /^bl:s-t:1#1:not-measured:env\//u.test(row)), `${id}: ${rows(report, id).join(", ")}`);
+      assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [1, 0], id);
+    }
+  });
+
+  it("disagreeing sources never make a copy: table fragments that witness, block records that do not", () => {
+    // The table's on-page record paints nothing (opacity 0) while a hand-built fragment claims a
+    // painted cell: the two sources about one element disagree, so nothing of it is a copy.
+    const text = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)));
+    const onPage = lead(1, 44.84, top(1) + 600);
+    const besideFragment = { ...continued(1, RESIDUE_X), page: 1 };
+    const snap = snapshot([page(1), page(2, { isLast: true })],
+      [text, { ...tableBlock(0, 2, 1, onPage.box), painted: false }, tableBlock(1, 2, 1, besideFragment.box)], [line(text)]);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"], rows: sourceRows, fragments: [onPage, besideFragment] }] };
+    assert.equal(pagePlacement(snap).of(snap.blocks[2]!), "outside-page");
+    assert.deepEqual(printedTableFragments(snap, snap.tableIndex.tables[0]!).map((f) => f.page), [1, 1]);
+    // And the other way round: a record that witnesses, table fragments that paint nothing on the page.
+    const unpaintedLead = { ...onPage, visible: false, rows: onPage.rows.map((row) => ({ ...row, cells: row.cells.map((c) => ({ ...c, visible: false })) })) };
+    const converse = snapshot([page(1), page(2, { isLast: true })],
+      [text, tableBlock(0, 2, 1, onPage.box), tableBlock(1, 2, 1, besideFragment.box)], [line(text)]);
+    converse.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"], rows: sourceRows, fragments: [unpaintedLead, besideFragment] }] };
+    assert.equal(pagePlacement(converse).of(converse.blocks[2]!), "outside-page");
+    assert.deepEqual(printedTableFragments(converse, converse.tableIndex.tables[0]!).map((f) => f.page), [1, 1]);
+  });
+
+  /** A table printed on page 1 whose continuation on page 2 is display: contents: no box, painted cells. */
+  function contentsContinuation(): Snapshot {
+    const head = lead(1, 44.84, top(1) + 900);
+    const tail = { ...continued(2, 44.84), visible: false, box: box(0, 0, 0, 0) };
+    const tailRecord = { ...tableBlock(1, 2, 2, box(0, 0, 0, 0)), display: "contents", painted: false };
+    const caption = { ...prose(block("s-cap", 0, 1, 2, box(44.84, top(2) + 90, 704, 24))), tag: "figcaption" };
+    const snap = snapshot([page(1), page(2, { isLast: true })], [tableBlock(0, 2, 1, head.box), tailRecord, caption], [line(caption)]);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"], rows: sourceRows, fragments: [head, tail] }] };
+    snap.figureIndex = { complete: true, ids: {}, referenceBlocks: [], figures: [{ sid: "s-fig", captionSids: ["s-cap"], captionPosition: "after",
+      body: { tag: "table" as const, tableSid: "s-t", identity: "table:s-t" }, bodyFragments: [] }] };
+    return snap;
+  }
+
+  it("declines a table whose display:contents continuation has no box to compare, instead of judging one page clean", () => {
+    // Red before: the continuation's wrapper is not visible, the chain dropped it, and both table
+    // rules measured a one-page table: 1 of 1 measured, no finding, although the continuation
+    // lacks its header.
+    for (const id of TABLE_RULES) {
+      const report = judgeWith(contentsContinuation(), id);
+      assert.deepEqual(rows(report, id), [
+        "bl:s-t:0#0:not-measured:env/table-structure-unsupported",
+        "bl:s-t:1#1:not-measured:env/table-structure-unsupported",
+      ], id);
+      assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [2, 0], id);
+      assert.ok(report.notMeasured.some((row) => row.detail === "a table fragment has no box of its own (display: contents)"), id);
+    }
+  });
+
+  it("reads a table body's last rows where its display:contents continuation painted them (caption-separated)", () => {
+    // The caption follows the body's last rows on page 2. Red before: the continuation's invisible
+    // wrapper took its cells out of the body, the body ended on page 1 and the caption was
+    // reported one page away.
+    const id = "figure/caption-separated";
+    const report = judgeWith(contentsContinuation(), id);
+    assert.deepEqual(rows(report, id), ["bl:s-cap:0#0:measured:"]);
+    assert.deepEqual(report.findings, []);
+  });
+
+  it("takes a visibility:hidden wrapper whose image prints for a witness: its copy beside the page is residue", () => {
+    // A textless chart wrapper, visibility: hidden, with a visible image (paint.inkElements 1).
+    // Red before: only a visible line could make a hidden record a witness, so the copy beside
+    // page 1 was declined as outside the page and cost coverage.
+    const wrapper = (n: number, pageNumber: number, at: Box): BlockRecord => ({ ...block("s-chart", n, 2, pageNumber, at), tag: "div", display: "block",
+      lines: null, notMeasuredReason: "env/invalid-measurement", painted: false, paint: { decoration: [], inkElements: 1 },
+      effectiveStyle: { ...block("s-chart", n, 2, pageNumber, at).effectiveStyle, visibility: "hidden" } });
+    const text = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)));
+    const copy = wrapper(0, 1, box(RESIDUE_X, top(1) + 600, 704, 300));
+    const printed = wrapper(1, 2, box(44.84, top(2) + 52.91, 704, 300));
+    const snap = snapshot([page(1), page(2, { isLast: true })], [text, copy, printed], [line(text)]);
+    assert.equal(pagePlacement(snap).of(copy), "overflow-residue");
+    const report = run(snap);
+    const copyRows = report.evaluations.filter((e) => e.targetRef.nodeKey === copy.nodeKey);
+    assert.ok(copyRows.length > 0, "no rule evaluated the copy");
+    assert.deepEqual([...new Set(copyRows.map((e) => `${e.status}:${e.reason}`))], ["excluded:rule/overflow-residue"]);
+    // Control: at opacity 0 the image is no ink and the wrapper no witness; the copy is declined.
+    const faded = (b: BlockRecord): BlockRecord => ({ ...b, paint: { decoration: [], inkElements: 0 } });
+    const control = snapshot([page(1), page(2, { isLast: true })], [text, faded(copy), faded(printed)], [line(text)]);
+    assert.equal(pagePlacement(control).of(control.blocks[1]!), "outside-page");
+  });
+
+  it("does not let a display:contents figure record without a position decide which page holds only a copy", () => {
+    // Red before: the box-less figure records survived as "on the page" on page 1, so the hidden
+    // image alternative the copy repeats was kept and the figure was declined as unsupported.
+    const id = "figure/caption-separated";
+    const control = judgeWith(mixedFigure(false, true, true), id);
+    assert.deepEqual(rows(control, id), ["bl:s-cap:0#0:measured:"]);
+    const report = judgeWith(mixedFigure(true, true, true), id);
+    assert.deepEqual(rows(report, id), rows(control, id));
+    assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-cap:0@3"]);
+  });
+
+  it("never matches a copy's record to a printed fragment by its box, even when both are box-less", () => {
+    // A display:contents continuation on page 2 and its copy beside page 2: both records have the
+    // zero box, and the copy's record comes first. Red before: the box pass took the copy's
+    // record, the settlement excluded it, and the printed continuation left the coverage base.
+    const head = lead(1, 44.84, top(1) + 900);
+    const tail = { ...continued(2, 44.84), box: box(0, 0, 0, 0) };
+    const tailCopy = { ...continued(2, RESIDUE_X), box: box(0, 0, 0, 0) };
+    const contentsRecord = (n: number, x: number): BlockRecord => ({ ...tableBlock(n, 3, 2, box(0, 0, 0, 0)), display: "contents", lines: [n] });
+    const copyRecord = contentsRecord(1, RESIDUE_X);
+    const tailRecord = contentsRecord(2, 44.84);
+    const lineAt = (of: BlockRecord, x: number): TextLine => ({ blockKey: of.nodeKey, index: of.lines![0]!, box: box(x, top(2) + 56, 120, 20),
+      visible: true, ownText: false, width: 120, wordBoxes: null });
+    const snap = snapshot([page(1), page(2, { isLast: true })], [tableBlock(0, 3, 1, head.box), copyRecord, tailRecord],
+      [lineAt(copyRecord, RESIDUE_X), lineAt(tailRecord, 44.84)]);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"], rows: sourceRows, fragments: [head, tailCopy, tail] }] };
+    assert.equal(pagePlacement(snap).of(copyRecord), "overflow-residue");
+    for (const id of TABLE_RULES) {
+      const report = judgeWith(snap, id);
+      assert.ok(rows(report, id).includes("bl:s-t:2#2:not-measured:env/table-structure-unsupported"), `${id}: ${rows(report, id).join(", ")}`);
+      assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [2, 0], id);
+    }
+  });
+
+  it("binds a block target that names no record to nothing, not to an SVG that shares its source id", () => {
+    // Red before: the target fell back to the SVG on page 1 and bound the evidence there.
+    const snap = snapshot([page(1), page(2, { isLast: true })], [tableBlock(0, 1, 2, continued(2, 44.84).box)], [], [chart("svg:1", 1, 60, "s-t")]);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"], rows: sourceRows,
+      fragments: [lead(1, 44.84, top(1) + 900), continued(2, 44.84)] }] };
+    const evidence = [1].map((n) => ({
+      key: `svg#${n}`, page: n, path: `evidence/page-00${n}.png`, origin: "pdf-raster" as const,
+      pdfConformance: "verified" as const, conformance: null,
+      overlayCheck: { styleViolations: 0, rasterDiffPx: 0, removed: false }, bindsFinding: true,
+    }));
+    const id = "layout/table-header-not-repeated";
+    const report = judgeWith(snap, id, { evidence, boundSids: ["s-t"] });
+    assert.deepEqual(report.evaluations.filter((e) => e.ruleId === id).map((e) => `${e.targetRef.nodeKey}:${e.evidenceBound}`),
+      ["table:s-t:1:false", "bl:s-t:0:false"]);
   });
 });

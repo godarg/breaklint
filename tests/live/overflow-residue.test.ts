@@ -7,6 +7,9 @@
  *     as the chain that printed.
  *   - tests/fixtures/overflow-lost.html: the paginator stops and the figure prints on no page. The
  *     targets are declined, counted against coverage, and the run is not clean.
+ *   - tests/fixtures/paint-witness.html: what the collector records for the print witness — a
+ *     paragraph under an ancestor at opacity 0 is not painted, a visibility: hidden wrapper whose
+ *     SVG is visible paints through its ink, a table at opacity 0 paints no cell.
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -27,11 +30,12 @@ import { resolveBrowser, resolvePackageRoot } from "../../src/acquire/browser.ts
 import { coverageFloorMap, resolveConfig } from "../../src/config/resolve.ts";
 import type { DocumentInput } from "../../src/core/engine.ts";
 import { runDocument } from "../../src/core/engine.ts";
-import { pagePlacement } from "../../src/rules/placement.ts";
+import { blockEvidence, pagePlacement, tableFragmentEvidence } from "../../src/rules/placement.ts";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const RESIDUE_FIXTURE = "tests/fixtures/overflow-residue.html";
 const LOST_FIXTURE = "tests/fixtures/overflow-lost.html";
+const PAINT_FIXTURE = "tests/fixtures/paint-witness.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -51,6 +55,7 @@ describe("targets outside their page, live", () => {
   let result: RenderResult | null = null;
   let residue: DocumentInput | null = null;
   let lost: DocumentInput | null = null;
+  let paint: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -58,7 +63,7 @@ describe("targets outside their page, live", () => {
       assert.fail(`this suite cannot run without: ${missing.join(", ")}. Set BREAKLINT_LIVE_OPTIONAL=1 to skip.`);
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
-    result = await renderDocuments([join(REPO, RESIDUE_FIXTURE), join(REPO, LOST_FIXTURE)], {
+    result = await renderDocuments([join(REPO, RESIDUE_FIXTURE), join(REPO, LOST_FIXTURE), join(REPO, PAINT_FIXTURE)], {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -69,6 +74,7 @@ describe("targets outside their page, live", () => {
     });
     residue = result.documents[0] ?? null;
     lost = result.documents[1] ?? null;
+    paint = result.documents[2] ?? null;
   });
 
   after(() => {
@@ -79,7 +85,7 @@ describe("targets outside their page, live", () => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
-    for (const document of [residue, lost]) {
+    for (const document of [residue, lost, paint]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -142,5 +148,32 @@ describe("targets outside their page, live", () => {
     assert.ok(declined.some((row) => row.ruleId === "layout/unbreakable-block-too-tall" && row.count >= 1), JSON.stringify(report.notMeasured));
     assert.equal(report.coverage["layout/unbreakable-block-too-tall"]?.ok, false);
     assert.equal(report.verdict, "insufficient-coverage");
+  });
+
+  it("records the paint the print witness reads: an ancestor's opacity, a hidden wrapper's visible ink", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = paint?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const record = (id: string) => {
+      const found = snapshot.blocks.filter((block) => block.authorId === id);
+      assert.equal(found.length, 1, `#${id}: ${found.length} records`);
+      return found[0]!;
+    };
+    assert.ok(snapshot.blocks.every((block) => typeof block.painted === "boolean"), "a record without `painted`: paint unknown");
+    assert.equal(record("shown").painted, true);
+    assert.equal(blockEvidence(snapshot, record("shown")).paint, "painted");
+    // The opacity is the wrapper's: only checkVisibility with checkOpacity sees it on the paragraph.
+    assert.equal(record("faded").painted, false);
+    assert.equal(blockEvidence(snapshot, record("faded")).paint, "unpainted");
+    const wrapper = record("hidden-wrap");
+    assert.equal(wrapper.painted, false);
+    assert.equal(wrapper.paint?.inkElements, 1, "the visible SVG is the wrapper's ink");
+    assert.equal(blockEvidence(snapshot, wrapper).paint, "painted");
+    const table = record("faded-table");
+    assert.equal(table.painted, false);
+    assert.equal(blockEvidence(snapshot, table).paint, "unpainted");
+    const fragments = snapshot.tableIndex?.tables.find((item) => item.sid === table.sid)?.fragments ?? [];
+    assert.equal(fragments.length, 1);
+    assert.equal(tableFragmentEvidence(fragments[0]!).paint, "unpainted", "a cell of a table at opacity 0 counted as painted");
   });
 });

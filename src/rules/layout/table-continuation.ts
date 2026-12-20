@@ -3,8 +3,8 @@ import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import type { BlockRecord, Box, Snapshot, TableFragment, TableIndex } from "../../core/types.ts";
 import { SNAPSHOT_ROUNDING_PX } from "../../core/enums.ts";
-import { pagePlacement, printedTableFragments } from "../placement.ts";
-import { declined, isNotRendered, layoutOutOfScope, makeFinding, renderedBox, sourceOf, targetEvaluation } from "../shared.ts";
+import { pagePlacement, printedTableFragments, tableFragmentEvidence } from "../placement.ts";
+import { declined, hasLayoutBox, isNotRendered, layoutOutOfScope, makeFinding, renderedBox, sourceOf, targetEvaluation } from "../shared.ts";
 
 type Table = TableIndex["tables"][number];
 const HEADER = "layout/table-header-not-repeated";
@@ -62,7 +62,10 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
     const records = recordsOf(sid);
     const used = new Set<BlockRecord>();
     const take = (block: BlockRecord | undefined) => { if (block) used.add(block); return block; };
-    const byBox = fragments.map(fragment => take(records.find(block => !used.has(block) && block.page === fragment.page && sameBox(block.box, fragment.box))));
+    // A copy's record never stands in for a printed fragment, not even by its box: two box-less
+    // records ({0,0,0,0}) once matched each other.
+    const byBox = fragments.map(fragment => take(records.find(block => !used.has(block) && block.page === fragment.page
+      && placement.of(block) !== "overflow-residue" && sameBox(block.box, fragment.box))));
     return fragments.map((fragment, at) => byBox[at] ?? take(
       records.find(block => !used.has(block) && block.page === fragment.page && placement.of(block) === "page")
         ?? records.find(block => !used.has(block) && block.page === fragment.page && placement.of(block) !== "overflow-residue")));
@@ -71,8 +74,12 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
     // Row membership, the lead fragment and the continuations are read from the fragments that
     // printed: a copy repeats rows printed elsewhere, which declined the whole table as
     // structurally unsupported, and a copy on an earlier page became its first fragment.
-    const table = { ...authored, fragments: printedTableFragments(snapshot, authored.fragments) };
-    const fragments = [...table.fragments].filter(fragment => fragment.visible).sort((a, b) => a.page - b.page);
+    // The chain is every printed fragment that painted (`tableFragmentEvidence`, the paint half of
+    // the print witness): the table or a cell of it. Not the table's own `visible`: a
+    // display: contents continuation paints its cells and has no visible wrapper, and filtering on
+    // the wrapper dropped it — the table then looked complete on one page and came back clean.
+    const table = { ...authored, fragments: printedTableFragments(snapshot, authored) };
+    const fragments = [...table.fragments].filter(fragment => tableFragmentEvidence(fragment).paint === "painted").sort((a, b) => a.page - b.page);
     const lead = fragments[0];
     if (!fragments.length) {
       const authored = snapshot.blocks.filter(block => block.sid === table.sid);
@@ -107,8 +114,11 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
     const columnTracksUnavailable = id === COLUMNS && refEdges === null;
     const hiddenDataCell = fragments.some(f => f.rows.filter(row => !table.headerRowSids.includes(row.sid!))
       .some(row => row.cells.some(cell => !cell.visible || cell.box.width <= 0 || cell.box.height <= 0)));
+    // Header presence and column edges are read against each fragment's own box; a fragment without
+    // one (display: contents) gives no geometry to compare, and the table is declined.
+    const boxless = fragments.some(f => !hasLayoutBox(f.box));
     const unsupported = !sourceTableMatches(table) || gridColumns === null || !lead || !table.headerRowSids.length
-      || !visibleHeader(table, lead) || columnTracksUnavailable || hiddenDataCell;
+      || !visibleHeader(table, lead) || columnTracksUnavailable || hiddenDataCell || boxless;
     // The first observed condition behind the decline, for the report (the code stays the same).
     const rowSpanned = (header: boolean) => table.rows.some(row => table.headerRowSids.includes(row.sid ?? "") === header
       && row.cells.some(cell => cell.rowSpan !== 1));
@@ -120,6 +130,7 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
       : !table.headerRowSids.length ? "no header row"
       : !lead || !visibleHeader(table, lead) ? "header row not visible on the first fragment"
       : columnTracksUnavailable ? "no observed reference edge for a continued column on the first fragment"
+      : boxless ? "a table fragment has no box of its own (display: contents)"
       : "a data cell is invisible or has an empty box";
     if (!unsupported) {
       for (const edge of [...missingEdges].sort()) {

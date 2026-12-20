@@ -1,5 +1,6 @@
 import type { DefaultTreeAdapterMap } from "parse5";
 import type { TableIndex, TableRow, TableFragment, FigureBodyFragment } from "../core/types.ts";
+import { paintedCellsBox } from "../rules/placement.ts";
 type Node = DefaultTreeAdapterMap["node"];
 type Element = DefaultTreeAdapterMap["element"];
 const element = (node: Node): node is Element => "tagName" in node;
@@ -39,15 +40,16 @@ export function buildTableIndex(document: Node): TableIndex {
 }
 
 type Table = TableIndex["tables"][number];
-/** Concrete cell boxes only: the table/figure wrapper is never the body witness. */
+/**
+ * Concrete cell boxes only: the table/figure wrapper is never the body witness. A fragment's body is
+ * where its cells painted (`paintedCellsBox`, the print witness's table geometry), whatever the
+ * wrapper's own `visible` says: a display: contents continuation has no visible wrapper and prints
+ * its cells, and reading the wrapper put the body's last rows on no page.
+ */
 export function measuredTableBodyFragments(table: Pick<Table, "fragments">, identity: string): FigureBodyFragment[] {
-  return table.fragments.filter(fragment => fragment.visible).flatMap(fragment => {
-    const cells = fragment.rows.flatMap(row => row.cells).filter(cell => cell.visible && cell.box.width > 0 && cell.box.height > 0);
-    if (!cells.length) return [];
-    let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
-    for (const cell of cells) { x = Math.min(x, cell.box.x); y = Math.min(y, cell.box.y);
-      right = Math.max(right, cell.box.x + cell.box.width); bottom = Math.max(bottom, cell.box.y + cell.box.height); }
-    return [{ page: fragment.page, box: { x, y, width: right - x, height: bottom - y }, visible: true, identity }];
+  return table.fragments.flatMap(fragment => {
+    const box = paintedCellsBox(fragment);
+    return box === null ? [] : [{ page: fragment.page, box, visible: true, identity }];
   });
 }
 const normal = (text: string) => text.replace(/\s+/gu, " ").trim();
