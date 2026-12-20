@@ -14,7 +14,7 @@ A bordered or shaded box breaks at a page and leaves a fragment with no text or 
 
 ## Why
 
-A blind three-model panel found this on our own products and rated it a defect every time: a
+A blind three-model panel found this on the maintainer's own books and rated it a defect every time: a
 quotation box breaks at the page end, and its left bar, background and top padding stay behind
 while every line moves to the next page. No other rule sees it, because the fragment has no line
 to judge. It usually happens when the box's first children are chained with `break-after: avoid`
