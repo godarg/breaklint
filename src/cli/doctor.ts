@@ -226,7 +226,7 @@ export async function runDoctorChecks(options: DoctorOptions): Promise<DoctorRes
   // has no field for it, so the config check below cannot change it.
   const outDir = options.outDir ?? DEFAULT_OUT_DIR;
   try {
-    const loaded = loadConfigFile(options.config);
+    const loaded = loadConfigFile(options.config, cwd);
     const file = loaded?.value;
     const config = resolveConfig({ file, fileRecord: loaded?.record ?? null, cli: {} });
     checks.push({

@@ -15,6 +15,8 @@
 import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { physicalPath } from "../api/output-path.ts";
+
 export const CONFIG_FILE_NAME = "breaklint.config.json";
 
 export type ConfigFileOrigin = "cli" | "discovered";
@@ -48,13 +50,21 @@ export function discoverConfigFile(cwd: string): string | null {
 }
 
 export function configFileRecord(absolutePath: string, origin: ConfigFileOrigin, cwd: string): ConfigFileRecord {
-  const relativePath = relative(resolve(cwd), resolve(absolutePath));
+  // Both sides are compared in the same spelling: lexically first (the caller's spelling, as
+  // before), then both resolved by the file system. A file `shownPath` resolved physically
+  // (`/private/var/…` on macOS) against a working directory spelled lexically (`/var/…`) otherwise
+  // looks like a path outside the working directory and is reduced for nothing.
+  const segments = shownSegments(resolve(cwd), resolve(absolutePath)) ?? shownSegments(physicalPath(cwd), physicalPath(absolutePath));
+  if (segments === null) return { path: basename(absolutePath), origin, redacted: true };
+  const path = segments.join("/");
+  return { path: path === "" ? "." : path, origin };
+}
+
+/** The path from `from` to `to` in segments, or null when it names a directory outside `from`. */
+function shownSegments(from: string, to: string): string[] | null {
+  const relativePath = relative(from, to);
   const segments = relativePath.split(sep);
   // Inside the working directory, or only ".." before the file name: no outside directory named.
   const namesNoOutsideDirectory = segments[0] !== ".." || segments.slice(0, -1).every((segment) => segment === "..");
-  if (isAbsolute(relativePath) || !namesNoOutsideDirectory) {
-    return { path: basename(absolutePath), origin, redacted: true };
-  }
-  const path = segments.join("/");
-  return { path: path === "" ? "." : path, origin };
+  return isAbsolute(relativePath) || !namesNoOutsideDirectory ? null : segments;
 }

@@ -17,6 +17,10 @@ import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { runDoctorChecks } from "../../src/cli/doctor.ts";
+import { loadConfigFile } from "../../src/cli/config-file.ts";
+import { configFileRecord } from "../../src/config/discover.ts";
+
 const CLI = fileURLToPath(new URL("../../src/cli/index.ts", import.meta.url));
 const dirs: string[] = [];
 afterEach(() => {
@@ -200,5 +204,44 @@ describe("the $schema editor annotation", () => {
     assert.equal(run.status, 2);
     assert.match(run.stderr, /unknown top-level field "\$comment"/u);
     assert.equal(run.report, null);
+  });
+});
+
+describe("a working directory given to the API, and one spelled through a symlink", () => {
+  it("runDoctorChecks({ cwd }) discovers and reads the configuration from that directory, not the process's", async () => {
+    // The process runs in the package checkout, which has no breaklint.config.json.
+    const root = tree();
+    mkdirSync(join(root, ".git"));
+    write(join(root, "breaklint.config.json"), { profile: "strict" });
+    write(join(root, "named.json"), { failOn: "foo" });
+    assert.notEqual(realpathSync(process.cwd()), root);
+    const discovered = (await runDoctorChecks({ cwd: root, launch: false })).checks.find((check) => check.id === "config")!;
+    assert.equal(discovered.status, "ok", discovered.detail);
+    assert.match(discovered.detail, /^breaklint\.config\.json is valid \(profile strict,/u);
+    const named = (await runDoctorChecks({ cwd: root, launch: false, config: "named.json" })).checks.find((check) => check.id === "config")!;
+    assert.equal(named.status, "fail", named.detail);
+    assert.match(named.detail, /failOn must be one of/u);
+  });
+
+  it("records a file inside a working directory spelled through a symlink, without reducing it", () => {
+    // macOS spells the temporary directory /var/… while the file system resolves /private/var/…;
+    // the alias below gives every platform the same two spellings of one directory.
+    const root = tree();
+    const real = join(root, "real");
+    write(join(real, "b", "c", ".keep"), "");
+    write(join(real, "b", "breaklint.config.json"), { failOn: "warn" });
+    mkdirSync(join(real, "a"));
+    symlinkSync(join(real, "b", "c"), join(real, "a", "link"));
+    symlinkSync(real, join(root, "alias"));
+    const cwd = join(root, "alias");
+    // `a/link/../` goes up from the link's target: the file read is b/breaklint.config.json, and
+    // `shownPath` names it physically (…/real/b/…) because the lexical spelling names another file.
+    assert.deepEqual(configFileRecord(join(real, "b", "breaklint.config.json"), "cli", cwd), { path: "b/breaklint.config.json", origin: "cli" });
+    const loaded = loadConfigFile("a/link/../breaklint.config.json", cwd);
+    assert.deepEqual(loaded?.record, { path: "b/breaklint.config.json", origin: "cli" });
+    assert.deepEqual(loaded?.value, { failOn: "warn" });
+    // Still reduced: a file outside the working directory in either spelling.
+    write(join(root, "outside", "cfg.json"), {});
+    assert.deepEqual(configFileRecord(join(root, "outside", "cfg.json"), "cli", cwd), { path: "cfg.json", origin: "cli", redacted: true });
   });
 });
