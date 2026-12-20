@@ -43,6 +43,7 @@ describe("Configuration Contract v1", () => {
 
   it("rejects wrong types, ranges, fake selectors and non-origin network values", () => {
     const cases: [unknown, Parameters<typeof resolveConfig>[0]["cli"], RegExp][] = [
+      [{ $schema: 123 }, {}, /\$schema must be a string/u],
       [{ locale: 123 }, {}, /locale must be a supported language tag/u],
       [{ locale: "not_a_locale" }, {}, /locale must be a supported language tag/u],
       [{ locale: "en-abc-abc" }, {}, /locale must be a supported language tag/u],
@@ -267,7 +268,10 @@ describe("Configuration Contract v1", () => {
       },
       { valid: false, value: null },
       { valid: false, value: { locale: "en-abc-abc" } },
-      { valid: false, value: { $schema: "./breaklint.schema.json" } },
+      // Since 0.12.0 `$schema` is accepted as an editor annotation (string only) and ignored.
+      { valid: true, value: { $schema: "./breaklint.schema.json" } },
+      { valid: false, value: { $schema: 1 } },
+      { valid: false, value: { $schema: "./breaklint.schema.json", $comment: "still unknown" } },
       { valid: false, value: { profile: "strict", coverageFloors: { "layout/widow": 0.9 } } },
       { valid: false, value: { coverageFloors: { "layout/widow": 0.4 } } },
       { valid: false, value: { rules: { "layout/widow": { extraLines: -1 } } } },

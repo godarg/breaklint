@@ -747,6 +747,13 @@ export interface ReportEnvironment {
 
 export interface ReportConfig {
   contractVersion: 1;
+  /**
+   * The JSON configuration file the run read: `origin` "cli" for `--config`, "discovered" for the
+   * nearest `breaklint.config.json` between the working directory and the repository root; `path`
+   * is relative to the working directory. Null when no file was read. Absent in reports written
+   * before 0.12.0. Not part of `effective` or `fingerprint`.
+   */
+  file?: { path: string; origin: "cli" | "discovered" } | null;
   fingerprint: string;
   profile: ProfileName;
   profileSource: ConfigSource;

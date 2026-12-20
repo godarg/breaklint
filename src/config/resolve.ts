@@ -28,12 +28,15 @@ import type {
   ProfileName,
 } from "./contract.ts";
 import { DOCUMENT_TIMEOUT_MAX_MS, DOCUMENT_TIMEOUT_MIN_MS, DOCUMENT_TIMEOUT_MS } from "../measure/freeze.ts";
+import type { ConfigFileRecord } from "./discover.ts";
 
 export type { ConfigFile, ConfigSource, EffectiveConfig, ProfileName } from "./contract.ts";
 export { CONFIG_CONTRACT_VERSION } from "./contract.ts";
 
 export interface ResolvedConfig {
   contractVersion: typeof CONFIG_CONTRACT_VERSION;
+  /** The JSON file the values came from, or null when none was named or discovered. */
+  file: ConfigFileRecord | null;
   profile: ProfileName;
   profileSource: ConfigSource;
   failOn: FailOn;
@@ -79,6 +82,8 @@ function assertOrigin(origin: string): void {
 
 export function resolveConfig(input: {
   file: unknown | undefined;
+  /** Where `file` was read from; reported, never part of the effective config or fingerprint. */
+  fileRecord?: ConfigFileRecord | null;
   cli: {
     profile?: string | undefined;
     failOn?: string | undefined;
@@ -93,10 +98,18 @@ export function resolveConfig(input: {
     documentTimeoutMs?: number | undefined;
   };
 }): ResolvedConfig {
-  return usage(() => resolveValidated(input.file === undefined ? {} : validateConfigFile(input.file), input.cli));
+  return usage(() => resolveValidated(
+    input.file === undefined ? {} : validateConfigFile(input.file),
+    input.cli,
+    input.file === undefined ? null : input.fileRecord ?? null,
+  ));
 }
 
-function resolveValidated(file: ConfigFile, cli: Parameters<typeof resolveConfig>[0]["cli"]): ResolvedConfig {
+function resolveValidated(
+  file: ConfigFile,
+  cli: Parameters<typeof resolveConfig>[0]["cli"],
+  fileRecord: ConfigFileRecord | null,
+): ResolvedConfig {
   const sources: Record<string, ConfigSource> = {};
   const source = (path: string, value: ConfigSource): void => {
     sources[path] = value;
@@ -264,6 +277,7 @@ function resolveValidated(file: ConfigFile, cli: Parameters<typeof resolveConfig
   const activeRules = ALL_RULES.filter((rule) => effectiveRules[rule.id]!.enabled);
   return {
     contractVersion: CONFIG_CONTRACT_VERSION,
+    file: fileRecord,
     profile,
     profileSource,
     failOn,
@@ -296,6 +310,7 @@ export function toReportConfig(
 ): ReportConfig {
   return {
     contractVersion: config.contractVersion,
+    file: config.file,
     fingerprint: config.fingerprint,
     profile: config.profile,
     profileSource: config.profileSource,

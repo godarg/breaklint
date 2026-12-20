@@ -5,9 +5,11 @@ introduced in 0.2.0, every accepted field has four obligations: it is validated,
 appears in the canonical JSON report, and carries the source that won during resolution. Anything
 unknown is rejected with exit 2 before an input document is opened.
 
-The default file is `breaklint.config.json`. A different JSON file can be selected with
-`--config <file>`. JavaScript configuration is intentionally unsupported because loading it would
-execute repository code inside the checking process.
+Without `--config <file>`, breaklint uses the nearest `breaklint.config.json`, searching from the
+working directory upward and stopping at the first directory that contains `.git`, or at the
+filesystem root. The report's `config.file` names the file used (`origin` `cli` or `discovered`,
+path relative to the working directory), or is `null`. JavaScript configuration is intentionally
+unsupported because loading it would execute repository code inside the checking process.
 
 ## Screen checks
 
@@ -37,9 +39,9 @@ exported input schema. They are described in [`screen-checks.md`](screen-checks.
 ```
 
 The generated schema is shipped at `breaklint.schema.json` and exported by the package as
-`breaklint/config.schema.json`. Associate it with `breaklint.config.json` in the editor's workspace
-settings. Do not add a `$schema` property to the runtime file: the contract rejects unknown
-top-level fields, and `$schema` is an editor annotation rather than a breaklint setting.
+`breaklint/config.schema.json`. A top-level `"$schema": "./node_modules/breaklint/breaklint.schema.json"`
+associates it in most editors. breaklint ignores that value, but it must be a string; every other
+unknown top-level field is still rejected.
 
 ## Resolution and profiles
 

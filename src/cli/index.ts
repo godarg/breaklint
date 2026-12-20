@@ -24,6 +24,8 @@ import { buildReport } from "../core/build-report.ts";
 import { runDocument } from "../core/engine.ts";
 import type { DocumentInput } from "../core/engine.ts";
 import { coverageFloorMap, resolveConfig, toReportConfig, UsageError } from "../config/resolve.ts";
+import { configFileRecord, discoverConfigFile } from "../config/discover.ts";
+import type { ConfigFileRecord } from "../config/discover.ts";
 import { render } from "../report/index.ts";
 import { parseArgs } from "./args.ts";
 import { CLI_SUBCOMMANDS, runSubcommand } from "./subcommands.ts";
@@ -63,7 +65,8 @@ export async function main(argv: string[]): Promise<number> {
 
   let config;
   try {
-    config = resolveConfig({ file: loadConfigFile(args.config), cli: args });
+    const loaded = loadConfigFile(args.config);
+    config = resolveConfig({ file: loaded?.value, fileRecord: loaded?.record ?? null, cli: args });
   } catch (error) {
     if (error instanceof UsageError) {
       err(`breaklint: ${error.message}\n`);
@@ -185,16 +188,29 @@ export async function main(argv: string[]): Promise<number> {
   return report.exitCode;
 }
 
-function loadConfigFile(path: string | undefined): unknown | undefined {
-  const candidate = path ?? "breaklint.config.json";
-  if (!existsSync(candidate)) {
-    if (path) throw new UsageError(`--config ${path}: file not found.`);
-    return undefined;
+/**
+ * `--config <file>` must exist. Without it, the nearest `breaklint.config.json` from the working
+ * directory up to the repository root (the first directory containing `.git`) or the filesystem
+ * root is used — see `src/config/discover.ts`. Either way the file is parsed here and validated by
+ * the contract, so a broken discovered file is exit 2 exactly like a named one.
+ */
+function loadConfigFile(path: string | undefined): { value: unknown; record: ConfigFileRecord } | undefined {
+  const cwd = process.cwd();
+  const candidate = path === undefined ? discoverConfigFile(cwd) : resolvePath(cwd, path);
+  if (candidate === null) return undefined;
+  if (path !== undefined && !existsSync(candidate)) throw new UsageError(`--config ${path}: file not found.`);
+  const record = configFileRecord(candidate, path === undefined ? "discovered" : "cli", cwd);
+  const label = path ?? record.path;
+  let text: string;
+  try {
+    text = readFileSync(candidate, "utf8");
+  } catch (error) {
+    throw new UsageError(`--config ${label}: cannot be read (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}).`);
   }
   try {
-    return JSON.parse(readFileSync(candidate, "utf8")) as unknown;
+    return { value: JSON.parse(text) as unknown, record };
   } catch (error) {
-    throw new UsageError(`--config ${candidate}: not valid JSON (${(error as Error).message}).`);
+    throw new UsageError(`--config ${label}: not valid JSON (${(error as Error).message}).`);
   }
 }
 
@@ -259,7 +275,8 @@ options
   --profile <name>          default | strict. strict gates warnings and requires full coverage.
   --only <rule,...>         Run only these rules.
   --disable <rule,...>      Run everything except these.
-  --config <file>           JSON config (default ./breaklint.config.json).
+  --config <file>           JSON config (default: the nearest breaklint.config.json from
+                            the working directory up to the repository root).
   --locale <tag>            Locale for the type/ rules (default de-DE).
   --document-timeout-ms <n> Budget for one document in milliseconds (30000–1800000;
                             default 600000). A timeout ends with exit 3.

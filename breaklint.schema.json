@@ -6,6 +6,10 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Editor annotation that associates this schema; breaklint ignores its value."
+    },
     "profile": {
       "type": "string",
       "enum": [

@@ -26,6 +26,8 @@ export const LOCALE_PATTERN_SOURCE =
 const LOCALE_PATTERN = new RegExp(LOCALE_PATTERN_SOURCE, "u");
 
 export type ConfigFile = {
+  /** Editor annotation only (for example "./breaklint.schema.json"). Validated as a string, never applied. */
+  $schema?: string;
   profile?: string;
   failOn?: string;
   rules?: Record<string, boolean | Record<string, unknown>>;
@@ -192,8 +194,14 @@ function validateRuleValue(rule: Rule, value: unknown): void {
 /** Validate a parsed JSON value before resolution. Unknown input never becomes an ignored field. */
 export function validateConfigFile(raw: unknown): ConfigFile {
   if (!isRecord(raw)) throw new Error("config must be a JSON object.");
-  const unknown = unknownKeys(raw, ["profile", "failOn", "rules", "coverageFloors", "locale", "documentTimeoutMs"]);
+  const unknown = unknownKeys(raw, ["$schema", "profile", "failOn", "rules", "coverageFloors", "locale", "documentTimeoutMs"]);
   if (unknown.length > 0) throw new Error(`config: unknown top-level field "${unknown[0]}".`);
+  // `$schema` lets an editor associate breaklint.schema.json with the file. It is accepted so the
+  // file can carry it, and it must still be a string so a typo'd structure is not waved through;
+  // its value never reaches resolution, the effective config or the fingerprint.
+  if (raw.$schema !== undefined && typeof raw.$schema !== "string") {
+    throw new Error("config: $schema must be a string; it is an editor annotation and breaklint ignores its value.");
+  }
 
   if (raw.profile !== undefined) {
     if (typeof raw.profile !== "string" || !(PROFILE_NAMES as readonly string[]).includes(raw.profile)) {
@@ -293,6 +301,7 @@ export function configSchema(): Record<string, unknown> {
     type: "object",
     additionalProperties: false,
     properties: {
+      $schema: { type: "string", description: "Editor annotation that associates this schema; breaklint ignores its value." },
       profile: { type: "string", enum: [...PROFILE_NAMES], default: "default" },
       failOn: { type: "string", enum: [...FAIL_ON_VALUES] },
       locale: { type: "string", pattern: LOCALE_PATTERN_SOURCE, default: "de-DE" },
