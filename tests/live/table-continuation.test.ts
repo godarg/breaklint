@@ -67,7 +67,7 @@ it("collects actual continued cells and independently witnesses missing heads in
     assert.equal(rendered.fatal, null);
     const input = rendered.documents[0]!;
     assert.ok(input.snapshot, JSON.stringify(input.infrastructure));
-    assert.equal(input.snapshot.schemaVersion, 7);
+    assert.equal(input.snapshot.schemaVersion, 8);
     const pdf = readdirSync(root).find(name => name.endsWith("-checked.pdf"));
     assert.ok(pdf);
     const text = spawnSync("pdftotext", ["-layout", join(root, pdf), "-"], { encoding: "utf8" });
