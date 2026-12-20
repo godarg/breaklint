@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 
 import { DEFAULT_OUT_DIR, resolveConfig, UsageError } from "../config/resolve.ts";
 import { DEFAULT_CONFIG_FILE, loadConfigFile } from "./config-file.ts";
+import { configFileRecord, discoverConfigFile } from "../config/discover.ts";
 import { out } from "./out.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -242,7 +243,7 @@ export async function runDoctorChecks(options: DoctorOptions): Promise<DoctorRes
       id: "config",
       status: "fail",
       detail: error.message,
-      fix: `correct ${options.config ?? DEFAULT_CONFIG_FILE} (see docs/configuration.md; the schema is breaklint/config.schema.json)`,
+      fix: `correct ${options.config ?? discoveredConfigPath(cwd)} (see docs/configuration.md; the schema is breaklint/config.schema.json)`,
     });
   }
 
@@ -330,10 +331,17 @@ would use, the configuration file and the evidence directory. Every failed check
 
   --json            Print the result as JSON instead of a checklist.
   --launch          Also start the found browser once and close it again.
-  --config <file>   The configuration file to validate (default ./${DEFAULT_CONFIG_FILE}).
+  --config <file>   The configuration file to validate (default: the nearest
+                    ${DEFAULT_CONFIG_FILE} up to the repository root).
   --out-dir <dir>   The evidence directory to check (default ./${DEFAULT_OUT_DIR}).
 
 ${exitCodes}`;
+}
+
+/** The file a run without --config reads, as the report records it (relative to `cwd`). */
+function discoveredConfigPath(cwd: string): string {
+  const found = discoverConfigFile(cwd);
+  return found === null ? DEFAULT_CONFIG_FILE : configFileRecord(found, "discovered", cwd).path;
 }
 
 export async function runDoctor(argv: readonly string[]): Promise<number> {

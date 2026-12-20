@@ -261,6 +261,13 @@ describe("help: each subcommand lists only the exit codes it can return", () => 
     assert.match(help.stdout, /--out-dir <dir> {3}The evidence directory to check \(default \.\/breaklint-report\)\./u);
     assert.doesNotMatch(help.stdout, /config's/u);
   });
+
+  it("doctor --help gives the discovered --config default, not ./breaklint.config.json", () => {
+    const help = run(["doctor", "--help"]);
+    assert.equal(help.status, 0, show(help));
+    assert.match(help.stdout, /--config <file> {3}The configuration file to validate \(default: the nearest\s+breaklint\.config\.json up to the repository root\)\./u);
+    assert.doesNotMatch(help.stdout, /default \.\/breaklint\.config\.json/u);
+  });
 });
 
 describe("written to: the confirmation names the absolute path", () => {
@@ -355,6 +362,22 @@ describe("doctor: can a print run start here", () => {
     const missing = run(["doctor", "--json", "--config", "absent.json"], dir, env());
     assert.equal(missing.status, 2, show(missing));
     assert.match(checksOf(missing.stdout).checks.find((check) => check.id === "config")!.detail, /absent\.json: file not found/u);
+  });
+
+  it("names the discovered configuration file in the fix line, not the working directory's", () => {
+    const dir = peerWorkspace("doctor-discovered-bad-config");
+    mkdirSync(join(dir, ".git"), { recursive: true });
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    writeFileSync(join(dir, "breaklint.config.json"), JSON.stringify({ failOnn: "warn" }));
+    const result = run(["doctor", "--json"], join(dir, "docs"), env());
+    assert.equal(result.status, 2, show(result));
+    const config = checksOf(result.stdout).checks.find((check) => check.id === "config")!;
+    assert.equal(config.status, "fail");
+    assert.match(config.fix ?? "", /^correct \.\.\/breaklint\.config\.json \(/u, `fix: ${config.fix}`);
+    writeFileSync(join(dir, "other.json"), "{");
+    const broken = run(["doctor", "--json", "--config", "other.json"], dir, env());
+    assert.equal(broken.status, 2, show(broken));
+    assert.match(checksOf(broken.stdout).checks.find((check) => check.id === "config")!.fix ?? "", /^correct other\.json \(/u);
   });
 
   it("fails with exit 2 when the evidence directory cannot be written", { skip: process.getuid?.() === 0 ? "root ignores directory permissions" : false }, () => {
