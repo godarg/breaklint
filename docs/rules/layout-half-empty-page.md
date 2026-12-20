@@ -71,4 +71,4 @@ no low-coverage warning. A full prose page with low net fill but less remaining 
 twice the smallest recorded line height also receives none.
 
 Illustrative cases, not a tested repair pair: the advice ships `tested: false`. Measurement record:
-[rule notes](https://github.com/godarg/breaklint/blob/v0.11.1/maintainers/rule-notes/layout-half-empty-page.md).
+[rule notes](https://github.com/godarg/breaklint/blob/v0.12.0/maintainers/rule-notes/layout-half-empty-page.md).

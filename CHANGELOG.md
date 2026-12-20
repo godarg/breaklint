@@ -1,5 +1,79 @@
 # Changelog
 
+## 0.12.0 — TBD-at-tag
+
+A blind panel of three AI models from three vendors (OpenAI, Google, Anthropic) re-read every
+finding breaklint reported on ten printed guides. What they rejected was traced to its cause and
+fixed; how often they confirmed each rule is now printed on its rule page and by `breaklint rules`.
+Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
+
+### New in 0.12
+
+- **`breaklint rules`** lists every rule with its severity, whether it runs by default and the
+  model panel's result (`--json` for tools). [docs/model-panel.md](docs/model-panel.md) gives the
+  method, the per-rule table and its limits.
+- **New rule `layout/empty-box-fragment`** (warning, on by default): a bordered or shaded box breaks
+  at a page and leaves a fragment with no line and no image in it. The panel saw this defect
+  where no rule reported it, then confirmed all 20 of the new rule's findings.
+  `layout/heading-at-page-bottom` also reports a heading followed on its page only by such a stub.
+- **The two table checks run by default.** `layout/table-header-not-repeated` (44 of 44 confirmed)
+  and `layout/table-column-drift` (32 of 35) start at coverage floor 0, so a table they cannot
+  follow is listed as declined and never ends a run with exit 4.
+- **Output for agents and CI.** `--format agent` is compact text for a coding agent, gating
+  findings first; `--format github` writes Actions annotations at each finding's source line, and
+  the Action emits them by default (input `annotations`, default `true`).
+- **Why this exit code.** Every human format starts with a `why exit N:` line naming the first
+  gating finding; the JSON report states every cause in `summary.exitReasons`.
+- **`breaklint render`** turns a saved report into any format without a second run; the public
+  `formatReport(report, format)` does the same in code.
+- **`breaklint doctor`** checks, without rendering, whether a print run can start: Node, the three
+  renderer peers, the browser, the configuration and the evidence directory, with one fix per
+  failed item.
+- **Playwright:** `assertCleanPage` and `formatScreenFailure` turn a screen report into a test
+  failure that names the findings.
+- **Typography in each document's language.** `locale` defaults to `auto`: each document's
+  `<html lang>` decides (German and English are checked, other languages are not), without `lang`
+  `de-DE`. English documents are no longer skipped by the `type/*` rules.
+- **Configuration is found upward.** Without `--config`, the nearest `breaklint.config.json` from
+  the working directory up to the repository root is used; `$schema` is accepted for editors.
+
+### Fixed
+
+- **Content Paged.js left beside the page** (overflow residue) is no longer judged as printed: on
+  the panel's corpus this removed 37 of 38 `layout/orphan`, 34 `layout/widow` and 2
+  `layout/unbreakable-block-too-tall` findings, all of which the panel had rejected. Rules number a
+  split by its printed fragments.
+- **Only printed text is judged.** Text inside `<script>`, `<style>`, hidden or fully transparent
+  elements and running headers no longer reaches `type/straight-quotes`, `type/spaced-hyphen`,
+  `type/short-last-line` or `type/excessive-word-spacing`; text runs are placed by position.
+- **Inline badges** (key caps, inline-block and inline-flex labels) stay in their line, so
+  `type/short-last-line`, `layout/widow` and `layout/orphan` no longer see phantom lines.
+- **Stable evidence.** The same document no longer flips between exit 1 and exit 4
+  (`coverage/evidence-incomplete`): pages are rasterised with pdf.js's `print` intent, and pixels
+  the unmarked PDF also produces are no longer blamed on the evidence overlay.
+- Capped projections (console, Markdown, agent) always keep the gating findings.
+
+### Upgrading from 0.11
+
+- **Report schema 6.** `summary.exitReasons` is new and `summary.gateTriggeredBy` is always set;
+  the root `Report.evaluations` copy is removed: read `documents[].evaluations`. Readers accept
+  Report 4, 5 and 6. Screen 2, context pack 2, comparison 1 and Configuration Contract 1 are
+  unchanged.
+- **Snapshot 8** adds per-fragment paint facts (`BlockRecord.paint`); readers accept Snapshot 5–8.
+  A stored snapshot without them declines `layout/empty-box-fragment` as
+  `env/block-paint-unavailable`, outside the coverage base.
+- **Default runs change.** 15 of 18 rules run by default (was 12 of 17). Config fingerprints of
+  default runs change because `effective.locale` is now `auto`; `compare` treats reports with a
+  different resolved locale as environment-incompatible. Pass `--locale de-DE` for the 0.11
+  behaviour.
+- **New findings are possible** from the table checks, from `layout/empty-box-fragment`, from
+  `layout/heading-at-page-bottom` above an empty box fragment, and from the `type/*` rules on
+  English documents.
+- **Each subcommand's `--help`** lists only its own exit codes; "written to" confirmations print the
+  absolute path (home shown as `~`).
+- Markdown output is capped at 60 000 characters (the Action's `markdown-file` stays complete);
+  console and Markdown count experimental findings per rule instead of listing them.
+
 ## 0.11.1 — 2026-11-21
 
 The first 0.11 release on npm; changes are listed against 0.10.0. 0.11.0 was tagged but never

@@ -24,7 +24,7 @@ At `widows: 6; orphans: 6` a 9-line paragraph with room for 8 lines splits 6+3, 
 - Only the block's own lines count, and only the run the break split; a `<section>` is not judged
   by its paragraph's lines, and unrecorded elements (custom elements) are not judged.
 - Nested inline layouts (a `<p>` in an `inline-block` span) can miscount lines; see the
-  [measurement record](https://github.com/godarg/breaklint/blob/v0.11.1/maintainers/rule-notes/layout-widow.md).
+  [measurement record](https://github.com/godarg/breaklint/blob/v0.12.0/maintainers/rule-notes/layout-widow.md).
 
 ## Model panel
 

@@ -42,7 +42,7 @@ Headings inside a margin box are not measured. See [known limits](../known-limit
 `calibrated: false`. The threshold has not been fitted to a corpus of real documents with
 human-checked truth; no such corpus exists for this project. Every finding says so, and the
 report says so in `measurement.calibrated`. Maintainer record:
-[rule notes](https://github.com/godarg/breaklint/blob/v0.11.1/maintainers/rule-notes/layout-heading-at-page-bottom.md).
+[rule notes](https://github.com/godarg/breaklint/blob/v0.12.0/maintainers/rule-notes/layout-heading-at-page-bottom.md).
 
 <!-- begin generated model panel: layout/heading-at-page-bottom -->
 **Model panel** (0.12.0): supported; 25 of 25 confirmed (95 % interval 0.87–1.00), median impact 2 of 3, 2 missed on probe pages. Not a calibration: [method](../model-panel.md).

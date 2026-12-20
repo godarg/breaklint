@@ -34,7 +34,7 @@ outside the coverage base; multicolumn and vertical flow are declined.
 ## Calibration
 
 `calibrated: false`. It runs by default. Maintainer record:
-[rule notes](https://github.com/godarg/breaklint/blob/v0.11.1/maintainers/rule-notes/layout-empty-box-fragment.md).
+[rule notes](https://github.com/godarg/breaklint/blob/v0.12.0/maintainers/rule-notes/layout-empty-box-fragment.md).
 
 <!-- begin generated model panel: layout/empty-box-fragment -->
 **Model panel** (0.12.0): supported; 20 of 20 confirmed (95 % interval 0.84–1.00), median impact 2 of 3. Not a calibration: [method](../model-panel.md).

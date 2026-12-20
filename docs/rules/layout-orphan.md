@@ -26,7 +26,7 @@ The mirror of `layout/widow`, with the same permanent ceiling of `warn` for the 
   beside the page is excluded (`rule/overflow-residue`), and so is never a fragment with a
   successor; the same holds for `layout/widow`.
 - The known false alarms of `layout/widow` apply here too; see the
-  [measurement record](https://github.com/godarg/breaklint/blob/v0.11.1/maintainers/rule-notes/layout-orphan.md).
+  [measurement record](https://github.com/godarg/breaklint/blob/v0.12.0/maintainers/rule-notes/layout-orphan.md).
 
 ## Model panel
 

@@ -167,9 +167,9 @@ export const APPROVED_FRAGMENTATION_TEXTS: readonly ApprovedText[] = Object.free
   { where: { file: "README.md" }, requires: [],
     text: "It reports what a browser preview hides: widows and orphans, blocks too tall for a page, tables that lose their header, clipped SVG labels." },
   { where: { file: "README.md" }, requires: [],
-    text: "| [`layout/widow`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-widow.md) | lines in the opening fragment against the element's own `widows` | warn |" },
+    text: "| [`layout/widow`](https://github.com/godarg/breaklint/blob/v0.12.0/docs/rules/layout-widow.md) | lines in the opening fragment against the element's own `widows` | warn |" },
   { where: { file: "README.md" }, requires: [],
-    text: "| [`layout/orphan`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-orphan.md) | lines in the closing fragment against its own `orphans` | warn |" },
+    text: "| [`layout/orphan`](https://github.com/godarg/breaklint/blob/v0.12.0/docs/rules/layout-orphan.md) | lines in the closing fragment against its own `orphans` | warn |" },
   // src/api/context.ts
   { where: { file: "src/api/context.ts" }, requires: BOTH,
     text: "The CSS `widows` and `orphans` values are deliberately not offered as repairs. The browser applies both when Paged.js splits a paragraph (pinned by tests/live/fragmentation-levers.test.ts), but each value is also its rule's threshold: changing it moves the threshold and repairs nothing." },
