@@ -414,6 +414,17 @@ describe("rules read the printed records, not the copies beside the page", () =>
     assert.deepEqual(judgeWith(heading(300, [onPage, printed]), "layout/heading-at-page-bottom").findings.map((f) => f.target.nodeKey), ["bl:s-h:0"]);
   });
 
+  it("reports a page holding only a continuation although a copy of the next page's opening block sits beside it", () => {
+    // Page 2 holds the short tail of a paragraph begun on page 1; the next block printed whole on
+    // page 3 and left its first-fragment copy beside page 2.
+    const tail = [prose(block("s-tail", 0, 2, 1, box(44.84, top(1) + 52.91, 704, 980))), prose(block("s-tail", 1, 2, 2, box(44.84, top(2) + 52.91, 704, 40)))];
+    const next = [prose(block("s-next", 0, 2, 2, box(RESIDUE_X, top(2) + 120, 704, 400))), prose(block("s-next", 1, 2, 3, box(44.84, top(3) + 52.91, 704, 400)))];
+    const pages = [page(1), page(2, { fill: { vertical: 0.05, topGap: 0, net: 0.04, area: 1 } }), page(3, { isLast: true, fill: { vertical: 0.4, topGap: 0, net: 0.4, area: 1 } })];
+    const blocks = [...tail, ...next];
+    const report = judgeWith(snapshot(pages, blocks, blocks.map(line)), "layout/orphaned-continuation-page");
+    assert.deepEqual(report.findings.map((f) => f.page), [2]);
+  });
+
   it("reports an empty fragment of a split box that has no source id, by the collector's own chain", () => {
     const corpusTrigger = structuredClone(loadCorpus().find((entry) => entry.name === "empty-box-fragment-trigger")!.snapshot);
     for (const b of corpusTrigger.blocks) b.sid = null;

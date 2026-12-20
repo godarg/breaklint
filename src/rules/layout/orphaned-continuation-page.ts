@@ -2,6 +2,7 @@ import { defineRule } from "../../core/rule.ts";
 import { pageKey } from "../../core/fingerprint.ts";
 import type { BlockRecord, Box, PageRecord, Snapshot, TextLine } from "../../core/types.ts";
 import { declined, makeFinding, num, renderedBox, targetEvaluation } from "../shared.ts";
+import { pagePlacement } from "../placement.ts";
 
 /** Box-coordinate slack for rounded geometry, in CSS px. A tolerance, not a threshold. */
 const EDGE_TOLERANCE_PX = 1;
@@ -11,17 +12,23 @@ const EDGE_TOLERANCE_PX = 1;
  * for a block with no box of its own (`display: contents`), the union of its line boxes — the
  * shared `renderedBox`. A block printed nowhere (a `display: none` original of a running element,
  * an empty positioned marker, anything with neither a box nor lines) is not part of the flow, and
- * neither is one that lies wholly above or below the content box.
+ * neither is one that lies wholly above or below the content box, nor a copy beside the page
+ * (`pagePlacement`). Each carries its index in the element's printed chain.
  */
-type FlowBlock = { block: BlockRecord; box: Box };
+type FlowBlock = { block: BlockRecord; box: Box; fragmentIndex: number };
 function flowBlocks(snapshot: Snapshot, page: PageRecord): FlowBlock[] {
   const top = page.contentBox.y;
   const bottom = page.contentBox.y + page.contentBox.height;
+  const placement = pagePlacement(snapshot);
   const flow: FlowBlock[] = [];
   for (const block of snapshot.blocks) {
     if (block.page !== page.pageNumber) continue;
+    // A copy Paged.js left beside the page (overflow residue) lies in the content box's band but
+    // did not print, and the record that printed is numbered in the element's PRINTED chain: an
+    // element moved whole opens the page it printed on, whatever its copy's recorded index.
+    if (placement.of(block) !== "page") continue;
     const box = renderedBox(snapshot, block);
-    if (box !== null && box.y < bottom && box.y + box.height > top) flow.push({ block, box });
+    if (box !== null && box.y < bottom && box.y + box.height > top) flow.push({ block, box, fragmentIndex: placement.chain(block).index });
   }
   return flow;
 }
@@ -74,13 +81,13 @@ function nextPageOpensWithRunningText(
   const next = snapshot.pages.find((p) => p.pageNumber === page.pageNumber + 1);
   if (!next) return false;
   const blocks = flowBlocks(snapshot, next);
-  const fresh = blocks.filter((f) => f.block.fragmentIndex === 0);
+  const fresh = blocks.filter((f) => f.fragmentIndex === 0);
   const firstBand = next.contentBox.y + next.fill.topGap * next.contentBox.height;
   const top = Math.min(firstBand, ...fresh.map((f) => f.box.y));
   const svgs = snapshot.svg.filter((svg) => svg.page === next.pageNumber).map((svg) => svg.viewportScreen);
-  return blocks.some(({ block: continuing, box: continuingBox }, at) => {
-    if (continuing.fragmentIndex === 0) return false;
-    const ownedByLater = blocks.slice(at + 1).filter((f) => f.block.fragmentIndex === 0);
+  return blocks.some(({ block: continuing, box: continuingBox, fragmentIndex }, at) => {
+    if (fragmentIndex === 0) return false;
+    const ownedByLater = blocks.slice(at + 1).filter((f) => f.fragmentIndex === 0);
     return (linesByBlock.get(continuing.nodeKey) ?? []).some((line) =>
       !ownedByLater.some((f) => centreInside(line.box, f.box)) &&
       opensPage(line.box, top, continuing.lineHeight, svgs, continuingBox));
@@ -195,7 +202,7 @@ export const orphanedContinuationPage = defineRule(
 
       // Collection order: within a page, document order (see the invariant above).
       const onPage = flowBlocks(snapshot, page);
-      const continuationOnly = onPage.length > 0 && onPage.every((f) => f.block.fragmentIndex > 0);
+      const continuationOnly = onPage.length > 0 && onPage.every((f) => f.fragmentIndex > 0);
       const endsOnPage = onPage.length > 0 && !nextPageOpensWithRunningText(snapshot, page, linesByBlock);
       const violated = continuationOnly && endsOnPage && page.fill.net < maxNetFill;
       evaluations.push(targetEvaluation({ ruleId: "layout/orphaned-continuation-page", keyType: "page", nodeKey: page.nodeKey, sid: null, boxScreen: page.contentBox, status: "measured", measurements: [{ name: "continuation-only", value: continuationOnly, unit: null, operator: "=", threshold: true }, { name: "ends-on-page", value: endsOnPage, unit: null, operator: "=", threshold: true }, { name: "net-fill", value: page.fill.net, unit: "fill ratio", operator: "<", threshold: maxNetFill }], connective: "all", violated }));
