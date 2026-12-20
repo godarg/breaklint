@@ -22,7 +22,7 @@ import { coverageFloorMap, resolveConfig } from "../../src/config/resolve.ts";
 import { NON_APPLICABLE_ENV_IDS, SNAPSHOT_SCHEMA_VERSION, TOOL_CAPABILITY_ENV_IDS } from "../../src/core/enums.ts";
 import type { BlockRecord, Box, PageRecord, Snapshot, SvgRecord, TextLine, TextRun } from "../../src/core/types.ts";
 import { RULES_BY_ID } from "../../src/rules/index.ts";
-import { pagePlacement, settlePlacement } from "../../src/rules/placement.ts";
+import { pagePlacement, printedTableFragments, settlePlacement } from "../../src/rules/placement.ts";
 import { declined, targetEvaluation } from "../../src/rules/shared.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
 
@@ -742,5 +742,155 @@ describe("a copy beside the page changes no decision (second audit round)", () =
     const report = judgeWith(document(true), id);
     assert.deepEqual(report.findings.map((f) => f.target.nodeKey), control.findings.map((f) => f.target.nodeKey));
     assert.deepEqual(rows(report, id).filter((row) => !row.includes("overflow-residue")), rows(control, id));
+  });
+});
+
+/**
+ * Re-audit of the 0.12.0 residue fixes (Codex and Gemini, third round). A record makes another
+ * record of its element a copy only when it WITNESSES that the element printed: on its page, with a
+ * position, and painted. A hidden record witnesses nothing.
+ */
+describe("a hidden record proves nothing printed (third audit round)", () => {
+  const judgeWith = (snap: Snapshot, id: string, extra: Partial<Parameters<typeof runDocument>[0]> = {}) =>
+    runDocument({ path: "residue.html", snapshot: snap, infrastructure: [], ...extra },
+      { activeRules: [RULES_BY_ID.get(id)!], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+  const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
+  const rows = (report: ReturnType<typeof judgeWith>, id: string) =>
+    report.evaluations.filter((e) => e.ruleId === id).map((e) => `${e.targetRef.nodeKey}#${e.targetRef.fragmentIndex}:${e.status}:${e.reason ?? ""}`);
+  const TABLE_RULES = ["layout/table-header-not-repeated", "layout/table-column-drift"];
+  const cell = (rowSid: string, text: string, x: number, y: number, tag = "td") =>
+    ({ sid: `${rowSid}-c`, tag, text, colSpan: 1, rowSpan: 1, box: box(x, y, 180, 24), visible: true });
+  const sourceRows = [
+    { sid: "h", cells: [{ sid: "h-c", tag: "th", text: "Name", colSpan: 1, rowSpan: 1 }] },
+    { sid: "r1", cells: [{ sid: "r1-c", tag: "td", text: "Alpha", colSpan: 1, rowSpan: 1 }] },
+    { sid: "r2", cells: [{ sid: "r2-c", tag: "td", text: "Beta", colSpan: 1, rowSpan: 1 }] },
+  ];
+  const tableBlock = (n: number, count: number, pageNumber: number, at: Box): BlockRecord =>
+    ({ ...block("s-t", n, count, pageNumber, at), tag: "table", display: "table", lines: null });
+  /** The lead (header and Alpha) at (x, y) on `pageNumber`, the continuation (Beta) at the head of the next page. */
+  const lead = (pageNumber: number, x: number, y: number) => ({ page: pageNumber, flowReason: null, visible: true, box: box(x, y, 180, 48),
+    rows: [{ sid: "h", cells: [cell("h", "Name", x, y, "th")] }, { sid: "r1", cells: [cell("r1", "Alpha", x, y + 24)] }] });
+  const continued = (pageNumber: number, x: number) => ({ page: pageNumber, flowReason: null, visible: true, box: box(x, top(pageNumber) + 52.91, 180, 24),
+    rows: [{ sid: "r2", cells: [cell("r2", "Beta", x, top(pageNumber) + 52.91)] }] });
+
+  /**
+   * A table nothing of which printed: a hidden record of it on page 1 and its only visible fragment
+   * entirely beside page 2.
+   */
+  function unprintedTable(hidden: "display-none" | "visibility-hidden"): Snapshot {
+    const text = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)));
+    const beside = { page: 2, flowReason: null, visible: true, box: box(RESIDUE_X, top(2) + 52.91, 180, 72),
+      rows: [{ sid: "h", cells: [cell("h", "Name", RESIDUE_X, top(2) + 52.91, "th")] }, { sid: "r1", cells: [cell("r1", "Alpha", RESIDUE_X, top(2) + 76.91)] },
+        { sid: "r2", cells: [cell("r2", "Beta", RESIDUE_X, top(2) + 100.91)] }] };
+    const hiddenBox = hidden === "display-none" ? box(0, 0, 0, 0) : box(44.84, top(1) + 600, 180, 72);
+    const hiddenFragment = { page: 1, flowReason: null, visible: false, box: hiddenBox, rows: [], ...(hidden === "display-none" ? { nonRendered: true } : {}) };
+    const hiddenRecord = tableBlock(0, 2, 1, hiddenBox);
+    if (hidden === "display-none") hiddenRecord.display = "none";
+    else hiddenRecord.effectiveStyle = { ...hiddenRecord.effectiveStyle, visibility: "hidden" };
+    const snap = snapshot([page(1), page(2, { isLast: true })], [text, hiddenRecord, tableBlock(1, 2, 2, beside.box)], [line(text)]);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"], rows: sourceRows, fragments: [hiddenFragment, beside] }] };
+    return snap;
+  }
+
+  it("keeps a table whose only visible fragment lies beside the page in coverage, whatever hidden record it has on a page", () => {
+    // Red before: the hidden record on page 1 counted as the table's printed record, the fragment
+    // beside page 2 was excluded as residue, and both table rules came back with no candidate.
+    for (const hidden of ["display-none", "visibility-hidden"] as const) {
+      const snap = unprintedTable(hidden);
+      assert.equal(pagePlacement(snap).of(snap.blocks[2]!), "outside-page", hidden);
+      for (const id of TABLE_RULES) {
+        const report = judgeWith(snap, id);
+        assert.ok(rows(report, id).includes("bl:s-t:1#1:not-measured:env/target-outside-page"), `${hidden} ${id}: ${rows(report, id).join(", ")}`);
+        assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [1, 0], `${hidden} ${id}`);
+      }
+    }
+  });
+
+  it("does not judge a display:contents table fragment by its zero box: a later page keeps its fragment", () => {
+    // display: contents gives the table no box (0,0,0,0 at the origin) while its cells print. That
+    // box touches the page box of page 1 and of no later page; red before: the page-2 fragment was
+    // dropped as a copy and the header rule saw a one-page table.
+    const contents = (pageNumber: number, rowsAt: ReturnType<typeof lead>["rows"]) => ({ page: pageNumber, flowReason: null, visible: false, box: box(0, 0, 0, 0), rows: rowsAt });
+    const fragments = [contents(1, lead(1, 44.84, top(1) + 900).rows), contents(2, continued(2, 44.84).rows)];
+    const snap = snapshot([page(1), page(2, { isLast: true })], [], []);
+    assert.deepEqual(printedTableFragments(snap, fragments).map((f) => f.page), [1, 2]);
+    // And a zero box with no visible cell has no position at all: kept, not judged.
+    const blank = { page: 2, flowReason: null, visible: false, box: box(0, 0, 0, 0), rows: [] };
+    assert.deepEqual(printedTableFragments(snap, [lead(1, 44.84, top(1) + 900), blank]).map((f) => f.page), [1, 2]);
+  });
+
+  /**
+   * A figure whose printed body is a table, beside a display:none image alternative: Paged.js left
+   * a copy of the figure beside page 1, printed the table on page 2 and the caption on page 3.
+   * `records` adds the figure's own block records; `hiddenRecord` adds a display:none record of the
+   * figure on page 1, which says nothing about where the figure printed.
+   */
+  function mixedFigure(copy: boolean, records: boolean): Snapshot {
+    const caption = { ...prose(block("s-cap", 0, 1, 3, box(44.84, top(3) + 52.91, 704, 24))), tag: "figcaption" };
+    const figureRecords = [
+      ...(copy ? [{ ...block("s-fig", 0, 2, 1, box(RESIDUE_X, top(1) + 590, 704, 120)), tag: "figure", display: "block", lines: null }] : []),
+      { ...block("s-fig", copy ? 1 : 0, copy ? 2 : 1, 2, box(44.84, top(2) + 52.91, 704, 120)), tag: "figure", display: "block", lines: null },
+    ];
+    const snap = snapshot([page(1), page(2), page(3, { isLast: true })], [...(records ? figureRecords : []), caption], [line(caption)]);
+    const tableAt = (pageNumber: number, x: number, y: number) => ({ page: pageNumber, flowReason: null, visible: true, box: box(x, y, 180, 48),
+      rows: [{ sid: "r1", cells: [cell("r1", "Alpha", x, y)] }, { sid: "r2", cells: [cell("r2", "Beta", x, y + 24)] }] });
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: [], rows: sourceRows.slice(1),
+      fragments: [...(copy ? [tableAt(1, RESIDUE_X, top(1) + 600)] : []), tableAt(2, 44.84, top(2) + 60)] }] };
+    const hidden = (pageNumber: number) => ({ page: pageNumber, box: box(0, 0, 0, 0), visible: false, nonRendered: true, identity: "image:alt" });
+    snap.figureIndex = { complete: true, ids: {}, referenceBlocks: [], figures: [{ sid: "s-fig", captionSids: ["s-cap"], captionPosition: "after",
+      body: null, bodyCandidates: [{ tag: "table" as const, tableSid: "s-t", identity: "table:s-t" }, { tag: "img" as const, identity: "image:alt" }],
+      bodyFragments: [...(copy ? [hidden(1)] : []), hidden(2)] }] };
+    return snap;
+  }
+
+  it("judges a moved figure whose printed body is a table without the hidden image alternative its copy repeats", () => {
+    // Red before: no image of the figure rendered, so every image fragment was kept, the hidden
+    // alternative counted twice and the separated caption was declined as an unsupported body.
+    const id = "figure/caption-separated";
+    for (const records of [false, true]) {
+      const control = judgeWith(mixedFigure(false, records), id);
+      assert.deepEqual(rows(control, id), ["bl:s-cap:0#0:measured:"], `control, records=${records}`);
+      assert.deepEqual(control.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-cap:0@3"], `control, records=${records}`);
+      const report = judgeWith(mixedFigure(true, records), id);
+      assert.deepEqual(rows(report, id), rows(control, id), `records=${records}`);
+      assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-cap:0@3"], `records=${records}`);
+    }
+  });
+
+  it("does not take a display:none record of a figure for its printed fragment when sorting out the copy's hidden alternative", () => {
+    // A responsive image figure moved whole from page 1 to page 2, plus a record of the figure on
+    // page 1 nothing printed from. Red before: that record counted as a figure fragment on the page,
+    // so the hidden alternative beside page 1 was kept and the figure was declined.
+    const id = "figure/caption-separated";
+    const build = (copy: boolean) => {
+      const caption = { ...prose(block("s-cap", 0, 1, 2, box(44.84, top(2) + 300, 704, 24))), tag: "figcaption" };
+      const notRendered = { ...block("s-fig", 0, 2, 1, box(0, 0, 0, 0)), tag: "figure", display: "none", lines: null };
+      const printedRecord = { ...block("s-fig", 1, 2, 2, box(44.84, top(2) + 52.91, 704, 280)), tag: "figure", display: "block", lines: null };
+      const snap = snapshot([page(1), page(2, { isLast: true })], [notRendered, printedRecord, caption], [line(caption)]);
+      const printed = { page: 2, box: box(60, top(2) + 60, 300, 200), visible: true, identity: "image:a" };
+      const hidden = { page: 2, box: box(0, 0, 0, 0), visible: false, nonRendered: true, identity: "image:b" };
+      const copies = [{ ...printed, page: 1, box: box(RESIDUE_X, top(1) + 600, 300, 200) }, { ...hidden, page: 1 }];
+      snap.figureIndex = { complete: true, ids: {}, referenceBlocks: [], figures: [{ sid: "s-fig", captionSids: ["s-cap"], captionPosition: "after",
+        body: null, bodyCandidates: [{ tag: "img" as const, identity: "image:a" }, { tag: "img" as const, identity: "image:b" }],
+        bodyFragments: [...(copy ? copies : []), printed, hidden] }] };
+      return snap;
+    };
+    const control = judgeWith(build(false), id);
+    assert.deepEqual(rows(control, id), ["bl:s-cap:0#0:measured:"]);
+    assert.deepEqual(rows(judgeWith(build(true), id), id), rows(control, id));
+  });
+
+  it("renumbers only a chain whose fragment indices lie inside its fragment count, like fragmentNeighbours", () => {
+    // Three records claiming a count of three, one of them a copy beside the page, indices 0, 1, 5:
+    // not a chain the collector recorded completely. Red before: the printed records were renumbered.
+    const blocks = [
+      prose(block("s-x", 0, 3, 1, box(44.84, top(1) + 52.91, 704, 60))),
+      prose(block("s-x", 1, 3, 1, box(RESIDUE_X, top(1) + 600, 704, 60))),
+      prose(block("s-x", 5, 3, 2, box(44.84, top(2) + 52.91, 704, 60))),
+    ];
+    const snap = snapshot([page(1), page(2, { isLast: true })], blocks, blocks.map(line));
+    const placement = pagePlacement(snap);
+    assert.equal(placement.of(blocks[1]!), "overflow-residue");
+    assert.deepEqual(placement.chain(blocks[2]!), { index: 5, count: 3 });
   });
 });
