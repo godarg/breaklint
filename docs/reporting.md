@@ -11,19 +11,34 @@ leaves out.
 
 | Format | For | Contains |
 |---|---|---|
-| `json` | scripts, archives, agents | the complete record: verdict, every finding, coverage per rule, declined candidates, events, configuration |
-| `console` (default) | a terminal | verdict, counts, findings with measured value and threshold, up to three next checks |
+| `json` | scripts, archives, agents | the complete record: verdict, stated exit reasons, every finding, coverage per rule, declined candidates, events, configuration |
+| `console` (default) | a terminal | verdict, why the exit code, counts, findings with measured value and threshold, up to three next checks, one fix hint per rule |
 | `html` | a reviewer, a build artifact, A4 print | the same facts as a self-contained offline page (see below) |
-| `markdown` | pull-request comments, job summaries | counts per rule, each finding's message and the rule's remediation advice with its tested status |
+| `markdown` | pull-request comments, job summaries | counts per rule, each finding's message, one remediation per rule with its tested status; at most 60 000 characters |
+| `agent` | a coding agent's context | plain text: header, why the exit code, gating findings first, one line per finding or per group sharing rule and source location, fix hints, a `next:` line; about 10 KB at most |
+| `github` | GitHub Actions | `::error` / `::warning` annotations per finding at its source location, after a `::notice` with the totals |
 | `sarif` | code-scanning dashboards | findings as SARIF results; `helpUri` links the rule page of the released version |
 | `junit` | test dashboards | test cases with a failure per finding |
 
-JSON is the truth. SARIF, JUnit and Markdown are deliberately lossy: they drop what their consumer
-cannot represent, such as coverage floors or declined candidates. When a projection and the JSON
+JSON is the truth. Every other format is deliberately lossy: it drops what its consumer cannot
+represent, such as coverage floors or declined candidates. Console, Markdown and `agent` count
+experimental findings per rule instead of listing them. Markdown above its cap cuts finding detail
+and says so; GitHub shows only ten errors and ten warnings per step. When a projection and the JSON
 seem to disagree, read the JSON.
 
 A live run also writes evidence to `--out-dir` (default `./breaklint-report`): one PNG per page and
 the checked PDF. The JSON report records each evidence file's byte length and SHA-256.
+
+## Why this exit code
+
+`summary.exitReasons` lists every cause of the exit code, strongest verdict first. Each entry has a
+`code` (`infrastructure/<kind>`, `coverage/below-floor`, `gate/error`, …), the `verdict` and
+`exitCode` it produces, `ruleId`, `document`, `count`, `detail` and a reading `hint`. Entries after
+the deciding ones stand behind it: errors behind an exit 4 decide exit 1 once coverage is restored.
+`summary.gateTriggeredBy` names the gating severity whatever decided the verdict. Console, Markdown,
+HTML, `agent` and `github` print one `why exit N:` line from it, and `first issue` names the first
+gating finding. An `infrastructure` event with content Paged.js could not place lists those
+elements with page and source id.
 
 ## What every human-readable format shows first
 
@@ -53,7 +68,8 @@ real shortfall shows `Below required floor`.
 
 **Next checks.** Up to three suggestions drawn from the report itself: an infrastructure or
 coverage failure first, then individual coverage shortfalls, then rule groups ordered by severity
-and rule id, experimental groups last. This is a reading order, not a diagnosis or a tested repair.
+and rule id, experimental groups last. When a finding gates, one slot is always its rule group.
+This is a reading order, not a diagnosis or a tested repair.
 
 **Findings by rule** counts every finding without merging identities or claiming a common cause.
 **Declined candidates** lists, by document, rule and scope, why candidates were not measured; the
