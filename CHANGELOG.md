@@ -43,7 +43,9 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   the panel's corpus this removed 37 of 38 `layout/orphan`, 34 `layout/widow` and 2
   `layout/unbreakable-block-too-tall` findings, all of which the panel had rejected. Rules number a
   split by its printed fragments, judge text, references, captions and tables on the record that
-  printed, and recognise a copy without source ids by the collector's fragment identity.
+  printed (typography evidence binds there too, a table-backed or responsive figure keeps its
+  caption check, two table fragments beside one page are declined instead of exit 3), and
+  recognise a copy without source ids by the collector's fragment identity.
 - **Only printed text is judged.** Text inside `<script>`, `<style>`, hidden or fully transparent
   elements and running headers no longer reaches `type/straight-quotes`, `type/spaced-hyphen`,
   `type/short-last-line` or `type/excessive-word-spacing`; text runs are placed by position.
