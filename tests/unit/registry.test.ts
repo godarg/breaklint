@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 
 import { ALL_RULES, RULES_BY_ID, VALIDATION_RULES_BY_ID } from "../../src/rules/index.ts";
+import { runDocument } from "../../src/core/engine.ts";
+import { loadCorpus } from "../fixtures/corpus.ts";
 import { generatedBlock, markerPairCount, pageNameFor, precedenceLines } from "../../tools/rule-docs.ts";
 import { IS, SEVERITIES } from "../../src/core/enums.ts";
 import {
@@ -81,6 +83,33 @@ describe("rule registry", () => {
     for (const rule of ALL_RULES) {
       for (const reason of rule.declines) {
         assert.ok(IS.envId.has(reason), `${rule.id}: ${reason} is not a declared EnvId`);
+      }
+    }
+  });
+
+  it("every rule that can judge a block or an SVG text declares env/target-outside-page", () => {
+    // The engine settles every block and svg-text target against its page (src/rules/placement.ts)
+    // and turns a measured target that printed on no page into this decline. A rule that does not
+    // declare it crashes there (exit 3) the first time such a target occurs. "Can judge" is read
+    // twice, so that neither reading alone decides: from the rule's module (a block or svg-text
+    // target written out, or a shared helper that writes one), and from what the rule evaluated
+    // over the whole corpus.
+    const corpus = loadCorpus();
+    const helpers = /\b(notRenderedEvaluation|boxlessDeclined)\(/u;
+    const literal = /keyType: "(block|svg-text)"/u;
+    const modules = readdirSync("src/rules", { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".ts")).map((file) => readFileSync(`src/rules/${file}`, "utf8"));
+    for (const rule of ALL_RULES) {
+      const own = modules.filter((text) => text.includes(`"${rule.id}"`));
+      assert.ok(own.length > 0, `${rule.id}: no module names the rule`);
+      const statically = own.some((text) => literal.test(text) || helpers.test(text));
+      const observed = corpus.some(({ snapshot }) => runDocument(
+        { path: "registry.html", snapshot: structuredClone(snapshot), infrastructure: [] },
+        { activeRules: [rule], optionsByRule: {}, coverageFloors: {}, failOn: "warn" },
+      ).report.evaluations.some((row) => row.ruleId === rule.id && (row.targetRef.keyType === "block" || row.targetRef.keyType === "svg-text")));
+      if (statically || observed) {
+        assert.ok(rule.declines.includes("env/target-outside-page"),
+          `${rule.id} judges block or svg-text targets but does not declare env/target-outside-page`);
       }
     }
   });

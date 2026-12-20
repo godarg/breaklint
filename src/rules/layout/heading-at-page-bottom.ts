@@ -4,6 +4,7 @@ import {
   boxlessDeclined, declined, hasLayoutBox, isEmptyLeadingFragment, isNotRendered, layoutOutOfScope, lineStateOf, makeFinding,
   notRenderedEvaluation, num, pageByNumber, renderedBox, sourceOf, targetEvaluation,
 } from "../shared.ts";
+import { pagePlacement } from "../placement.ts";
 
 const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 
@@ -43,8 +44,13 @@ export const headingAtPageBottom = defineRule(
     let measured = 0;
     const minLineHeights = num(ctx.options.minTrailingLineHeights, 2);
 
+    // What a page holds is what printed on it: a copy Paged.js left beside the page (overflow
+    // residue, src/rules/placement.ts) is recorded on that page and below the heading, but it is
+    // neither content that follows the heading nor an empty fragment that strands it.
+    const placement = pagePlacement(snapshot);
     const byPage = new Map<number, typeof snapshot.blocks>();
     for (const b of snapshot.blocks) {
+      if (placement.of(b) !== "page") continue;
       const list = byPage.get(b.page) ?? [];
       list.push(b);
       byPage.set(b.page, list);

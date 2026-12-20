@@ -17,11 +17,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { runDocument } from "../../src/core/engine.ts";
+import { exitCodeFor, runDocument } from "../../src/core/engine.ts";
 import { coverageFloorMap, resolveConfig } from "../../src/config/resolve.ts";
 import { NON_APPLICABLE_ENV_IDS, SNAPSHOT_SCHEMA_VERSION, TOOL_CAPABILITY_ENV_IDS } from "../../src/core/enums.ts";
-import type { BlockRecord, Box, PageRecord, Snapshot, SvgRecord, TextLine } from "../../src/core/types.ts";
-import { pagePlacement } from "../../src/rules/placement.ts";
+import type { BlockRecord, Box, PageRecord, Snapshot, SvgRecord, TextLine, TextRun } from "../../src/core/types.ts";
+import { RULES_BY_ID } from "../../src/rules/index.ts";
+import { pagePlacement, settlePlacement } from "../../src/rules/placement.ts";
+import { declined, targetEvaluation } from "../../src/rules/shared.ts";
+import { loadCorpus } from "../fixtures/corpus.ts";
 
 const PAGE_W = 793.69;
 const PAGE_H = 1122.52;
@@ -299,5 +302,179 @@ describe("targets outside their page", () => {
   it("decides nothing on a page without a recorded page box (legacy snapshot)", () => {
     const snap = residueDocument(false);
     assert.deepEqual(pagePlacement(snap).offPage, []);
+  });
+});
+
+/**
+ * The rules that read the page around a target, or key a source-level fact to one of its records,
+ * read the PRINTED records only: a copy beside the page is neither the record a text run or a
+ * reference belongs to, nor content after a heading, nor a fragment of a table or of a page's flow.
+ * Each case is built so that the copy, left in, changes the verdict; the control is the same
+ * document with the copy removed.
+ */
+describe("rules read the printed records, not the copies beside the page", () => {
+  const judgeWith = (snap: Snapshot, id: string) => runDocument({ path: "residue.html", snapshot: snap, infrastructure: [] },
+    { activeRules: [RULES_BY_ID.get(id)!], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+  const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
+  const PAINT = { decoration: ["background-color" as const, "border-left" as const], inkElements: 0 };
+  /** A paragraph Paged.js moved whole from page 1 to page 2, its copy left beside page 1 and recorded first. */
+  const moved = (sid: string) => [
+    prose(block(sid, 0, 2, 1, box(RESIDUE_X, top(1) + 600, 704, 60))),
+    prose(block(sid, 1, 2, 2, box(44.84, top(2) + 52.91, 704, 60))),
+  ];
+  const textRun = (blockKey: string, text: string): TextRun =>
+    ({ blockKey, text, nodeType: "#text", ancestorTags: ["p", "body"], lang: "de", excluded: false });
+
+  it("judges the text of a moved paragraph on its printed record when its runs are keyed to the copy", () => {
+    for (const [id, text] of [["type/straight-quotes", 'Er sagte "ja".'], ["type/spaced-hyphen", "Der Bahnhof - direkt am Fluss - wurde saniert."]] as const) {
+      const blocks = moved("s-moved");
+      const snap = snapshot([page(1), page(2, { isLast: true })], blocks, blocks.map(line));
+      // As assembleSnapshot keys them: to the first record of the sid, which is the copy.
+      snap.textRuns = [textRun("bl:s-moved:0", text)];
+      const report = judgeWith(snap, id);
+      assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-moved:1@2"], id);
+      assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [1, 1], id);
+    }
+  });
+
+  it("judges a reference in a moved paragraph on its printed record", () => {
+    const blocks = moved("s-ref");
+    const snap = snapshot([page(1), page(2, { isLast: true })], blocks, blocks.map(line));
+    snap.figureIndex = { complete: true, ids: {}, namedAnchors: {}, figures: [],
+      referenceBlocks: [{ sid: "s-ref", references: [{ href: "#plot", targetId: "plot" }] }] };
+    const report = judgeWith(snap, "figure/dangling-reference");
+    assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-ref:1@2"]);
+  });
+
+  it("judges a moved caption on its printed record, not as two captions", () => {
+    const captions = moved("s-caption").map((b) => ({ ...b, tag: "figcaption" }));
+    const snap = snapshot([page(1), page(2, { isLast: true })], captions, captions.map(line));
+    snap.figureIndex = { complete: true, ids: { plot: 1, caption: 1 }, referenceBlocks: [], figures: [{ sid: "s-plot", captionSids: ["s-caption"],
+      body: { tag: "img", identity: "authored-image" }, bodyFragments: [{ page: 1, box: box(60, top(1) + 100, 100, 60), visible: true, identity: "authored-image" }] }] };
+    const report = judgeWith(snap, "figure/caption-separated");
+    assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-caption:1@2"]);
+  });
+
+  /** A table whose header is not repeated on page 2; `copy` adds the page-2 fragment's copy beside page 1. */
+  function table(copy: boolean): Snapshot {
+    const cell = (sid: string, text: string, i: number, x: number, y: number) => ({ sid: `${sid}-${i}`, tag: sid === "head" ? "th" : "td", text,
+      box: box(x + i * 180, y, 180, 24), visible: true, colSpan: 1, rowSpan: 1 });
+    const row = (sid: string, words: string[], x: number, y: number) => ({ sid, cells: words.map((w, i) => cell(sid, w, i, x, y)) });
+    const source = [row("head", ["Name", "Value"], 0, 0), row("row-a", ["Alpha", "1"], 0, 0), row("row-b", ["Beta", "2"], 0, 0)];
+    const lead = { page: 1, flowReason: null, visible: true, box: box(44.84, top(1) + 900, 360, 48),
+      rows: [row("head", ["Name", "Value"], 44.84, top(1) + 900), row("row-a", ["Alpha", "1"], 44.84, top(1) + 924)] };
+    const residue = { page: 1, flowReason: null, visible: true, box: box(RESIDUE_X, top(1) + 52.91, 360, 24),
+      rows: [row("row-b", ["Beta", "2"], RESIDUE_X, top(1) + 52.91)] };
+    const continued = { page: 2, flowReason: null, visible: true, box: box(44.84, top(2) + 52.91, 360, 24),
+      rows: [row("row-b", ["Beta", "2"], 44.84, top(2) + 52.91)] };
+    const tableBlock = (n: number, pageNumber: number, at: Box) => ({ ...block("s-table", n, copy ? 3 : 2, pageNumber, at), tag: "table", display: "table", lines: null });
+    const blocks = [tableBlock(0, 1, lead.box), ...(copy ? [tableBlock(1, 1, residue.box)] : []), tableBlock(copy ? 2 : 1, 2, continued.box)];
+    const snap = snapshot([page(1), page(2, { isLast: true })], blocks, []);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-table", headerRowSids: ["head"], rows: source,
+      fragments: copy ? [lead, residue, continued] : [lead, continued] }] };
+    return snap;
+  }
+
+  it("reports a table whose continuation lacks its header although a copy of that continuation sits beside the page before", () => {
+    const control = judgeWith(table(false), "layout/table-header-not-repeated");
+    assert.deepEqual(control.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-table:1@2"]);
+    const report = judgeWith(table(true), "layout/table-header-not-repeated");
+    assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-table:2@2"]);
+    assert.deepEqual(report.notMeasured, []);
+    assert.equal(exitCodeFor(report.verdict), 1);
+  });
+
+  /** A heading at the foot of page 1. `room` is what is left below it, in px; `after` is recorded below it on page 1. */
+  function heading(room: number, after: BlockRecord[]): Snapshot {
+    const bottom = top(1) + 52.91 + 994.02;
+    const h = { ...block("s-h", 0, 1, 1, box(44.84, bottom - room - 30, 704, 30)), tag: "h2", display: "block", lineHeight: 30 };
+    const next = prose(block("s-next", 0, 1, 2, box(44.84, top(2) + 52.91, 704, 60)));
+    const blocks = [h, ...after, next];
+    const p1 = page(1, { fill: { vertical: (bottom - room - top(1) - 52.91) / 994.02, topGap: 0, net: 0.5, area: 1 } });
+    return snapshot([p1, page(2, { isLast: true })], blocks, blocks.filter((b) => b.lines !== null && b.lines.length > 0).map(line));
+  }
+
+  it("does not take a copy beside the page for content following a stranded heading", () => {
+    // The copy of a paragraph that printed on page 2, recorded below the heading on page 1.
+    const copy = prose(block("s-para", 0, 2, 1, box(RESIDUE_X, top(1) + 52.91 + 994.02 - 20, 704, 60)));
+    const printed = prose(block("s-para", 1, 2, 2, box(44.84, top(2) + 120, 704, 60)));
+    const control = judgeWith(heading(20, [printed]), "layout/heading-at-page-bottom");
+    assert.deepEqual(control.findings.map((f) => f.target.nodeKey), ["bl:s-h:0"]);
+    const report = judgeWith(heading(20, [copy, printed]), "layout/heading-at-page-bottom");
+    assert.deepEqual(report.findings.map((f) => f.target.nodeKey), ["bl:s-h:0"]);
+  });
+
+  it("does not take an empty copy beside the page for a stub that strands a heading", () => {
+    const stub = { ...block("s-box", 0, 2, 1, box(RESIDUE_X, top(1) + 52.91 + 994.02 - 200, 704, 20)), tag: "div", display: "block", lines: [], paint: PAINT };
+    const printed = { ...block("s-box", 1, 2, 2, box(44.84, top(2) + 120, 704, 60)), tag: "div", display: "block", paint: PAINT };
+    const report = judgeWith(heading(300, [stub, printed]), "layout/heading-at-page-bottom");
+    assert.deepEqual(report.findings.map((f) => f.target.nodeKey), []);
+    // Control: the same stub on the page strands the heading.
+    const onPage = { ...stub, box: { ...stub.box, x: 44.84 } };
+    assert.deepEqual(judgeWith(heading(300, [onPage, printed]), "layout/heading-at-page-bottom").findings.map((f) => f.target.nodeKey), ["bl:s-h:0"]);
+  });
+
+  it("reports a page holding only a continuation although a copy of the next page's opening block sits beside it", () => {
+    // Page 2 holds the short tail of a paragraph begun on page 1; the next block printed whole on
+    // page 3 and left its first-fragment copy beside page 2.
+    const tail = [prose(block("s-tail", 0, 2, 1, box(44.84, top(1) + 52.91, 704, 980))), prose(block("s-tail", 1, 2, 2, box(44.84, top(2) + 52.91, 704, 40)))];
+    const next = [prose(block("s-next", 0, 2, 2, box(RESIDUE_X, top(2) + 120, 704, 400))), prose(block("s-next", 1, 2, 3, box(44.84, top(3) + 52.91, 704, 400)))];
+    const pages = [page(1), page(2, { fill: { vertical: 0.05, topGap: 0, net: 0.04, area: 1 } }), page(3, { isLast: true, fill: { vertical: 0.4, topGap: 0, net: 0.4, area: 1 } })];
+    const blocks = [...tail, ...next];
+    const report = judgeWith(snapshot(pages, blocks, blocks.map(line)), "layout/orphaned-continuation-page");
+    assert.deepEqual(report.findings.map((f) => f.page), [2]);
+  });
+
+  it("reports an empty fragment of a split box that has no source id, by the collector's own chain", () => {
+    const corpusTrigger = structuredClone(loadCorpus().find((entry) => entry.name === "empty-box-fragment-trigger")!.snapshot);
+    for (const b of corpusTrigger.blocks) b.sid = null;
+    const report = judgeWith(corpusTrigger, "layout/empty-box-fragment");
+    assert.equal(report.findings.length, 1);
+    assert.deepEqual([report.coverage["layout/empty-box-fragment"]!.candidates, report.coverage["layout/empty-box-fragment"]!.measured], [2, 2]);
+  });
+
+  it("recognises a copy beside the page without source ids, by the collector's fragment identity", () => {
+    // --no-source-map: no sid, and the collector's node key carries the paginator's data-ref.
+    const snap = residueDocument();
+    for (const b of snap.blocks) {
+      b.nodeKey = b.nodeKey.replace(/^bl:/u, "bl:ref:");
+      b.sid = null;
+    }
+    snap.textLines = snap.blocks.filter((b) => b.tag === "td").map(line);
+    const placement = pagePlacement(snap);
+    assert.deepEqual(snap.blocks.map((b) => placement.of(b)),
+      ["page", "overflow-residue", "page", "page", "overflow-residue", "page", "overflow-residue", "page"]);
+    assert.deepEqual(placement.chain(snap.blocks[5]!), { index: 0, count: 1 });
+    const report = run(snap);
+    assert.deepEqual(report.notMeasured.filter((n) => n.reason === "env/target-outside-page"), []);
+    assert.ok(!report.infrastructure.some((event) => event.kind === "checker-crashed"));
+  });
+
+  it("declines a decorated split box nothing of which printed, instead of crashing", () => {
+    for (const sid of ["s-box", null]) {
+      const records = [
+        { ...block("s-box", 0, 2, 1, box(RESIDUE_X, top(1) + 900, 704, 40)), lines: [], paint: PAINT },
+        { ...block("s-box", 1, 2, 1, box(RESIDUE_X, top(1) + 52.91, 704, 60)), paint: PAINT },
+      ].map((b) => ({ ...b, tag: "div", display: "block", sid }));
+      const prose1 = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)));
+      const snap = snapshot([page(1, { isLast: true })], [prose1, ...records], [line(prose1), line(records[1]!)]);
+      const report = run(snap);
+      assert.deepEqual(report.infrastructure.filter((event) => event.kind === "checker-crashed").map((event) => event.detail), [], String(sid));
+      const empty = report.coverage["layout/empty-box-fragment"]!;
+      assert.deepEqual([empty.candidates, empty.measured], [2, 0], String(sid));
+      assert.ok(report.notMeasured.some((n) => n.ruleId === "layout/empty-box-fragment" && n.reason === "env/target-outside-page" && n.count === 2), String(sid));
+    }
+  });
+
+  it("withdraws the decline of a copy by its target, keeping the decline of the printed element", () => {
+    const blocks = [prose(block("s-a", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 60))), ...moved("s-b")];
+    const snap = snapshot([page(1), page(2, { isLast: true })], blocks, blocks.map(line));
+    const reason = "env/figure-body-unsupported" as const;
+    const row = (b: BlockRecord) => targetEvaluation({ ruleId: "figure/caption-separated", keyType: "block", nodeKey: b.nodeKey, sid: b.sid, status: "not-measured", reason });
+    const decline = (b: BlockRecord) => declined({ scope: "block", ruleId: "figure/caption-separated", reason, target: { keyType: "block", nodeKey: b.nodeKey, sid: b.sid } });
+    const settled = settlePlacement(RULES_BY_ID.get("figure/caption-separated")!, {
+      findings: [], candidates: 2, measured: 0, notMeasured: [decline(blocks[0]!), decline(blocks[1]!)], evaluations: [row(blocks[0]!), row(blocks[1]!)],
+    }, snap);
+    assert.deepEqual(settled.notMeasured.map((n) => [n.target?.nodeKey, n.count]), [["bl:s-a:0", 1]]);
   });
 });

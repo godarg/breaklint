@@ -26,6 +26,11 @@
  *     becomes `not-measured` with `env/target-outside-page`, which counts against coverage. It is
  *     never dropped — a document whose content went missing must not come back clean.
  *
+ * "The same source element" is the record's source id or, without one (`--no-source-map`, content a
+ * script built), the collector's own fragment identity, which the record's node key carries
+ * (`bl:<identity>:<n>`; the identity is the paginator's `data-ref`, which a copy keeps). A record
+ * with neither is its own element: its chain is the collector's `fragmentIndex`/`fragmentCount`.
+ *
  * A page without a recorded page box (a snapshot written before the field existed) places every
  * block on the page: nothing can be decided, so nothing changes.
  *
@@ -33,7 +38,7 @@
  */
 
 import type { Rule, RuleResult } from "../core/rule.ts";
-import type { BlockRecord, Box, NotMeasured, Snapshot, TargetEvaluation } from "../core/types.ts";
+import type { BlockRecord, Box, NotMeasured, Snapshot, TableFragment, TargetEvaluation } from "../core/types.ts";
 import { renderedBox } from "./shared.ts";
 
 export type Placement = "page" | "overflow-residue" | "outside-page";
@@ -43,13 +48,23 @@ export interface PagePlacement {
   of(block: Pick<BlockRecord, "nodeKey">): Placement;
   /** The placement of the block record with this node key, or null when no block has it. */
   byNodeKey(nodeKey: string): Placement | null;
-  /** How many records of the source element of the block with this node key lie on a page. */
+  /**
+   * How many records of the source element of the block with this node key lie on a page. For a
+   * record whose element cannot be told (no source id, no collector identity), the collector's own
+   * `fragmentCount` when the record is on the page, 0 when it is not.
+   */
   printedFragments(nodeKey: string): number;
   /**
-   * The position of a record in its element's PRINTED chain: its rank among the records of its sid
-   * that lie on a page, and how many there are. A record whose sid has no residue, an off-page
-   * record, and a record whose sid does not account for exactly `fragmentCount` records keep the
-   * collector's own `fragmentIndex` and `fragmentCount`.
+   * The record a source-level fact about this record's element belongs to (a text run, a
+   * reference, a caption): the record itself, unless it is overflow residue — then the first
+   * printed record of the same element.
+   */
+  printedRecord(nodeKey: string): string;
+  /**
+   * The position of a record in its element's PRINTED chain: its rank among the records of its
+   * element that lie on a page, and how many there are. A record whose element has no residue, an
+   * off-page record, a record whose element cannot be told, and one whose element does not account
+   * for exactly `fragmentCount` records keep the collector's own `fragmentIndex` and `fragmentCount`.
    */
   chain(block: BlockRecord): { index: number; count: number };
   /** Every block record placed off the page, in snapshot order. */
@@ -69,16 +84,49 @@ function disjoint(box: Box, page: Box): boolean {
     box.y > page.y + page.height || box.y + box.height < page.y;
 }
 
+/**
+ * The source element a record is a fragment of: its source id or, without one, the collector's
+ * fragment identity from its node key (`bl:<identity>:<n>`). Null when neither is there.
+ */
+function elementOf(block: Pick<BlockRecord, "sid" | "nodeKey">): string | null {
+  if (block.sid !== null) return `sid\u0000${block.sid}`;
+  const identity = /^bl:(.+):\d+$/u.exec(block.nodeKey)?.[1];
+  return identity === undefined ? null : `key\u0000${identity}`;
+}
+
+/** Recorded page boxes by page number; a page without one (or with an empty one) is absent. */
+function pageBoxesOf(snapshot: Pick<Snapshot, "pages">): Map<number, Box> {
+  const pageBoxes = new Map<number, Box>();
+  for (const page of snapshot.pages) {
+    if (page.pageBox && page.pageBox.width > 0 && page.pageBox.height > 0) pageBoxes.set(page.pageNumber, page.pageBox);
+  }
+  return pageBoxes;
+}
+
+/**
+ * The fragments of a table (`Snapshot.tableIndex`) that printed. A fragment whose box lies entirely
+ * outside its page box is a copy beside the page when another fragment of the table lies on a
+ * page, and is left out: it repeats rows the table printed elsewhere, and a table judged with it
+ * has duplicated data rows (declined as unsupported) or a copy as its first fragment. With no
+ * fragment on a page, every fragment is kept; the engine declines their targets.
+ */
+export function printedTableFragments(snapshot: Pick<Snapshot, "pages">, fragments: readonly TableFragment[]): TableFragment[] {
+  const pageBoxes = pageBoxesOf(snapshot);
+  const off = (fragment: TableFragment) => {
+    const pageBox = pageBoxes.get(fragment.page);
+    return pageBox !== undefined && disjoint(fragment.box, pageBox);
+  };
+  const printed = fragments.filter((fragment) => !off(fragment));
+  return printed.length > 0 ? printed : [...fragments];
+}
+
 const CACHE = new WeakMap<Snapshot, PagePlacement>();
 
 export function pagePlacement(snapshot: Snapshot): PagePlacement {
   const cached = CACHE.get(snapshot);
   if (cached) return cached;
 
-  const pageBoxes = new Map<number, Box>();
-  for (const page of snapshot.pages) {
-    if (page.pageBox && page.pageBox.width > 0 && page.pageBox.height > 0) pageBoxes.set(page.pageNumber, page.pageBox);
-  }
+  const pageBoxes = pageBoxesOf(snapshot);
   const off = new Set<string>();
   for (const block of snapshot.blocks) {
     const pageBox = pageBoxes.get(block.page);
@@ -87,17 +135,22 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
     if (box !== null && disjoint(box, pageBox)) off.add(block.nodeKey);
   }
 
-  const bySid = new Map<string, BlockRecord[]>();
+  const byElement = new Map<string, BlockRecord[]>();
   for (const block of snapshot.blocks) {
-    if (block.sid === null) continue;
-    const group = bySid.get(block.sid) ?? [];
+    const element = elementOf(block);
+    if (element === null) continue;
+    const group = byElement.get(element) ?? [];
     group.push(block);
-    bySid.set(block.sid, group);
+    byElement.set(element, group);
   }
-  const printedBySid = new Map<string, BlockRecord[]>();
-  for (const [sid, group] of bySid) {
-    printedBySid.set(sid, group.filter((block) => !off.has(block.nodeKey)).sort((a, b) => a.fragmentIndex - b.fragmentIndex));
+  const printedByElement = new Map<string, BlockRecord[]>();
+  for (const [element, group] of byElement) {
+    printedByElement.set(element, group.filter((block) => !off.has(block.nodeKey)).sort((a, b) => a.fragmentIndex - b.fragmentIndex));
   }
+  const printedOf = (block: BlockRecord): BlockRecord[] | null => {
+    const element = elementOf(block);
+    return element === null ? null : printedByElement.get(element)!;
+  };
 
   const byKey = new Map(snapshot.blocks.map((block) => [block.nodeKey, block]));
   const placementByKey = new Map<string, Placement>();
@@ -107,7 +160,7 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
       placementByKey.set(block.nodeKey, "page");
       continue;
     }
-    const printed = block.sid === null ? 0 : printedBySid.get(block.sid)?.length ?? 0;
+    const printed = printedOf(block)?.length ?? 0;
     placementByKey.set(block.nodeKey, printed > 0 ? "overflow-residue" : "outside-page");
     offPage.push(block);
   }
@@ -137,14 +190,20 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
     printedFragments(nodeKey) {
       const block = byKey.get(nodeKey);
       if (!block) return 0;
-      if (block.sid === null) return off.has(nodeKey) ? 0 : 1;
-      return printedBySid.get(block.sid)?.length ?? 0;
+      const printed = printedOf(block);
+      if (printed === null) return off.has(nodeKey) ? 0 : block.fragmentCount;
+      return printed.length;
+    },
+    printedRecord(nodeKey) {
+      if (placementByKey.get(nodeKey) !== "overflow-residue") return nodeKey;
+      return printedOf(byKey.get(nodeKey)!)![0]!.nodeKey;
     },
     chain(block) {
       const raw = { index: block.fragmentIndex, count: block.fragmentCount };
-      if (block.sid === null || off.has(block.nodeKey)) return raw;
-      const group = bySid.get(block.sid)!;
-      const printed = printedBySid.get(block.sid)!;
+      const element = elementOf(block);
+      if (element === null || off.has(block.nodeKey)) return raw;
+      const group = byElement.get(element)!;
+      const printed = printedByElement.get(element)!;
       if (printed.length === group.length) return raw;
       // Only a chain the collector recorded completely can be renumbered: the same rule the rules'
       // own join (`fragmentNeighbours`) applies. Anything else keeps the collector's numbers.
@@ -188,7 +247,9 @@ export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: Rul
   const placement = pagePlacement(snapshot);
   let candidates = result.candidates;
   let measured = result.measured;
-  const withdrawn = new Map<string, number>();
+  // A decline withdrawn with its target, by the target it named: the report's decline rows must go
+  // on naming the printed element that was not judged, never the copy.
+  const withdrawn: { reason: string; target: string; count: number }[] = [];
   const outside = new Map<NotMeasured["scope"], number>();
   const offTargets = new Set<string>();
   const evaluations: TargetEvaluation[] = result.evaluations.map((row) => {
@@ -206,7 +267,7 @@ export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: Rul
       if (counted) {
         candidates -= count;
         if (row.status === "measured") measured -= count;
-        else if (row.reason !== null) withdrawn.set(row.reason, (withdrawn.get(row.reason) ?? 0) + count);
+        else if (row.reason !== null) withdrawn.push({ reason: row.reason, target: `${row.targetRef.keyType}\u0000${row.targetRef.nodeKey}`, count });
       }
       return {
         ...row, status: "excluded", countsTowardCoverage: false, reason: "rule/overflow-residue",
@@ -223,12 +284,25 @@ export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: Rul
   });
   if (offTargets.size === 0) return result;
 
-  const notMeasured: NotMeasured[] = [];
-  for (const row of result.notMeasured) {
-    const take = Math.min(row.count, withdrawn.get(row.reason) ?? 0);
-    if (take > 0) withdrawn.set(row.reason, (withdrawn.get(row.reason) ?? 0) - take);
-    if (row.count - take > 0) notMeasured.push({ ...row, count: row.count - take, target: row.count - take > 1 ? null : row.target });
-  }
+  // Matched first to the row that names the same target, then to rows that name none (aggregated),
+  // and only then, so that the books still balance, to any row with the same reason.
+  const rows = result.notMeasured.map((row) => ({ row, left: row.count }));
+  const settle = (matches: (row: NotMeasured, target: string) => boolean) => {
+    for (const item of withdrawn) {
+      for (const entry of rows) {
+        if (item.count === 0) break;
+        if (entry.left === 0 || entry.row.reason !== item.reason || !matches(entry.row, item.target)) continue;
+        const take = Math.min(entry.left, item.count);
+        entry.left -= take;
+        item.count -= take;
+      }
+    }
+  };
+  settle((row, target) => row.target !== null && `${row.target.keyType}\u0000${row.target.nodeKey}` === target);
+  settle((row) => row.target === null);
+  settle(() => true);
+  const notMeasured: NotMeasured[] = rows.filter((entry) => entry.left > 0)
+    .map(({ row, left }) => ({ ...row, count: left, target: left > 1 ? null : row.target }));
   // The reason is declared by every rule it can reach, like any other decline: a rule that judges
   // block or SVG targets without declaring it has had nobody review what its coverage now means.
   if (outside.size > 0 && !rule.declines.includes("env/target-outside-page")) {
@@ -237,7 +311,7 @@ export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: Rul
   for (const [scope, count] of outside) {
     notMeasured.push({ scope, ruleId, reason: "env/target-outside-page", target: null, count });
   }
-  const unsettled = [...withdrawn.values()].reduce((sum, n) => sum + n, 0);
+  const unsettled = withdrawn.reduce((sum, item) => sum + item.count, 0);
   const accounted = measured + notMeasured.reduce((sum, n) => sum + n.count, 0);
   if (unsettled !== 0 || accounted !== candidates || measured < 0 || candidates < 0) {
     throw new Error(

@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import { makeFinding, sourceOf, targetEvaluation } from "../shared.ts";
-import { exclusionReason, pageOfBlock } from "./shared-type.ts";
+import { exclusionReason, pageOfBlock, runBlockKey } from "./shared-type.ts";
 import { concreteLocale } from "../../core/locale.ts";
 
 /** Space, U+002D, space. Not an en dash, not an em dash — the character that is wrong here. */
@@ -48,13 +48,14 @@ export const spacedHyphen = defineRule(
     const extra = (ctx.options.excludeTags as readonly string[] | undefined) ?? [];
 
     for (const [runIndex, run] of snapshot.textRuns.entries()) {
+      const runKey = runBlockKey(snapshot, run);
       candidates += 1;
       // An excluded run is not "not measured" — it is not a candidate for this rule at all.
       // Counting it as declined would make coverage look worse than it is.
       const excludedBecause = exclusionReason(run, locale, extra, ctx.documentLocale);
       if (excludedBecause !== null) {
         candidates -= 1;
-        evaluations.push(targetEvaluation({ ruleId: "type/spaced-hyphen", keyType: "block", nodeKey: run.blockKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: excludedBecause }));
+        evaluations.push(targetEvaluation({ ruleId: "type/spaced-hyphen", keyType: "block", nodeKey: runKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: excludedBecause }));
         continue;
       }
       measured += 1;
@@ -69,8 +70,8 @@ export const spacedHyphen = defineRule(
         if (!firstContext) firstContext = around.trim();
       }
       const permitted = Number(ctx.options.maxOccurrences ?? 0);
-      const block = snapshot.blocks.find((b) => b.nodeKey === run.blockKey);
-      evaluations.push(targetEvaluation({ ruleId: "type/spaced-hyphen", keyType: "block", nodeKey: run.blockKey, sid: block?.sid ?? null, occurrenceKey: String(runIndex), boxScreen: block?.box ?? null, status: "measured", measurements: [{ name: "spaced-hyphen-occurrences", value: hits, unit: "occurrences", operator: ">", threshold: permitted }], violated: hits > permitted }));
+      const block = snapshot.blocks.find((b) => b.nodeKey === runKey);
+      evaluations.push(targetEvaluation({ ruleId: "type/spaced-hyphen", keyType: "block", nodeKey: runKey, sid: block?.sid ?? null, occurrenceKey: String(runIndex), boxScreen: block?.box ?? null, status: "measured", measurements: [{ name: "spaced-hyphen-occurrences", value: hits, unit: "occurrences", operator: ">", threshold: permitted }], violated: hits > permitted }));
       if (hits <= permitted) continue;
 
       findings.push(
@@ -83,13 +84,13 @@ export const spacedHyphen = defineRule(
             `contact with letters; the dash has neither contact nor the same length. A hyphen ` +
             `surrounded by spaces is neither. Heuristic: mathematical use is excluded by a ` +
             `chosen ±${windowSize}-character window.`,
-          page: pageOfBlock(snapshot, run.blockKey),
+          page: pageOfBlock(snapshot, runKey),
           keyType: "block",
           key: blockKey({
             authorId: block?.authorId ?? null,
             blockSignature: block?.blockSignature ?? run.text,
           }),
-          nodeKey: run.blockKey,
+          nodeKey: runKey,
           sid: block?.sid ?? null,
           boxScreen: block?.box ?? null,
           source: sourceOf(snapshot, block?.sid ?? null),
