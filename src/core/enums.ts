@@ -28,6 +28,13 @@ export const ENV_IDS = [
   "env/page-area-static",
   "env/evidence-overlay-removed",
   "env/evidence-fragment-outside-page",
+  /**
+   * The target lies entirely outside its page and nothing of its element printed on a page: what
+   * Paged.js leaves in an overflow column when it fails to move it on. Applied by the engine
+   * (`settlePlacement`) to every rule with block or SVG text targets, each of which declares it;
+   * counted against coverage.
+   */
+  "env/target-outside-page",
   /** A collector projection supplied unusable geometry; never report it as a clean measurement. */
   "env/invalid-measurement",
   "env/figure-index-unavailable",

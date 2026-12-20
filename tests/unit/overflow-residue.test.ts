@@ -1,0 +1,299 @@
+/**
+ * Nothing is judged that did not print on a page.
+ *
+ * THE DEFECT, MEASURED on breaklint 0.11.1 over ten shipped print documents (579 findings): 39
+ * findings pointed at block records whose page-relative box lay entirely to the right of the page —
+ * x 1839 to 2542 css px on a 793.69 px page — 37 `layout/orphan` and 2 `layout/unbreakable-block-too-tall`
+ * ERRORS, and 34 `layout/widow` findings sat on the printed copies of the same cells. Paged.js had
+ * laid a tall `break-inside: avoid` figure into the overflow column beside the page, printed it on
+ * the following pages, and not removed the copy; the collector recorded the copy as fragment 0.
+ *
+ * The snapshots below repeat that geometry, rounded from the measured report: a 793.69 x 1122.52 px
+ * page with a 994.02 px content box, the copy one column pitch to the right, a figure that printed
+ * 685.86 + 352.7 px over two pages, and table cells of one line each. They are run through the
+ * engine with the default configuration, which is the path the CLI and the API take.
+ */
+
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { runDocument } from "../../src/core/engine.ts";
+import { coverageFloorMap, resolveConfig } from "../../src/config/resolve.ts";
+import { SNAPSHOT_SCHEMA_VERSION } from "../../src/core/enums.ts";
+import type { BlockRecord, Box, PageRecord, Snapshot, SvgRecord, TextLine } from "../../src/core/types.ts";
+import { pagePlacement } from "../../src/rules/placement.ts";
+
+const PAGE_W = 793.69;
+const PAGE_H = 1122.52;
+const STRIDE = PAGE_H;
+/** Where the measured copies sat: content left plus one column pitch. */
+const RESIDUE_X = 1838.53;
+const box = (x: number, y: number, width: number, height: number): Box => ({ x, y, width, height });
+const top = (page: number) => (page - 1) * STRIDE;
+
+function page(n: number, over: Partial<PageRecord> = {}): PageRecord {
+  return {
+    pageNumber: n, nodeKey: `pg${n}`, epoch: 0, blank: false, isLast: false,
+    pageBox: box(0, top(n), PAGE_W, PAGE_H),
+    contentBox: box(44.84, top(n) + 52.91, 704, 994.02),
+    marginBoxes: [],
+    incomingBreakCause: n === 1
+      ? { kind: "document-start", determinedBy: "document-boundary", cascadeHint: null }
+      : { kind: "overflow", determinedBy: "break-token", cascadeHint: null },
+    outgoingBreakCause: { kind: "overflow", determinedBy: "break-token", cascadeHint: null },
+    fill: { vertical: 0.9, topGap: 0.02, net: 0.7, area: 1 },
+    firstSemanticBlockKey: `sig:page${n}`,
+    notMeasured: [],
+    ...over,
+  };
+}
+
+function block(sid: string, fragmentIndex: number, fragmentCount: number, pageNumber: number, at: Box, over: Partial<BlockRecord> = {}): BlockRecord {
+  return {
+    nodeKey: `bl:${sid}:${fragmentIndex}`, sid, authorId: null, blockSignature: `signature of ${sid}`,
+    fragmentIndex, fragmentCount, page: pageNumber, box: at, tag: "td", classList: [], lineHeight: 20, spaceWidth: 4,
+    effectiveStyle: {
+      breakInside: "auto", breakBefore: "auto", breakAfter: "auto", columns: "auto", writingMode: "horizontal-tb",
+      visibility: "visible", widows: 2, orphans: 2, textAlign: "left", wordSpacing: "normal",
+      fontFamily: "serif", fontSize: 16, lineHeight: 20, lang: "en",
+    },
+    display: "table-cell", marginCopies: 0, float: "none", position: "static", boundaryHyphen: false,
+    lines: [0],
+    ...over,
+  };
+}
+
+function line(of: BlockRecord): TextLine {
+  return { blockKey: of.nodeKey, index: 0, box: box(of.box.x + 6, of.box.y + 6, of.box.width - 12, 20), visible: true, ownText: true, width: of.box.width - 12, wordBoxes: null };
+}
+
+/**
+ * An SVG whose one label overhangs its viewport by 40 px, clipped: a `svg/text-overflows-viewport`
+ * finding wherever it is judged. `sid` is the label's source id, which a copy shares with the SVG
+ * that printed.
+ */
+function chart(nodeKey: string, pageNumber: number, x: number, sid: string): SvgRecord {
+  const y = top(pageNumber) + 60;
+  const ink = (count: number) => ({ count, maskHash: `h${count}` });
+  return {
+    nodeKey, page: pageNumber, sourceKey: "svgsig:chart", measurable: true, viewportScreen: box(x, y, 300, 200),
+    overflow: "hidden", textTargetCount: 1, textTargetsCapped: false, unreadableTargets: 0, unsupportedTargets: 0,
+    notRenderedTargets: 0,
+    texts: [{
+      targetKey: `bt-${sid}`, svgTextKey: `svg:svgsig:chart|id:${sid}`, sourceAddressKey: sid,
+      boxScreen: box(x + 260, y + 60, 80, 12), clipState: "none", ambiguityGroupSize: 1,
+      ink: { T: { ...ink(100), intersectShapes: 0, missingInFull: 0 }, T0: ink(100) },
+    }],
+    shapes: [{ boxScreen: box(x + 12, y + 12, 200, 120), strokeWidth: 2 }], paths: [],
+    inkPasses: { E: ink(0), S: ink(9000), F: ink(11100) }, inkCollected: true, inkStable: true,
+  };
+}
+
+function snapshot(pages: PageRecord[], blocks: BlockRecord[], textLines: TextLine[] = blocks.filter((b) => b.tag === "td").map(line), svg: SvgRecord[] = []): Snapshot {
+  return {
+    schemaVersion: SNAPSHOT_SCHEMA_VERSION,
+    meta: {
+      renderer: null, browserVersion: "", pagedjsVersion: "0.4.3", platform: "", locale: "en-US", inputIdentity: null,
+      freezeSignature: "fixture", freezeRetries: 0, epochCount: 1, interventions: [],
+    },
+    source: {
+      map: {}, parser: "fixture", complete: true, injectedAttribute: "data-bl-sid", collisionChecked: true,
+      input: { identityStatus: "unknown", rawBytesSha256: null, byteLength: null, encoding: null, complete: false },
+      provenance: {
+        binding: "unavailable", copyIntegrity: "unavailable", sourceRole: "unknown",
+        producerId: null, receiptHash: null, diagnostics: ["fixture has no source-bound provenance"],
+      },
+    },
+    pages, blocks, textLines, textRuns: [], svg, uriRefs: [], resources: [], notMeasured: [],
+  };
+}
+
+const AVOID = { breakInside: "avoid" } as const;
+const figureStyle = (b: BlockRecord): BlockRecord => ({ ...b, tag: "figure", display: "block", lines: null, effectiveStyle: { ...b.effectiveStyle, ...AVOID } });
+
+/**
+ * Complication: every off-page record HAS a printed twin, and the twin is what makes two of the
+ * three false findings — the figure's summed height counts the copy, and the printed cell is judged
+ * as the continuation of its copy. Excluding the copies from the candidate set alone leaves both.
+ */
+function residueDocument(pageBox = true): Snapshot {
+  const pages = [page(1), page(2), page(3, { isLast: true })].map((p) => (pageBox ? p : (({ pageBox: _, ...rest }) => rest)(p) as PageRecord));
+  const heading = { ...block("s-h", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 40)), tag: "h2", display: "block" };
+  const figure = [
+    figureStyle(block("s-fig", 0, 3, 1, box(RESIDUE_X, top(1) + 52.91, 704, 961.45))),
+    figureStyle(block("s-fig", 1, 3, 2, box(44.84, top(2) + 52.91, 704, 685.86))),
+    figureStyle(block("s-fig", 2, 3, 3, box(44.84, top(3) + 52.91, 704, 352.7))),
+  ];
+  const cells = ["s-c1", "s-c2"].flatMap((sid, i) => [
+    block(sid, 0, 2, 1, box(RESIDUE_X + i * 102.78, top(1) + 797.95, 102.78, 41.09)),
+    block(sid, 1, 2, 3, box(44.84 + i * 101.11, top(3) + 112.1, 101.11, 41.09)),
+  ]);
+  return snapshot(pages, [heading, ...figure, ...cells]);
+}
+
+/**
+ * Complication: the off-page records have NO printed twin — Paged.js stopped and the content is on
+ * no page. Dropping them would turn a document that lost a figure into a clean run.
+ */
+function lostDocument(): Snapshot {
+  const figure = figureStyle(block("s-lost", 0, 1, 2, box(RESIDUE_X, top(2) + 52.91, 704, 900)));
+  const cell = [
+    block("s-lc", 0, 2, 2, box(RESIDUE_X, top(2) + 797.95, 102.78, 41.09)),
+    block("s-lc", 1, 2, 2, box(RESIDUE_X + 1816, top(2) + 52.91, 102.78, 41.09)),
+  ];
+  const prose = { ...block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)), tag: "p", display: "block" };
+  return snapshot([page(1), page(2, { isLast: true })], [prose, figure, ...cell]);
+}
+
+function run(snap: Snapshot) {
+  const config = resolveConfig({ file: {}, cli: {} });
+  return runDocument(
+    { path: "overflow-residue.html", snapshot: snap, infrastructure: [] },
+    { failOn: config.failOn, activeRules: config.activeRules, optionsByRule: config.optionsByRule, coverageFloors: coverageFloorMap(config) },
+  ).report;
+}
+
+const offPage = (finding: { target: { renderBox?: { x: number; width: number; pageWidth: number } } }) =>
+  finding.target.renderBox !== undefined &&
+  (finding.target.renderBox.x > finding.target.renderBox.pageWidth || finding.target.renderBox.x + finding.target.renderBox.width < 0);
+
+describe("targets outside their page", () => {
+  it("classifies the measured geometry: copies with a printed twin are residue, the rest is on the page", () => {
+    const snap = residueDocument();
+    const placement = pagePlacement(snap);
+    assert.deepEqual(
+      snap.blocks.map((b) => `${b.nodeKey}=${placement.of(b)}`),
+      ["bl:s-h:0=page", "bl:s-fig:0=overflow-residue", "bl:s-fig:1=page", "bl:s-fig:2=page",
+        "bl:s-c1:0=overflow-residue", "bl:s-c1:1=page", "bl:s-c2:0=overflow-residue", "bl:s-c2:1=page"],
+    );
+    // The printed chain renumbers the twins: the printed cell is the cell's only fragment.
+    assert.deepEqual(placement.chain(snap.blocks[5]!), { index: 0, count: 1 });
+    assert.deepEqual(placement.chain(snap.blocks[2]!), { index: 0, count: 2 });
+  });
+
+  it("reports no finding on a copy beside the page and none on its printed twin", () => {
+    const report = run(residueDocument());
+    assert.deepEqual(report.findings.map((f) => `${f.ruleId}@${f.target.nodeKey}`), []);
+    assert.equal(report.findings.filter(offPage).length, 0);
+    assert.equal(report.verdict, "clean");
+  });
+
+  it("excludes every copy from every rule with rule/overflow-residue, outside coverage", () => {
+    const report = run(residueDocument());
+    const copies = new Set(["bl:s-fig:0", "bl:s-c1:0", "bl:s-c2:0"]);
+    const rows = report.evaluations.filter((e) => copies.has(e.targetRef.nodeKey));
+    assert.ok(rows.length >= 6, `only ${rows.length} rows on the copies`);
+    for (const row of rows) {
+      assert.equal(row.status, "excluded", `${row.ruleId} ${row.targetRef.nodeKey}`);
+      assert.equal(row.reason, "rule/overflow-residue");
+      assert.equal(row.countsTowardCoverage, false);
+      const printed = row.targetRef.nodeKey === "bl:s-fig:0" ? 2 : 1;
+      assert.deepEqual(row.measurements.map((m) => [m.name, m.value]), [["target-on-page", false], ["printed-fragments-of-element", printed]]);
+    }
+    // No rule measured or declined a copy: the coverage base holds printed targets only.
+    for (const [ruleId, coverage] of Object.entries(report.coverage)) {
+      const counted = report.evaluations.filter((e) => e.ruleId === ruleId && e.status !== "excluded" && e.countsTowardCoverage !== false)
+        .reduce((n, e) => n + (e.targetCount ?? 1), 0);
+      assert.equal(coverage.candidates, counted, ruleId);
+    }
+    assert.deepEqual(report.notMeasured.filter((n) => n.reason === "env/target-outside-page"), []);
+  });
+
+  it("judges the printed figure on its printed fragments only", () => {
+    const report = run(residueDocument());
+    const judged = report.evaluations.filter((e) => e.ruleId === "layout/unbreakable-block-too-tall" && e.targetRef.sid === "s-fig");
+    assert.deepEqual(judged.map((e) => `${e.targetRef.nodeKey}:${e.status}:${e.reason}`), [
+      "bl:s-fig:0:excluded:rule/overflow-residue",
+      "bl:s-fig:1:measured:null",
+      "bl:s-fig:2:not-applicable:rule/non-initial-fragment",
+    ]);
+    // Two printed fragments: the first one's box, as for any two-fragment block — not 2000.01 px.
+    assert.equal(judged[1]!.measurements[0]!.value, 685.86);
+    // The printed cells open their element: no widow candidate, no orphan candidate.
+    for (const ruleId of ["layout/widow", "layout/orphan"]) {
+      const printed = report.evaluations.filter((e) => e.ruleId === ruleId && /^bl:s-c\d:1$/u.test(e.targetRef.nodeKey));
+      assert.deepEqual(printed, [], `${ruleId} judged a printed cell as a fragment of its copy`);
+    }
+  });
+
+  it("does not sum a copy into an in-page figure whose copy sits BETWEEN its printed fragments", () => {
+    // Complication: the judged fragment is on the page, so excluding off-page TARGETS alone leaves
+    // the copy inside the sum (600 + 961.45 + 300 = 1861.45 px against 994.02, three fragments).
+    const blocks = [
+      figureStyle(block("s-mid", 0, 3, 1, box(44.84, top(1) + 400, 704, 600))),
+      figureStyle(block("s-mid", 1, 3, 1, box(RESIDUE_X, top(1) + 52.91, 704, 961.45))),
+      figureStyle(block("s-mid", 2, 3, 2, box(44.84, top(2) + 52.91, 704, 300))),
+    ];
+    const snap = snapshot([page(1), page(2, { isLast: true })], blocks);
+    assert.deepEqual(pagePlacement(snap).chain(blocks[2]!), { index: 1, count: 2 });
+    const report = run(snap);
+    assert.deepEqual(report.findings.map((f) => `${f.ruleId}@${f.target.nodeKey}`), []);
+    const judged = report.evaluations.find((e) => e.ruleId === "layout/unbreakable-block-too-tall" && e.status === "measured");
+    assert.deepEqual([judged?.targetRef.nodeKey, judged?.measurements[0]?.value], ["bl:s-mid:0", 600]);
+  });
+
+  it("declines a target nothing of which printed, counted against coverage — never a clean run", () => {
+    const report = run(lostDocument());
+    assert.deepEqual(report.findings.map((f) => `${f.ruleId}@${f.target.nodeKey}`), []);
+    const outside = report.evaluations.filter((e) => e.reason === "env/target-outside-page");
+    assert.deepEqual(outside.map((e) => `${e.ruleId}@${e.targetRef.nodeKey}:${e.status}`).sort(), [
+      "layout/hyphen-across-page@bl:s-lc:0:not-measured",
+      "layout/orphan@bl:s-lc:0:not-measured",
+      "layout/unbreakable-block-too-tall@bl:s-lost:0:not-measured",
+      "layout/widow@bl:s-lc:1:not-measured",
+    ]);
+    for (const row of outside) assert.deepEqual(row.measurements.map((m) => [m.name, m.value]), [["target-on-page", false], ["printed-fragments-of-element", 0]]);
+    const tall = report.coverage["layout/unbreakable-block-too-tall"]!;
+    assert.deepEqual([tall.candidates, tall.measured, tall.ok], [1, 0, false]);
+    assert.ok(report.notMeasured.some((n) => n.ruleId === "layout/unbreakable-block-too-tall" && n.reason === "env/target-outside-page" && n.count === 1));
+    assert.equal(report.verdict, "insufficient-coverage");
+    assert.match(report.exitReason ?? "", / below its coverage floor$/u);
+  });
+
+  it("withdraws a decline a rule had counted on a copy", () => {
+    const snap = residueDocument();
+    // A multi-column copy: the orphan rule declines it with env/multicolumn and counts it.
+    const copy = snap.blocks[4]!;
+    copy.effectiveStyle = { ...copy.effectiveStyle, columns: "2" };
+    const report = run(snap);
+    const orphan = report.coverage["layout/orphan"]!;
+    assert.deepEqual(orphan.notMeasured, []);
+    // The one orphan candidate left is the printed figure's first printed fragment.
+    assert.deepEqual([orphan.candidates, orphan.measured], [1, 1]);
+    assert.equal(report.evaluations.find((e) => e.ruleId === "layout/orphan" && e.targetRef.nodeKey === copy.nodeKey)?.reason, "rule/overflow-residue");
+  });
+
+  it("settles SVG text the same way: a copy is excluded, an SVG on no page is declined", () => {
+    const base = residueDocument();
+    const printedChart = chart("svg:printed", 2, 44.84, "s-label");
+    // Control: the printed chart's overhang is a finding, so the rule is live on this geometry.
+    const control = run(snapshot(base.pages, base.blocks, base.textLines, [printedChart]));
+    assert.deepEqual(control.findings.map((f) => `${f.ruleId}@${f.target.nodeKey}`), ["svg/text-overflows-viewport@svg:printed"]);
+
+    const withCopy = run(snapshot(base.pages, base.blocks, base.textLines, [chart("svg:copy", 1, RESIDUE_X, "s-label"), printedChart]));
+    assert.deepEqual(withCopy.findings.map((f) => `${f.ruleId}@${f.target.nodeKey}`), ["svg/text-overflows-viewport@svg:printed"]);
+    const copyRows = withCopy.evaluations.filter((e) => e.targetRef.nodeKey === "svg:copy");
+    assert.deepEqual(copyRows.map((e) => `${e.status}:${e.reason}`), ["excluded:rule/overflow-residue"]);
+    assert.deepEqual(withCopy.coverage["svg/text-overflows-viewport"]!.candidates, 1);
+
+    const lost = run(snapshot(base.pages, base.blocks, base.textLines, [chart("svg:lost", 1, RESIDUE_X, "s-only")]));
+    assert.deepEqual(lost.findings.map((f) => f.ruleId), []);
+    assert.deepEqual(lost.notMeasured.filter((n) => n.reason === "env/target-outside-page").map((n) => [n.ruleId, n.scope, n.count]),
+      [["svg/text-overflows-viewport", "svgText", 1]]);
+    assert.equal(lost.verdict, "insufficient-coverage");
+  });
+
+  it("keeps a block that bleeds past the page edge on the page", () => {
+    const snap = residueDocument();
+    snap.blocks[0] = { ...snap.blocks[0]!, box: box(-30, top(1) + 52.91, 40, 40) };
+    snap.blocks[3] = { ...snap.blocks[3]!, box: box(PAGE_W - 10, top(3) + 52.91, 704, 352.7) };
+    const placement = pagePlacement(snap);
+    assert.equal(placement.of(snap.blocks[0]!), "page");
+    assert.equal(placement.of(snap.blocks[3]!), "page");
+  });
+
+  it("decides nothing on a page without a recorded page box (legacy snapshot)", () => {
+    const snap = residueDocument(false);
+    assert.deepEqual(pagePlacement(snap).offPage, []);
+  });
+});

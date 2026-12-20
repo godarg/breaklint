@@ -3,6 +3,7 @@
 import type { EnvId, KeyType, Severity } from "../core/enums.ts";
 import type { BlockRecord, Box, Finding, NotMeasured, PageRecord, Snapshot, SourceRef, TargetEvaluation, TextLine } from "../core/types.ts";
 import type { RuleContext } from "../core/rule.ts";
+import { pagePlacement } from "./placement.ts";
 
 export function sourceOf(snapshot: Snapshot, sid: string | null): SourceRef | null {
   // `sid === null` means the paginator produced the node. Nothing is guessed here; a margin
@@ -200,10 +201,15 @@ export function closingOwnLines(ownership: LineOwnership): number {
  * snapshot has. `joined` is false when the record has no sid, or its sid does not account for
  * exactly `fragmentCount` records with distinct indices; the neighbours are then unknown, not
  * absent.
+ *
+ * The neighbours are those of the PRINTED chain (`pagePlacement`): a copy Paged.js left beside the
+ * page is no fragment of the element, so a printed record whose only predecessor is such a copy has
+ * none, and a printed record is never the neighbour of a copy.
  */
 export function fragmentNeighbours(snapshot: Snapshot): (block: BlockRecord) => {
   joined: boolean; previous: BlockRecord | null; next: BlockRecord | null;
 } {
+  const placement = pagePlacement(snapshot);
   const bySid = new Map<string, BlockRecord[]>();
   for (const block of snapshot.blocks) {
     if (block.sid === null) continue;
@@ -217,11 +223,10 @@ export function fragmentNeighbours(snapshot: Snapshot): (block: BlockRecord) => 
     const joined = group !== undefined && group.length === block.fragmentCount && indices.size === group.length &&
       group.every((item) => item.fragmentCount === block.fragmentCount && item.fragmentIndex >= 0 && item.fragmentIndex < block.fragmentCount);
     if (!joined) return { joined: false, previous: null, next: null };
-    return {
-      joined: true,
-      previous: group!.find((item) => item.fragmentIndex === block.fragmentIndex - 1) ?? null,
-      next: group!.find((item) => item.fragmentIndex === block.fragmentIndex + 1) ?? null,
-    };
+    const own = placement.of(block) === "page";
+    const chain = group!.filter((item) => (placement.of(item) === "page") === own).sort((a, b) => a.fragmentIndex - b.fragmentIndex);
+    const at = chain.indexOf(block);
+    return { joined: true, previous: chain[at - 1] ?? null, next: chain[at + 1] ?? null };
   };
 }
 

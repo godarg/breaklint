@@ -153,7 +153,7 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
   }
   return { findings, candidates, measured, notMeasured, evaluations };
 }
-const declines = ["env/table-index-unavailable", "env/table-structure-unsupported", "env/multicolumn", "env/vertical-writing"] as const;
+const declines = ["env/table-index-unavailable", "env/table-structure-unsupported", "env/multicolumn", "env/vertical-writing", "env/target-outside-page"] as const;
 export const tableHeaderNotRepeated = defineRule({ id: HEADER, severity: "warn", proofSource: null, calibrated: false,
   experimental: false, unit: "missing header rows", defaultOptions: {}, declines,
   summary: "An existing visible table header is absent from a measured continuation with data rows.",

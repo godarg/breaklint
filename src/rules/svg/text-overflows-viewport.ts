@@ -40,6 +40,7 @@ export const textOverflowsViewport = defineRule(
       "env/svg-ctm-unavailable",
       "env/svg-viewport-geometry-unsupported",
       "env/svg-painted-bounds-unsupported",
+      "env/target-outside-page",
     ],
     remediation: {
       advice:

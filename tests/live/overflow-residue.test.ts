@@ -1,0 +1,133 @@
+/**
+ * Targets Paged.js left beside the page, asked of the browser through the production chain.
+ *
+ *   - tests/fixtures/overflow-residue.html: a tall `break-inside: avoid` figure is laid into the
+ *     overflow column beside its page, printed on the following pages, and the copy stays. Every
+ *     copied block has a printed twin. No rule may report on the copy, and the printed twin is judged
+ *     as the chain that printed.
+ *   - tests/fixtures/overflow-lost.html: the paginator stops and the figure prints on no page. The
+ *     targets are declined, counted against coverage, and the run is not clean.
+ *
+ * The chain is the production one: `renderDocuments` with the real source injector, loopback
+ * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
+ * Each case first asserts its premise — off-page records exist, with or without a twin — so a
+ * Paged.js or fixture change that removes the residue fails here instead of passing vacuously.
+ * Prerequisites FAIL rather than skip, as everywhere in the live suite.
+ */
+
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { renderDocuments, type RenderResult } from "../../src/acquire/render-run.ts";
+import { resolveBrowser, resolvePackageRoot } from "../../src/acquire/browser.ts";
+import { coverageFloorMap, resolveConfig } from "../../src/config/resolve.ts";
+import type { DocumentInput } from "../../src/core/engine.ts";
+import { runDocument } from "../../src/core/engine.ts";
+import { pagePlacement } from "../../src/rules/placement.ts";
+
+const REPO = fileURLToPath(new URL("../..", import.meta.url));
+const RESIDUE_FIXTURE = "tests/fixtures/overflow-residue.html";
+const LOST_FIXTURE = "tests/fixtures/overflow-lost.html";
+const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
+const missing = [
+  resolveBrowser().path ? null : "a browser",
+  resolvePackageRoot("pagedjs", REPO) ? null : "pagedjs",
+  resolvePackageRoot("pdfjs-dist", REPO) ? null : "pdfjs-dist",
+].filter((value): value is string => value !== null);
+
+function judge(document: DocumentInput) {
+  const config = resolveConfig({ file: {}, cli: {} });
+  return runDocument(document, {
+    failOn: config.failOn, activeRules: config.activeRules, optionsByRule: config.optionsByRule, coverageFloors: coverageFloorMap(config),
+  }).report;
+}
+
+describe("targets outside their page, live", () => {
+  let root = "";
+  let result: RenderResult | null = null;
+  let residue: DocumentInput | null = null;
+  let lost: DocumentInput | null = null;
+
+  before(async () => {
+    if (missing.length > 0) {
+      if (optional) return;
+      assert.fail(`this suite cannot run without: ${missing.join(", ")}. Set BREAKLINT_LIVE_OPTIONAL=1 to skip.`);
+    }
+    root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
+    result = await renderDocuments([join(REPO, RESIDUE_FIXTURE), join(REPO, LOST_FIXTURE)], {
+      outDir: join(root, "evidence"),
+      // The question is which recorded targets the rules judge. Evidence marks for the copies are
+      // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
+      evidenceBinding: false,
+      sourceMapInjection: true,
+      network: { mode: "offline", allowed: [] },
+      locale: "en-US",
+    });
+    residue = result.documents[0] ?? null;
+    lost = result.documents[1] ?? null;
+  });
+
+  after(() => {
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
+
+  it("renders both fixtures through the production chain on Paged.js 0.4.3", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
+    assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
+    for (const document of [residue, lost]) {
+      assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
+    }
+  });
+
+  it("reports nothing on the copy beside the page and judges the printed twin as the chain that printed", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = residue?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    // Premise: Paged.js left copies, every one with a printed twin, and the rules have candidates there.
+    const placement = pagePlacement(snapshot);
+    const copies = placement.offPage;
+    assert.ok(copies.length >= 20, `only ${copies.length} off-page records; the fixture no longer leaves residue`);
+    assert.deepEqual([...new Set(copies.map((block) => placement.of(block)))], ["overflow-residue"]);
+    assert.ok(copies.some((block) => block.fragmentIndex < block.fragmentCount - 1), "no copy is an orphan candidate by the collector's own numbering");
+
+    const report = judge(residue!);
+    const offPage = report.findings.filter((finding) => finding.target.renderBox !== undefined &&
+      (finding.target.renderBox.x > finding.target.renderBox.pageWidth || finding.target.renderBox.x + finding.target.renderBox.width < 0));
+    assert.deepEqual(offPage.map((finding) => `${finding.ruleId}@${finding.target.nodeKey}`), []);
+    const copiedSids = new Set(copies.map((block) => block.sid));
+    assert.deepEqual(report.findings.filter((finding) => copiedSids.has(finding.target.sid)).map((finding) => `${finding.ruleId}@${finding.target.nodeKey}`), []);
+    assert.equal(report.verdict, "clean");
+
+    const copyKeys = new Set(copies.map((block) => block.nodeKey));
+    const rows = report.evaluations.filter((row) => copyKeys.has(row.targetRef.nodeKey));
+    assert.ok(rows.length >= copies.length, "the copies left no evaluation behind: excluded silently");
+    assert.deepEqual([...new Set(rows.map((row) => `${row.status}:${row.reason}:${row.countsTowardCoverage}`))], ["excluded:rule/overflow-residue:false"]);
+    // The figure itself is judged once, at its first PRINTED fragment.
+    const figure = copies.find((block) => block.tag === "figure");
+    assert.ok(figure, "the figure left no copy");
+    const judged = report.evaluations.filter((row) => row.ruleId === "layout/unbreakable-block-too-tall" && row.targetRef.sid === figure.sid && row.status === "measured");
+    assert.equal(judged.length, 1);
+    assert.notEqual(judged[0]!.targetRef.nodeKey, figure.nodeKey);
+  });
+
+  it("declines a figure that printed on no page and does not come back clean", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = lost?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const placement = pagePlacement(snapshot);
+    assert.ok(placement.offPage.length > 0, "the fixture no longer loses its figure");
+    assert.deepEqual([...new Set(placement.offPage.map((block) => placement.of(block)))], ["outside-page"]);
+
+    const report = judge(lost!);
+    assert.deepEqual(report.findings.map((finding) => `${finding.ruleId}@${finding.target.nodeKey}`), []);
+    const declined = report.notMeasured.filter((row) => row.reason === "env/target-outside-page");
+    assert.ok(declined.some((row) => row.ruleId === "layout/unbreakable-block-too-tall" && row.count >= 1), JSON.stringify(report.notMeasured));
+    assert.equal(report.coverage["layout/unbreakable-block-too-tall"]?.ok, false);
+    assert.equal(report.verdict, "insufficient-coverage");
+  });
+});
