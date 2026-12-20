@@ -12,7 +12,7 @@
       "expected": {
         "exitCode": 0,
         "pagesAnalysed": 9,
-        "rulesRun": 12,
+        "rulesRun": 14,
         "measuredRules": 10,
         "infrastructureKinds": [
           "geometry-cross-check-passed"
@@ -39,7 +39,7 @@
       "expected": {
         "exitCode": 0,
         "pagesAnalysed": 6,
-        "rulesRun": 12,
+        "rulesRun": 14,
         "measuredRules": 10,
         "infrastructureKinds": [
           "image-content-unavailable",
@@ -85,6 +85,20 @@
       "previous": {
         "project-gutenberg-gettysburg-address": {
           "measuredRules": 8
+        }
+      }
+    },
+    {
+      "recordedOn": "2026-12-20",
+      "release": "0.12.0",
+      "what": "rulesRun 12 -> 14 for both admitted documents",
+      "why": "layout/table-header-not-repeated and layout/table-column-drift run in the default profile from 0.12.0 on (coverage floor 0). Neither document has a continued table, so both rules run and measure nothing: measuredRules, findings, page counts and infrastructure events are unchanged. What changed is the size of the default rule set. Re-measured on the admitted bytes, not adjusted to make a gate pass.",
+      "previous": {
+        "project-gutenberg-gettysburg-address": {
+          "rulesRun": 12
+        },
+        "dargel-kleingewerbe": {
+          "rulesRun": 12
         }
       }
     }
