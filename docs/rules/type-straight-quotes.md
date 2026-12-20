@@ -17,7 +17,7 @@ A warning and nothing stronger: the same characters are legitimate as the inch m
 
 ## Limits and known false alarms
 
-A digit immediately before the character exempts it. A program quotation inside `code` is excluded structurally.
+A digit immediately before the character exempts it. A program quotation inside `code` is excluded structurally, and so is text whose `lang` differs from the document's locale (by default its `<html lang>`, else `de-DE`; see [configuration](../configuration.md#locale)).
 
 Configuration may add ancestor tag names with `excludeTags`, for example
 `{"rules":{"type/straight-quotes":{"excludeTags":["samp"]}}}`. These are HTML tag names, not CSS
@@ -33,7 +33,7 @@ also why this rule ships with the severity it has.
 ## Remediation
 
 <!-- begin generated remediation: type/straight-quotes -->
-Straight typewriter quotation marks (' or ") appear in running prose. Replace them with the curly pair for the configured locale — '&bdquo;'/'&ldquo;' for 'de-DE' (the default), '&ldquo;'/'&rdquo;' for 'en-*' — or use the <q> tag with a matching CSS 'quotes' value. Where the straight mark is deliberate, put it inside <code>, <pre>, <kbd>, <samp> or <var> — this rule never measures those — or name further container tags in its 'excludeTags' option.
+Straight typewriter quotation marks (' or ") appear in running prose. Replace them with the curly pair for the language checked — '&bdquo;'/'&ldquo;' for German, '&ldquo;'/'&rdquo;' for English; the report's 'documents[].locale.resolved' names it (by default the root <html lang>, else 'de-DE') — or use the <q> tag with a matching CSS 'quotes' value. Where the straight mark is deliberate, put it inside <code>, <pre>, <kbd>, <samp> or <var> — this rule never measures those — or name further container tags in its 'excludeTags' option.
 <!-- end generated remediation: type/straight-quotes -->
 
 ## Examples

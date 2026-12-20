@@ -1,4 +1,5 @@
 import type { Snapshot, TextRun } from "../../core/types.ts";
+import { runMatchesLocale } from "../../core/locale.ts";
 
 /**
  * What the language rules never look at.
@@ -28,8 +29,9 @@ export function isExcludedRun(run: TextRun, locale: string, extraTags: readonly 
   // A nested foreign-language span inside a German paragraph is not German. The `lang`
   // exclusion works on the ancestor chain, which is the only place it can work: the run
   // itself carries the innermost declaration.
-  const language = (run.lang || locale).toLowerCase();
-  if (!language.startsWith(locale.slice(0, 2).toLowerCase())) return true;
+  // Under the default locale `auto` the engine has already replaced `locale` with the document's
+  // resolved language (root <html lang>, else de-DE); see src/core/locale.ts.
+  if (!runMatchesLocale(run.lang, locale)) return true;
   if (extraTags.length > 0 && run.ancestorTags.some((t) => extraTags.includes(t.toLowerCase()))) return true;
   return false;
 }

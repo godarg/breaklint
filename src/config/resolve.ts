@@ -12,6 +12,7 @@ import type { ReportConfig } from "../core/types.ts";
 import { ALL_RULES, RULES_BY_ID } from "../rules/index.ts";
 import {
   CONFIG_CONTRACT_VERSION,
+  LOCALE_AUTO,
   OFF_BY_DEFAULT_RULE_IDS,
   PROFILES,
   PROFILE_NAMES,
@@ -150,12 +151,12 @@ function resolveValidated(
   const outDir = cli.outDir ?? "breaklint-report";
   if (outDir.trim().length === 0) throw new UsageError("--out-dir needs a non-empty value.");
 
-  const localeRaw = cli.locale ?? file.locale ?? "de-DE";
+  const localeRaw = cli.locale ?? file.locale ?? LOCALE_AUTO;
   let locale: string;
   try {
     locale = canonicalLocale(localeRaw);
   } catch {
-    throw new UsageError(`--locale ${localeRaw}: expected a valid language tag such as de-DE or en-US.`);
+    throw new UsageError(`--locale ${localeRaw}: expected "auto" or a valid language tag such as de-DE or en-US.`);
   }
   const localeSource: ConfigSource = cli.locale !== undefined ? "cli" : file.locale !== undefined ? "config" : "default";
   source(configPointer("locale"), localeSource);

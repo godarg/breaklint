@@ -44,9 +44,11 @@ describe("Configuration Contract v1", () => {
   it("rejects wrong types, ranges, fake selectors and non-origin network values", () => {
     const cases: [unknown, Parameters<typeof resolveConfig>[0]["cli"], RegExp][] = [
       [{ $schema: 123 }, {}, /\$schema must be a string/u],
-      [{ locale: 123 }, {}, /locale must be a supported language tag/u],
-      [{ locale: "not_a_locale" }, {}, /locale must be a supported language tag/u],
-      [{ locale: "en-abc-abc" }, {}, /locale must be a supported language tag/u],
+      [{ locale: 123 }, {}, /locale must be "auto" or a supported language tag/u],
+      [{ locale: "not_a_locale" }, {}, /locale must be "auto" or a supported language tag/u],
+      [{ locale: "en-abc-abc" }, {}, /locale must be "auto" or a supported language tag/u],
+      [{ locale: "Auto" }, {}, /locale must be "auto" or a supported language tag/u],
+      [undefined, { locale: "AUTO" }, /--locale AUTO: expected "auto" or a valid language tag/u],
       [{ rules: { "layout/widow": 1 } }, {}, /must be true, false, or an options object/u],
       [{ rules: { "layout/widow": { extraLines: -1 } } }, {}, /finite number greater than or equal to 0/u],
       [{ rules: { "type/straight-quotes": { excludeTags: [".math"] } } }, {}, /HTML tag names, not CSS selectors/u],
@@ -176,6 +178,22 @@ describe("Configuration Contract v1", () => {
     assert.match(a.fingerprint, /^[0-9a-f]{64}$/u);
   });
 
+  it("defaults to locale auto, keeps it through every layer and lets an explicit tag override it", () => {
+    const defaults = resolve();
+    assert.equal(defaults.locale, "auto");
+    assert.equal(defaults.effective.locale, "auto");
+    assert.equal(defaults.sources["/locale"], "default");
+    assert.equal(defaults.optionsByRule["type/straight-quotes"]!.locale, "auto");
+    assert.equal(defaults.optionsByRule["type/spaced-hyphen"]!.locale, "auto");
+    assert.equal(resolve({ locale: "auto" }).sources["/locale"], "config");
+    const pinned = resolve({ locale: "auto" }, { locale: "en-us" });
+    assert.equal(pinned.locale, "en-US");
+    assert.equal(pinned.sources["/locale"], "cli");
+    assert.equal(pinned.optionsByRule["type/straight-quotes"]!.locale, "en-US");
+    assert.notEqual(pinned.fingerprint, defaults.fingerprint);
+    assert.equal(resolve({ locale: "auto" }).fingerprint, defaults.fingerprint);
+  });
+
   it("canonicalises equivalent locale spellings before fingerprinting", () => {
     const lower = resolve({ locale: "de-de" });
     const canonical = resolve({ locale: "de-DE" });
@@ -256,6 +274,17 @@ describe("Configuration Contract v1", () => {
     assert.equal(ruleSchemas.properties["svg/text-ink-collision"], undefined, "a research-only rule entered the public schema");
   });
 
+  it("accepts the documented complete example, $schema included, in runtime and schema alike", () => {
+    const page = readFileSync(new URL("../../docs/configuration.md", import.meta.url), "utf8");
+    const block = /## Complete example\s+```json\n([\s\S]*?)\n```/u.exec(page);
+    assert.ok(block, "docs/configuration.md lost its complete example");
+    const example = JSON.parse(block[1]!) as Record<string, unknown>;
+    assert.equal(typeof example.$schema, "string");
+    assert.equal(example.locale, "auto");
+    assert.equal(new Ajv2020({ allErrors: true, strict: true }).compile(configSchema())(example), true);
+    assert.equal(resolve(example).locale, "auto");
+  });
+
   it("agrees with an independent JSON Schema validator on a shared positive and negative corpus", () => {
     const validateSchema = new Ajv2020({ allErrors: true, strict: true }).compile(configSchema());
     const corpus: { valid: boolean; value: unknown }[] = [
@@ -268,6 +297,10 @@ describe("Configuration Contract v1", () => {
       },
       { valid: false, value: null },
       { valid: false, value: { locale: "en-abc-abc" } },
+      { valid: true, value: { locale: "auto" } },
+      { valid: true, value: { locale: "en-GB" } },
+      { valid: false, value: { locale: "Auto" } },
+      { valid: false, value: { locale: "" } },
       // Since 0.12.0 `$schema` is accepted as an editor annotation (string only) and ignored.
       { valid: true, value: { $schema: "./breaklint.schema.json" } },
       { valid: false, value: { $schema: 1 } },

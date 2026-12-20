@@ -13,6 +13,7 @@ import { sha256 } from "../core/fingerprint.ts";
 import type { Rule, RuleOptions } from "../core/rule.ts";
 import { ALL_RULES, RULES_BY_ID } from "../rules/index.ts";
 import { DOCUMENT_TIMEOUT_MAX_MS, DOCUMENT_TIMEOUT_MIN_MS, DOCUMENT_TIMEOUT_MS } from "../measure/freeze.ts";
+import { LOCALE_AUTO, LOCALE_PATTERN_SOURCE as LOCALE_PATTERN_TEXT, isLanguageTag } from "../core/locale.ts";
 
 export const CONFIG_CONTRACT_VERSION = 1 as const;
 export const CONFIG_SOURCES = ["default", "profile", "config", "cli"] as const;
@@ -21,9 +22,7 @@ export type ConfigSource = (typeof CONFIG_SOURCES)[number];
 export const PROFILE_NAMES = ["default", "strict"] as const;
 export type ProfileName = (typeof PROFILE_NAMES)[number];
 
-export const LOCALE_PATTERN_SOURCE =
-  "^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*$";
-const LOCALE_PATTERN = new RegExp(LOCALE_PATTERN_SOURCE, "u");
+export { LOCALE_AUTO, LOCALE_FALLBACK, LOCALE_PATTERN_SOURCE } from "../core/locale.ts";
 
 export type ConfigFile = {
   /** Editor annotation only (for example "./breaklint.schema.json"). Validated as a string, never applied. */
@@ -111,14 +110,19 @@ function unknownKeys(value: Record<string, unknown>, allowed: readonly string[])
   return Object.keys(value).filter((key) => !allow.has(key)).sort();
 }
 
+/**
+ * `auto` (the default since 0.12.0: each document's root `<html lang>`, else de-DE) or one
+ * explicit language tag. `auto` is matched exactly; `Auto` is a typo, not a request.
+ */
 function assertLocale(value: unknown, path: string): asserts value is string {
-  if (typeof value !== "string" || !LOCALE_PATTERN.test(value)) {
-    throw new Error(`${path} must be a supported language tag such as de-DE or en-US.`);
+  if (typeof value !== "string" || (value !== LOCALE_AUTO && !isLanguageTag(value))) {
+    throw new Error(`${path} must be "auto" or a supported language tag such as de-DE or en-US.`);
   }
 }
 
 export function canonicalLocale(value: string): string {
   assertLocale(value, "locale");
+  if (value === LOCALE_AUTO) return value;
   return value
     .split("-")
     .map((part, index) => {
@@ -304,7 +308,12 @@ export function configSchema(): Record<string, unknown> {
       $schema: { type: "string", description: "Editor annotation that associates this schema; breaklint ignores its value." },
       profile: { type: "string", enum: [...PROFILE_NAMES], default: "default" },
       failOn: { type: "string", enum: [...FAIL_ON_VALUES] },
-      locale: { type: "string", pattern: LOCALE_PATTERN_SOURCE, default: "de-DE" },
+      locale: {
+        type: "string",
+        oneOf: [{ const: LOCALE_AUTO }, { pattern: LOCALE_PATTERN_TEXT }],
+        default: LOCALE_AUTO,
+        description: "auto: each document's root <html lang> (primary language subtag), else de-DE. A language tag pins every document to it.",
+      },
       documentTimeoutMs: { type: "integer", minimum: DOCUMENT_TIMEOUT_MIN_MS, maximum: DOCUMENT_TIMEOUT_MAX_MS, default: DOCUMENT_TIMEOUT_MS },
       rules: { type: "object", additionalProperties: false, properties: ruleProperties },
       coverageFloors: { type: "object", additionalProperties: false, properties: floorProperties },

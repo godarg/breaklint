@@ -78,6 +78,8 @@ export interface SourceModel {
   figureIndex: NonNullable<Snapshot["figureIndex"]>;
   figureIndexStructuralComplete?: boolean;
   tableIndex: NonNullable<Snapshot["tableIndex"]>;
+  /** The root `<html>` element's `lang` attribute as authored, or null without one. Not in the snapshot. */
+  htmlLang?: string | null;
 }
 
 const SOURCE_BLOCK_TAGS = new Set([
@@ -292,7 +294,13 @@ export function buildSourceModel(
     uriRefs.push(...cssUriParts(sheet.text, sheet.origin, distributionRoot, "style-sheet"));
   }
   const figureDetail = buildFigureIndexDetail(document);
+  // parse5 always creates the <html> element; its own `lang`, not an inherited one, is what locale
+  // `auto` resolves a document from (src/core/locale.ts).
+  const htmlElement = ((document as { childNodes?: Node[] }).childNodes ?? [])
+    .find((node): node is Element => isElement(node) && node.tagName.toLowerCase() === "html");
+  const htmlLang = htmlElement ? attrsOf(htmlElement).lang ?? null : null;
   return {
+    htmlLang,
     blocks, orderedBlocks, runs, uriRefs, scriptBearing, elementCount,
     figureIndex: figureDetail.index,
     figureIndexStructuralComplete: figureDetail.structuralComplete,

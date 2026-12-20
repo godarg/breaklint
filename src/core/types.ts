@@ -28,6 +28,7 @@ import type {
   Severity,
 } from "./enums.ts";
 import type { ConfigSource, EffectiveConfig, ProfileName } from "../config/contract.ts";
+import type { DocumentLocale } from "./locale.ts";
 
 /** CSS pixels, rounded to 0.01, in the screen coordinate system of the measuring instance. */
 export interface Box {
@@ -707,6 +708,12 @@ export interface DocumentSourceBinding {
 }
 
 export interface DocumentReport {
+  /**
+   * The language the type/ rules checked this document's text in (since 0.12.0; additive). Under
+   * locale `auto` it comes from the root `<html lang>`, else the de-DE fallback with a `note`.
+   * Absent when no snapshot was measured or the caller passed no locale to the engine.
+   */
+  locale?: DocumentLocale;
   fontIdentity?: DocumentFontIdentity;
   path: string;
   revision?: DocumentRevision;
