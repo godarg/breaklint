@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { after, describe, it } from "node:test";
 
 import { CONFIG_FILE_NAME, configFileRecord, discoverConfigFile } from "../../src/config/discover.ts";
@@ -32,5 +32,22 @@ describe("configuration discovery from a symlinked working directory", () => {
     assert.equal(found, join(repo, CONFIG_FILE_NAME));
     // Recorded in the safe relative spelling, not reduced to the file name.
     assert.deepEqual(configFileRecord(found!, "discovered", alias), { path: `../${CONFIG_FILE_NAME}`, origin: "discovered" });
+  });
+
+  it("follows the link before a `..` in the working directory, not the spelling around it", () => {
+    // /root/far/link -> /root/near/repo2/sub/deeper; /root/far/link/.. is /root/near/repo2/sub
+    // physically and /root/far lexically. A configuration in /root/far and in /root/near/repo2.
+    const repo = join(root, "near", "repo2");
+    mkdirSync(join(repo, "sub", "deeper"), { recursive: true });
+    mkdirSync(join(repo, ".git"));
+    writeFileSync(join(repo, CONFIG_FILE_NAME), "{}");
+    const far = join(root, "far");
+    mkdirSync(far);
+    writeFileSync(join(far, CONFIG_FILE_NAME), "{}");
+    symlinkSync(join(repo, "sub", "deeper"), join(far, "link"), "dir");
+    // Red before: resolve() folded link/.. into /root/far and the walk took the file there.
+    assert.equal(discoverConfigFile(`${join(far, "link")}/..`), join(repo, CONFIG_FILE_NAME));
+    // A relative working directory is still read against the process's own working directory.
+    assert.equal(discoverConfigFile(relative(process.cwd(), join(far, "link"))), join(repo, CONFIG_FILE_NAME));
   });
 });

@@ -45,7 +45,10 @@ export interface ConfigFileRecord {
  * still records it relative to the working directory.
  */
 export function discoverConfigFile(cwd: string): string | null {
-  let dir = physicalPath(resolve(cwd));
+  // Not `resolve(cwd)` first: it folds a `..` after a symlink lexically (`/outer/alias/..` became
+  // `/outer`, the directory beside the link). `physicalPath` resolves a relative `cwd` against
+  // `process.cwd()` itself, without normalising it.
+  let dir = physicalPath(cwd);
   for (;;) {
     const candidate = join(dir, CONFIG_FILE_NAME);
     if (existsSync(candidate)) return candidate;
