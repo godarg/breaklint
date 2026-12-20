@@ -394,6 +394,26 @@ describe("rules read the printed records, not the copies beside the page", () =>
     return snapshot([p1, page(2, { isLast: true })], blocks, blocks.filter((b) => b.lines !== null && b.lines.length > 0).map(line));
   }
 
+  it("does not take a copy beside the page for content following a stranded heading", () => {
+    // The copy of a paragraph that printed on page 2, recorded below the heading on page 1.
+    const copy = prose(block("s-para", 0, 2, 1, box(RESIDUE_X, top(1) + 52.91 + 994.02 - 20, 704, 60)));
+    const printed = prose(block("s-para", 1, 2, 2, box(44.84, top(2) + 120, 704, 60)));
+    const control = judgeWith(heading(20, [printed]), "layout/heading-at-page-bottom");
+    assert.deepEqual(control.findings.map((f) => f.target.nodeKey), ["bl:s-h:0"]);
+    const report = judgeWith(heading(20, [copy, printed]), "layout/heading-at-page-bottom");
+    assert.deepEqual(report.findings.map((f) => f.target.nodeKey), ["bl:s-h:0"]);
+  });
+
+  it("does not take an empty copy beside the page for a stub that strands a heading", () => {
+    const stub = { ...block("s-box", 0, 2, 1, box(RESIDUE_X, top(1) + 52.91 + 994.02 - 200, 704, 20)), tag: "div", display: "block", lines: [], paint: PAINT };
+    const printed = { ...block("s-box", 1, 2, 2, box(44.84, top(2) + 120, 704, 60)), tag: "div", display: "block", paint: PAINT };
+    const report = judgeWith(heading(300, [stub, printed]), "layout/heading-at-page-bottom");
+    assert.deepEqual(report.findings.map((f) => f.target.nodeKey), []);
+    // Control: the same stub on the page strands the heading.
+    const onPage = { ...stub, box: { ...stub.box, x: 44.84 } };
+    assert.deepEqual(judgeWith(heading(300, [onPage, printed]), "layout/heading-at-page-bottom").findings.map((f) => f.target.nodeKey), ["bl:s-h:0"]);
+  });
+
   it("reports an empty fragment of a split box that has no source id, by the collector's own chain", () => {
     const corpusTrigger = structuredClone(loadCorpus().find((entry) => entry.name === "empty-box-fragment-trigger")!.snapshot);
     for (const b of corpusTrigger.blocks) b.sid = null;
