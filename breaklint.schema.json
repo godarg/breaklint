@@ -376,6 +376,19 @@
             }
           ],
           "description": "Continuation data-cell edges differ from the first visible header's measured column tracks."
+        },
+        "layout/empty-box-fragment": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {}
+            }
+          ],
+          "description": "A bordered or shaded box breaks at a page and leaves a fragment with no text or image in it."
         }
       }
     },
@@ -484,6 +497,12 @@
           "minimum": 0.5,
           "maximum": 1,
           "description": "May raise the active profile floor; runtime rejects lowering a stricter profile."
+        },
+        "layout/empty-box-fragment": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1,
+          "description": "May raise the active profile floor; runtime rejects lowering a stricter profile."
         }
       }
     }
@@ -587,6 +606,11 @@
                 "maximum": 1
               },
               "layout/table-column-drift": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1
+              },
+              "layout/empty-box-fragment": {
                 "type": "number",
                 "minimum": 1,
                 "maximum": 1

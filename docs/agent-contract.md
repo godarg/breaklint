@@ -79,8 +79,8 @@ Coverage totals sum applicable rule-candidate evaluations, not unique objects. N
 exclusions and unavailable tool capabilities are outside the denominator; applicable declines
 remain inside it. A shared rule ID does not prove a shared cause. JSON retains canonical counts.
 
-Strict enables all 17 registered checks. Default enables 12; half-empty-page, both figure and both
-table checks are off. Legacy snapshots lacking their source inventories explicitly decline.
+Strict enables all 18 registered checks. Default enables 12; half-empty-page, empty-box-fragment,
+both figure and both table checks are off. Legacy snapshots lacking their source inventories explicitly decline.
 A missing target is not proved by an old ID inventory that lacks legacy named anchors. Table
 checks require exact source/runtime row/cell membership and content, visible existing headers,
 `rowSpan === 1` with uniform column-grid width (supporting simple regular `colspan` rows) and

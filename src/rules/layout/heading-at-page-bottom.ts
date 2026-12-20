@@ -1,8 +1,8 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import {
-  boxlessDeclined, declined, hasLayoutBox, isNotRendered, layoutOutOfScope, lineStateOf, makeFinding, notRenderedEvaluation,
-  num, pageByNumber, renderedBox, sourceOf, targetEvaluation,
+  boxlessDeclined, declined, hasLayoutBox, isEmptyLeadingFragment, isNotRendered, layoutOutOfScope, lineStateOf, makeFinding,
+  notRenderedEvaluation, num, pageByNumber, renderedBox, sourceOf, targetEvaluation,
 } from "../shared.ts";
 
 const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
@@ -107,37 +107,57 @@ export const headingAtPageBottom = defineRule(
       // The heading is only stranded if nothing else follows it on this page. A heading with
       // three lines of text under it is exactly what the author wanted.
       const onPage = byPage.get(block.page) ?? [];
-      const below = onPage.filter((b) => {
+      const following = onPage.filter((b) => {
         if (b.nodeKey === block.nodeKey) return false;
         const other = renderedBox(snapshot, b);
         return other !== null && other.y >= box.y + box.height - 0.5;
       });
+      // An empty fragment of a box whose content continues on the next page is not content after
+      // the heading: it is the frame of what the heading introduces, left behind when that moved
+      // (Snapshot 8, `fragmentContent`). It also shows that the section began here and was carried
+      // over, so the heading is stranded however much room is left below it. Without
+      // `BlockRecord.paint` (Snapshot 5–7) a fragment's content is unknown and it counts, as before.
+      const stubs = following.filter((b) => isEmptyLeadingFragment(snapshot, b));
+      const below = following.filter((b) => !stubs.includes(b));
       const pageBottom = page.contentBox.y + page.contentBox.height;
       const remaining = pageBottom - (box.y + box.height);
       const lineHeight = block.lineHeight > 0 ? block.lineHeight : block.effectiveStyle.fontSize * 1.2;
       const remainingInLines = lineHeight > 0 ? remaining / lineHeight : 0;
-      const violated = below.length === 0 && remainingInLines < minLineHeights;
-      const measurements = [
-        { name: "following-block-count", value: below.length, unit: "blocks", operator: "=", threshold: 0 },
-        { name: "remaining-line-heights", value: remainingInLines, unit: "line heights", operator: "<", threshold: minLineHeights },
-      ] as const;
+      const strandedByStub = below.length === 0 && stubs.length > 0;
+      const violated = below.length === 0 && (strandedByStub || remainingInLines < minLineHeights);
+      const measurements = strandedByStub
+        ? [
+          { name: "following-block-count", value: below.length, unit: "blocks", operator: "=", threshold: 0 },
+          { name: "following-empty-fragment-count", value: stubs.length, unit: "blocks", operator: ">", threshold: 0 },
+          { name: "remaining-line-heights", value: remainingInLines, unit: "line heights", operator: null, threshold: null },
+        ] as const
+        : [
+          { name: "following-block-count", value: below.length, unit: "blocks", operator: "=", threshold: 0 },
+          { name: "remaining-line-heights", value: remainingInLines, unit: "line heights", operator: "<", threshold: minLineHeights },
+        ] as const;
       if (below.length > 0) {
         evaluations.push(targetEvaluation({ ruleId: "layout/heading-at-page-bottom", keyType: "block", nodeKey: block.nodeKey, sid: block.sid, fragmentIndex: block.fragmentIndex, boxScreen: block.box, status: "measured", measurements: [...measurements], connective: "all", violated }));
         continue;
       }
 
       evaluations.push(targetEvaluation({ ruleId: "layout/heading-at-page-bottom", keyType: "block", nodeKey: block.nodeKey, sid: block.sid, fragmentIndex: block.fragmentIndex, boxScreen: block.box, status: "measured", measurements: [...measurements], connective: "all", violated }));
-      if (remainingInLines >= minLineHeights) continue;
+      if (!violated) continue;
 
+      const ending = strandedByStub
+        ? `This heading ends page ${block.page}: below it is only an empty fragment of the box that ` +
+          `follows, whose content starts on the next page (${remainingInLines.toFixed(2)} of its own ` +
+          `line heights remain). `
+        : `This heading ends page ${block.page} with ${remainingInLines.toFixed(2)} of its own ` +
+          `line heights left; the threshold is ${minLineHeights}. Heuristic: the threshold is a ` +
+          `chosen default, not a calibrated one. `;
       findings.push(
         makeFinding({
           ctx,
           ruleId: "layout/heading-at-page-bottom",
           severity: "warn",
           message:
-            `This heading ends page ${block.page} with ${remainingInLines.toFixed(2)} of its own ` +
-            `line heights left; the threshold is ${minLineHeights}. Heuristic: the threshold is a ` +
-            `chosen default, not a calibrated one. Paginator ending: ${page.outgoingBreakCause.kind} ` +
+            ending +
+            `Paginator ending: ${page.outgoingBreakCause.kind} ` +
             `(${page.outgoingBreakCause.determinedBy}). The cause and author intent are unknown; ` +
             `inspect the following page before applying a keep.`,
           page: block.page,

@@ -205,6 +205,32 @@ function svgText(key: string, T: number, T0: number, over: Partial<SvgRecord["te
   };
 }
 
+/** Snapshot 8 paint facts: a record box with a left bar and a background, or nothing painted. */
+const RECORD_PAINT = { decoration: ["background-color" as const, "border-left" as const], inkElements: 0 };
+const NO_PAINT = { decoration: [], inkElements: 0 };
+
+/**
+ * A decorated box split over pages 1 and 2. On page 1 its fragment sits at y 630 with `stubHeight`
+ * px and the lines `firstLines`; its remaining two lines are on page 2.
+ */
+function splitBox(id: string, over: { firstLines?: number; paint?: BlockRecord["paint"]; stubHeight?: number; y?: number } = {}) {
+  const first = over.firstLines ?? 0;
+  const paint = over.paint ?? RECORD_PAINT;
+  const y = over.y ?? 630;
+  const lines: TextLine[] = [];
+  for (let i = 0; i < first; i += 1) lines.push({ ...line(`${id}a`, i), box: box(48, y + 4 + i * 15.4, 399, 15.4) });
+  lines.push(line(`${id}b`, first), line(`${id}b`, first + 1));
+  return {
+    blocks: [
+      block(`${id}a`, { sid: `s-${id}`, tag: "blockquote", page: 1, fragmentIndex: 0, fragmentCount: 2,
+        box: box(48, y, 399, over.stubHeight ?? 20), lines: Array.from({ length: first }, (_, i) => i), paint }),
+      block(`${id}b`, { sid: `s-${id}`, tag: "blockquote", page: 2, fragmentIndex: 1, fragmentCount: 2,
+        box: box(48, 48, 399, 40), lines: [first, first + 1], paint: { ...paint, inkElements: 0 } }),
+    ],
+    textLines: lines,
+  };
+}
+
 export function loadCorpus(): CorpusEntry[] {
   return [
     // ---------------------------------------------------------------- layout/widow
@@ -442,6 +468,82 @@ export function loadCorpus(): CorpusEntry[] {
           block("p1", { box: box(48, 430, 399, 46) }),
         ],
       }),
+    },
+    {
+      name: "heading-bottom-trigger-empty-stub",
+      kind: "trigger",
+      about: "layout/heading-at-page-bottom",
+      alsoFires: ["layout/empty-box-fragment"],
+      complication:
+        "The heading has 6.2 of its line heights below it — above the threshold — and the only " +
+        "block under it is the empty first fragment of the record box it introduces, whose lines " +
+        "are all on page 2. Counted as content, the stub silenced the rule on a heading three " +
+        "judges called stranded (Snapshot 8 paint facts).",
+      snapshot: (() => {
+        const stub = splitBox("q", { y: 560 });
+        return snapshot({
+          pages: [page(1), page(2)],
+          blocks: [block("h1", { tag: "h2", box: box(48, 510, 399, 20), lineHeight: 20 }), ...stub.blocks],
+          textLines: stub.textLines,
+        });
+      })(),
+    },
+    {
+      name: "heading-bottom-clean-split-box-with-lines",
+      kind: "clean",
+      about: "layout/heading-at-page-bottom",
+      complication:
+        "The same heading and box, but the box's first fragment holds two of its lines: content " +
+        "follows the heading on its page, and the box breaking later is not the heading's concern.",
+      snapshot: (() => {
+        const kept = splitBox("q", { y: 560, firstLines: 2, stubHeight: 40 });
+        return snapshot({
+          pages: [page(1), page(2)],
+          blocks: [block("h1", { tag: "h2", box: box(48, 510, 399, 20), lineHeight: 20 }), ...kept.blocks],
+          textLines: kept.textLines,
+        });
+      })(),
+    },
+
+    // --------------------------------------------------------- layout/empty-box-fragment
+    {
+      name: "empty-box-fragment-trigger",
+      kind: "trigger",
+      about: "layout/empty-box-fragment",
+      complication:
+        "A record box split over two pages whose first fragment is 20 px of left bar and " +
+        "background with no line and no image: every line is on page 2.",
+      snapshot: snapshot({ pages: [page(1), page(2)], ...splitBox("q") }),
+    },
+    {
+      name: "empty-box-fragment-clean-undecorated",
+      kind: "clean",
+      about: "layout/empty-box-fragment",
+      complication: "The same empty first fragment on a box that paints nothing of its own: nothing is drawn.",
+      snapshot: snapshot({ pages: [page(1), page(2)], ...splitBox("q", { paint: NO_PAINT }) }),
+    },
+    {
+      name: "empty-box-fragment-clean-first-lines-kept",
+      kind: "clean",
+      about: "layout/empty-box-fragment",
+      complication: "The decorated box breaks after two of its lines: a normal split, both fragments hold text.",
+      snapshot: snapshot({ pages: [page(1), page(2)], ...splitBox("q", { firstLines: 2, stubHeight: 40 }) }),
+    },
+    {
+      name: "empty-box-fragment-clean-image-only",
+      kind: "clean",
+      about: "layout/empty-box-fragment",
+      complication:
+        "The first fragment holds no line but an image (inkElements 1): content, not a stub. A " +
+        "rule reading line boxes alone would report every image-led box that breaks after its image.",
+      snapshot: snapshot({ pages: [page(1), page(2)], ...splitBox("q", { paint: { ...RECORD_PAINT, inkElements: 1 } }) }),
+    },
+    {
+      name: "empty-box-fragment-clean-zero-height",
+      kind: "clean",
+      about: "layout/empty-box-fragment",
+      complication: "The empty first fragment has no height, so its bar and background draw nothing.",
+      snapshot: snapshot({ pages: [page(1), page(2)], ...splitBox("q", { stubHeight: 0 }) }),
     },
 
     // --------------------------------------------------------- layout/half-empty-page

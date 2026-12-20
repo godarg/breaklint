@@ -96,7 +96,7 @@ describe("the coverage base", () => {
     // The lists are the whole of the exception. If a future reason joins one of them, it has to
     // be argued into it here as well, which is the point of asserting on their exact contents
     // rather than on their length.
-    assert.deepEqual([...TOOL_CAPABILITY_ENV_IDS], ["env/pixel-oracle-unavailable"]);
+    assert.deepEqual([...TOOL_CAPABILITY_ENV_IDS], ["env/pixel-oracle-unavailable", "env/block-paint-unavailable"]);
     assert.deepEqual([...NON_APPLICABLE_ENV_IDS], ["env/svg-overflow-visible"]);
     const overlap = TOOL_CAPABILITY_ENV_IDS.filter((id) => (NON_APPLICABLE_ENV_IDS as readonly string[]).includes(id));
     assert.deepEqual(overlap, [], "a reason in both lists would make the distinction unreadable");

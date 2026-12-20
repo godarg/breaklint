@@ -3,8 +3,9 @@
  *
  * A test suite that passes tells you nothing until you know it can fail. This tool breaks each
  * rule on purpose with applicable perturbations, and requires that the assertion notices
- * every time. Numeric rules have five controls; the categorical repeated-header rule has
- * an actual header-presence control instead of three empty numeric perturbation sets.
+ * every time. Numeric rules have five controls; the categorical repeated-header and empty-fragment
+ * rules have an actual witness control (header presence, content presence) instead of three empty
+ * numeric perturbation sets.
  *
  * What counts as noticing is the whole point, and it is narrower than it looks. An assertion on
  * the *threshold* is not enough: measured against five mutants, a threshold-only test kills
@@ -31,6 +32,7 @@ export type MutantName =
   | "threshold-multiplied"
   | "rule-id-swapped"
   | "header-presence-swapped"
+  | "content-presence-swapped"
   | "isolation-pass-swapped";
 
 /** The observable triple. Anything coarser lets the dangerous mutants through. */
@@ -123,6 +125,18 @@ export function mutate(rule: Rule, mutant: MutantName, observedValues: readonly 
         return rule.run(copy, context);
       } }];
 
+    case "content-presence-swapped":
+      // The empty-fragment witness: a fragment with no ink element gets one, and one with ink
+      // loses it. Lines are left alone, so a fragment holding text stays content either way and
+      // only the decision the rule exists for — an empty decorated stub — can flip.
+      return [{ ...rule, run: (snapshot, context) => {
+        const copy = structuredClone(snapshot);
+        for (const block of copy.blocks) {
+          if (block.paint) block.paint.inkElements = block.paint.inkElements > 0 ? 0 : 1;
+        }
+        return rule.run(copy, context);
+      } }];
+
     case "isolation-pass-swapped":
       // Only meaningful for the two ink rules: T against T0, S against F. This is the guard
       // against the `<defs>` mistake, which reported every clipped graphic as fully destroyed.
@@ -170,6 +184,9 @@ function swapInkPasses(snapshot: Snapshot): Snapshot {
 export function mutantsFor(rule: Rule): MutantName[] {
   if (rule.id === "layout/table-header-not-repeated") {
     return ["emits-nothing", "header-presence-swapped", "rule-id-swapped"];
+  }
+  if (rule.id === "layout/empty-box-fragment") {
+    return ["emits-nothing", "content-presence-swapped", "rule-id-swapped"];
   }
   if (!Object.values(rule.defaultOptions).some(value => typeof value === "number")) {
     throw new Error(`No applicable predicate mutation is registered for option-free rule ${rule.id}`);

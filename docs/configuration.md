@@ -53,8 +53,8 @@ There are exactly two profiles:
 
 | profile | finding gate | coverage floors | rules enabled |
 |---|---|---|---|
-| `default` | `error` | by severity: error 1, warning 0.5, info 0 | 12 of 17 rules; half-empty-page, both figure checks and both table checks are off |
-| `strict` | `warn` | 1 for every rule | all 17 rules, including the five optional checks; experimental half-empty-page never gates |
+| `default` | `error` | by severity: error 1, warning 0.5, info 0 | 12 of 18 rules; half-empty-page, empty-box-fragment, both figure checks and both table checks are off |
+| `strict` | `warn` | 1 for every rule | all 18 rules, including the six optional checks; experimental half-empty-page never gates |
 
 A config-file `failOn` can replace a profile's gate, and `--fail-on` can replace the file.
 Coverage is different: `coverageFloors` can equal or raise the active profile floor, never lower
@@ -125,9 +125,10 @@ semantics only (domain prefix `breaklint-effective-config-v1`): reordering keys 
 does not change it; changing an effective option does.
 
 Report and snapshot schemas evolve independently. The document report is schema 5 (readers accept
-4 and 5), snapshots are Snapshot 7 (readers accept Snapshot 5, 6 and 7), and the Configuration
+4 and 5), snapshots are Snapshot 8 (readers accept Snapshot 5, 6, 7 and 8), and the Configuration
 Contract is v1. Unknown stamps and malformed data are refused; a stored snapshot without a figure
-or table inventory declines the corresponding enabled checks.
+or table inventory declines the corresponding enabled checks, and one without paint facts declines
+`layout/empty-box-fragment` outside the coverage base.
 
 `figure/caption-separated` and `figure/dangling-reference` are warning checks, off by default.
 Their allowances `maxPageDistance` and `maxMissingTargets` default to 0 and accept safe integers

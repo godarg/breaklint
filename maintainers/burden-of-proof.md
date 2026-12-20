@@ -22,7 +22,7 @@ claiming that the default is adequate for that document size on a particular mac
 
 ## Why exactly two rules may fail a build
 
-Fifteen of the seventeen candidate rules are warnings; their observations require a reader judgment
+Sixteen of the eighteen candidate rules are warnings; their observations require a reader judgment
 or a chosen tolerance rather than an error-level proof. A
 chosen number can be wrong for your document without anything being wrong with the
 measurement, so those rules do not gate by default. Two rules compare a directly measured quantity
@@ -65,7 +65,7 @@ rule that satisfies none of the three is at most a warning, however confident it
 
 This distinction matters because the word "uncalibrated" is doing two jobs elsewhere in this
 project. It means: no corpus of human-labelled documents backs this number. That is true of all
-seventeen registered candidate rules, including the two error rules — and it does not disqualify them, because their
+eighteen registered candidate rules, including the two error rules — and it does not disqualify them, because their
 numbers are not up for calibration in the first place. A block taller than the page fits on no
 page; the threshold is the page. What calibration would decide is *where to draw a chosen line*,
 and A, B and C are exactly the cases where no line was chosen.
@@ -141,7 +141,7 @@ exception to cover the second kind turns a test red.
 **Two research rules are not product rules in this build.** `svg/text-clipped` and
 `svg/text-ink-collision` need isolated, stable SVG pixel passes, which remain M3 work. Their modules,
 fixtures and renderer lab are retained so the work is not erased, but they are absent from
-`ALL_RULES`, configuration, SARIF and the demo. The candidate registers seventeen rules; these two research modules are not among them.
+`ALL_RULES`, configuration, SARIF and the demo. The candidate registers eighteen rules; these two research modules are not among them.
 `svg/text-overflows-viewport` needs only geometry and does measure.
 
 **Complex SVG paint is detected but not geometrically solved in this build.** `querySelectorAll`
@@ -192,7 +192,7 @@ content-quad implementation needs its own transform-aware live proof.
 
 **Every threshold is uncalibrated.** A [human evaluation of ten selected real pages](evaluation-0.10.md)
 now supplies bounded labels and feedback. It does not establish a representative truth corpus
-behind the seventeen candidate rules. The fixtures show that each rule does what it says; they do not
+behind the eighteen candidate rules. The fixtures show that each rule does what it says; they do not
 show that what it says is the right thing to say about your document. That is the difference between
 bounded implementation/renderer validation and accuracy across independent real documents;
 only the named bounded checks and selected human examples are claimed. `calibrated: false`

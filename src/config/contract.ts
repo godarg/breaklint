@@ -75,8 +75,11 @@ export interface ProfileDefinition {
  *
  * The threshold was NOT lowered instead. 0.60 is uncalibrated; replacing it with a second
  * uncalibrated number would move the noise rather than account for it.
+ *
+ * `layout/empty-box-fragment` (0.12.0) is off for a different reason: it was built from a blind
+ * panel's finding on our own products and has not yet had its own findings judged on that corpus.
  */
-export const OFF_BY_DEFAULT_RULE_IDS: ReadonlySet<string> = new Set(["layout/half-empty-page", "figure/caption-separated", "figure/dangling-reference", "layout/table-header-not-repeated", "layout/table-column-drift"]);
+export const OFF_BY_DEFAULT_RULE_IDS: ReadonlySet<string> = new Set(["layout/half-empty-page", "figure/caption-separated", "figure/dangling-reference", "layout/table-header-not-repeated", "layout/table-column-drift", "layout/empty-box-fragment"]);
 
 export const PROFILES: Readonly<Record<ProfileName, ProfileDefinition>> = Object.freeze({
   default: Object.freeze({

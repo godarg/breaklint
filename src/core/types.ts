@@ -10,6 +10,7 @@
  */
 
 import type {
+  BlockDecoration,
   BreakCauseCascadeHint,
   BreakCauseDeterminedBy,
   BreakCauseKind,
@@ -166,11 +167,37 @@ export interface BlockRecord {
    * in `classList` misses a word cut inside `<em>`.
    */
   boundaryHyphen: boolean;
+  /**
+   * What this fragment paints besides text (Snapshot 8). Absent on Snapshot 5–7 and on hand-built
+   * snapshots; a rule that needs it declines such a block as `env/block-paint-unavailable`.
+   */
+  paint?: BlockPaint;
   /** Either populated, or `notMeasuredReason` says why not. Never silently empty. */
   lines: number[] | null;
   notMeasuredReason?: EnvId;
   /** Set when the source carried a forcing declaration the paginator did not act on. */
   inertBreak?: { side: "before" | "after"; cascadeHint: BreakCauseCascadeHint } | null;
+}
+
+/**
+ * Snapshot 8: what one block fragment paints besides its text, read from the fragment's computed
+ * style and its descendants on the same page. With the fragment's line boxes this says whether a
+ * fragment is an empty stub — a border, background or shadow with nothing in it.
+ */
+export interface BlockPaint {
+  /**
+   * The painted parts of the fragment's own box, sorted: a border side with a style other than
+   * `none`/`hidden`, a width above 0 and a colour that is not fully transparent; a background
+   * colour that is not fully transparent; a background image; a box shadow; an outline. Empty when
+   * the box itself paints nothing (padding alone is not painted).
+   */
+  decoration: BlockDecoration[];
+  /**
+   * Visible replaced, form or rule elements inside the fragment with a non-empty box: img, svg,
+   * canvas, video, iframe, object, embed, input, select, textarea, button, meter, progress, hr.
+   * Text is not counted here; it is in the fragment's line boxes.
+   */
+  inkElements: number;
 }
 
 export interface PageFill {

@@ -801,6 +801,34 @@ export const SNAPSHOT_SOURCE = `(() => {
     }
     return false;
   };
+  // What a fragment paints besides text (Snapshot 8, BlockRecord.paint). A colour is fully
+  // transparent when its alpha is 0, whichever notation the browser serialises it in.
+  const transparent = (color) => !color || transparentPaint(color);
+  const INK_SELECTOR = "img,svg,canvas,video,iframe,object,embed,input,select,textarea,button,meter,progress,hr";
+  const paintOf = (el, s) => {
+    const decoration = [];
+    for (const side of ["Top", "Right", "Bottom", "Left"]) {
+      const style = s["border" + side + "Style"] || "none";
+      if (style !== "none" && style !== "hidden" && number(s["border" + side + "Width"], 0) > 0
+        && !transparent(s["border" + side + "Color"])) decoration.push("border-" + side.toLowerCase());
+    }
+    if (!transparent(s.backgroundColor)) decoration.push("background-color");
+    if ((s.backgroundImage || "none") !== "none") decoration.push("background-image");
+    if ((s.boxShadow || "none") !== "none") decoration.push("box-shadow");
+    if ((s.outlineStyle || "none") !== "none" && number(s.outlineWidth, 0) > 0 && !transparent(s.outlineColor)) {
+      decoration.push("outline");
+    }
+    decoration.sort();
+    let inkElements = 0;
+    for (const ink of P.all(el, INK_SELECTOR)) {
+      const r = P.rect(ink);
+      if (r.width <= 0 || r.height <= 0) continue;
+      const inkStyle = P.style(ink, null);
+      if (inkStyle.visibility === "hidden" || inkStyle.visibility === "collapse") continue;
+      inkElements += 1;
+    }
+    return { decoration, inkElements };
+  };
   fragments.forEach((item, sourceOrder) => {
     const { page, el, sid, sourceIdentity } = item;
     const s = P.style(el, null);
@@ -857,7 +885,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         fontSize, lineHeight, lang: P.attr(el, "lang") || document.documentElement.lang || "" },
       display: s.display || "", marginCopies: sid ? (marginCopiesBySid[sid] || 0) : 0,
       float: s.float || s.cssFloat || "none", position: s.position || "static",
-      boundaryHyphen: boundaryHyphenOf(el),
+      boundaryHyphen: boundaryHyphenOf(el), paint: paintOf(el, s),
       lines: measured.groups.map((_, i) => base + i), inertBreak: null,
     });
     seenBySid[sourceIdentity] = (seenBySid[sourceIdentity] || 0) + 1;

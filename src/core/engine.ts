@@ -23,7 +23,7 @@
  * is where a reader looks for what was not judged and why.
  */
 
-import { COVERAGE_FLOOR_BY_SEVERITY, EXIT_CODE_BY_VERDICT, IS, READABLE_SNAPSHOT_SCHEMA_VERSIONS, SNAPSHOT_SCHEMA_VERSION, VERDICT_PRECEDENCE } from "./enums.ts";
+import { BLOCK_DECORATIONS, COVERAGE_FLOOR_BY_SEVERITY, EXIT_CODE_BY_VERDICT, IS, READABLE_SNAPSHOT_SCHEMA_VERSIONS, SNAPSHOT_SCHEMA_VERSION, VERDICT_PRECEDENCE } from "./enums.ts";
 import type { FailOn, RunVerdict, Severity } from "./enums.ts";
 
 /** Whether this event alone makes the run exit 3. See `NON_FATAL_INFRA_EVENT_KINDS`. */
@@ -460,6 +460,15 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
     if (typeof b.float !== "string" || b.float === "") missing.add("BlockRecord.float");
     if (typeof b.position !== "string" || b.position === "") missing.add("BlockRecord.position");
     if (typeof b.boundaryHyphen !== "boolean") missing.add("BlockRecord.boundaryHyphen");
+    // Optional (Snapshot 8): absent is unknown and declined by the rules that read it; present
+    // must be well-formed, or an empty decoration list would read as "paints nothing".
+    if (b.paint !== undefined) {
+      const paint = b.paint as Record<string, unknown> | null;
+      const decoration = paint?.decoration;
+      if (paint === null || typeof paint !== "object" || !Array.isArray(decoration)
+        || !decoration.every((part) => (BLOCK_DECORATIONS as readonly unknown[]).includes(part))
+        || !Number.isSafeInteger(paint.inkElements) || Number(paint.inkElements) < 0) missing.add("BlockRecord.paint");
+    }
   }
   for (const line of snapshot.textLines ?? []) {
     if (typeof (line as unknown as Record<string, unknown>).ownText !== "boolean") missing.add("TextLine.ownText");
