@@ -13,7 +13,7 @@ system or a coding agent.
 | `json` | scripts, archives, agents | the complete record: verdict, stated exit reasons, every finding, coverage per rule, declined candidates, events, configuration |
 | `console` (default) | a terminal | verdict, why the exit code, counts, findings with measured value and threshold, up to three next checks, one fix hint per rule |
 | `html` | a reviewer, a build artifact, A4 print | the same facts as a self-contained offline page (see below) |
-| `markdown` | pull-request comments, job summaries | counts per rule, each finding's message, one remediation per rule with its tested status; at most 60 000 characters |
+| `markdown` | pull-request comments, job summaries | counts per rule, each finding's message, one remediation per rule with its tested status; at most 60 000 characters, uncut with `formatReport`'s `{ uncapped: true }` |
 | `agent` | a coding agent's context | plain text: header, why the exit code, gating findings first, one line per finding or per group sharing rule and source location, fix hints, a `next:` line; about 10 KB at most |
 | `github` | GitHub Actions | `::error` / `::warning` annotations per finding at its source location, after a `::notice` with the totals |
 | `sarif` | code-scanning dashboards | findings as SARIF results; `helpUri` links the rule page of the released version |
@@ -29,7 +29,8 @@ A live run also writes evidence to `--out-dir` (default `./breaklint-report`): o
 the checked PDF. The JSON report records each evidence file's byte length and SHA-256. Each
 record's `overlayCheck.rasterDiffPx` counts the pixels only the evidence overlay explains; any
 removes the overlay. Optional `unattributedDiffPx` is that count before the rasteriser's own noise
-was excused, `baselineSelfDiffPx` that noise: the unmarked PDF rasterised twice.
+was excused, `baselineSelfDiffPx` that noise: the unmarked PDF rasterised twice. All three are -1
+when the pages are not comparable.
 
 ## Why this exit code
 
@@ -106,13 +107,12 @@ starting point and run breaklint again after any change.
 
 ## The HTML report
 
-The HTML report is a self-contained file for review, attachment to a build artifact and A4
-printing.
+It is a self-contained file for review, build artifacts and A4 printing.
 
 - **Offline and inert.** Inline CSS only: no scripts, external fonts, stylesheets, telemetry or
   network-loaded assets. Its Content Security Policy allows only the inline stylesheet and
   same-directory or `data:` images. Paths pass through the same redaction as every other reporter.
-  Keep the JSON beside it when the full machine-readable record is needed.
+  Keep the JSON beside it for the full machine-readable record.
 - **Readable on any screen.** Findings never use a table or horizontal scrolling. Coverage is one
   aligned table per document that becomes a two-line grid per row on narrow screens. Body text is
   16 CSS px; long paths wrap after a slash; commands and rule ids never break where a break would
@@ -155,8 +155,8 @@ const bundle = writeReportBundle(report, {
 });
 ```
 
-**`render`** projects a saved document report into any `--format` without measuring again, so
-SARIF, JUnit or Markdown need no second run; `formatReport(report, format)` is the same call.
+**`render`** projects a saved document report into any `--format` without measuring again;
+`formatReport(report, format)` is the same call.
 `json` writes the same report re-serialised, with paths under the home directory shown as `~`;
 it is not migrated. A screen report, or one missing a field the reporters print, is refused.
 

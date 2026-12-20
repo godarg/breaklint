@@ -661,15 +661,22 @@ export interface Evidence {
   } | null;
   overlayCheck: {
     styleViolations: number;
-    /** Pixels only the overlay explains: they differ from the baseline and from its second rasterisation. */
+    /**
+     * Pixels only the overlay explains: they differ from the baseline and from its second
+     * rasterisation. -1 when the pages are not comparable (page count or dimensions differ).
+     */
     rasterDiffPx: number;
     removed: boolean;
     /**
      * Report 6, optional. Marked against baseline before the noise check; present when the pixel
-     * comparison ran. Above `rasterDiffPx` when the rasteriser's own noise excused pixels.
+     * comparison ran. Above `rasterDiffPx` when the rasteriser's own noise excused pixels. -1 when
+     * the pages are not comparable, as for `rasterDiffPx`.
      */
     unattributedDiffPx?: number;
-    /** Report 6, optional. Baseline against its second rasterisation; present when one was made. */
+    /**
+     * Report 6, optional. Baseline against its second rasterisation; present when one was made.
+     * -1 when the two are not comparable, as for `rasterDiffPx`.
+     */
     baselineSelfDiffPx?: number;
   };
   bindsFinding: boolean;

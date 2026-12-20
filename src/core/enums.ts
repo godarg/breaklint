@@ -334,7 +334,8 @@ export const SUPPORTED_PDFJS_VERSION = "6.2.108";
 /**
  * Report and snapshot evolve independently; a version stamp must not claim an unperformed
  * migration — and, in the other direction, a structure change must not travel under an unchanged
- * stamp. 5 adds the optional `Finding.remediation`. 6 adds `summary.exitReasons`, sets
+ * stamp. 5 adds the optional `Finding.remediation`. 6 adds `summary.exitReasons` and the optional
+ * `evidence[].overlayCheck.unattributedDiffPx` and `baselineSelfDiffPx`, sets
  * `summary.gateTriggeredBy` whatever verdict decided, and drops the root `evaluations`, which was a
  * byte-identical copy of `documents[].evaluations`. Readers accept 4, 5 and 6.
  */
