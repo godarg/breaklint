@@ -22,7 +22,7 @@ import { coverageFloorMap, resolveConfig } from "../../src/config/resolve.ts";
 import { NON_APPLICABLE_ENV_IDS, SNAPSHOT_SCHEMA_VERSION, TOOL_CAPABILITY_ENV_IDS } from "../../src/core/enums.ts";
 import type { BlockRecord, Box, PageRecord, Snapshot, SvgRecord, TextLine, TextRun } from "../../src/core/types.ts";
 import { RULES_BY_ID } from "../../src/rules/index.ts";
-import { pagePlacement, printedTableFragments, settlePlacement } from "../../src/rules/placement.ts";
+import { pagePlacement, printedFigureBodyFragments, printedTableFragments, settlePlacement } from "../../src/rules/placement.ts";
 import { declined, targetEvaluation } from "../../src/rules/shared.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
 
@@ -929,5 +929,59 @@ describe("a hidden record proves nothing printed (third audit round)", () => {
     const placement = pagePlacement(snap);
     assert.equal(placement.of(blocks[1]!), "overflow-residue");
     assert.deepEqual(placement.chain(blocks[2]!), { index: 5, count: 3 });
+  });
+
+  it("takes no visibility:hidden image for the figure's printed body: its only visible image beside the page is kept", () => {
+    // An image body hidden on page 1 has a box on its page but paints nothing; the only visible image
+    // lies beside page 2. Nothing printed the body, so both fragments are kept and the rules decline
+    // the figure. Red if the paint check is dropped: the hidden image became the witness and the
+    // visible image left the body as a copy.
+    const snap = snapshot([page(1), page(2, { isLast: true })], [], []);
+    const fragments = [
+      { page: 1, box: box(60, top(1) + 60, 300, 200), visible: false, identity: "image:a" },
+      { page: 2, box: box(RESIDUE_X, top(2) + 60, 300, 200), visible: true, identity: "image:a" },
+    ];
+    assert.deepEqual(printedFigureBodyFragments(snap, "s-fig", fragments).map((f) => f.page), [1, 2]);
+    // Control: the same image painted on page 1 is a witness, and the image beside page 2 is a copy.
+    assert.deepEqual(printedFigureBodyFragments(snap, "s-fig", [{ ...fragments[0]!, visible: true }, fragments[1]!]).map((f) => f.page), [1]);
+  });
+
+  it("takes no image body without a layout box for a witness, though its zero box touches page 1", () => {
+    // A visible image fragment with a zero box at the origin has no position: it touches the page
+    // box of page 1 and of no later page. Red if the zero-area guard is dropped: it witnessed the
+    // body on page 1 and the only positioned image, beside page 2, left as a copy.
+    const snap = snapshot([page(1), page(2, { isLast: true })], [], []);
+    const fragments = [
+      { page: 1, box: box(0, 0, 0, 0), visible: true, identity: "image:a" },
+      { page: 2, box: box(RESIDUE_X, top(2) + 60, 300, 200), visible: true, identity: "image:a" },
+    ];
+    assert.deepEqual(printedFigureBodyFragments(snap, "s-fig", fragments).map((f) => f.page), [1, 2]);
+  });
+
+  it("reports no printed fragment for a target outside the page whose element's only on-page record is hidden", () => {
+    // The hidden record lies on page 1 and is no witness: the target is outside the page, and the
+    // measurement that says why must count the witnesses (0), not the element's records on a page (1).
+    for (const hidden of ["display-none", "visibility-hidden"] as const) {
+      const snap = unprintedTable(hidden);
+      const placement = pagePlacement(snap);
+      assert.deepEqual(placement.target("block", "bl:s-t:1"), { placement: "outside-page", printed: 0 }, hidden);
+      const report = judgeWith(snap, TABLE_RULES[0]!);
+      const row = report.evaluations.find((e) => e.targetRef.nodeKey === "bl:s-t:1")!;
+      assert.equal(row.measurements.find((m) => m.name === "printed-fragments-of-element")?.value, 0, hidden);
+    }
+  });
+
+  it("binds source facts about a copy to the element's first witness, not to a hidden record on a page", () => {
+    // Fragment 0 is visibility:hidden on page 1, fragment 1 a copy beside page 1, fragment 2 printed
+    // on page 2. The copy is residue because fragment 2 printed; fragment 0 lies on a page but shows
+    // nothing printed. Red if printedRecord takes the first non-residue record: it named fragment 0.
+    const hiddenRecord = prose(block("s-x", 0, 3, 1, box(44.84, top(1) + 52.91, 704, 60)));
+    hiddenRecord.effectiveStyle = { ...hiddenRecord.effectiveStyle, visibility: "hidden" };
+    const copy = prose(block("s-x", 1, 3, 1, box(RESIDUE_X, top(1) + 600, 704, 60)));
+    const printed = prose(block("s-x", 2, 3, 2, box(44.84, top(2) + 52.91, 704, 60)));
+    const snap = snapshot([page(1), page(2, { isLast: true })], [hiddenRecord, copy, printed], [line(copy), line(printed)]);
+    const placement = pagePlacement(snap);
+    assert.equal(placement.of(copy), "overflow-residue");
+    assert.equal(placement.printedRecord(copy.nodeKey), printed.nodeKey);
   });
 });
