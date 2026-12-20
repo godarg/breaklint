@@ -54,8 +54,9 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
   `column-width` on `body`, or a non-empty heading with `display: contents`, ends with exit 3:
   Paged.js can silently lose content in both cases.
 - **Content the paginator could not place.** Content beside a page goes unjudged: copies of what
-  printed visibly there or later are excluded (`rule/overflow-residue`), the rest declined
-  (`env/target-outside-page`; an older stored snapshot's textless copy too). Table rows there can change the PDF: exit 3. A responsive figure
+  printed visibly later are excluded (`rule/overflow-residue`), the rest declined
+  (`env/target-outside-page`; an older stored snapshot's textless copy too); a split's lost middle
+  passes for a copy. Table rows there can change the PDF: exit 3. A responsive figure
   copied beside its own page: declined.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a
   block split into three or more pieces. A block split into exactly two pieces is reported only if
@@ -71,8 +72,8 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
 
 ### The break cause of a page boundary
 
-Widow, orphan and continuation-page checks need to know whether a page break was forced. breaklint
-evaluates Paged.js' own break decision where the next page starts. A break the
+Widow, orphan and continuation-page checks need to know whether a break was forced;
+breaklint reads Paged.js' own break decision. A break the
 paginator forced (`break-before`, `break-after`, a change of named page) is the author's choice,
 so the fragments next to it are declined as `env/forced-break` and counted against coverage. The
 reason behind a forced break stays unknown. An element hidden with `display: none` that carries

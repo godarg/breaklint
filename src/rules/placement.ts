@@ -19,11 +19,11 @@
  *     no visible line) is placed here too: nothing can be decided about it, and the rules decline
  *     it themselves (`boxlessDeclined`, `notRenderedEvaluation`).
  *   - `overflow-residue`: the box lies entirely outside the page box AND the element (same `sid`)
- *     has a PRINT WITNESS (below) on the same page or a LATER one (`copyWitnessed`). The witness is
+ *     has a PRINT WITNESS (below) on a strictly LATER page (`copyWitnessed`). The witness is
  *     what printed; this record is the copy Paged.js left behind. It is excluded from every rule with the reason `rule/overflow-residue` and
  *     removed from the element's fragment chain, so the printed fragments are judged as the chain
  *     they are.
- *   - `outside-page`: entirely outside the page box and no witness on its page or a later one.
+ *   - `outside-page`: entirely outside the page box and no witness on a later page.
  *     Nothing shows it printed anywhere, so nothing is judged on it: a rule's measured candidate becomes `not-measured` with
  *     `env/target-outside-page`, which counts against coverage. It is never dropped — a document
  *     whose content went missing must not come back clean.
@@ -52,9 +52,15 @@
  * THE ORDER. Paged.js leaves its copy beside the page it moved the element FROM, before the page
  * the element printed on: measured, the copy lies beside page 2 and its printed twins on pages 3
  * and 4, or (a copy between printed fragments) beside page 1 with a printed fragment on page 2. A
- * record beside a page LATER than every witness of its element is no copy of anything printed: it
- * is the element's lost continuation, and it is declined like content that printed nowhere. The
- * same order decides table fragments, figure body fragments and SVG copies.
+ * record beside a page that no witness of its element FOLLOWS is no copy of anything printed: it
+ * is the element's lost continuation, and it is declined like content that printed nowhere. A
+ * witness on the same page does not count — when Paged.js stops mid-element on the last page, the
+ * printed head is on that page and the unprinted tail beside it. The same order decides table
+ * fragments, figure body fragments and SVG copies.
+ *
+ * KNOWN LIMIT: a lost MIDDLE (head printed on page 1, middle beside page 2, tail printed on page 3)
+ * has a witness on a later page and is taken for a copy. Geometry cannot tell it from one; telling
+ * them apart needs the text of the records compared (docs/known-limits.md).
  *
  * Unknown is never a witness. Where the evidence is missing or ambiguous — paint unknown, no
  * geometry, no page box, or two sources about one element that disagree (a table's block records
@@ -172,11 +178,12 @@ export function judgePrint(pageBoxes: ReadonlyMap<number, Box>, evidence: PrintE
 
 /**
  * Whether a record or fragment entirely outside page `page` is a copy of something printed: its
- * element has a witness on that page or a later one (THE ORDER, header). A witness only on earlier
- * pages makes it the element's lost continuation, not a copy.
+ * element has a witness on a STRICTLY LATER page (THE ORDER, header). A witness only on that page or
+ * earlier ones makes it the element's lost continuation, not a copy: Paged.js moves what it moves
+ * to a later page, and a tail it stopped on beside the last page has its head on that same page.
  */
 export function copyWitnessed(page: number, witnessPages: Iterable<number>): boolean {
-  for (const witnessPage of witnessPages) if (witnessPage >= page) return true;
+  for (const witnessPage of witnessPages) if (witnessPage > page) return true;
   return false;
 }
 
@@ -275,7 +282,7 @@ function tableWitnessed(snapshot: Snapshot, pageBoxes: ReadonlyMap<number, Box>,
  * The fragments of a table (`Snapshot.tableIndex`) that printed. A fragment whose position lies
  * entirely outside its page box is a copy beside the page when the table is witnessed
  * (`tableWitnessed`: a witness among its fragments and among its block records) and a witness
- * fragment lies on its page or a later one (`copyWitnessed`), and is left out:
+ * fragment lies on a later page (`copyWitnessed`), and is left out:
  * it repeats rows the table printed elsewhere, and a table judged with it has duplicated data rows
  * (declined as unsupported) or a copy as its first fragment. A fragment without a position is
  * always kept. Without a witness every fragment is kept, and the rules decline the ones off the
@@ -294,7 +301,7 @@ export function printedTableFragments(snapshot: Snapshot, table: { sid: string; 
  * The image or SVG body fragments of a figure (`FigureIndex.figures[].bodyFragments`) that printed,
  * by the rule of `printedTableFragments`: a fragment entirely outside its page box is the copy a
  * figure moved whole leaves beside the page, and is left out when a witness shows the figure's
- * body printed on its page or a later one (`copyWitnessed`) — a body fragment that witnesses, or a
+ * body printed on a later page (`copyWitnessed`) — a body fragment that witnesses, or a
  * fragment of a witnessed table (`tableWitnessed`) the figure names as its body or a body candidate. The tables count: a
  * responsive figure whose printed body is a table and whose image alternative is display: none has
  * no rendered image at all. With no witness, every fragment is kept.
@@ -380,7 +387,7 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
     const element = elementOf(block);
     return element === null ? null : witnessesByElement.get(element)!;
   };
-  // The witnesses that make this off-page record a copy: those on its page or a later one.
+  // The witnesses that make this off-page record a copy: those on a later page.
   const copyWitnessesOf = (block: BlockRecord): BlockRecord[] | null =>
     witnessesOf(block)?.filter((witness) => copyWitnessed(block.page, [witness.page])) ?? null;
 

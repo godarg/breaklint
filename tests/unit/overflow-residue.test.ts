@@ -692,7 +692,7 @@ describe("a copy beside the page changes no decision (second audit round)", () =
     }
   });
 
-  it("ends a paragraph's chain at its last printed fragment, whatever copy is recorded after it (short-last-line)", () => {
+  it("declines, never excludes, a record beside the page after a paragraph's last printed fragment (short-last-line)", () => {
     const id = "type/short-last-line";
     const paragraph = (copy: boolean) => {
       const printed = prose(block("s-runt", 0, copy ? 2 : 1, 1, box(44.84, top(1) + 52.91, 704, 40), { lines: [0, 1] }));
@@ -705,12 +705,18 @@ describe("a copy beside the page changes no decision (second audit round)", () =
     };
     const control = judgeWith(paragraph(false), id);
     assert.deepEqual(control.findings.map((f) => f.target.nodeKey), ["bl:s-runt:0"]);
-    const report = judgeWith(paragraph(true), id);
-    assert.deepEqual(report.findings.map((f) => f.target.nodeKey), ["bl:s-runt:0"]);
-    assert.deepEqual(rows(report, id).filter((row) => !row.includes("overflow-residue")), rows(control, id));
+    // Fifth audit round: the record beside page 1 has no witness on a LATER page, so it is the
+    // paragraph's lost continuation (Paged.js stopped mid-element on the last page), not a copy:
+    // declined, and the run is not clean. It once was excluded as residue.
+    const lost = paragraph(true);
+    assert.equal(pagePlacement(lost).of(lost.blocks[1]!), "outside-page");
+    const report = judgeWith(lost, id);
+    assert.ok(!rows(report, id).some((row) => row.includes("overflow-residue")), rows(report, id).join(", "));
+    // In the default run it stays in the coverage base as a decline.
+    assert.ok(run(lost).evaluations.some((e) => e.targetRef.nodeKey === "bl:s-runt:1" && e.reason === "env/target-outside-page"));
   });
 
-  it("does not count the last printed fragment as handing over to a page because a copy follows it (hyphen-across-page)", () => {
+  it("declines, never excludes, a record beside the page of a paragraph's last printed fragment (hyphen-across-page)", () => {
     const id = "layout/hyphen-across-page";
     const paragraph = (copy: boolean) => {
       const count = copy ? 3 : 2;
@@ -723,13 +729,16 @@ describe("a copy beside the page changes no decision (second audit round)", () =
     };
     const control = judgeWith(paragraph(false), id);
     assert.deepEqual(rows(control, id), ["bl:s-hy:0#0:measured:"]);
-    const report = judgeWith(paragraph(true), id);
-    assert.deepEqual(rows(report, id), rows(control, id));
-    assert.deepEqual(report.findings, []);
-    assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [1, 1]);
+    // Fifth audit round: no witness on a later page, so the record beside page 2 is lost content.
+    const lost = paragraph(true);
+    assert.equal(pagePlacement(lost).of(lost.blocks[2]!), "outside-page");
+    const report = judgeWith(lost, id);
+    assert.ok(!rows(report, id).some((row) => row.includes("overflow-residue")), rows(report, id).join(", "));
+    // In the default run it stays in the coverage base as a decline.
+    assert.ok(run(lost).evaluations.some((e) => e.targetRef.nodeKey === "bl:s-hy:2" && e.reason === "env/target-outside-page"));
   });
 
-  it("does not take the last printed fragment for a leading stub because a copy follows it (heading-at-page-bottom)", () => {
+  it("declines, never excludes, a record beside the page of a frame's last printed fragment (heading-at-page-bottom)", () => {
     const id = "layout/heading-at-page-bottom";
     const bottom = top(1) + 52.91 + 994.02;
     const document = (copy: boolean) => {
@@ -743,9 +752,15 @@ describe("a copy beside the page changes no decision (second audit round)", () =
       return snapshot([p1, page(2, { isLast: true })], blocks, blocks.filter((b) => b.lines !== null && b.lines.length > 0).map(line));
     };
     const control = judgeWith(document(false), id);
-    const report = judgeWith(document(true), id);
-    assert.deepEqual(report.findings.map((f) => f.target.nodeKey), control.findings.map((f) => f.target.nodeKey));
-    assert.deepEqual(rows(report, id).filter((row) => !row.includes("overflow-residue")), rows(control, id));
+    assert.deepEqual(control.findings.map((f) => f.target.nodeKey), []);
+    // Fifth audit round: no witness on a later page, so the frame continues into lost content and
+    // its printed fragment is the stub it leaves; the record beside page 1 is declined.
+    const lost = document(true);
+    assert.equal(pagePlacement(lost).of(lost.blocks[2]!), "outside-page");
+    const report = judgeWith(lost, id);
+    assert.ok(!rows(report, id).some((row) => row.includes("overflow-residue")), rows(report, id).join(", "));
+    // In the default run it stays in the coverage base as a decline.
+    assert.ok(run(lost).evaluations.some((e) => e.targetRef.nodeKey === "bl:s-box:1" && e.reason === "env/target-outside-page"));
   });
 });
 
@@ -1111,16 +1126,17 @@ describe("a hidden record proves nothing printed (third audit round)", () => {
   });
 
   it("never matches a copy's record to a printed fragment by its box, even when both are box-less", () => {
-    // A display:contents continuation on page 2 and its copy beside page 2: both records have the
-    // zero box, and the copy's record comes first. Red before: the box pass took the copy's
-    // record, the settlement excluded it, and the printed continuation left the coverage base.
+    // A display:contents continuation on page 2 and its copy beside page 1, the page it was moved
+    // from (a copy needs a witness on a later page, fifth audit round): both records have the zero
+    // box, and the copy's record comes first. Red before: the box pass took the copy's record,
+    // the settlement excluded it, and the printed continuation left the coverage base.
     const head = lead(1, 44.84, top(1) + 900);
     const tail = { ...continued(2, 44.84), box: box(0, 0, 0, 0) };
-    const tailCopy = { ...continued(2, RESIDUE_X), box: box(0, 0, 0, 0) };
-    const contentsRecord = (n: number, x: number): BlockRecord => ({ ...tableBlock(n, 3, 2, box(0, 0, 0, 0)), display: "contents", lines: [n] });
-    const copyRecord = contentsRecord(1, RESIDUE_X);
-    const tailRecord = contentsRecord(2, 44.84);
-    const lineAt = (of: BlockRecord, x: number): TextLine => ({ blockKey: of.nodeKey, index: of.lines![0]!, box: box(x, top(2) + 56, 120, 20),
+    const tailCopy = { ...continued(1, RESIDUE_X), box: box(0, 0, 0, 0) };
+    const contentsRecord = (n: number, pageNumber: number): BlockRecord => ({ ...tableBlock(n, 3, pageNumber, box(0, 0, 0, 0)), display: "contents", lines: [n] });
+    const copyRecord = contentsRecord(1, 1);
+    const tailRecord = contentsRecord(2, 2);
+    const lineAt = (of: BlockRecord, x: number): TextLine => ({ blockKey: of.nodeKey, index: of.lines![0]!, box: box(x, top(of.page) + 56, 120, 20),
       visible: true, ownText: false, width: 120, wordBoxes: null });
     const snap = snapshot([page(1), page(2, { isLast: true })], [tableBlock(0, 3, 1, head.box), copyRecord, tailRecord],
       [lineAt(copyRecord, RESIDUE_X), lineAt(tailRecord, 44.84)]);
@@ -1184,13 +1200,19 @@ describe("a copy lies beside the page its element was moved from (fourth audit r
     assert.notEqual(report.verdict, "clean");
   });
 
-  it("still takes a copy beside the page of its printed record, or beside an earlier page, for residue", () => {
-    // Control for the order: the same tail beside page 1 (where its head printed) is residue only
-    // when another record of the element witnesses on page 1 or later; here the head on page 1 does.
+  it("takes a copy beside an earlier page for residue, never one beside the page of its only printed record", () => {
+    // Control for the order: the same tail beside page 1 (where its head printed) has no witness on
+    // a LATER page, so it is no copy (fifth audit round: a same-page witness once made it residue).
+    // Beside page 1 with a printed twin on page 2 it is the copy Paged.js leaves.
     const snap = lostTail();
     snap.blocks[1] = { ...snap.blocks[1]!, page: 1, box: box(RESIDUE_X, top(1) + 52.91, 704, 60) };
     snap.textLines = snap.blocks.map(line);
-    assert.equal(pagePlacement(snap).of(snap.blocks[1]!), "overflow-residue");
+    assert.equal(pagePlacement(snap).of(snap.blocks[1]!), "outside-page");
+    const moved = lostTail();
+    moved.blocks[0] = { ...moved.blocks[0]!, box: box(RESIDUE_X, top(1) + 980, 704, 60) };
+    moved.blocks[1] = { ...moved.blocks[1]!, box: box(44.84, top(2) + 500, 704, 60) };
+    moved.textLines = moved.blocks.map(line);
+    assert.equal(pagePlacement(moved).of(moved.blocks[0]!), "overflow-residue");
   });
 
   it("keeps a table fragment, a figure body fragment and an SVG beside a page after every printed one of its element", () => {
@@ -1201,9 +1223,9 @@ describe("a copy lies beside the page its element was moved from (fourth audit r
     const lostTable = { page: 2, flowReason: null, visible: true, box: box(RESIDUE_X, top(2) + 60, 180, 24), rows: [{ sid: "r1", cells: [cell(RESIDUE_X, top(2) + 60)] }] };
     const table = { sid: "s-t", fragments: [printedTable, lostTable] };
     assert.deepEqual(printedTableFragments(snap, table).map((f) => f.page), [1, 2]);
-    // Control: the same fragment beside page 1, the page the table printed on, is its copy.
-    assert.deepEqual(printedTableFragments(snap, { sid: "s-t", fragments: [printedTable, { ...lostTable, page: 1, box: box(RESIDUE_X, top(1) + 60, 180, 24) }] })
-      .map((f) => `${f.page}@${f.box.x}`), [`1@44.84`]);
+    // Control: the same fragment beside page 1 with the table printed on page 2 is its copy.
+    assert.deepEqual(printedTableFragments(snap, { sid: "s-t", fragments: [{ ...lostTable, page: 1, box: box(RESIDUE_X, top(1) + 60, 180, 24) }, { ...printedTable, page: 2, box: box(44.84, top(2) + 600, 180, 24) }] })
+      .map((f) => `${f.page}@${f.box.x}`), [`2@44.84`]);
 
     const images = [
       { page: 1, box: box(60, top(1) + 60, 300, 200), visible: true, identity: "image:a" },
@@ -1238,5 +1260,61 @@ describe("a copy lies beside the page its element was moved from (fourth audit r
     assert.ok(/declined[^.]*older stored snapshot's textless copy/u.test(limits), "docs/known-limits.md does not say that an older snapshot's textless copy is declined");
     const changelog = readFileSync(new URL("../../CHANGELOG.md", import.meta.url), "utf8").replace(/\s+/gu, " ");
     assert.ok(/stored Snapshot 5–7[^.]*without text[^.]*exit 4/u.test(changelog), "CHANGELOG.md does not say that re-judging a stored Snapshot 5–7 can now end with exit 4");
+  });
+});
+
+/**
+ * Fifth audit round. A witness on the SAME page is no evidence of a copy: Paged.js moves what it
+ * moves to a LATER page, so a record beside the page its element printed on, with nothing of the
+ * element on a later page, is the element's lost continuation (Paged.js stopped mid-element on the
+ * last page). It must be declined, never excluded.
+ */
+describe("a copy needs a witness on a later page (fifth audit round)", () => {
+  const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
+
+  /** Page 2 (the last) prints the head of s-p; its tail lies beside page 2 and nowhere else. */
+  function lostTailOnLastPage(tailPage: 2 | 3): Snapshot {
+    const a = prose(block("s-a", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)));
+    const head = prose(block("s-p", 0, 2, 2, box(44.84, top(2) + 900, 704, 100)));
+    const tail = prose(block("s-p", 1, 2, tailPage, box(RESIDUE_X, top(tailPage) + 52.91, 704, 60)));
+    const pages = tailPage === 2 ? [page(1), page(2, { isLast: true })] : [page(1), page(2), page(3, { isLast: true })];
+    const filler = tailPage === 3 ? [prose(block("s-z", 0, 1, 3, box(44.84, top(3) + 52.91, 704, 400)))] : [];
+    const blocks = [a, head, tail, ...filler];
+    return snapshot(pages, blocks, blocks.map(line));
+  }
+
+  it("declines a tail beside the page its head printed on when nothing of the element is on a later page", () => {
+    // Red before: the head on page 2 witnessed the tail beside page 2 (`>=`), the tail was excluded
+    // as residue and the run came back clean.
+    const snap = lostTailOnLastPage(2);
+    const placement = pagePlacement(snap);
+    assert.equal(placement.of(snap.blocks[2]!), "outside-page");
+    const report = run(snap);
+    const tailRows = report.evaluations.filter((e) => e.targetRef.nodeKey === "bl:s-p:1");
+    assert.ok(tailRows.length > 0, "no rule evaluated the tail");
+    assert.ok(!tailRows.some((e) => e.reason === "rule/overflow-residue"), tailRows.map((e) => `${e.ruleId}:${e.reason}`).join(", "));
+    assert.ok(tailRows.some((e) => e.reason === "env/target-outside-page"));
+    assert.notEqual(report.verdict, "clean");
+    // Control: the same tail beside a page 3 that follows was already declined.
+    const later = lostTailOnLastPage(3);
+    assert.equal(pagePlacement(later).of(later.blocks[2]!), "outside-page");
+    assert.notEqual(run(later).verdict, "clean");
+  });
+
+  it("keeps a table fragment, a figure body fragment and an SVG beside the page their only witness is on", () => {
+    const snap = snapshot([page(1, { isLast: true })], [], []);
+    const cell = (x: number, y: number) => ({ sid: "r1-c", tag: "td", text: "Alpha", colSpan: 1, rowSpan: 1, box: box(x, y, 180, 24), visible: true });
+    const printedTable = { page: 1, flowReason: null, visible: true, box: box(44.84, top(1) + 600, 180, 24), rows: [{ sid: "r1", cells: [cell(44.84, top(1) + 600)] }] };
+    const beside = { page: 1, flowReason: null, visible: true, box: box(RESIDUE_X, top(1) + 60, 180, 24), rows: [{ sid: "r2", cells: [cell(RESIDUE_X, top(1) + 60)] }] };
+    assert.deepEqual(printedTableFragments(snap, { sid: "s-t", fragments: [printedTable, beside] }).map((f) => f.box.x), [44.84, RESIDUE_X]);
+
+    const images = [
+      { page: 1, box: box(60, top(1) + 60, 300, 200), visible: true, identity: "image:a" },
+      { page: 1, box: box(RESIDUE_X, top(1) + 60, 300, 200), visible: true, identity: "image:a" },
+    ];
+    assert.deepEqual(printedFigureBodyFragments(snap, "s-fig", images).map((f) => f.box.x), [60, RESIDUE_X]);
+
+    const svgSnap = snapshot([page(1, { isLast: true })], [], [], [chart("svg:printed", 1, 44.84, "s-label"), chart("svg:beside", 1, RESIDUE_X, "s-label")]);
+    assert.deepEqual(pagePlacement(svgSnap).target("svg-text", "svg:beside"), { placement: "outside-page", printed: 0 });
   });
 });
