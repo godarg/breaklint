@@ -19,10 +19,12 @@ A warning and nothing stronger: the same characters are legitimate as the inch m
 
 A digit immediately before the character exempts it. A program quotation inside `code` is excluded structurally, and so is text whose `lang` differs from the document's locale (by default its `<html lang>`, else `de-DE`; see [configuration](../configuration.md#locale)).
 
-Only printed text is measured. Text inside `script`, `style`, `noscript`, `template`, `title` and
-SVG `desc`/`metadata`, and text the page does not print (`display: none`, `visibility: hidden` on
-every fragment of its block), is excluded with the evaluation reason `text-not-rendered` and is
-not a candidate.
+Text that is not printed is excluded with the evaluation reason `text-not-rendered` and is not a
+candidate: text inside `script`, `style`, `noscript`, `template`, `title` and SVG `desc`/`metadata`
+(also in a snapshot an older version stored), and a run placed in document order on text its
+block did not print (`display: none`, `visibility: hidden`, `opacity: 0`). Of two identical runs
+only the hidden one is excluded. A run the page does not hold at all, such as a footnote the
+paginator moved or text a script replaced, is measured. Running headers count as printed.
 
 Configuration may add ancestor tag names with `excludeTags`, for example
 `{"rules":{"type/straight-quotes":{"excludeTags":["samp"]}}}`. These are HTML tag names, not CSS
