@@ -85,6 +85,28 @@ describe("rule registry", () => {
     }
   });
 
+  it("a shipped page that counts the released rules, or names the release it describes, agrees with the package", () => {
+    // Red in the 0.12.0 candidate: community-testing.md said "All thirteen released rules" (18
+    // are registered) and known-limits.md "What breaklint 0.11 does not measure".
+    const words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+      "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+    const pages = ["README.md", ...readdirSync(new URL("docs/", REPO_ROOT)).filter((name) => name.endsWith(".md")).map((name) => `docs/${name}`)];
+    let counted = 0;
+    for (const page of pages) {
+      const text = readFileSync(new URL(page, REPO_ROOT), "utf8").replace(/\s+/gu, " ");
+      for (const match of text.matchAll(/\b[Aa]ll (\w+) (?:released|registered) (?:rules|checks)\b/gu)) {
+        counted += 1;
+        const n = /^\d+$/u.test(match[1]!) ? Number(match[1]) : words.indexOf(match[1]!.toLowerCase());
+        assert.equal(n, ALL_RULES.length, `${page}: "${match[0]}"`);
+      }
+    }
+    assert.ok(counted >= 1, "no page counts the released rules; this guard has lost its subject");
+    const minor = (JSON.parse(readFileSync(new URL("package.json", REPO_ROOT), "utf8")) as { version: string }).version.split(".").slice(0, 2).join(".");
+    const limits = /What breaklint (\d+\.\d+) does not measure/u.exec(readFileSync(new URL("docs/known-limits.md", REPO_ROOT), "utf8"));
+    assert.ok(limits, "known-limits.md no longer names its release; this guard has lost its subject");
+    assert.equal(limits[1], minor, "docs/known-limits.md names another release");
+  });
+
   it("every rule has a documentation page", () => {
     // Three mandatory artefacts per rule: the module, a fixture, and a page. An agent cannot
     // half-finish a procedure whose artefacts are enforced.
