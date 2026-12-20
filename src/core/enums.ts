@@ -251,7 +251,7 @@ export const FAIL_ON_VALUES = ["error", "warn", "never"] as const;
 export type FailOn = (typeof FAIL_ON_VALUES)[number];
 
 /** Output formats. `json` is the truth; every other format is a lossy projection of it. */
-export const OUTPUT_FORMATS = ["json", "sarif", "console", "html", "junit", "markdown"] as const;
+export const OUTPUT_FORMATS = ["json", "sarif", "console", "html", "junit", "markdown", "agent", "github"] as const;
 export type OutputFormat = (typeof OUTPUT_FORMATS)[number];
 
 /** Proof classes for `error`. `C` is defined but claimed by no v1 rule — no spike supports it. */

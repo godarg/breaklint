@@ -6,12 +6,14 @@ import { renderMarkdown } from "./markdown.ts";
 import { renderJunit } from "./junit.ts";
 import { renderSarif } from "./sarif.ts";
 import { renderHtml } from "./html.ts";
+import { renderAgent } from "./agent.ts";
+import { renderGithub } from "./github.ts";
 import { redactReport } from "./redact.ts";
 
 /**
  * One reporter module. `--demo` and the live path both come through here, nothing else.
  *
- * The redaction sits HERE rather than in each reporter, because it is the one place all six share
+ * The redaction sits HERE rather than in each reporter, because it is the one place all reporters share
  * and a per-reporter guard is a guard five people can forget. It was added after a repair leaked
  * an absolute path: projecting infrastructure events to the console was right, but the projection
  * printed `InfraEvent.measured` raw and the resolved browser path lives in that field. A report is
@@ -42,7 +44,11 @@ function renderRaw(report: Report, format: OutputFormat, opts: { colour?: boolea
       return renderSarif(report);
     case "html":
       return renderHtml(report);
+    case "agent":
+      return renderAgent(report);
+    case "github":
+      return renderGithub(report);
   }
 }
 
-export { renderJson, renderConsole, renderMarkdown, renderJunit, renderSarif, renderHtml };
+export { renderJson, renderConsole, renderMarkdown, renderJunit, renderSarif, renderHtml, renderAgent, renderGithub };

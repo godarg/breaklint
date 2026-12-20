@@ -247,8 +247,10 @@ options
   --demo                    Run the rule and reporter chain over a stored snapshot. No
                             renderer needed. Ends with exit 1, because the fixture contains
                             findings on purpose — a demo that ends 0 never shows you one.
-  --format <f>              json | sarif | console | html | junit | markdown  (default console)
-                            json is the truth; every other format is a lossy projection.
+  --format <f>              json | sarif | console | html | junit | markdown | agent | github
+                            (default console). json is the truth; every other format is a
+                            lossy projection. agent: compact text for a coding agent; github:
+                            GitHub Actions annotations.
   --out <file>              Write the report to a file instead of stdout.
   --out-dir <dir>           Where a live run writes its evidence: one PNG per page and the
                             checked PDF (default ./breaklint-report). Not written by --demo.
