@@ -299,8 +299,9 @@ export async function produceEvidence(input: ProduceEvidenceInput): Promise<Evid
       errorsAtStart,
     });
   }
-  // §11.4a.2: everything below this line needs the content page gone. Measured at this product:
-  // no answer at all inside 15 s with a page open, well under a second without one.
+  // §11.4a.2: everything below this line needs the content page gone. Measured at this product
+  // until 0.12.0: no answer at all inside 15 s with a page open, well under a second without one
+  // (the cause and why the rule outlived it: rasterizer.ts, decisions 3 and 5).
   await closePage();
 
   // Two measurements that used to be recorded and never consulted. A layer that could not be
@@ -358,7 +359,38 @@ export async function produceEvidence(input: ProduceEvidenceInput): Promise<Evid
   try {
     pagesMarked = await rasterizer.rasterise(keyMarked, marked, dpi);
     pagesBaseline = await rasterizer.rasterise(keyBaseline, baseline, dpi);
-    const diff = await rasterizer.diff(keyMarked, keyBaseline);
+    const raw = await rasterizer.diff(keyMarked, keyBaseline);
+    let diff = raw;
+    // The rasteriser's own noise, measured instead of assumed away.
+    //
+    // A counted difference only says that two RASTERISATIONS differ. Measured 2026-12-20 on a
+    // 49-page product: the baseline rasterised against ITSELF differed by 18 or 15 px (Type 3
+    // glyph edges) in about half the attempts, and every such run removed the overlay from a
+    // document the overlay had not touched — exit 1 one run, exit 4 the next, on identical input.
+    // The rasteriser now renders in a mode that was measured stable (rasterizer.ts, decision 5);
+    // this step is what keeps the verdict honest if it is not stable everywhere.
+    //
+    // DECISION: on a non-zero count, the baseline bytes are rasterised a second time. If the two
+    // baselines agree, nothing changes: every counted pixel stays on the overlay. If they differ,
+    // a pixel is blamed on the overlay only when the marked rasterisation differs from BOTH
+    // baselines — a value the unmarked bytes also produce is explained without the overlay. A real
+    // overlay effect is a content difference and differs from every baseline rasterisation, so it
+    // still removes the overlay. Rejected alternatives: a pixel tolerance (has no measured basis,
+    // and would excuse a small real effect), and re-running the whole comparison until it agrees
+    // (keeps asking until the answer is the wanted one). Residual direction: noise the second
+    // baseline happens not to show is still blamed on the overlay — the binding is then lost,
+    // never invented.
+    let baselineSelfDiffPx: number | null = null;
+    if (raw.pixels > 0) {
+      const keyNoise = `${options.documentKey}:baseline-again`;
+      try {
+        await rasterizer.rasterise(keyNoise, baseline, dpi);
+        baselineSelfDiffPx = (await rasterizer.diff(keyBaseline, keyNoise)).pixels;
+        if (baselineSelfDiffPx !== 0) diff = await rasterizer.diff(keyMarked, keyBaseline, keyNoise);
+      } finally {
+        await release(rasterizer, keyNoise);
+      }
+    }
     diffPixels = diff.pixels;
     if (diff.pixels !== 0) {
       infrastructure.push({
@@ -367,7 +399,14 @@ export async function produceEvidence(input: ProduceEvidenceInput): Promise<Evid
           diff.pixels < 0
             ? `the two PDFs are not comparable: ${diff.pagesA} page(s) with the overlay, ${diff.pagesB} without.`
             : `${diff.pixels} pixel(s) of the delivered PDF depend on the overlay being present.`,
-        measured: { rasterDiffPx: diff.pixels, pagesMarked: diff.pagesA, pagesBaseline: diff.pagesB },
+        measured: {
+          rasterDiffPx: diff.pixels,
+          pagesMarked: diff.pagesA,
+          pagesBaseline: diff.pagesB,
+          // Both written out, so a reader can tell an overlay effect from a noisy rasteriser.
+          unattributedDiffPx: raw.pixels,
+          baselineSelfDiffPx,
+        },
       });
     }
   } catch (error) {

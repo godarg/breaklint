@@ -20,13 +20,33 @@
  *      suite's 15 s window; with every page closed the same PDF came back with its pages in
  *      well under a second (84 ms and 119 ms on two runs). `contentPagesOpen` is therefore a
  *      REQUIRED argument. It was optional once, which meant the rule held for exactly one
- *      caller: the test that wired it.
+ *      caller: the test that wired it. Since decision 5 the silence is gone: the open arm of the
+ *      live probe answers. The likely reading — pdf.js waiting for animation frames that a page
+ *      behind the content page is not given — fits, but only the before/after is measured. The rule stays: it keeps one document resident at a time, and a return
+ *      to frame-driven drawing would bring the silence back without saying so.
  *
  *   4. The rasteriser is served over a loopback HTTP origin, not read from `file://`. Loading it
  *      from disk needs `--allow-file-access-from-files`, and that switch is browser-wide: it
  *      would also apply to the audited document, which is untrusted HTML. Measured: without the
  *      switch the `file://` arrangement does not load at all, so this is not a preference — it
  *      is the only way to have the rasteriser without widening what a hostile document may read.
+ *
+ *   5. Pages are rendered with pdf.js's `print` intent, not its default `display` intent. Measured
+ *      2026-12-20 (Chrome 159, pdf.js 6.2.108, macOS): under `display`, the SAME PDF bytes
+ *      rasterised twice differed in about half the attempts — 18 px on one page, 15 px on another,
+ *      one or two grey levels on Type 3 glyph edges (Chrome emits the system UI face as Type 3).
+ *      A synthetic 11-page document in that face differed in 6 of 6 repeats; the same text in an
+ *      embedded TrueType face in 0 of 8. `display` resumes its time-sliced drawing through
+ *      `requestAnimationFrame` (pdf.js `render()`: `useRequestAnimationFrame: !intentPrint`), i.e.
+ *      across event-loop turns; `print` resumes through microtasks.
+ *      Replacing `requestAnimationFrame` with a zero timeout cut the rate (1 of 10) but did not
+ *      remove it; forcing a canvas read-back at every slice boundary under `print` did not bring
+ *      it back (0 of 8). What happens between turns inside Chrome is not established here; that
+ *      `print` made 0 of 30 repeats on the product and 0 of 10 on the synthetic document differ,
+ *      is. `print` also selects annotations by their print flag rather than their view flag;
+ *      the PDFs this tool rasterises come from Chrome and carry no annotation appearances.
+ *      Should the rasteriser still disagree with itself, the evidence verdict measures that
+ *      with a second baseline rather than blaming the overlay — see `evidence.ts`, step 6.
  *
  * The version reported by `Rasterizer.version` is read from the library that was loaded, not
  * from a `package.json`. A silent skew between the declared and the loaded build would
@@ -91,8 +111,12 @@ export interface Rasterizer {
   readonly declaredVersion: string | null;
   /** Rasterise and keep the pixels in the page under `key`. Returns dimensions only. */
   rasterise(key: string, pdf: Uint8Array, dpi?: number): Promise<RasterPage[]>;
-  /** Compare two rasterisations already held under their keys. */
-  diff(keyA: string, keyB: string): Promise<RasterDiff>;
+  /**
+   * Compare two rasterisations already held under their keys. With `noiseKey` — a second
+   * rasterisation of the same bytes as `keyB` — a pixel counts only if A differs from B AND from
+   * the noise rasterisation: a value B's own bytes also produce is the rasteriser's, not A's.
+   */
+  diff(keyA: string, keyB: string, noiseKey?: string): Promise<RasterDiff>;
   /** Drop the pixel buffers of a held rasterisation, keeping only what encoding needs. */
   dropPixels(key: string): Promise<void>;
   /** PNG bytes of one page of a held rasterisation. This is what `Evidence.path` points at. */
@@ -127,6 +151,46 @@ export function pdfjsVersionIntegrity(
 
 export type OpenRasterizerResult = { rasterizer: Rasterizer; detail: "" } | RasterizerUnavailable;
 
+/** One held page as the rasteriser page keeps it; `data` is null once the pixels were dropped. */
+export interface HeldRasterPage {
+  width: number;
+  height: number;
+  data: ArrayLike<number> | null;
+}
+
+/**
+ * The pixel comparison, as one function that runs in two places: inside the rasteriser page,
+ * where the pixels are (injected as source by `loaderHtml`), and in the unit suite, which can
+ * then test the code the page runs instead of a copy of it. Plain JavaScript in the body on
+ * purpose — it is serialised with `toString()` and must parse without a TypeScript step.
+ *
+ * A noise page is used only when its shape matches; a mismatched one is ignored for that page,
+ * which counts MORE pixels, never fewer. Shape and page-count mismatches of A against B stay -1.
+ */
+export function diffRasterPages(
+  A: readonly HeldRasterPage[],
+  B: readonly HeldRasterPage[],
+  N?: readonly HeldRasterPage[] | null,
+): RasterDiff & { error?: string } {
+  const out = { pagesA: A.length, pagesB: B.length, pixels: -1 };
+  if (A.length !== B.length) return out;
+  let n = 0;
+  for (let i = 0; i < A.length; i++) {
+    const x = A[i]!, y = B[i]!;
+    if (x.width !== y.width || x.height !== y.height) return out;
+    if (!x.data || !y.data) return { ...out, error: "pixels already dropped for page " + (i + 1) };
+    const z = N && N[i] && N[i]!.data && N[i]!.width === x.width && N[i]!.height === x.height ? N[i]!.data : null;
+    const dx = x.data, dy = y.data;
+    for (let p = 0, end = x.width * x.height * 4; p < end; p += 4) {
+      if (dx[p] === dy[p] && dx[p + 1] === dy[p + 1] && dx[p + 2] === dy[p + 2]) continue;
+      if (z && dx[p] === z[p] && dx[p + 1] === z[p + 1] && dx[p + 2] === z[p + 2]) continue;
+      n++;
+    }
+  }
+  out.pixels = n;
+  return out;
+}
+
 /** The page that the rasteriser is. Served over loopback, so ordinary module imports work. */
 function loaderHtml(token: string): string {
   return `<!doctype html><meta charset="utf-8"><title>breaklint rasteriser</title><body>
@@ -155,7 +219,8 @@ window.__blRasterise = async (key, bytes, dpi) => {
       // dominated by it.
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, width, height);
-      await page.render({ canvasContext: ctx, viewport }).promise;
+      // "print", not the default "display": see decision 5 at the top of this file.
+      await page.render({ canvasContext: ctx, viewport, intent: "print" }).promise;
       pages.push({ width, height, canvas, data: ctx.getImageData(0, 0, width, height).data });
     }
     window.__blHeld.set(key, pages);
@@ -165,23 +230,16 @@ window.__blRasterise = async (key, bytes, dpi) => {
   }
 };
 
-window.__blDiff = (keyA, keyB) => {
+const diffRasterPages = ${diffRasterPages.toString()};
+window.__blDiff = (keyA, keyB, keyN) => {
   const A = window.__blHeld.get(keyA), B = window.__blHeld.get(keyB);
   if (!A || !B) return { error: "not rasterised: " + (A ? keyB : keyA) };
-  const out = { pagesA: A.length, pagesB: B.length, pixels: -1 };
-  if (A.length !== B.length) return out;
-  let n = 0;
-  for (let i = 0; i < A.length; i++) {
-    const x = A[i], y = B[i];
-    if (x.width !== y.width || x.height !== y.height) return out;
-    if (!x.data || !y.data) return { error: "pixels already dropped for " + (x.data ? keyB : keyA) };
-    const dx = x.data, dy = y.data;
-    for (let p = 0, end = x.width * x.height * 4; p < end; p += 4) {
-      if (dx[p] !== dy[p] || dx[p + 1] !== dy[p + 1] || dx[p + 2] !== dy[p + 2]) n++;
-    }
+  let N = null;
+  if (keyN) {
+    N = window.__blHeld.get(keyN);
+    if (!N) return { error: "not rasterised: " + keyN };
   }
-  out.pixels = n;
-  return out;
+  return diffRasterPages(A, B, N);
 };
 
 window.__blDropPixels = (key) => {
@@ -268,7 +326,8 @@ export interface OpenRasterizerOptions {
   fromDir?: string;
   /**
    * How many content pages are open right now. REQUIRED, and not for tidiness: with one open,
-   * the rasteriser does not answer. A caller that cannot say has to find out before it calls.
+   * the rasteriser did not answer until 0.12.0 (decision 3). A caller that cannot say has to find
+   * out before it calls.
    */
   contentPagesOpen: () => number;
 }
@@ -369,16 +428,18 @@ export async function openRasterizer(
       );
     },
 
-    async diff(keyA, keyB) {
+    async diff(keyA, keyB, noiseKey) {
       // `diff` walks every pixel of two documents inside the page. It is the same call class as
       // `rasterise` and needs the same precondition; guarding two of five entry points and
       // calling the rule enforced was an overstatement an audit caught.
       assertContentPagesClosed(options.contentPagesOpen, "diff");
       const result = await page.evaluate(
-        (a: string, b: string) =>
-          (window as unknown as { __blDiff(a: string, b: string): RasterDiff & { error?: string } }).__blDiff(a, b),
+        (a: string, b: string, n: string | null) =>
+          (window as unknown as { __blDiff(a: string, b: string, n: string | null): RasterDiff & { error?: string } })
+            .__blDiff(a, b, n),
         keyA,
         keyB,
+        noiseKey ?? null,
       );
       if (result.error) throw new Error(`rasteriser: ${result.error}`);
       return { pagesA: result.pagesA, pagesB: result.pagesB, pixels: result.pixels };
@@ -429,17 +490,19 @@ export async function openRasterizer(
  * The ordering rule of §11.4a.2, enforced instead of remembered.
  *
  * A comment saying "close the content page first" is a comment. This throws, because the
- * failure it prevents does not look like a failure: measured at this product, the rasteriser
- * page did not answer at all inside a 15 s window with a content page open, and answered in
- * well under a second without one. The symptom is a timeout that names nothing.
+ * failure it prevented did not look like a failure: measured at this product until 0.12.0, the
+ * rasteriser page did not answer at all inside a 15 s window with a content page open, and
+ * answered in well under a second without one. The symptom was a timeout that named nothing.
+ * The `print` intent removed that cause (decision 5); the rule is kept for the reasons in
+ * decision 3.
  */
 function assertContentPagesClosed(open: () => number, what: string): void {
   const n = open();
   if (n > 0) {
     throw new Error(
       `breaklint: ${what}() was called while ${n} content page(s) are still open. ` +
-        "Measured: the rasteriser page stops answering until the paginated page is closed, and the " +
-        "symptom is a timeout that names nothing. Close the document page first.",
+        "The evidence path rasterises one document at a time, after its page is closed; " +
+        "close the document page first.",
     );
   }
 }
