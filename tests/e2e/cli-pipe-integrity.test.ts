@@ -50,16 +50,25 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { MARKDOWN_MAX_CHARS } from "../../src/report/markdown.ts";
+
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const FORMATS = ["json", "sarif", "junit", "markdown", "console", "html"] as const;
 type Format = (typeof FORMATS)[number];
 const MIN_BYTES = 256 * 1024;
 /**
+ * Markdown is bounded by design since 0.12 and can no longer reach 256 KiB: it is capped at
+ * `MARKDOWN_MAX_CHARS`. For it the floor is the cap itself — the fixture must drive the output to
+ * its bound, so the cap's own cut is what crosses the pipe — and the route checks below run
+ * unchanged. Until 0.11 Markdown carried the 256 KiB floor.
+ */
+const BOUNDED_MIN_BYTES: Partial<Record<Format, number>> = { markdown: MARKDOWN_MAX_CHARS - 2_000 };
+/**
  * Extra references per format, for about 420 KB each. Measured: each reference adds ~6.5 KB of
  * JSON but only ~80 B of Markdown. The margin over 256 KiB is deliberate: Node's socketpair here
  * once held 255 808 bytes before the old entry point exited.
  */
-const EXTRA_REFS: Record<Format, number> = { json: 55, sarif: 330, junit: 1150, markdown: 5300, console: 420, html: 220 };
+const EXTRA_REFS: Record<Format, number> = { json: 55, sarif: 330, junit: 1150, markdown: 5300, console: 860, html: 220 };
 /** For the early-close cases: large enough that the CLI is certainly still writing when the reader leaves. */
 const EARLY_CLOSE_REFS = 400;
 /** The demo ends 1 on purpose: its fixture contains findings. */
@@ -239,9 +248,10 @@ describe("the CLI delivers its whole report through a pipe (G-01)", () => {
       for (const entry of entries) {
         const expected = reference(entry, format);
         assert.equal(expected.code, DEMO_EXIT, `${entry.name} --out exited ${expected.code}: ${expected.stderr}`);
+        const floor = BOUNDED_MIN_BYTES[format] ?? MIN_BYTES;
         assert.ok(
-          expected.bytes.length >= MIN_BYTES,
-          `the ${format} fixture is too small to prove anything: ${expected.bytes.length} B < ${MIN_BYTES} B`,
+          expected.bytes.length >= floor,
+          `the ${format} fixture is too small to prove anything: ${expected.bytes.length} B < ${floor} B`,
         );
         const args = ["--demo", "--format", format];
         // Every route is run and judged before the assertion, so a red run names each route that

@@ -3,6 +3,15 @@ import { LABELS, mandatoryFacts } from "./mandatory.ts";
 import { emptyStateSentence, infraLines } from "./infra.ts";
 import { COVERAGE_COUNT_NOTICE, coverageAccounting, coverageAccountingText, projectDecisions } from "./decisions.ts";
 import { VALIDATION_RULES_BY_ID } from "../rules/index.ts";
+import { experimentalCounts } from "./console.ts";
+import { whyExitLine } from "./exit.ts";
+
+/**
+ * Hard ceiling for the Markdown projection. GitHub refuses a job summary above 1 MiB and a comment
+ * above 65 536 characters; a 228-page book produced several times that. Beyond the cap the finding
+ * detail is cut at a line, the coverage table is kept, and a note points at the JSON report.
+ */
+export const MARKDOWN_MAX_CHARS = 60_000;
 
 function text(value: string): string {
   return value.replace(/[\u0000-\u0020]+/gu, " ").replace(/&/gu, "&amp;")
@@ -14,6 +23,7 @@ function text(value: string): string {
 export function renderMarkdown(report: Report): string {
   const f = mandatoryFacts(report);
   const out: string[] = [];
+  const middle: string[] = [];
   out.push(`# breaklint — ${f.runVerdict}`, "");
   out.push("| | |", "|---|---|");
   out.push(`| ${LABELS.inputsFound} | ${f.inputsFound} |`);
@@ -25,6 +35,7 @@ export function renderMarkdown(report: Report): string {
   out.push(`| ${LABELS.mode} | ${f.mode} |`);
   out.push(`| ${LABELS.failOn} | ${f.failOn} |`);
   out.push(`| ${LABELS.gateTriggeredBy} | ${f.gateTriggeredBy} |`, "");
+  out.push(`**${text(whyExitLine(report))}**`, "");
   out.push(`Coverage counts: ${coverageAccountingText(coverageAccounting(report.documents.flatMap(doc => Object.values(doc.coverage))))}.`,
     "", COVERAGE_COUNT_NOTICE, "");
 
@@ -56,46 +67,96 @@ export function renderMarkdown(report: Report): string {
     for (const line of infra) {
       out.push(
         `| ${line.level} | \`${line.kind}\` | ${line.document} | ${line.detail.replace(/\|/gu, "\\|")} | ` +
-          `${line.measured.join("; ").replace(/\|/gu, "\\|") || "—"} |`,
+          `${[...line.residue.map((entry) => `unplaced: ${text(entry)}`), ...(line.hint ? [`hint: ${text(line.hint)}`] : []),
+            ...line.measured.map((entry) => entry.replace(/\|/gu, "\\|"))].join("; ") || "—"} |`,
       );
     }
     out.push("");
   }
 
+  const shown = report.findings.filter((finding) => !finding.experimental);
+  const experimental = experimentalCounts(report.findings);
   if (report.findings.length === 0) {
     out.push(emptyStateSentence(report), "");
   } else {
-    out.push("| severity | rule | page | measured | threshold | source |", "|---|---|---|---|---|---|");
-    for (const finding of report.findings) {
-      const m = finding.measurement;
-      out.push(
-        `| ${finding.severity}${finding.experimental ? " (experimental)" : ""} | \`${finding.ruleId}\` | ` +
-          `${finding.page} | ${m.value} ${m.unit} | ${m.threshold} ${m.unit} | ` +
-          `${finding.source ? `${finding.source.file}:${finding.source.line}` : "unknown"} |`,
-      );
+    if (experimental.length > 0) {
+      out.push("## Experimental findings", "", "Counted per rule; they never gate. Each one is in the JSON and HTML reports.", "",
+        "| rule | findings | pages |", "|---|---:|---:|");
+      for (const entry of experimental) out.push(`| ${text(entry.ruleId)} | ${entry.count} | ${entry.pages} |`);
+      out.push("");
     }
-    out.push("");
-    for (const finding of report.findings) {
-      const remediation = VALIDATION_RULES_BY_ID.get(finding.ruleId)?.remediation;
-      out.push(`### ${text(finding.runFindingId)} — ${text(finding.ruleId)}, page ${finding.page}`, "",
-        `Message: ${text(finding.message)}`, "");
-      if (remediation) out.push(`Remediation: ${text(remediation.advice)}`, "",
-        `Remediation tested: ${remediation.tested ? "yes" : "no (untested)"}`, "");
+    if (shown.length > 0) {
+      middle.push("| severity | rule | page | measured | threshold | source |", "|---|---|---|---|---|---|");
+      for (const finding of shown) {
+        const m = finding.measurement;
+        middle.push(
+          `| ${finding.severity} | \`${finding.ruleId}\` | ` +
+            `${finding.page} | ${m.value} ${m.unit} | ${m.threshold} ${m.unit} | ` +
+            `${finding.source ? `${finding.source.file}:${finding.source.line}` : "unknown"} |`,
+        );
+      }
+      middle.push("");
+      // Remediation belongs to the rule: once per rule, before the per-finding detail, so a cut
+      // for size removes finding detail and never the advice.
+      const hinted = [...new Set(shown.map((finding) => finding.ruleId))].sort();
+      const hints = hinted.flatMap((ruleId) => {
+        const remediation = VALIDATION_RULES_BY_ID.get(ruleId)?.remediation;
+        return remediation ? [{ ruleId, remediation }] : [];
+      });
+      if (hints.length > 0) {
+        out.push("## Fix hints", "", "One per rule. Advice, not a tested repair.", "");
+        for (const { ruleId, remediation } of hints) {
+          out.push(`### ${text(ruleId)}`, "", `Remediation: ${text(remediation.advice)}`, "",
+            `Remediation tested: ${remediation.tested ? "yes" : "no (untested)"}`, "");
+        }
+      }
+      for (const finding of shown) {
+        middle.push(`### ${text(finding.runFindingId)} — ${text(finding.ruleId)}, page ${finding.page}`, "",
+          `Message: ${text(finding.message)}`, "");
+      }
     }
   }
 
   // Coverage is printed even when it is complete. A reader who only sees it when it is short
   // cannot tell "complete" from "not reported".
-  out.push("## Coverage", "");
-  out.push("The coverage base contains applicable evaluations. Outside-base declines remain in the counted reasons above.", "");
-  out.push("| rule | applicable base | measured | applicable not measured | floor | ok |", "|---|---|---|---|---|---|");
+  const tail: string[] = [];
+  tail.push("## Coverage", "");
+  tail.push("The coverage base contains applicable evaluations. Outside-base declines remain in the counted reasons above.", "");
+  tail.push("| rule | applicable base | measured | applicable not measured | floor | ok |", "|---|---|---|---|---|---|");
   for (const doc of report.documents) {
     for (const [ruleId, c] of Object.entries(doc.coverage)) {
-      out.push(
+      tail.push(
         `| \`${ruleId}\` | ${c.candidates} | ${c.measured} | ${coverageAccounting([c]).applicableUnmeasured} | ` +
           `${c.floor * 100}% | ${c.ok ? "yes" : "**no**"} |`,
       );
     }
   }
-  return out.join("\n") + "\n";
+  return fitMarkdown(out.join("\n") + "\n", middle, tail.join("\n") + "\n");
+}
+
+/**
+ * Head, finding detail and coverage, within `MARKDOWN_MAX_CHARS`. The detail is cut at a line
+ * boundary first; only a head and coverage table that alone exceed the cap are cut themselves.
+ */
+function fitMarkdown(head: string, middle: readonly string[], tail: string): string {
+  const full = head + (middle.length > 0 ? middle.join("\n") + "\n" : "") + tail;
+  if (full.length <= MARKDOWN_MAX_CHARS) return full;
+  const note = (shown: number) => `\n> **Truncated:** this Markdown is capped at ${MARKDOWN_MAX_CHARS} characters and shows ` +
+    `${shown} of ${full.length}. The JSON report (\`--format json\`) is the complete record.\n\n`;
+  const reserve = note(full.length).length;
+  let budget = MARKDOWN_MAX_CHARS - head.length - tail.length - reserve;
+  if (budget >= 0) {
+    const kept: string[] = [];
+    for (const line of middle) {
+      if (line.length + 1 > budget) break;
+      kept.push(line);
+      budget -= line.length + 1;
+    }
+    const body = kept.length > 0 ? kept.join("\n") + "\n" : "";
+    return head + body + note(head.length + body.length + tail.length) + tail;
+  }
+  const both = head + tail;
+  const cut = both.lastIndexOf("\n", MARKDOWN_MAX_CHARS - reserve);
+  const kept = both.slice(0, Math.max(0, cut + 1));
+  return kept + note(kept.length);
 }

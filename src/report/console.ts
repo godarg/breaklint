@@ -3,6 +3,8 @@ import { summaryLine } from "./mandatory.ts";
 import { emptyStateSentence, infraLines } from "./infra.ts";
 import { VALIDATION_RULES_BY_ID } from "../rules/index.ts";
 import { COVERAGE_COUNT_NOTICE, coverageAccounting, coverageAccountingText, projectDecisions } from "./decisions.ts";
+import { isGatingFinding } from "../core/engine.ts";
+import { firstIssue, whyExitLine } from "./exit.ts";
 
 const ESC = "\u001b[";
 const RESET = `${ESC}0m`;
@@ -74,23 +76,28 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
     `gate: fail-on ${report.config.effective.failOn} · triggered by: ${report.summary.gateTriggeredBy ?? "none"}`,
   );
 
+  // The first issue is the first finding that GATES, else the most severe one. Reading order
+  // alone named a warning on page 1 while an error on page 2 decided the exit.
+  const first = firstIssue(report);
+  const firstLine = first
+    ? `first issue: ${first.severity}${first.experimental ? " (experimental)" : ""} ${first.ruleId} on page ${first.page} (${first.document})` +
+      (isGatingFinding(first, report.config.failOn) ? ` · reaches fail-on ${report.config.failOn}` : "")
+    : null;
   if (report.runVerdict === "clean") {
     out.push("all requested checks ran and passed");
   } else if (report.runVerdict === "findings") {
-    const first = allFindings[0];
-    if (first) {
-      out.push(`first issue: ${first.severity} ${first.ruleId} on page ${first.page} (${first.document})`);
-    } else {
-      out.push("findings triggered the gate (see below)");
-    }
+    out.push(firstLine ?? "findings triggered the gate (see below)");
   } else if (report.runVerdict === "insufficient-coverage") {
     out.push("coverage failure: inspect coverage shortfalls below before treating results as clean");
+    if (firstLine) out.push(firstLine);
   } else if (report.runVerdict === "infrastructure") {
-    const firstInfra = infraLines(report)[0];
+    const firstInfra = infraLines(report).find((line) => line.fatal) ?? infraLines(report)[0];
     out.push(`checker stopped: ${firstInfra?.kind ?? "checker failure"} (see diagnostic below)`);
+    if (firstLine) out.push(firstLine);
   } else {
     out.push("action: check command arguments and configuration");
   }
+  out.push(whyExitLine(report));
   out.push("");
 
   const decisions = projectDecisions(report);
@@ -117,9 +124,32 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
     out.push("");
   }
 
-  // 3. Render findings
+  // 3. Render findings. Experimental findings are counted per rule here; their detail stays in
+  // the JSON and HTML reports. On ten real products they were 61% of all findings and buried the
+  // ones that gate.
   for (const finding of allFindings) {
-    out.push(renderFinding(finding, paint));
+    if (!finding.experimental) out.push(renderFinding(finding, paint));
+  }
+  const experimental = experimentalCounts(allFindings);
+  if (experimental.length > 0) {
+    out.push("", "Experimental findings (never gate; detail in the JSON and HTML reports)");
+    for (const entry of experimental) out.push(`  ${entry.ruleId}: ${entry.count} finding${entry.count === 1 ? "" : "s"} on ${entry.pages} page${entry.pages === 1 ? "" : "s"}`);
+  }
+  // Remediation is a property of the rule, so it is printed once per rule rather than per finding.
+  const hinted = [...new Set(allFindings.filter((finding) => !finding.experimental).map((finding) => finding.ruleId))].sort();
+  const hints = hinted.flatMap((ruleId) => {
+    const remediation = VALIDATION_RULES_BY_ID.get(ruleId)?.remediation;
+    return remediation ? [{ ruleId, remediation }] : [];
+  });
+  if (hints.length > 0) {
+    out.push("", "Fix hints (one per rule; advice, not a tested repair)");
+    for (const { ruleId, remediation } of hints) {
+      out.push(`  ${ruleId}${remediation.tested ? "" : " (untested)"}`, `     ${remediation.advice}`);
+    }
+    if (hints.some(({ remediation }) => !remediation.tested)) {
+      out.push("  untested: no trigger/remedied pair in this package shows this advice removing its finding");
+    }
+    out.push("");
   }
 
   /*
@@ -142,6 +172,8 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
     out.push(
       `${paint(colourCode, label)} ${line.kind}  ${line.document}\n` +
         `  detail     ${line.detail}` +
+        line.residue.map((r) => `\n  unplaced   ${r}`).join("") +
+        (line.hint ? `\n  hint       ${line.hint}` : "") +
         // One `key=value` per line. The first version printed `JSON.stringify(measured)` raw and
         // a divergence over fifty pages produced a single 7 488-character line.
         line.measured.map((m) => `\n  measured   ${m}`).join(""),
@@ -207,18 +239,12 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
 function renderFinding(f: Finding, paint: (code: string, text: string) => string): string {
   const code = f.severity === "error" ? "31" : f.severity === "warn" ? "33" : "36";
   const m = f.measurement;
-  const ruleMeta = VALIDATION_RULES_BY_ID.get(f.ruleId);
   const lines = [
     `${paint(code, f.severity.padEnd(5))} ${f.ruleId}  page ${f.page}`,
     `  measured   ${m.value} ${m.unit}; threshold ${m.threshold} ${m.unit}` +
       `${m.calibrated ? "" : " (uncalibrated)"}`,
     `  detail     ${f.message}`,
   ];
-
-  if (ruleMeta?.remediation) {
-    lines.push(`  remedy     ${ruleMeta.remediation.advice}`);
-    if (!ruleMeta.remediation.tested) lines.push("             untested: no trigger/remedied pair in this package shows this advice removing this finding");
-  }
 
   if (f.ruleId === "layout/half-empty-page") {
     lines.push(`  note       heuristic warning: fires on most documents because line leading and block margins are not in net fill`);
@@ -236,4 +262,17 @@ function renderFinding(f: Finding, paint: (code: string, text: string) => string
     );
   }
   return lines.join("\n");
+}
+
+/** Experimental findings per rule: count and distinct pages, in rule-id order. */
+export function experimentalCounts(findings: readonly Finding[]): { ruleId: string; count: number; pages: number }[] {
+  const byRule = new Map<string, { count: number; pages: Set<string> }>();
+  for (const finding of findings) {
+    if (!finding.experimental) continue;
+    const entry = byRule.get(finding.ruleId) ?? { count: 0, pages: new Set<string>() };
+    entry.count += 1;
+    entry.pages.add(`${finding.document}\u0000${finding.page}`);
+    byRule.set(finding.ruleId, entry);
+  }
+  return [...byRule].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([ruleId, entry]) => ({ ruleId, count: entry.count, pages: entry.pages.size }));
 }
