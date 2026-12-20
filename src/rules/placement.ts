@@ -19,12 +19,12 @@
  *     no visible line) is placed here too: nothing can be decided about it, and the rules decline
  *     it themselves (`boxlessDeclined`, `notRenderedEvaluation`).
  *   - `overflow-residue`: the box lies entirely outside the page box AND the element (same `sid`)
- *     has a PRINT WITNESS (below). The witness is what printed; this record is the copy Paged.js
- *     left behind. It is excluded from every rule with the reason `rule/overflow-residue` and
+ *     has a PRINT WITNESS (below) on the same page or a LATER one (`copyWitnessed`). The witness is
+ *     what printed; this record is the copy Paged.js left behind. It is excluded from every rule with the reason `rule/overflow-residue` and
  *     removed from the element's fragment chain, so the printed fragments are judged as the chain
  *     they are.
- *   - `outside-page`: entirely outside the page box and no witness. Nothing shows it printed
- *     anywhere, so nothing is judged on it: a rule's measured candidate becomes `not-measured` with
+ *   - `outside-page`: entirely outside the page box and no witness on its page or a later one.
+ *     Nothing shows it printed anywhere, so nothing is judged on it: a rule's measured candidate becomes `not-measured` with
  *     `env/target-outside-page`, which counts against coverage. It is never dropped — a document
  *     whose content went missing must not come back clean.
  *
@@ -44,6 +44,13 @@
  *      included). `visibility: hidden` without a visible line or ink, and `opacity: 0` on the
  *      element or an ancestor, are unpainted. A block record without `painted` (Snapshot 5–8
  *      written before the field, hand-built snapshots) is UNKNOWN unless a line or ink shows paint.
+ * THE ORDER. Paged.js leaves its copy beside the page it moved the element FROM, before the page
+ * the element printed on: measured, the copy lies beside page 2 and its printed twins on pages 3
+ * and 4, or (a copy between printed fragments) beside page 1 with a printed fragment on page 2. A
+ * record beside a page LATER than every witness of its element is no copy of anything printed: it
+ * is the element's lost continuation, and it is declined like content that printed nowhere. The
+ * same order decides table fragments, figure body fragments and SVG copies.
+ *
  * Unknown is never a witness. Where the evidence is missing or ambiguous — paint unknown, no
  * geometry, no page box, or two sources about one element that disagree (a table's block records
  * and its table fragments: when both exist, both must show a witness) — nothing is a copy: every
@@ -158,6 +165,16 @@ export function judgePrint(pageBoxes: ReadonlyMap<number, Box>, evidence: PrintE
   return { off, witness: !off && evidence.paint === "painted" };
 }
 
+/**
+ * Whether a record or fragment entirely outside page `page` is a copy of something printed: its
+ * element has a witness on that page or a later one (THE ORDER, header). A witness only on earlier
+ * pages makes it the element's lost continuation, not a copy.
+ */
+export function copyWitnessed(page: number, witnessPages: Iterable<number>): boolean {
+  for (const witnessPage of witnessPages) if (witnessPage >= page) return true;
+  return false;
+}
+
 /** The union of boxes, or null for none. */
 function union(boxes: readonly Box[]): Box | null {
   if (boxes.length === 0) return null;
@@ -252,7 +269,8 @@ function tableWitnessed(snapshot: Snapshot, pageBoxes: ReadonlyMap<number, Box>,
 /**
  * The fragments of a table (`Snapshot.tableIndex`) that printed. A fragment whose position lies
  * entirely outside its page box is a copy beside the page when the table is witnessed
- * (`tableWitnessed`: a witness among its fragments and among its block records), and is left out:
+ * (`tableWitnessed`: a witness among its fragments and among its block records) and a witness
+ * fragment lies on its page or a later one (`copyWitnessed`), and is left out:
  * it repeats rows the table printed elsewhere, and a table judged with it has duplicated data rows
  * (declined as unsupported) or a copy as its first fragment. A fragment without a position is
  * always kept. Without a witness every fragment is kept, and the rules decline the ones off the
@@ -262,15 +280,17 @@ function tableWitnessed(snapshot: Snapshot, pageBoxes: ReadonlyMap<number, Box>,
 export function printedTableFragments(snapshot: Snapshot, table: { sid: string; fragments: readonly TableFragment[] }): TableFragment[] {
   const pageBoxes = pageBoxesOf(snapshot);
   if (!tableWitnessed(snapshot, pageBoxes, table.sid, table.fragments)) return [...table.fragments];
-  return table.fragments.filter((fragment) => !judgePrint(pageBoxes, tableFragmentEvidence(fragment)).off);
+  const judged = table.fragments.map((fragment) => judgePrint(pageBoxes, tableFragmentEvidence(fragment)));
+  const witnessPages = table.fragments.filter((_, at) => judged[at]!.witness).map((fragment) => fragment.page);
+  return table.fragments.filter((fragment, at) => !(judged[at]!.off && copyWitnessed(fragment.page, witnessPages)));
 }
 
 /**
  * The image or SVG body fragments of a figure (`FigureIndex.figures[].bodyFragments`) that printed,
  * by the rule of `printedTableFragments`: a fragment entirely outside its page box is the copy a
  * figure moved whole leaves beside the page, and is left out when a witness shows the figure's
- * body printed — a body fragment that witnesses, or a fragment of a witnessed table
- * (`tableWitnessed`) the figure names as its body or a body candidate. The tables count: a
+ * body printed on its page or a later one (`copyWitnessed`) — a body fragment that witnesses, or a
+ * fragment of a witnessed table (`tableWitnessed`) the figure names as its body or a body candidate. The tables count: a
  * responsive figure whose printed body is a table and whose image alternative is display: none has
  * no rendered image at all. With no witness, every fragment is kept.
  *
@@ -305,16 +325,18 @@ export function printedFigureBodyFragments(snapshot: Snapshot, figureSid: string
     });
   });
   const pieces = [...bodyPieces, ...tablePieces].filter((piece) => piece.positioned);
-  if (!pieces.some((piece) => piece.witness)) return [...fragments];
+  const witnessPages = pieces.filter((piece) => piece.witness).map((piece) => piece.page);
+  if (witnessPages.length === 0) return [...fragments];
+  const copy = (piece: { page: number; off: boolean }) => piece.off && copyWitnessed(piece.page, witnessPages);
   const placement = pagePlacement(snapshot);
   const records = snapshot.blocks.filter((block) => block.sid === figureSid && renderedBox(snapshot, block) !== null);
   const onlyCopies = (pageNumber: number) => {
     const here = records.filter((block) => block.page === pageNumber);
-    if (here.length > 0) return here.every((block) => placement.of(block) !== "page");
+    if (here.length > 0) return here.every((block) => placement.of(block) === "overflow-residue");
     const positioned = pieces.filter((piece) => piece.page === pageNumber);
-    return positioned.length > 0 && positioned.every((piece) => piece.off);
+    return positioned.length > 0 && positioned.every(copy);
   };
-  return fragments.filter((fragment, at) => !bodyPieces[at]!.off && (fragment.nonRendered !== true || !onlyCopies(fragment.page)));
+  return fragments.filter((fragment, at) => !copy(bodyPieces[at]!) && (fragment.nonRendered !== true || !onlyCopies(fragment.page)));
 }
 
 const CACHE = new WeakMap<Snapshot, PagePlacement>();
@@ -353,6 +375,9 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
     const element = elementOf(block);
     return element === null ? null : witnessesByElement.get(element)!;
   };
+  // The witnesses that make this off-page record a copy: those on its page or a later one.
+  const copyWitnessesOf = (block: BlockRecord): BlockRecord[] | null =>
+    witnessesOf(block)?.filter((witness) => copyWitnessed(block.page, [witness.page])) ?? null;
 
   const byKey = new Map(snapshot.blocks.map((block) => [block.nodeKey, block]));
   const placementByKey = new Map<string, Placement>();
@@ -362,7 +387,7 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
       placementByKey.set(block.nodeKey, "page");
       continue;
     }
-    const witnesses = witnessesOf(block)?.length ?? 0;
+    const witnesses = copyWitnessesOf(block)?.length ?? 0;
     placementByKey.set(block.nodeKey, witnesses > 0 ? "overflow-residue" : "outside-page");
     offPage.push(block);
   }
@@ -392,7 +417,8 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
       continue;
     }
     const sids = new Set(svgTextSids(svg));
-    const printed = snapshot.svg.filter((other) => !offSvg.has(other.nodeKey) && svgTextSids(other).some((sid) => sids.has(sid))).length;
+    const printed = snapshot.svg.filter((other) => !offSvg.has(other.nodeKey) && copyWitnessed(svg.page, [other.page]) &&
+      svgTextSids(other).some((sid) => sids.has(sid))).length;
     svgByKey.set(svg.nodeKey, { placement: printed > 0 ? "overflow-residue" : "outside-page", printed });
   }
 
@@ -433,7 +459,7 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
       if (placement === undefined) return null;
       // An off-page target counts the witnesses that decided its placement: none for a target
       // outside the page, however many hidden records of its element are on one.
-      const witnesses = placement === "page" ? null : witnessesOf(byKey.get(nodeKey)!);
+      const witnesses = placement === "page" ? null : copyWitnessesOf(byKey.get(nodeKey)!);
       return { placement, printed: witnesses === null ? result.printedFragments(nodeKey) : witnesses.length };
     },
   };

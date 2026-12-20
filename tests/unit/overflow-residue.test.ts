@@ -565,21 +565,21 @@ describe("a copy beside the page changes no decision (second audit round)", () =
   });
 
   /**
-   * A figure whose body is a table, printed on page 1, its caption on page 2 (authored after the
-   * table): one separated caption. `copy` adds a copy of the table beside page 2, recorded in the
-   * table index like a fragment. `candidates` reads the table through `bodyCandidates` (beside a
+   * A figure whose body is a table, printed on page 2, its caption on page 3 (authored after the
+   * table): one separated caption. `copy` adds a copy of the table beside page 1, the page Paged.js
+   * moved it from, recorded in the table index like a fragment. `candidates` reads the table through `bodyCandidates` (beside a
    * display:none image alternative) instead of `body`.
    */
   function tableFigure(copy: boolean, candidates: boolean): Snapshot {
-    const caption = { ...prose(block("s-tcap", 0, 1, 2, box(44.84, top(2) + 300, 704, 24))), tag: "figcaption" };
-    const snap = snapshot([page(1), page(2, { isLast: true })], [caption], [line(caption)]);
+    const caption = { ...prose(block("s-tcap", 0, 1, 3, box(44.84, top(3) + 300, 704, 24))), tag: "figcaption" };
+    const snap = snapshot([page(1), page(2), page(3, { isLast: true })], [caption], [line(caption)]);
     const cell = (rowSid: string, text: string, x: number, y: number) => ({ sid: `${rowSid}-c`, tag: "td", text, colSpan: 1, rowSpan: 1, box: box(x, y, 180, 24), visible: true });
     const at = (x: number, y: number) => [
       { sid: "r1", cells: [cell("r1", "Alpha", x, y)] },
       { sid: "r2", cells: [cell("r2", "Beta", x, y + 24)] },
     ];
-    const printed = { page: 1, flowReason: null, visible: true, box: box(44.84, top(1) + 600, 180, 48), rows: at(44.84, top(1) + 600) };
-    const residue = { page: 2, flowReason: null, visible: true, box: box(RESIDUE_X, top(2) + 600, 180, 48), rows: at(RESIDUE_X, top(2) + 600) };
+    const printed = { page: 2, flowReason: null, visible: true, box: box(44.84, top(2) + 600, 180, 48), rows: at(44.84, top(2) + 600) };
+    const residue = { page: 1, flowReason: null, visible: true, box: box(RESIDUE_X, top(1) + 600, 180, 48), rows: at(RESIDUE_X, top(1) + 600) };
     snap.tableIndex = { complete: true, tables: [{ sid: "s-tt", headerRowSids: [],
       rows: [{ sid: "r1", cells: [{ sid: "r1-c", tag: "td", text: "Alpha", colSpan: 1, rowSpan: 1 }] }, { sid: "r2", cells: [{ sid: "r2-c", tag: "td", text: "Beta", colSpan: 1, rowSpan: 1 }] }],
       fragments: copy ? [printed, residue] : [printed] }] };
@@ -587,7 +587,7 @@ describe("a copy beside the page changes no decision (second audit round)", () =
     snap.figureIndex = { complete: true, ids: {}, referenceBlocks: [], figures: [{ sid: "s-tfig", captionSids: ["s-tcap"], captionPosition: "after",
       body: candidates ? null : tableBody,
       ...(candidates ? { bodyCandidates: [tableBody, { tag: "img" as const, identity: "image:alt" }] } : {}),
-      bodyFragments: candidates ? [{ page: 1, box: box(0, 0, 0, 0), visible: false, nonRendered: true, identity: "image:alt" }] : [] }] };
+      bodyFragments: candidates ? [{ page: 2, box: box(0, 0, 0, 0), visible: false, nonRendered: true, identity: "image:alt" }] : [] }] };
     return snap;
   }
 
@@ -595,10 +595,10 @@ describe("a copy beside the page changes no decision (second audit round)", () =
     const id = "figure/caption-separated";
     for (const candidates of [false, true]) {
       const control = judgeWith(tableFigure(false, candidates), id);
-      assert.deepEqual(control.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-tcap:0@2"], `control, candidates=${candidates}`);
+      assert.deepEqual(control.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-tcap:0@3"], `control, candidates=${candidates}`);
       const report = judgeWith(tableFigure(true, candidates), id);
       assert.deepEqual(report.notMeasured, [], `candidates=${candidates}`);
-      assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-tcap:0@2"], `candidates=${candidates}`);
+      assert.deepEqual(report.findings.map((f) => `${f.target.nodeKey}@${f.page}`), ["bl:s-tcap:0@3"], `candidates=${candidates}`);
       assert.deepEqual(rows(report, id), rows(control, id), `candidates=${candidates}`);
       assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [1, 1], `candidates=${candidates}`);
     }
@@ -937,18 +937,18 @@ describe("a hidden record proves nothing printed (third audit round)", () => {
   });
 
   it("takes no visibility:hidden image for the figure's printed body: its only visible image beside the page is kept", () => {
-    // An image body hidden on page 1 has a box on its page but paints nothing; the only visible image
-    // lies beside page 2. Nothing printed the body, so both fragments are kept and the rules decline
-    // the figure. Red if the paint check is dropped: the hidden image became the witness and the
-    // visible image left the body as a copy.
+    // The only visible image lies beside page 1; an image body hidden on page 2 has a box on its
+    // page but paints nothing. Nothing printed the body, so both fragments are kept and the rules
+    // decline the figure. Red if the paint check is dropped: the hidden image became the witness and
+    // the visible image left the body as a copy.
     const snap = snapshot([page(1), page(2, { isLast: true })], [], []);
     const fragments = [
-      { page: 1, box: box(60, top(1) + 60, 300, 200), visible: false, identity: "image:a" },
-      { page: 2, box: box(RESIDUE_X, top(2) + 60, 300, 200), visible: true, identity: "image:a" },
+      { page: 1, box: box(RESIDUE_X, top(1) + 60, 300, 200), visible: true, identity: "image:a" },
+      { page: 2, box: box(60, top(2) + 60, 300, 200), visible: false, identity: "image:a" },
     ];
     assert.deepEqual(printedFigureBodyFragments(snap, "s-fig", fragments).map((f) => f.page), [1, 2]);
-    // Control: the same image painted on page 1 is a witness, and the image beside page 2 is a copy.
-    assert.deepEqual(printedFigureBodyFragments(snap, "s-fig", [{ ...fragments[0]!, visible: true }, fragments[1]!]).map((f) => f.page), [1]);
+    // Control: the same image painted on page 2 is a witness, and the image beside page 1 is a copy.
+    assert.deepEqual(printedFigureBodyFragments(snap, "s-fig", [fragments[0]!, { ...fragments[1]!, visible: true }]).map((f) => f.page), [2]);
   });
 
   it("takes no image body without a layout box for a witness, though its zero box touches page 1", () => {
@@ -1146,5 +1146,71 @@ describe("a hidden record proves nothing printed (third audit round)", () => {
     const report = judgeWith(snap, id, { evidence, boundSids: ["s-t"] });
     assert.deepEqual(report.evaluations.filter((e) => e.ruleId === id).map((e) => `${e.targetRef.nodeKey}:${e.evidenceBound}`),
       ["table:s-t:1:false", "bl:s-t:0:false"]);
+  });
+});
+
+/**
+ * Fourth audit round. Paged.js leaves its copy beside the page it moved the element FROM, before
+ * the page it printed on: residue.html has the copy on page 2 and the printed twins on pages 3-4,
+ * the 'between' case a copy on page 1 and a printed fragment on page 2. A record beside a page
+ * LATER than every printed record of its element is not a copy of anything printed: it is content
+ * that went missing, and it must be declined, never excluded.
+ */
+describe("a copy lies beside the page its element was moved from (fourth audit round)", () => {
+  const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
+
+  /** A paragraph split across pages 1 and 2: the head prints on page 1, the tail lies beside page 2. */
+  function lostTail(): Snapshot {
+    const head = prose(block("s-p", 0, 2, 1, box(44.84, top(1) + 980, 704, 60)));
+    const tail = prose(block("s-p", 1, 2, 2, box(RESIDUE_X, top(2) + 52.91, 704, 60)));
+    const next = prose(block("s-n", 0, 1, 2, box(44.84, top(2) + 52.91, 704, 400)));
+    return snapshot([page(1), page(2, { isLast: true })], [head, tail, next], [head, tail, next].map(line));
+  }
+
+  it("declines a continuation beside a page after every printed record of its element (lost content), never excludes it", () => {
+    // Red before: the head on page 1 witnessed the tail beside page 2, which was excluded as
+    // residue, the chain was renumbered to the head alone, and the run came back clean.
+    const snap = lostTail();
+    const placement = pagePlacement(snap);
+    assert.equal(placement.of(snap.blocks[1]!), "outside-page");
+    assert.deepEqual(placement.chain(snap.blocks[0]!), { index: 0, count: 2 });
+    assert.equal(placement.printedRecord("bl:s-p:1"), "bl:s-p:1");
+    const report = run(snap);
+    const tailRows = report.evaluations.filter((e) => e.targetRef.nodeKey === "bl:s-p:1");
+    assert.ok(tailRows.length > 0, "no rule evaluated the tail");
+    assert.ok(!tailRows.some((e) => e.reason === "rule/overflow-residue"), tailRows.map((e) => `${e.ruleId}:${e.reason}`).join(", "));
+    assert.ok(tailRows.some((e) => e.reason === "env/target-outside-page"));
+    assert.notEqual(report.verdict, "clean");
+  });
+
+  it("still takes a copy beside the page of its printed record, or beside an earlier page, for residue", () => {
+    // Control for the order: the same tail beside page 1 (where its head printed) is residue only
+    // when another record of the element witnesses on page 1 or later; here the head on page 1 does.
+    const snap = lostTail();
+    snap.blocks[1] = { ...snap.blocks[1]!, page: 1, box: box(RESIDUE_X, top(1) + 52.91, 704, 60) };
+    snap.textLines = snap.blocks.map(line);
+    assert.equal(pagePlacement(snap).of(snap.blocks[1]!), "overflow-residue");
+  });
+
+  it("keeps a table fragment, a figure body fragment and an SVG beside a page after every printed one of its element", () => {
+    // Red before: a witness on any page made each of them a copy, and it left the judged set.
+    const snap = snapshot([page(1), page(2, { isLast: true })], [], []);
+    const cell = (x: number, y: number) => ({ sid: "r1-c", tag: "td", text: "Alpha", colSpan: 1, rowSpan: 1, box: box(x, y, 180, 24), visible: true });
+    const printedTable = { page: 1, flowReason: null, visible: true, box: box(44.84, top(1) + 600, 180, 24), rows: [{ sid: "r1", cells: [cell(44.84, top(1) + 600)] }] };
+    const lostTable = { page: 2, flowReason: null, visible: true, box: box(RESIDUE_X, top(2) + 60, 180, 24), rows: [{ sid: "r1", cells: [cell(RESIDUE_X, top(2) + 60)] }] };
+    const table = { sid: "s-t", fragments: [printedTable, lostTable] };
+    assert.deepEqual(printedTableFragments(snap, table).map((f) => f.page), [1, 2]);
+    // Control: the same fragment beside page 1, the page the table printed on, is its copy.
+    assert.deepEqual(printedTableFragments(snap, { sid: "s-t", fragments: [printedTable, { ...lostTable, page: 1, box: box(RESIDUE_X, top(1) + 60, 180, 24) }] })
+      .map((f) => `${f.page}@${f.box.x}`), [`1@44.84`]);
+
+    const images = [
+      { page: 1, box: box(60, top(1) + 60, 300, 200), visible: true, identity: "image:a" },
+      { page: 2, box: box(RESIDUE_X, top(2) + 60, 300, 200), visible: true, identity: "image:a" },
+    ];
+    assert.deepEqual(printedFigureBodyFragments(snap, "s-fig", images).map((f) => f.page), [1, 2]);
+
+    const svgSnap = snapshot([page(1), page(2, { isLast: true })], [], [], [chart("svg:printed", 1, 44.84, "s-label"), chart("svg:lost", 2, RESIDUE_X, "s-label")]);
+    assert.deepEqual(pagePlacement(svgSnap).target("svg-text", "svg:lost"), { placement: "outside-page", printed: 0 });
   });
 });

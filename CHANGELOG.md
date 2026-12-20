@@ -46,8 +46,8 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   printed (typography evidence binds there too, a table-backed or responsive figure keeps its
   caption check, two table fragments beside one page are declined instead of exit 3), and
   recognise a copy without source ids by the collector's fragment identity. Only positive evidence
-  that the element printed (on a page, painted, opacity included) makes another record a copy:
-  content that printed nowhere stays in the coverage base.
+  that the element printed (on a page, painted, opacity included) on the same or a later page makes
+  another record a copy: content that printed nowhere, or only before it, stays in the coverage base.
 - **Only printed text is judged.** Text inside `<script>`, `<style>`, hidden or fully transparent
   elements and running headers no longer reaches `type/straight-quotes`, `type/spaced-hyphen`,
   `type/short-last-line` or `type/excessive-word-spacing`; text runs are placed by position.
