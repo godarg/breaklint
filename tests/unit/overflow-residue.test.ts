@@ -1054,6 +1054,42 @@ describe("a hidden record proves nothing printed (third audit round)", () => {
     assert.deepEqual(printedTableFragments(converse, converse.tableIndex.tables[0]!).map((f) => f.page), [1, 1]);
   });
 
+  it("takes no record the browser reports unpainted for a witness, in the measured order: copy beside page 1, twin on page 2", () => {
+    // `painted: false` with no visible line and no ink is positive evidence of no paint. Red if
+    // `blockPaint` reads any recorded `painted` as paint: the unpainted twin on page 2 witnessed
+    // the element, and its copy beside page 1 left the coverage base as residue.
+    const textless = (n: number, pageNumber: number, at: Box, painted: boolean): BlockRecord =>
+      ({ ...block("s-x", n, 2, pageNumber, at), tag: "div", display: "block", lines: [], painted });
+    const copy = textless(0, 1, box(RESIDUE_X, top(1) + 600, 704, 60), true);
+    const snapWith = (painted: boolean) => snapshot([page(1), page(2, { isLast: true })],
+      [copy, textless(1, 2, box(44.84, top(2) + 52.91, 704, 60), painted)], []);
+    assert.equal(pagePlacement(snapWith(false)).of(copy), "outside-page");
+    // Control: the same twin reported painted is the witness, and the copy is residue.
+    assert.equal(pagePlacement(snapWith(true)).of(copy), "overflow-residue");
+  });
+
+  it("keeps a table's copy when its table fragments witness and its block records do not, in the measured order", () => {
+    // Copy beside page 1, printed twin on page 2: the twin's table fragment paints a cell, its
+    // block record is reported unpainted. The two sources disagree, so nothing is a copy. Red if
+    // `tableWitnessed` ignores the block records (or reads `painted: false` as paint): the copy
+    // fragment beside page 1 was dropped on the fragments' word alone.
+    const besideFragment = { ...lead(1, RESIDUE_X, top(1) + 600) };
+    const printedFragment = { ...lead(2, 44.84, top(2) + 52.91) };
+    const snapWith = (painted: boolean) => {
+      const snap = snapshot([page(1), page(2, { isLast: true })],
+        [tableBlock(0, 2, 1, besideFragment.box), { ...tableBlock(1, 2, 2, printedFragment.box), painted }], []);
+      snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"], rows: sourceRows, fragments: [besideFragment, printedFragment] }] };
+      return snap;
+    };
+    const disagree = snapWith(false);
+    assert.deepEqual(printedTableFragments(disagree, disagree.tableIndex!.tables[0]!).map((f) => f.page), [1, 2]);
+    assert.equal(pagePlacement(disagree).of(disagree.blocks[0]!), "outside-page");
+    // Control: both sources witness the twin on page 2, and the fragment beside page 1 is its copy.
+    const agree = snapWith(true);
+    assert.deepEqual(printedTableFragments(agree, agree.tableIndex!.tables[0]!).map((f) => f.page), [2]);
+    assert.equal(pagePlacement(agree).of(agree.blocks[0]!), "overflow-residue");
+  });
+
   /** A table printed on page 1 whose continuation on page 2 is display: contents: no box, painted cells. */
   function contentsContinuation(): Snapshot {
     const head = lead(1, 44.84, top(1) + 900);
