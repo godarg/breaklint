@@ -1162,25 +1162,32 @@ describe("a hidden record proves nothing printed (third audit round)", () => {
   });
 
   it("never matches a copy's record to a printed fragment by its box, even when both are box-less", () => {
-    // A display:contents continuation on page 2 and its copy beside page 1, the page it was moved
-    // from (a copy needs a witness on a later page, fifth audit round): both records have the zero
-    // box, and the copy's record comes first. Red before: the box pass took the copy's record,
-    // the settlement excluded it, and the printed continuation left the coverage base.
-    const head = lead(1, 44.84, top(1) + 900);
+    // The measured order (a copy needs a witness on a later page, fifth audit round): a
+    // display:contents table printed its head on page 1 and its tail on page 2, and Paged.js left a
+    // copy of the tail beside page 1. The copy's record and the head's record both lie on page 1
+    // with the zero box, and the copy's record comes first. Red if the box pass drops its
+    // overflow-residue guard: the head fragment took the copy's record, the settlement excluded it
+    // as residue, and the printed head left the coverage base (1 candidate instead of 2).
+    const head = { ...lead(1, 44.84, top(1) + 900), box: box(0, 0, 0, 0) };
     const tail = { ...continued(2, 44.84), box: box(0, 0, 0, 0) };
     const tailCopy = { ...continued(1, RESIDUE_X), box: box(0, 0, 0, 0) };
     const contentsRecord = (n: number, pageNumber: number): BlockRecord => ({ ...tableBlock(n, 3, pageNumber, box(0, 0, 0, 0)), display: "contents", lines: [n] });
     const copyRecord = contentsRecord(1, 1);
+    const headRecord = contentsRecord(0, 1);
     const tailRecord = contentsRecord(2, 2);
-    const lineAt = (of: BlockRecord, x: number): TextLine => ({ blockKey: of.nodeKey, index: of.lines![0]!, box: box(x, top(of.page) + 56, 120, 20),
+    const lineAt = (of: BlockRecord, x: number, y: number): TextLine => ({ blockKey: of.nodeKey, index: of.lines![0]!, box: box(x, y, 120, 20),
       visible: true, ownText: false, width: 120, wordBoxes: null });
-    const snap = snapshot([page(1), page(2, { isLast: true })], [tableBlock(0, 3, 1, head.box), copyRecord, tailRecord],
-      [lineAt(copyRecord, RESIDUE_X), lineAt(tailRecord, 44.84)]);
+    const snap = snapshot([page(1), page(2, { isLast: true })], [copyRecord, headRecord, tailRecord],
+      [lineAt(copyRecord, RESIDUE_X, top(1) + 56), lineAt(headRecord, 44.84, top(1) + 904), lineAt(tailRecord, 44.84, top(2) + 56)]);
     snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"], rows: sourceRows, fragments: [head, tailCopy, tail] }] };
-    assert.equal(pagePlacement(snap).of(copyRecord), "overflow-residue");
+    const placement = pagePlacement(snap);
+    assert.deepEqual(snap.blocks.map((b) => `${b.nodeKey}=${placement.of(b)}`), ["bl:s-t:1=overflow-residue", "bl:s-t:0=page", "bl:s-t:2=page"]);
+    assert.deepEqual(printedTableFragments(snap, snap.tableIndex.tables[0]!).map((f) => f.page), [1, 2]);
     for (const id of TABLE_RULES) {
       const report = judgeWith(snap, id);
-      assert.ok(rows(report, id).includes("bl:s-t:2#2:not-measured:env/table-structure-unsupported"), `${id}: ${rows(report, id).join(", ")}`);
+      const tableRows = rows(report, id);
+      assert.ok(tableRows.includes("bl:s-t:0#0:not-measured:env/table-structure-unsupported"), `${id}: ${tableRows.join(", ")}`);
+      assert.ok(tableRows.includes("bl:s-t:2#2:not-measured:env/table-structure-unsupported"), `${id}: ${tableRows.join(", ")}`);
       assert.deepEqual([report.coverage[id]!.candidates, report.coverage[id]!.measured], [2, 0], id);
     }
   });
