@@ -653,6 +653,29 @@ describe("the reporter the Action loads from an installed package", () => {
           assert.doesNotMatch(text, /\u001b\[/u, `${arm} ${state}: { colour: false } still wrote ANSI escapes`);
           assert.match(reporters.render(report, "console", { colour: true }), /\u001b\[/u, `${arm} ${state}: the colour option is not read`);
         }
+        if (arm === "public") {
+          // The run's own report failing formatReport's input check (here a non-finite measurement
+          // written as null, which the reader refuses on purpose) must not turn the verdict into an
+          // Action failure: the projection falls back to the reporter module, with one warning.
+          const report = structuredClone(canonicalReportStates().findings);
+          assert.ok(report.findings.length > 0, "the findings state has no finding to break");
+          (report.findings[0]!.measurement as { value: unknown }).value = null;
+          const written: string[] = [];
+          const write = process.stdout.write;
+          process.stdout.write = ((chunk: string | Uint8Array) => { written.push(String(chunk)); return true; }) as typeof process.stdout.write;
+          let projected: Record<string, string>;
+          try {
+            projected = Object.fromEntries((["sarif", "junit", "markdown"] as const).map((format) => [format, reporters.render(report, format)]));
+          } finally {
+            process.stdout.write = write;
+          }
+          for (const format of ["sarif", "junit", "markdown"] as const) {
+            assert.equal(projected[format], sourceRender(report, format), `public fallback ${format}`);
+          }
+          const warnings = written.filter((line) => line.startsWith("::warning title=breaklint Action%3A report projected without its input check::"));
+          assert.equal(warnings.length, 1, `expected exactly one ::warning annotation:\n${written.join("")}`);
+          assert.match(warnings[0]!, /formatReport\(\) refused the report this run wrote .*measurement\.value/u);
+        }
       }
       assert.equal(PUBLIC_FORMAT_EXPORT, "formatReport");
     } finally {

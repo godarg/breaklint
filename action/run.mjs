@@ -526,16 +526,42 @@ function publicEntryFile(root) {
 /**
  * `{ render(report, format, options), source }`: the package's public `formatReport` when its
  * entry exports one, otherwise the pre-0.12.0 reporter module. `source` says which was used.
+ *
+ * `formatReport` checks its input, and the report it gets here is the one breaklint has just
+ * written for this run: its exit code is the verdict. Should that report ever fail the check (a
+ * shape the reader refuses on purpose, such as a non-finite measurement written as null), the
+ * verdict must not turn into an Action failure. The projection then falls back to the unvalidated
+ * reporter module and says so once with a ::warning annotation. Anything else formatReport throws,
+ * and a build without the module, still ends the step.
  */
 export async function loadReporters(root) {
   const entry = publicEntryFile(root);
+  const file = join(root, ...REPORTER_MODULE.split("/"));
   if (entry) {
     const api = await import(pathToFileURL(entry).href);
     if (typeof api[PUBLIC_FORMAT_EXPORT] === "function") {
-      return { render: (report, format, options = {}) => api[PUBLIC_FORMAT_EXPORT](report, format, options), source: "public" };
+      const unvalidated = existsSync(file) ? await import(pathToFileURL(file).href) : null;
+      let warned = false;
+      const render = (report, format, options = {}) => {
+        try {
+          return api[PUBLIC_FORMAT_EXPORT](report, format, options);
+        } catch (error) {
+          if (!(error instanceof TypeError) || typeof unvalidated?.render !== "function") throw error;
+          if (!warned) {
+            warned = true;
+            annotate(
+              "warning",
+              "breaklint Action: report projected without its input check",
+              `${PUBLIC_FORMAT_EXPORT}() refused the report this run wrote (${error.message}); ` +
+                `SARIF, JUnit, Markdown and the log summary were projected from ${REPORTER_MODULE} instead. The verdict is unchanged.`,
+            );
+          }
+          return unvalidated.render(report, format, options);
+        }
+      };
+      return { render, source: "public" };
     }
   }
-  const file = join(root, ...REPORTER_MODULE.split("/"));
   if (!existsSync(file)) {
     throw infrastructure(`this breaklint build exports no ${PUBLIC_FORMAT_EXPORT}() and has no reporter module at ${REPORTER_MODULE}; the Action cannot project SARIF, JUnit or Markdown from it.`);
   }
