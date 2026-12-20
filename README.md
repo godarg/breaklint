@@ -162,8 +162,8 @@ permissions, pinning.
 | 3 | infrastructure: renderer, font, pagination or output failed |
 | 4 | too little was measured to judge |
 
-`checkPage` returns the same verdicts without exiting. Every report starts with `why exit N`.
-The subcommands have their own codes:
+`checkPage` returns these verdicts, never exits. Human formats print `why exit N`; JSON states
+`summary.exitReasons`. Subcommands have their own codes:
 [reporting](https://github.com/godarg/breaklint/blob/v0.12.0/docs/reporting.md#exit-codes-of-the-subcommands).
 
 ## Untrusted HTML
