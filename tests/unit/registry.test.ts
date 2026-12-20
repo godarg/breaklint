@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 
 import { ALL_RULES, RULES_BY_ID, VALIDATION_RULES_BY_ID } from "../../src/rules/index.ts";
 import { runDocument } from "../../src/core/engine.ts";
+import { resolveConfig } from "../../src/config/resolve.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
 import { generatedBlock, markerPairCount, pageNameFor, precedenceLines } from "../../tools/rule-docs.ts";
 import { IS, SEVERITIES } from "../../src/core/enums.ts";
@@ -112,6 +113,25 @@ describe("rule registry", () => {
           `${rule.id} judges block or svg-text targets but does not declare env/target-outside-page`);
       }
     }
+  });
+
+  it("the --fail-on usage error counts the proven and heuristic rules of the registry", () => {
+    // Red in the 0.12.0 candidate: the message said "the other eleven are heuristics" with 18 rules
+    // registered, two of them with a named proof source.
+    const words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+      "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+    const number = (word: string) => /^\d+$/u.test(word) ? Number(word) : words.indexOf(word);
+    let message = "";
+    try {
+      resolveConfig({ file: {}, cli: { failOn: "sometimes" } });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    const counted = /: (\w+) rules? carr(?:y|ies) a named proof source, and the other (\w+) are heuristics/u.exec(message);
+    assert.ok(counted, `the usage error no longer counts the rules: ${message}`);
+    const proven = ALL_RULES.filter((rule) => rule.severity === "error").length;
+    assert.equal(number(counted[1]!), proven, message);
+    assert.equal(number(counted[2]!), ALL_RULES.length - proven, message);
   });
 
   it("a shipped page that counts the released rules, or names the release it describes, agrees with the package", () => {

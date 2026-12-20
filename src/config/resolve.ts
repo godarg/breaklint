@@ -84,6 +84,13 @@ function assertOrigin(origin: string): void {
   }
 }
 
+const COUNT_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+  "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+/** A count as the messages spell it: a word up to twenty, digits beyond. */
+function countWord(n: number): string {
+  return COUNT_WORDS[n] ?? String(n);
+}
+
 export function resolveConfig(input: {
   file: unknown | undefined;
   /** Where `file` was read from; reported, never part of the effective config or fingerprint. */
@@ -135,10 +142,12 @@ function resolveValidated(
 
   const failOnRaw = cli.failOn ?? file.failOn ?? profileDefinition.failOn;
   if (!IS.failOn.has(failOnRaw)) {
+    // Counted from the registry, never written down: a literal count went stale once rules were added.
+    const proven = ALL_RULES.filter((rule) => rule.proofSource !== null).length;
     throw new UsageError(
       `--fail-on ${failOnRaw} is not one of ${FAIL_ON_VALUES.join(", ")}. ` +
-        `The default is "error": two rules carry a named proof source, and the other eleven ` +
-        `are heuristics that should not break a build unless you ask them to.`,
+        `The default is "error": ${countWord(proven)} ${proven === 1 ? "rule carries" : "rules carry"} a named proof source, ` +
+        `and the other ${countWord(ALL_RULES.length - proven)} are heuristics that should not break a build unless you ask them to.`,
     );
   }
   const failOn = failOnRaw as FailOn;

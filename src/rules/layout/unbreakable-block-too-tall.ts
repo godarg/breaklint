@@ -13,7 +13,7 @@ import { pagePlacement } from "../placement.ts";
  * earns it: the comparison is between two directly measured heights and the boundary is
  * structural, not chosen. A block that is taller than every page cannot keep its own promise
  * not to break. That is arithmetic, not convention, and it is why this rule may fail a build
- * by default while eleven others may not.
+ * by default while the heuristic rules (every rule without a named proof source) may not.
  *
  * Which height, though. Until 0.6.0 the rule measured the FIRST fragment and skipped the rest,
  * on the stated ground that "the block's height is a property of the block". That holds only
