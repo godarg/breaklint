@@ -17,7 +17,14 @@
       display: block span holding one word; that span's line is its own block's, not the
       paragraph's closing line;
     - runt: the positive control, a genuine closing line of one short word, which must still be
-      reported.
+      reported;
+    - flex-runt: a closing line that holds nothing but an inline-flex badge whose label is an
+      element: the flex item is blockified, and taking it for the line's block container made the
+      closing line nobody's own, so the runt was missed;
+    - tight: tight leading (line-height 1), a badge alone on the closing line; it touches the glyph
+      band of the line above and must still be a line of its own;
+    - justified: a justified paragraph with a badge mid-line, whose word gaps are judged: the badge
+      is one word box on its line, not a hole as wide as itself.
 -->
 <html lang="en">
 <head>
@@ -32,6 +39,9 @@
     font: bold 10px/22px sans-serif; text-align: center; vertical-align: -6px; margin-right: 6px; }
   kbd { display: inline-block; padding: 1px 5px 2px; border: 1px solid #888; border-radius: 3px; font: 10px/1.2 monospace; }
   .flex { display: inline-flex; align-items: center; padding: 4px 6px; background: #e3e3e3; font: 9px/1 sans-serif; vertical-align: top; }
+  .flex-item { display: inline-flex; padding: 2px 6px; background: #e3e3e3; font: 9px/1 sans-serif; }
+  #tight { line-height: 1; }
+  #justified { width: 300px; text-align: justify; hyphens: none; }
 </style>
 </head>
 <body>
@@ -41,5 +51,8 @@
 <p id="flex">The measurement collects every text rectangle of the paragraph and groups them into lines, and this closing line has a flex badge <span class="flex">(7)</span> in its middle.</p>
 <p id="nested">The paragraph's own text flow ends on this full line, and a block-level span follows it inside the paragraph element: <span style="display: block">note</span></p>
 <p id="runt">This paragraph is set so that its closing line holds a single short word and nothing else at all, so it ends on a stub of a line, exactly what the rule is for:<br>it.</p>
+<p id="flex-runt">This paragraph is set so that its closing line holds nothing but a small badge with a label element, a stub of a line:<br><span class="flex-item"><span>ok</span></span></p>
+<p id="tight">A paragraph set solid, its line height equal to its font size, so that the lines nearly touch each other here:<br><span class="badge">(9)</span></p>
+<p id="justified">Justified text stretches the spaces between its words, and a count <span class="badge">(12)</span> set in the middle of this line sits between two ordinary spaces of the same line, which must not read as one wide gap.</p>
 </body>
 </html>

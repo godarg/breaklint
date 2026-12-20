@@ -345,12 +345,30 @@ export const REPORT_SCHEMA_VERSION = 6;
  */
 export const READABLE_REPORT_SCHEMA_VERSIONS: readonly number[] = [4, 5, 6];
 /**
+ * Elements whose text is part of the source but never printed: the contents of a script, a style
+ * sheet, a `<noscript>` (raw text while scripting is on, which it is under Paged.js), a
+ * `<template>` (parse5 keeps it outside the tree, listed for completeness), a `<title>` and SVG
+ * metadata (`<desc>`, `<metadata>`; an SVG `<title>` is the same tag). A text run inside one is
+ * recorded as `excluded` with `excludeReason` `not-rendered:<tag>` (Snapshot 8), and the text rules
+ * also exclude a run with such a tag among its `ancestorTags` themselves, so that a Snapshot 5–7
+ * written before the exclusion existed gets it too (src/rules/type/shared-type.ts).
+ * Measured before: an inline `<script>` in a chapter section made `type/straight-quotes` report
+ * 33, 198 and 39 "occurrences" of JavaScript string quotes on three real chapters.
+ */
+export const NON_RENDERED_TEXT_TAGS: ReadonlySet<string> = new Set([
+  "script", "style", "noscript", "template", "title", "desc", "metadata",
+]);
+
+/**
  * The measurement snapshot's own shape. 5 adds the required `BlockRecord.display`,
  * `BlockRecord.marginCopies`, `BlockRecord.float`, `BlockRecord.position`,
  * `BlockRecord.boundaryHyphen` and `TextLine.ownText`. 6 adds the optional authored figure
  * inventory and separately measured body fragments. 7 adds the table inventory. 8 adds the
  * optional `BlockRecord.paint` (decoration and ink elements per fragment); a block without it is
- * declined by the rules that need it. Readers retain 5: absent figure data stays unknown and
+ * declined by the rules that need it. 8 also changes what `TextRun.excluded` covers: a run the page
+ * did not print (inside a tag of NON_RENDERED_TEXT_TAGS, `excludeReason` `not-rendered:<tag>`, or
+ * placed on hidden text, `not-rendered:not-printed`) is excluded; a 5–7 marks neither, and the text
+ * rules apply the tag test to its `ancestorTags` themselves. Readers retain 5: absent figure data stays unknown and
  * enabled figure rules decline it. Schemas before 5 are refused.
  */
 export const SNAPSHOT_SCHEMA_VERSION = 8;

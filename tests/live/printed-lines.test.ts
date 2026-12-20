@@ -17,6 +17,13 @@
  *     produces the stub the way the products did (a label and stamp chained to the first paragraph
  *     with break-after: avoid) and next to it the cases that must stay silent.
  *
+ * Then the findings of an independent review of those fixes, each with its own case: a visible
+ * span inside a hidden paragraph, opacity: 0 text, an image and a hidden box's paint, two identical
+ * runs of which one is hidden, running elements without a source id (a span in a heading, and every
+ * running element under --no-source-map, tests/fixtures/running-text.html), a closing line holding
+ * only an inline-flex badge, a badge alone on a solid-set line, a badge in justified text, and a
+ * box whose first fragment holds a painted bar or a ::before label.
+ *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then the real rules through `runDocument`.
  * The oracle is each fixture's authored structure: which element ids print, which are hidden, which
@@ -40,6 +47,7 @@ import { RULES_BY_ID } from "../../src/rules/index.ts";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const FIXTURES = ["tests/fixtures/non-rendered-text.html", "tests/fixtures/inline-badges.html", "tests/fixtures/empty-box-fragment.html"];
+const RUNNING = "tests/fixtures/running-text.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -64,6 +72,9 @@ describe("printed text and empty fragments, live", () => {
   let text: DocumentInput | null = null;
   let badges: DocumentInput | null = null;
   let boxes: DocumentInput | null = null;
+  let running: DocumentInput | null = null;
+  let runningUnmapped: DocumentInput | null = null;
+  let unmapped: RenderResult | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -71,7 +82,7 @@ describe("printed text and empty fragments, live", () => {
       assert.fail(`this suite cannot run without: ${missing.join(", ")}. Set BREAKLINT_LIVE_OPTIONAL=1 to skip.`);
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-printed-"));
-    result = await renderDocuments(FIXTURES.map((file) => join(REPO, file)), {
+    result = await renderDocuments([...FIXTURES, RUNNING].map((file) => join(REPO, file)), {
       outDir: join(root, "evidence"),
       // The questions are text, lines and fragments; evidence binding changes none of them.
       evidenceBinding: false,
@@ -79,18 +90,28 @@ describe("printed text and empty fragments, live", () => {
       network: { mode: "offline", allowed: [] },
       locale: "en-US",
     });
-    [text, badges, boxes] = [result.documents[0] ?? null, result.documents[1] ?? null, result.documents[2] ?? null];
+    text = result.documents[0] ?? null;
+    badges = result.documents[1] ?? null;
+    boxes = result.documents[2] ?? null;
+    running = result.documents[3] ?? null;
+    // Without source ids: only Paged.js's data-ref ties a running element to its margin copies.
+    unmapped = await renderDocuments([join(REPO, RUNNING)], {
+      outDir: join(root, "evidence-unmapped"), evidenceBinding: false, sourceMapInjection: false,
+      network: { mode: "offline", allowed: [] }, locale: "en-US",
+    });
+    runningUnmapped = unmapped.documents[0] ?? null;
   });
 
   after(() => {
     if (root) rmSync(root, { recursive: true, force: true });
   });
 
-  it("renders the three fixtures through the production chain on Paged.js 0.4.3", (t) => {
+  it("renders the four fixtures through the production chain on Paged.js 0.4.3, one also without source ids", (t) => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
+    assert.equal(unmapped?.fatal, null, `render without source ids failed: ${JSON.stringify(unmapped?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
-    for (const document of [text, badges, boxes]) {
+    for (const document of [text, badges, boxes, running, runningUnmapped]) {
       assert.ok(document?.snapshot,
         `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
@@ -104,19 +125,39 @@ describe("printed text and empty fragments, live", () => {
     for (const id of ["type/straight-quotes", "type/spaced-hyphen"]) {
       const flagged = report.findings.filter((finding) => finding.ruleId === id)
         .map((finding) => authorIdOf(snapshot, finding.target.nodeKey));
-      assert.deepEqual(flagged, ["real"], `${id} reported ${JSON.stringify(flagged)}`);
-      // script, style and noscript in the chapter; the class-hidden paragraph, the hidden span and
-      // the visibility: hidden paragraph. The template never becomes a run.
+      // The visible span in the hidden paragraph, the printed one of the two identical spans, the
+      // running span in the heading, and the control.
+      assert.deepEqual(flagged, ["shown-in-hidden", "dupe", "runhead", "real"], `${id} reported ${JSON.stringify(flagged)}`);
+      // script, style and noscript in the chapter; the class-hidden paragraph, the hidden span, the
+      // visibility: hidden paragraph, the hidden text around the visible span, the opacity: 0
+      // paragraph and the hidden one of the two identical spans. The template never becomes a run.
       const notRendered = report.evaluations.filter((row) => row.ruleId === id && row.reason === "text-not-rendered");
-      assert.equal(notRendered.length, 6, `${id}: ${notRendered.length} runs excluded as not rendered`);
+      assert.equal(notRendered.length, 9, `${id}: ${notRendered.length} runs excluded as not rendered`);
       assert.equal(report.coverage[id]!.candidates, report.coverage[id]!.measured);
     }
+    const state = (authorId: string) => snapshot.textRuns
+      .filter((run) => authorIdOf(snapshot, run.blockKey) === authorId && /["-]/u.test(run.text))
+      .map((run) => (run.excluded ? run.excludeReason : "measured"));
+    assert.deepEqual(state("dupe"), ["not-rendered:not-printed", "measured"], "the hidden duplicate first, then the printed one");
+    assert.deepEqual(state("shown-in-hidden"), ["measured"]);
+    assert.deepEqual(state("faded"), ["not-rendered:not-printed"]);
     const reasons = snapshot.textRuns.filter((run) => run.excluded).map((run) => run.excludeReason).sort();
-    assert.deepEqual(reasons, ["not-rendered:noscript", "not-rendered:not-printed", "not-rendered:not-printed",
-      "not-rendered:not-printed", "not-rendered:script", "not-rendered:style"]);
+    assert.deepEqual(reasons, ["not-rendered:noscript", ...Array(6).fill("not-rendered:not-printed"), "not-rendered:script", "not-rendered:style"]);
   });
 
-  it("groups an atomic inline's text into the line it sits on, and reports only the real runt", (t) => {
+  it("judges the text of a running element, which prints in the margins, with and without source ids", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    for (const [label, document] of [["with source ids", running], ["without source ids", runningUnmapped]] as const) {
+      const snapshot = document!.snapshot!;
+      // Premise: Paged.js hid the running paragraph's in-flow original.
+      assert.equal(snapshot.blocks.find((block) => block.authorId === "running")?.display, "none", `${label}: premise`);
+      const report = judge(document, ["type/straight-quotes"]);
+      assert.deepEqual(report.findings.map((finding) => authorIdOf(snapshot, finding.target.nodeKey)), ["running", "runhead", "real"], label);
+      assert.deepEqual(snapshot.textRuns.filter((run) => run.excluded), [], `${label}: a running text was excluded`);
+    }
+  });
+
+  it("groups an atomic inline's text into the line it sits on, and reports only the real runts", (t) => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     const snapshot = badges!.snapshot!;
     const linesOf = (authorId: string) => {
@@ -124,15 +165,31 @@ describe("printed text and empty fragments, live", () => {
       assert.ok(block, `no record for #${authorId}`);
       return snapshot.textLines.filter((line) => line.blockKey === block.nodeKey && line.visible);
     };
-    // The authored line count of each paragraph: two set lines, one caption line, two lines.
-    assert.deepEqual(Object.fromEntries(["mid", "legend", "key", "flex"].map((id) => [id, linesOf(id).length])),
-      { mid: 2, legend: 1, key: 2, flex: 2 });
+    // The authored line count of each paragraph: two set lines, one caption line, two lines; the
+    // badge-only closing lines after a <br> are lines of their own, also under tight leading.
+    assert.deepEqual(Object.fromEntries(["mid", "legend", "key", "flex", "flex-runt", "tight"].map((id) => [id, linesOf(id).length])),
+      { mid: 2, legend: 1, key: 2, flex: 2, "flex-runt": 3, tight: 3 });
+    // A blockified flex item's text is the paragraph's own: its line is the closing line.
+    assert.equal(linesOf("flex-runt").at(-1)!.ownText, true, "the inline-flex badge's line is nobody's own");
     // The badge widens its line instead of ending it: the key cap's line reaches the cap's right edge.
     const key = linesOf("key");
     assert.ok(key[1]!.box.x + key[1]!.box.width > key[0]!.box.x + 0.9 * key[0]!.box.width,
       "the Esc key cap is not part of the full closing line");
     const report = judge(badges, ["type/short-last-line"]);
-    assert.deepEqual(report.findings.map((finding) => authorIdOf(snapshot, finding.target.nodeKey)), ["runt"]);
+    assert.deepEqual(report.findings.map((finding) => authorIdOf(snapshot, finding.target.nodeKey)), ["runt", "flex-runt", "tight"]);
+  });
+
+  it("measures an atomic inline in justified text as one word box on its line", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = badges!.snapshot!;
+    const block = snapshot.blocks.find((candidate) => candidate.authorId === "justified")!;
+    const host = snapshot.textLines.find((line) => line.blockKey === block.nodeKey && (line.wordBoxes ?? []).some((word) => word.text === "count"))!;
+    const words = host.wordBoxes!.map((word) => word.text);
+    assert.ok(words.includes("(12)"), `the badge is missing from its line's word boxes: ${words.join(" ")}`);
+    assert.equal(words.indexOf("(12)"), words.indexOf("count") + 1, "the badge's box stands between its neighbours");
+    const report = judge(badges, ["type/excessive-word-spacing"]);
+    assert.deepEqual(report.findings.filter((finding) => finding.target.nodeKey === block.nodeKey), [],
+      "the gap across the badge read as one wide space");
   });
 
   it("reports the empty stub a decorated box leaves, and not a normal split, an image or the remedy", (t) => {
@@ -140,7 +197,8 @@ describe("printed text and empty fragments, live", () => {
     const snapshot = boxes!.snapshot!;
     const report = judge(boxes, ["layout/empty-box-fragment"]);
     const flagged = report.findings.map((finding) => [authorIdOf(snapshot, finding.target.nodeKey), finding.target.fragmentIndex]);
-    assert.deepEqual(flagged, [["stub", 0], ["heading-stub", 0]]);
+    // ghost: its only image is opacity: 0 and prints nothing.
+    assert.deepEqual(flagged, [["stub", 0], ["heading-stub", 0], ["ghost", 0]]);
     for (const finding of report.findings) assert.match(finding.message, /at the bottom of page \d+/u);
     // The premises the silent cases rest on, read from the measured fragments themselves.
     const fragments = (id: string) => snapshot.blocks.filter((block) => block.authorId === id);
@@ -149,6 +207,15 @@ describe("printed text and empty fragments, live", () => {
     assert.equal(fragments("figure-box")[0]!.paint?.inkElements, 1);
     assert.equal(fragments("remedied").length, 1, "break-inside: avoid moves the box whole");
     assert.deepEqual(fragments("stub")[0]!.paint?.decoration, ["background-color", "border-left"]);
+    assert.equal(fragments("ghost").length, 2, "premise: the ghost box breaks after its image");
+    assert.equal(fragments("ghost")[0]!.paint?.inkElements, 0, "an opacity: 0 image is no ink");
+    // A painted bar and a ::before label print in the first fragment: content.
+    for (const id of ["bar-box", "labelled"]) {
+      assert.equal(fragments(id).length, 2, `premise: ${id} breaks with its first fragment at a page end`);
+      assert.equal(fragments(id)[0]!.paint?.inkElements, 1, `${id}: what its first fragment prints`);
+    }
+    // A box with visibility: hidden paints no bar and no background, whatever its children do.
+    assert.deepEqual(fragments("hidden-frame").map((fragment) => fragment.paint?.decoration), [[]]);
   });
 
   it("reports a heading followed only by an empty stub, although room remains below it", (t) => {
