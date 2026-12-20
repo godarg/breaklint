@@ -10,6 +10,9 @@
  *   - tests/fixtures/paint-witness.html: what the collector records for the print witness — a
  *     paragraph under an ancestor at opacity 0 is not painted, a visibility: hidden wrapper whose
  *     SVG is visible paints through its ink, a table at opacity 0 paints no cell.
+ *   - tests/fixtures/offscreen-text.html: text moved off the screen on purpose (an image-replacement
+ *     heading, a visually-hidden label far to the left) records a visible line outside the page
+ *     box, to its left. Paged.js puts nothing there; the records printed whole and the run is clean.
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -36,6 +39,7 @@ const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const RESIDUE_FIXTURE = "tests/fixtures/overflow-residue.html";
 const LOST_FIXTURE = "tests/fixtures/overflow-lost.html";
 const PAINT_FIXTURE = "tests/fixtures/paint-witness.html";
+const OFFSCREEN_FIXTURE = "tests/fixtures/offscreen-text.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -56,6 +60,7 @@ describe("targets outside their page, live", () => {
   let residue: DocumentInput | null = null;
   let lost: DocumentInput | null = null;
   let paint: DocumentInput | null = null;
+  let offscreen: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -63,7 +68,7 @@ describe("targets outside their page, live", () => {
       assert.fail(`this suite cannot run without: ${missing.join(", ")}. Set BREAKLINT_LIVE_OPTIONAL=1 to skip.`);
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
-    result = await renderDocuments([join(REPO, RESIDUE_FIXTURE), join(REPO, LOST_FIXTURE), join(REPO, PAINT_FIXTURE)], {
+    result = await renderDocuments([join(REPO, RESIDUE_FIXTURE), join(REPO, LOST_FIXTURE), join(REPO, PAINT_FIXTURE), join(REPO, OFFSCREEN_FIXTURE)], {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -75,17 +80,18 @@ describe("targets outside their page, live", () => {
     residue = result.documents[0] ?? null;
     lost = result.documents[1] ?? null;
     paint = result.documents[2] ?? null;
+    offscreen = result.documents[3] ?? null;
   });
 
   after(() => {
     if (root) rmSync(root, { recursive: true, force: true });
   });
 
-  it("renders both fixtures through the production chain on Paged.js 0.4.3", (t) => {
+  it("renders every fixture through the production chain on Paged.js 0.4.3", (t) => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
-    for (const document of [residue, lost, paint]) {
+    for (const document of [residue, lost, paint, offscreen]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -175,5 +181,33 @@ describe("targets outside their page, live", () => {
     const fragments = snapshot.tableIndex?.tables.find((item) => item.sid === table.sid)?.fragments ?? [];
     assert.equal(fragments.length, 1);
     assert.equal(tableFragmentEvidence(fragments[0]!).paint, "unpainted", "a cell of a table at opacity 0 counted as painted");
+  });
+
+  it("does not take text moved off the screen to the left for a part lost beside the page", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = offscreen?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const record = (id: string) => {
+      const found = snapshot.blocks.filter((block) => block.authorId === id);
+      assert.equal(found.length, 1, `#${id}: ${found.length} records`);
+      return found[0]!;
+    };
+    const pageBox = snapshot.pages[0]?.pageBox;
+    assert.ok(pageBox, "page 1 recorded no page box");
+    assert.equal(snapshot.pages.length, 1);
+    // Premise: the heading and the paragraph each record a visible line entirely LEFT of the page box.
+    for (const id of ["logo", "labelled"]) {
+      const lines = snapshot.textLines.filter((line) => line.blockKey === record(id).nodeKey && line.visible);
+      assert.ok(lines.some((line) => line.box.x + line.box.width < pageBox.x),
+        `#${id}: no visible line left of the page box — the fixture no longer moves text off the screen: ${JSON.stringify(lines.map((line) => line.box))}`);
+    }
+    const placement = pagePlacement(snapshot);
+    for (const id of ["logo", "labelled", "clipped", "plain"]) assert.equal(placement.of(record(id)), "page", `#${id}`);
+    assert.deepEqual(placement.offPage.map((block) => block.nodeKey), []);
+
+    const report = judge(offscreen!);
+    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page"), []);
+    assert.deepEqual(report.findings.map((finding) => `${finding.ruleId}@${finding.target.nodeKey}`), []);
+    assert.equal(report.verdict, "clean");
   });
 });

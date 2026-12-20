@@ -66,13 +66,17 @@
  * stop INSIDE an element on the last page and leave the rest in the overflow column: one record
  * (or one table fragment) whose box spans the page and the column beside it. So the parts a record
  * or fragment painted are judged one by one (`PrintEvidence.parts`: a block record's visible
- * lines, a table fragment's painted cells). One of them entirely outside the page box makes it
+ * lines, a table fragment's painted cells). One of them beside the page where Paged.js leaves
+ * residue — entirely beyond the page box's right edge, level with the page (`besidePage`) — makes it
  * `partlyOff`: no witness, and never measured as printed — a block record is placed
  * `outside-page`, a table with such a fragment is declined by the table rules
  * (`env/table-structure-unsupported`). A line of a block record that lies inside another record
  * entirely beside the same page belongs to that record (a copy or lost content nested in a
  * wrapper), which is placed and judged on its own; it does not make the wrapper partly off. A
- * table fragment's cells are not excused that way: the table rules measure every row of it.
+ * table fragment's cells are not excused that way: the table rules measure every row of it. A part
+ * outside the page box in any other direction (an image-replacement heading's line at -9999 px, a
+ * visually-hidden label at left: -10000px) or of zero size is not one: Paged.js puts nothing there,
+ * and taking it for lost content declined ordinary documents.
  *
  * Unknown is never a witness. Where the evidence is missing or ambiguous — paint unknown, no
  * geometry, no page box, or two sources about one element that disagree (a table's block records
@@ -140,6 +144,21 @@ function disjoint(box: Box, page: Box): boolean {
 }
 
 /**
+ * Whether a part a record or fragment painted lies where Paged.js leaves what it did not print: in
+ * the overflow column, which starts one column pitch to the right of the page (1000 px and more
+ * past the page box's right edge, `src/measure/fragmentainer.ts`) and spans the page's own rows. So
+ * only a part of positive size, entirely beyond the page box's right (inline-end) edge and level
+ * with the page box, is lost beside the page. Text an author moved off the screen on purpose — an
+ * image-replacement heading (`text-indent: -9999px`), a visually-hidden label at `left: -10000px`
+ * or `top: -9999px`, a line of zero size — lies to the left of, above or below the page, never in
+ * the overflow column: it says nothing about whether the record printed whole.
+ */
+function besidePage(part: Box, page: Box): boolean {
+  return part.width > 0 && part.height > 0 && part.x > page.x + page.width &&
+    part.y <= page.y + page.height && part.y + part.height >= page.y;
+}
+
+/**
  * The source element a record is a fragment of: its source id or, without one, the collector's
  * fragment identity from its node key (`bl:<identity>:<n>`). Null when neither is there.
  */
@@ -178,7 +197,7 @@ export interface PrintEvidence {
 export interface PrintJudgement {
   /** Positively off its page: a position entirely outside a recorded page box. */
   off: boolean;
-  /** Touching its page while a part it painted lies entirely outside the page box: not printed whole. */
+  /** Touching its page while a part it painted lies beside it, in the overflow column: not printed whole. */
   partlyOff: boolean;
   /** Positively printed: rendered, positioned on a recorded page box, painted, and printed whole. */
   witness: boolean;
@@ -192,7 +211,7 @@ export function judgePrint(pageBoxes: ReadonlyMap<number, Box>, evidence: PrintE
   const pageBox = pageBoxes.get(evidence.page);
   if (evidence.geometry === null || pageBox === undefined) return { off: false, partlyOff: false, witness: false };
   const off = disjoint(evidence.geometry, pageBox);
-  const partlyOff = !off && (evidence.parts ?? []).some((part) => disjoint(part, pageBox));
+  const partlyOff = !off && (evidence.parts ?? []).some((part) => besidePage(part, pageBox));
   return { off, partlyOff, witness: !off && !partlyOff && evidence.paint === "painted" };
 }
 

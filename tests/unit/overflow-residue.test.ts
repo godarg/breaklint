@@ -23,7 +23,7 @@ import { coverageFloorMap, resolveConfig } from "../../src/config/resolve.ts";
 import { NON_APPLICABLE_ENV_IDS, SNAPSHOT_SCHEMA_VERSION, TOOL_CAPABILITY_ENV_IDS } from "../../src/core/enums.ts";
 import type { BlockRecord, Box, PageRecord, Snapshot, SvgRecord, TextLine, TextRun } from "../../src/core/types.ts";
 import { RULES_BY_ID } from "../../src/rules/index.ts";
-import { pagePlacement, printedFigureBodyFragments, printedTableFragments, settlePlacement } from "../../src/rules/placement.ts";
+import { judgePrint, judgeTableFragment, pagePlacement, printedFigureBodyFragments, printedTableFragments, settlePlacement } from "../../src/rules/placement.ts";
 import { declined, targetEvaluation } from "../../src/rules/shared.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
 
@@ -1449,5 +1449,68 @@ describe("a straddling record or fragment did not print whole (fifth audit round
     const placement = pagePlacement(nested);
     assert.equal(placement.of(wrapper), "page");
     assert.equal(placement.of(figCopy), "overflow-residue");
+  });
+});
+
+/**
+ * Sixth audit round. A line outside the page box is lost content only where Paged.js leaves what it
+ * did not print: in the overflow column, beyond the page box's right edge and level with the page.
+ * Authors move text off the screen on purpose in other directions — an image-replacement heading
+ * (`text-indent: -9999px`), a visually-hidden label (`position: absolute; left: -10000px`), a label
+ * pushed above the page — and those records printed whole.
+ */
+describe("only a part in the overflow column is lost beside the page (sixth audit round)", () => {
+  const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
+  const textLine = (of: BlockRecord, index: number, at: Box): TextLine =>
+    ({ blockKey: of.nodeKey, index, box: at, visible: true, ownText: true, width: at.width, wordBoxes: null });
+  const pageBoxes = new Map([[1, box(0, top(1), PAGE_W, PAGE_H)], [2, box(0, top(2), PAGE_W, PAGE_H)]]);
+  const onPage = box(44.84, top(2) + 300, 704, 60);
+  const judgeParts = (parts: Box[]) => judgePrint(pageBoxes, { page: 2, geometry: onPage, paint: "painted", parts });
+
+  it("judges a part by direction: beside the page to the right in its rows, never left, above, below or of zero size", () => {
+    // Red before: every part entirely outside the page box made the record partly off.
+    assert.deepEqual(judgeParts([box(RESIDUE_X, top(2) + 52.91, 700, 20)]), { off: false, partlyOff: true, witness: false });
+    assert.deepEqual(judgeParts([box(PAGE_W + 1, top(2) + PAGE_H - 10, 300, 20)]), { off: false, partlyOff: true, witness: false });
+    for (const part of [
+      box(-9999 + 44.84, top(2) + 300, 200, 20), // text-indent: -9999px
+      box(-10000, top(2) + 320, 110, 20), // position: absolute; left: -10000px
+      box(RESIDUE_X, top(2) - 9999, 700, 20), // beside, but above the page's rows
+      box(RESIDUE_X, top(2) + PAGE_H + 9999, 700, 20), // beside, but below them
+      box(RESIDUE_X, top(2) + 60, 0, 20), // zero width
+      box(RESIDUE_X, top(2) + 60, 700, 0), // zero height
+    ]) assert.deepEqual(judgeParts([box(50, top(2) + 300, 600, 20), part]), { off: false, partlyOff: false, witness: true }, JSON.stringify(part));
+  });
+
+  it("places an image-replacement heading and a paragraph with a visually-hidden label on the page, and the run stays clean", () => {
+    // The measured repro (Paged.js 0.4.3, one A4 page): HEAD placed both outside the page and the
+    // run ended insufficient-coverage.
+    const heading: BlockRecord = { ...prose(block("s-h1", 0, 1, 1, box(75.59, top(1) + 75.59, 200, 40))), tag: "h1" };
+    const paragraph = prose(block("s-p", 0, 1, 1, box(75.59, top(1) + 140, 642.5, 40), { lines: [0, 1] }));
+    const plain = prose(block("s-plain", 0, 1, 1, box(75.59, top(1) + 200, 642.5, 20)));
+    const lines = [
+      textLine(heading, 0, box(75.59 - 9999, top(1) + 80, 150, 30)),
+      textLine(paragraph, 0, box(75.59, top(1) + 140, 600, 20)),
+      textLine(paragraph, 1, box(-10000, top(1) + 140, 110, 20)),
+      textLine(plain, 0, box(75.59, top(1) + 200, 40, 20)),
+    ];
+    const snap = snapshot([page(1, { isLast: true })], [heading, paragraph, plain], lines);
+    const placement = pagePlacement(snap);
+    assert.deepEqual(snap.blocks.map((b) => `${b.nodeKey}=${placement.of(b)}`), ["bl:s-h1:0=page", "bl:s-p:0=page", "bl:s-plain:0=page"]);
+    const report = run(snap);
+    assert.deepEqual(report.evaluations.filter((e) => e.reason === "env/target-outside-page").map((e) => `${e.ruleId}@${e.targetRef.nodeKey}`), []);
+    assert.equal(report.verdict, "clean");
+    // Control: the paragraph's second line in the overflow column beside page 1 is lost content.
+    const lost = snapshot([page(1, { isLast: true })], [heading, paragraph, plain],
+      lines.map((l) => l.index === 1 ? { ...l, box: box(RESIDUE_X, top(1) + 52.91, 600, 20) } : l));
+    assert.equal(pagePlacement(lost).of(paragraph), "outside-page");
+  });
+
+  it("keeps a table fragment with a cell moved off to the left, and declines one whose row lies in the overflow column", () => {
+    const cell = (x: number, y: number) => ({ sid: "c", tag: "td", text: "x", colSpan: 1, rowSpan: 1, box: box(x, y, 180, 24), visible: true });
+    const fragment = (x: number) => ({ page: 1, flowReason: null, visible: true, box: box(44.84, top(1) + 100, 180, 48),
+      rows: [{ sid: "r1", cells: [cell(44.84, top(1) + 100)] }, { sid: "r2", cells: [cell(x, top(1) + 124)] }] });
+    const snap = snapshot([page(1, { isLast: true })], []);
+    assert.equal(judgeTableFragment(snap, fragment(-10000)).partlyOff, false);
+    assert.equal(judgeTableFragment(snap, fragment(RESIDUE_X)).partlyOff, true);
   });
 });

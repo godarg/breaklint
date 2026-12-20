@@ -1,0 +1,21 @@
+<!doctype html>
+<!--
+  Synthetic. Text an author moves off the screen on purpose, in the three common patterns: an
+  image-replacement heading (`text-indent: -9999px`), a visually-hidden label positioned far to
+  the left (`position: absolute; left: -10000px`) and a clip-rect hidden label. One page, no
+  overflow residue: everything a reader should see printed on page 1.
+
+  WHAT IT MUST KEEP CLEAN. The heading and the paragraph each record a visible line that lies
+  entirely outside the page box, to the LEFT of it. That is not what Paged.js leaves beside a page
+  (its overflow column lies to the right, src/rules/placement.ts PRINTED WHOLE); taking such a line
+  for a lost part placed both records outside the page and ended the run insufficient-coverage.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>Off-screen text</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+</style></head><body>
+<h1 id="logo" class="logo" style="text-indent:-9999px;background:#333;height:40px;width:200px;overflow:hidden">Company Logo</h1>
+<p id="labelled">A paragraph with an <span style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden">offscreen label</span> inline, which a screen reader reads and the page does not show.</p>
+<p id="clipped">A paragraph with a <span style="position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;clip:rect(0 0 0 0);overflow:hidden;white-space:nowrap">clipped label</span> inside it.</p>
+<p id="plain">plain</p>
+</body></html>
