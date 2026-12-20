@@ -42,6 +42,7 @@ import {
   REPORTER_MODULE,
   PUBLIC_FORMAT_EXPORT,
   REPORT_FILES,
+  emitAnnotations,
   SUMMARY_LIMIT_BYTES,
   gateSentence,
   guardPath,
@@ -52,6 +53,7 @@ import {
   summaryText,
 } from "../../action/run.mjs";
 import { canonicalReportStates } from "../fixtures/report-states.ts";
+import { formatReport } from "../../src/api/format-report.ts";
 import { bookSizedReport } from "../fixtures/exit-reason-reports.ts";
 import { MARKDOWN_MAX_CHARS } from "../../src/report/markdown.ts";
 import { render as sourceRender } from "../../src/report/index.ts";
@@ -470,6 +472,7 @@ describe("no input becomes a command, an option or a workflow command", () => {
       JSON.stringify({ ...INPUT_DEFAULTS, paths: "doc.html", "fail-on": "warn --allow-network x" }),
       JSON.stringify({ ...INPUT_DEFAULTS, paths: "doc.html", profile: "lenient" }),
       JSON.stringify({ ...INPUT_DEFAULTS, paths: "doc.html", "use-project-install": "yes" }),
+      JSON.stringify({ ...INPUT_DEFAULTS, paths: "doc.html", annotations: "yes" }),
       JSON.stringify({ ...INPUT_DEFAULTS, paths: "" }),
       "not json",
       "",
@@ -886,5 +889,40 @@ describe("the runner's small parts", () => {
     assert.match(cut, /was cut at \d+ bytes/u);
     assert.ok(cut.endsWith(`${trailer}\n`));
     assert.ok(cut.startsWith("# breaklint — findings\n"));
+  });
+});
+
+describe("per-finding annotations", () => {
+  function captured(run: () => boolean): { result: boolean; text: string } {
+    const original = process.stdout.write.bind(process.stdout);
+    let text = "";
+    (process.stdout as { write: unknown }).write = (chunk: string | Uint8Array) => {
+      text += String(chunk);
+      return true;
+    };
+    try {
+      return { result: run(), text };
+    } finally {
+      (process.stdout as { write: unknown }).write = original;
+    }
+  }
+
+  it("are on by default", () => {
+    assert.equal(INPUT_DEFAULTS["annotations"], "true");
+  });
+
+  it("print breaklint's github projection, one command per finding", () => {
+    const report = canonicalReportStates().findings;
+    const { result, text } = captured(() => emitAnnotations({ render: (r, f) => formatReport(r as never, f as never) }, report));
+    assert.equal(result, true);
+    assert.equal(text, formatReport(report, "github").replace(/\n*$/u, "\n"));
+    assert.match(text, /^::(?:error|warning) /mu);
+  });
+
+  it("go on without annotations when the installed breaklint has no github format", () => {
+    const { result, text } = captured(() => emitAnnotations({ render: () => { throw new TypeError("unknown format github"); } }, {}));
+    assert.equal(result, false);
+    assert.match(text, /no per-finding annotations/u);
+    assert.doesNotMatch(text, /^::/mu);
   });
 });

@@ -10,12 +10,11 @@ What the Action does, in one run:
    directory — or uses your project's own install;
 2. runs breaklint once over the HTML paths you give it with the runner's Chrome, and writes the
    canonical JSON report;
-3. renders SARIF, JUnit and Markdown from that report, appends the Markdown to the job summary and
-   prints the console report to the log;
+3. renders SARIF, JUnit and Markdown from that report, appends the Markdown to the job summary,
+   marks each finding at its source line and prints the console report to the log;
 4. ends the step with breaklint's own exit code, or passes it.
 
-Two rules fail a build by default; every other rule is an uncalibrated warning that gates only
-with `fail-on: warn` ([known limits](known-limits.md)).
+Two rules fail a build by default; the others warn, and gate only with `fail-on: warn`.
 
 ## The workflow
 
@@ -108,9 +107,8 @@ Security for code scanning.
 step passes on exit 1 with a warning). `fail-on: never` instead changes breaklint's own gate, so
 the exit code no longer shows findings.
 
-The Action's path expansion requires Bash 4 or newer with globstar (GitHub's Ubuntu runner has
-it; macOS `/bin/bash` 3.2 does not). Without it, a failed install, an unsupported runner or a
-missing report, the Action ends with exit 3; an invalid input is exit 2.
+Path expansion needs Bash 4 with globstar (macOS `/bin/bash` 3.2 lacks it). Without it, a
+failed install, an unsupported runner or a missing report ends with exit 3; an invalid input, 2.
 
 ## Inputs
 
@@ -126,6 +124,7 @@ missing report, the Action ends with exit 3; an invalid input is exit 2.
 | `chrome-path` | `$BREAKLINT_CHROME`, else `google-chrome` | absolute path to Chrome |
 | `use-project-install` | `false` | `true` uses `node_modules/breaklint` from your own lockfile |
 | `breaklint-tarball` | none | an `npm pack` tarball to install instead, e.g. a release candidate |
+| `annotations` | `true` | marks each finding at its source line (`--format github`) |
 
 
 ## Outputs

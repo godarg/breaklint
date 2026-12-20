@@ -23,6 +23,7 @@ export interface ActionInputs {
   chromePath: string;
   useProjectInstall: boolean;
   tarball: string;
+  annotations: boolean;
 }
 
 export function parseActionInputs(raw: string | undefined): ActionInputs;
@@ -47,4 +48,5 @@ export function shadowingPeers(cwd: string): { name: string; dir: string; versio
 export function main(): Promise<void>;
 export const REPORTER_MODULE: string;
 export const PUBLIC_FORMAT_EXPORT: string;
+export function emitAnnotations(reporters: { render(report: unknown, format: string): string }, report: unknown): boolean;
 export function loadReporters(root: string): Promise<{ render(report: unknown, format: string, options?: { colour?: boolean }): string; source: "public" | "legacy" }>;

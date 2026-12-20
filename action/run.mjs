@@ -75,6 +75,7 @@ export const INPUT_DEFAULTS = Object.freeze({
   "chrome-path": "",
   "use-project-install": "false",
   "breaklint-tarball": "",
+  "annotations": "true",
 });
 
 /** Exits that say the check did not run or judged too little. None of them may pass a step. */
@@ -211,6 +212,10 @@ function validateInputs(inputs) {
   if (tarball !== "" && !tarball.endsWith(".tgz")) {
     throw usage(`input 'breaklint-tarball' must name an npm pack tarball ending in .tgz; got '${tarball}'.`);
   }
+  const annotations = inputs["annotations"];
+  if (annotations !== "true" && annotations !== "false") {
+    throw usage(`input 'annotations' must be 'true' or 'false'; got '${annotations}'.`);
+  }
   const chrome = inputs["chrome-path"];
   if (chrome !== "" && !isAbsolute(chrome)) {
     throw usage(`input 'chrome-path' must be an absolute path; got '${chrome}'.`);
@@ -226,6 +231,7 @@ function validateInputs(inputs) {
     chromePath: chrome,
     useProjectInstall: useProjectInstall === "true",
     tarball,
+    annotations: annotations === "true",
   };
 }
 
@@ -722,6 +728,7 @@ async function runAction(inputs) {
   writeFileSync(files.junit, rendered.junit);
   writeFileSync(files.markdown, rendered.markdown);
   printUntrusted(reporters.render(report, "console", { colour: false }));
+  if (inputs.annotations) emitAnnotations(reporters, report);
 
   setOutput("verdict", report.runVerdict);
   setOutput("report-json", files.json);
@@ -740,6 +747,25 @@ async function runAction(inputs) {
     );
   }
   finish(status, inputs.failOnExit, summaryText(rendered.summary, trailer));
+}
+
+/**
+ * One `::error` / `::warning` per finding at its source location, from breaklint's own `github`
+ * format, so a pull request shows each finding on the line that produced it. The projection
+ * escapes every document-supplied string, and it is written after the stop-commands block ends,
+ * where the runner reads workflow commands. A breaklint older than 0.12.0 has no `github` format;
+ * the run then goes on without annotations and says so once.
+ */
+export function emitAnnotations(reporters, report) {
+  let text;
+  try {
+    text = reporters.render(report, "github");
+  } catch (error) {
+    process.stdout.write(`breaklint Action: no per-finding annotations (${error instanceof Error ? error.message : String(error)}); this breaklint has no github format.\n`);
+    return false;
+  }
+  process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
+  return true;
 }
 
 function isSameFile(a, b) {

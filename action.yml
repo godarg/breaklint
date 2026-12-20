@@ -60,6 +60,10 @@ inputs:
     description: "`true` runs the breaklint (and peers) your own lockfile installed in node_modules, instead of installing the version this Action ref pins."
     required: false
     default: "false"
+  annotations:
+    description: "`true` (default) marks each finding at its source line in the pull request, from breaklint's `github` format (0.12.0 or newer). `false` keeps only the summary annotation."
+    required: false
+    default: "true"
   breaklint-tarball:
     description: Path to an `npm pack` tarball of breaklint to install instead of the pinned registry version, e.g. to gate on a release candidate.
     required: false
