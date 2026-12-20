@@ -150,7 +150,23 @@ function documentReport(report: Rec): void {
   array(config.activeRules, "config.activeRules").forEach((rule, index) => text(rule, `config.activeRules[${index}]`));
   record(report.environment, "environment");
   array(report.findings, "findings").forEach((finding, index) => documentFinding(finding, `findings[${index}]`));
-  array(report.evaluations, "evaluations").forEach((evaluation, index) => documentEvaluation(evaluation, `evaluations[${index}]`));
+  // Reports 4 and 5 carry a root copy of `documents[].evaluations`; Report 6 dropped it and states
+  // its exit causes in `summary.exitReasons` instead.
+  if (report.schemaVersion === 4 || report.schemaVersion === 5) {
+    array(report.evaluations, "evaluations").forEach((evaluation, index) => documentEvaluation(evaluation, `evaluations[${index}]`));
+  } else {
+    if (report.evaluations !== undefined) throw new ShapeError("evaluations: Report 6 carries evaluations only in documents[].evaluations");
+    array(record(report.summary, "summary").exitReasons, "summary.exitReasons").forEach((item, index) => {
+      const path = `summary.exitReasons[${index}]`;
+      const reason = record(item, path);
+      for (const key of ["code", "detail", "hint"]) text(reason[key], `${path}.${key}`);
+      oneOf(reason.verdict, RUN_VERDICTS, `${path}.verdict`);
+      oneOf(reason.exitCode, EXIT_CODES, `${path}.exitCode`);
+      nullableText(reason.ruleId, `${path}.ruleId`);
+      nullableText(reason.document, `${path}.document`);
+      finite(reason.count, `${path}.count`);
+    });
+  }
   array(report.documents, "documents").forEach((item, index) => {
     const path = `documents[${index}]`;
     const document = record(item, path);

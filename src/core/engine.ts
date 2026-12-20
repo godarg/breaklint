@@ -413,6 +413,15 @@ export function gateTriggeredBy(findings: readonly Finding[], failOn: FailOn): "
   return null;
 }
 
+/**
+ * Whether this one finding reaches the configured gate: non-experimental, and of a severity the
+ * `failOn` level gates. The predicate `gateTriggeredBy` applies to a whole list.
+ */
+export function isGatingFinding(finding: Pick<Finding, "experimental" | "severity">, failOn: FailOn): boolean {
+  if (finding.experimental || failOn === "never") return false;
+  return finding.severity === "error" || (failOn === "warn" && finding.severity === "warn");
+}
+
 /** What the gate *would* have said. Reported next to the verdict when something else decided. */
 export function gateCandidate(findings: readonly Finding[]): "error" | "warn" | null {
   const counts = tally(findings);

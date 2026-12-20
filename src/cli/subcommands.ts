@@ -8,7 +8,8 @@ import { writeReportBundle } from "../api/bundle.ts";
 import { physicalPath } from "../api/output-path.ts";
 import { UsageError } from "../config/resolve.ts";
 import type { Report } from "../core/types.ts";
-import type { ReadableScreenReport } from "../web/types.ts";
+import { READABLE_SCREEN_REPORT_SCHEMA_VERSIONS, type ReadableScreenReport } from "../web/types.ts";
+import { READABLE_REPORT_SCHEMA_VERSIONS } from "../core/enums.ts";
 import { err, notice, out } from "./out.ts";
 import { assertReadableReport } from "./report-input.ts";
 
@@ -50,7 +51,8 @@ function readReportFile(path: string, label: string, accept: "document" | "docum
   try {
     return assertReadableReport(raw, accept);
   } catch (error) {
-    const wanted = accept === "document" ? "document report of schema 4 or 5" : "document report of schema 4 or 5, or a screen report of schema 1 or 2";
+    const documents = `document report of schema ${READABLE_REPORT_SCHEMA_VERSIONS.join(", ")}`;
+    const wanted = accept === "document" ? documents : `${documents}, or a screen report of schema ${READABLE_SCREEN_REPORT_SCHEMA_VERSIONS.join(", ")}`;
     throw new UsageError(`${label} is not a breaklint report (${path}): ${error instanceof Error ? error.message : String(error)}; expected a ${wanted}.`);
   }
 }
@@ -234,7 +236,7 @@ function subcommandHelp(name: string): string {
   if (name === "compare") {
     return `usage: breaklint compare <before.json> <after.json> [--out <file>] [--repository <dir>] [--fail-on-new]
 
-Compares two compatible canonical breaklint document reports (schema 4 or 5) and emits a canonical
+Compares two compatible canonical breaklint document reports (schema 4, 5 or 6) and emits a canonical
 JSON comparison. A finding can be matched across the two reports only when it carries a stable
 identity, which producer-bound runs (checkProducedDocuments) record; findings of a plain CLI run
 compare as "unmatchable".

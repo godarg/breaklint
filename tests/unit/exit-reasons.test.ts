@@ -1,0 +1,98 @@
+import { strict as assert } from "node:assert";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+
+import { compareReports, createContextPack, renderReport } from "../../src/index.ts";
+import { runDocument } from "../../src/core/engine.ts";
+import { computeExitReasons, exitReasonsOf } from "../../src/core/exit-reasons.ts";
+import { READABLE_REPORT_SCHEMA_VERSIONS, REPORT_SCHEMA_VERSION } from "../../src/core/enums.ts";
+import type { Report } from "../../src/core/types.ts";
+import { render } from "../../src/report/index.ts";
+import { asStoredReport5 } from "../fixtures/legacy-reports.ts";
+import { cli, demoReport, withRaisedFloor } from "../fixtures/exit-reason-reports.ts";
+
+describe("stated exit reasons (Report 6)", () => {
+  it("names the errors behind an exit 4 in the JSON, ordered by verdict precedence", () => {
+    const run = withRaisedFloor((config) => cli(["--demo", "--config", config, "--format", "json"]));
+    assert.equal(run.code, 4);
+    const report = JSON.parse(run.stdout) as Report;
+    assert.equal(report.schemaVersion, 6);
+    assert.equal(report.runVerdict, "insufficient-coverage");
+    // Until Report 5 this was null under exit 4, and the two errors were named on no surface.
+    assert.equal(report.summary.gateTriggeredBy, "error");
+    const reasons = report.summary.exitReasons!;
+    assert.deepEqual(reasons.map((reason) => [reason.code, reason.verdict, reason.exitCode, reason.ruleId, reason.count]), [
+      ["coverage/below-floor", "insufficient-coverage", 4, "layout/orphaned-continuation-page", 1],
+      ["gate/error", "findings", 1, "layout/unbreakable-block-too-tall", 1],
+      ["gate/error", "findings", 1, "svg/text-overflows-viewport", 1],
+    ]);
+    for (const reason of reasons) {
+      assert.equal(reason.document, "examples/demo.html");
+      assert.ok(reason.detail.length > 0 && reason.hint.length > 0);
+    }
+    assert.match(reasons[0]!.detail, /^4 of 5 applicable candidates measured \(80%\); floor 100%$/u);
+  });
+
+  it("derives the same reasons for a stored Report 5 and states none for a clean run", () => {
+    const report = demoReport();
+    const five = asStoredReport5(report);
+    assert.equal(five.summary.exitReasons, undefined);
+    assert.equal(five.summary.gateTriggeredBy, null, "a Report 5 wrote null under exit 4");
+    assert.deepEqual(exitReasonsOf(five), report.summary.exitReasons);
+    assert.match(render(five, "html"), /class="exit-reason">why exit 4: layout\/orphaned-continuation-page below its coverage floor/u);
+    const clean = computeExitReasons({ inputsFound: 1, failOn: "error", documents: [{ ...report.documents[0]!, verdict: "clean", findings: [],
+      coverage: { "layout/widow": { ...report.documents[0]!.coverage["layout/widow"]!, ok: true } } }] });
+    assert.deepEqual(clean, []);
+    assert.deepEqual(computeExitReasons({ inputsFound: 0, failOn: "error", documents: [] }).map((reason) => reason.code), ["coverage/no-input"]);
+  });
+
+  it("attributes a document that never measured to its infrastructure failure, not to coverage", () => {
+    const outcome = runDocument({ path: "broken.html", snapshot: null, infrastructure: [{ kind: "pagination-aborted", detail: "Paged.js threw", measured: null }] },
+      { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} });
+    const reasons = computeExitReasons({ inputsFound: 1, failOn: "error", documents: [outcome.report] });
+    assert.deepEqual(reasons.map((reason) => [reason.code, reason.exitCode]), [["infrastructure/pagination-aborted", 3]]);
+  });
+});
+
+describe("Report 6 migration", () => {
+  it("drops the root evaluations copy, which was byte-identical to documents[].evaluations", () => {
+    const six = demoReport();
+    assert.equal(REPORT_SCHEMA_VERSION, 6);
+    assert.deepEqual([...READABLE_REPORT_SCHEMA_VERSIONS], [4, 5, 6]);
+    assert.equal("evaluations" in six, false);
+    const five = asStoredReport5(six);
+    assert.equal(JSON.stringify(five.evaluations), JSON.stringify(six.documents.flatMap((document) => document.evaluations)));
+    assert.ok(JSON.stringify(six).length < JSON.stringify(five).length);
+  });
+
+  it("reads a stored Report 5 exactly like the Report 6 it was written from", async () => {
+    const six = demoReport();
+    const five = asStoredReport5(six);
+    assert.deepEqual((await compareReports(five, six)).results, (await compareReports(six, six)).results);
+    const { canonicalReport: a, ...fromFive } = createContextPack(five);
+    const { canonicalReport: b, ...fromSix } = createContextPack(six);
+    assert.deepEqual([a.schemaVersion, b.schemaVersion], [5, 6]);
+    assert.deepEqual(fromFive, fromSix);
+    assert.equal(renderReport(five), renderReport(six), "the public HTML view reads both shapes alike");
+    assert.match(render(five, "html"), /class="exit-reason">why exit 4: layout\/orphaned-continuation-page below its coverage floor/u);
+  });
+
+  it("the CLI subcommands accept Report 5 and Report 6 and refuse a Report 6 with a root copy", () => {
+    const dir = mkdtempSync(join(tmpdir(), "breaklint-report6-"));
+    try {
+      const six = demoReport();
+      const files = { five: asStoredReport5(six), six, forged: { ...six, evaluations: asStoredReport5(six).evaluations } };
+      for (const [name, report] of Object.entries(files)) writeFileSync(join(dir, `${name}.json`), JSON.stringify(report));
+      for (const name of ["five", "six"]) {
+        assert.equal(cli(["context", join(dir, `${name}.json`), "--out", join(dir, `${name}-context.json`)]).code, 0, name);
+        assert.equal(cli(["compare", join(dir, `${name}.json`), join(dir, "six.json"), "--out", join(dir, `${name}-cmp.json`)]).code, 4, name);
+      }
+      const forged = cli(["context", join(dir, "forged.json"), "--out", join(dir, "forged-context.json")]);
+      assert.equal(forged.code, 2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -3,6 +3,7 @@ import { LABELS } from "./mandatory.ts";
 import { buildHtmlReportModel } from "./html-model.ts";
 import { REPORT_HTML_STYLES } from "./html-styles.ts";
 import { projectDecisions, type ReportDecisions } from "./decisions.ts";
+import { whyExitLine } from "./exit.ts";
 
 /**
  * A CSS string literal for text the report does not control (the run id is caller-supplied through
@@ -381,6 +382,7 @@ export function renderHtml(report: Report): string {
   <span class="state-marker">${esc(model.status.marker)} · EXIT ${exitCode(report.exitCode)}</span>
   <h1 id="report-title">${esc(model.status.title)}</h1>
   <p class="status-sentence">${esc(model.status.sentence)}</p>
+  <p class="exit-reason">${esc(whyExitLine(report))}</p>
   <p class="gate-effect"><span>Gate effect</span><strong>${esc(model.status.gate)}</strong></p>
 </header>
 ${renderContents(model, decisions)}

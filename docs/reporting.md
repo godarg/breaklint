@@ -113,9 +113,10 @@ identical across operating systems.
 ## Context packs, bundles and comparisons
 
 Three subcommands, and the matching API functions, work on finished reports. They accept a
-canonical document report — readers accept Report 4 and 5 — and `context` and `bundle` also
+canonical document report — readers accept Report 4, 5 and 6 — and `context` and `bundle` also
 accept the separate screen-report profile (readers accept Screen 1 and 2). They never acquire
-documents, start a browser, or turn report strings into commands.
+documents, start a browser, or turn report strings into commands. Target evaluations live in
+`documents[].evaluations`; a legacy Report 5 also carries a root copy, which readers still accept.
 
 ```sh
 breaklint context report.json --out context.json

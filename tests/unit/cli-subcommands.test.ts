@@ -104,11 +104,19 @@ describe("Paket 3: Round-8 report surface follow-ups (G-148..G-151)", () => {
     assert.match(findingsHtml, /in coverage base/u);
     assert.match(findingsHtml, /\.finding-navigation \{ display: none; \}/u);
 
+    // Report 6: errors behind a partial run still name the gate severity, and the exit line says
+    // which cause decided. Until Report 5 the gate read "none (finding gate)" here and the errors
+    // were named on no human surface; that wording now remains for a partial run without them.
     const infraHtml = renderHtml(infrastructureReportState());
-    assert.match(infraHtml, /none \(finding gate\)/u);
+    assert.match(infraHtml, /<dt>gate triggered by<\/dt><dd>error<\/dd>/u);
+    assert.match(infraHtml, /class="exit-reason">why exit 3: checker-crashed in examples\/demo\.html; behind it: [^<]*gating error finding/u);
     assert.match(infraHtml, /Document verdict: infrastructure \(partial run\)/u);
+    const ungated = infrastructureReportState();
+    ungated.summary.gateTriggeredBy = null;
+    assert.match(renderHtml(ungated), /none \(finding gate\)/u);
 
     const covHtml = renderHtml(insufficientCoverageReportState());
-    assert.match(covHtml, /none \(finding gate\)/u);
+    assert.match(covHtml, /<dt>gate triggered by<\/dt><dd>error<\/dd>/u);
+    assert.match(covHtml, /class="exit-reason">why exit 4: layout\/widow below its coverage floor/u);
   });
 });

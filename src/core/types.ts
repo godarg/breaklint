@@ -762,6 +762,29 @@ export interface ReportConfig {
   network: { mode: NetworkMode; allowed: string[]; blocked: number };
 }
 
+/**
+ * One stated cause of the run's exit code (Report 6). `summary.exitReasons` lists every cause that
+ * contributes, strongest verdict first: the entries whose `verdict` equals `runVerdict` decided the
+ * exit code; later entries are causes that stand behind it (for example error findings under an
+ * exit-4 coverage shortfall) and decide the exit once the stronger cause is gone. Empty exactly
+ * when the run is clean.
+ */
+export interface ExitReason {
+  /** Stable machine code: `infrastructure/<event kind>`, `coverage/<cause>` or `gate/<severity>`. */
+  code: string;
+  /** The verdict this cause produces on its own. */
+  verdict: Exclude<RunVerdict, "clean">;
+  /** The exit code of that verdict. */
+  exitCode: 1 | 2 | 3 | 4;
+  ruleId: string | null;
+  document: string | null;
+  /** Events, unmeasured applicable candidates, unbound pages or gating findings behind the cause. */
+  count: number;
+  detail: string;
+  /** A reading hint, not a tested repair. */
+  hint: string;
+}
+
 export interface ReportSummary {
   error: number;
   warn: number;
@@ -769,10 +792,17 @@ export interface ReportSummary {
   experimental: number;
   suppressed: number;
   ambiguousGroups: number;
-  /** What moved the verdict — not what findings existed. Null when coverage or infra decided. */
+  /**
+   * The severity of the findings that reach the configured gate (`failOn`), whatever verdict
+   * decided the run. Since Report 6 it is set under `infrastructure` and `insufficient-coverage`
+   * too, so errors behind an exit 3 or 4 stay visible; `exitReasons` says which cause decided.
+   * Reports 4 and 5 set it only when the finding gate decided the verdict.
+   */
   gateTriggeredBy: "error" | "warn" | null;
-  /** What the finding gate *would* have said, had it been the deciding factor. */
+  /** What the finding gate *would* have said under `failOn: warn`. */
   gateCandidate: "error" | "warn" | null;
+  /** Report 6: every cause of the exit code, in verdict precedence. Absent on Reports 4 and 5. */
+  exitReasons?: ExitReason[];
 }
 
 export interface Report {
@@ -797,8 +827,11 @@ export interface Report {
   config: ReportConfig;
   documents: DocumentReport[];
   findings: Finding[];
-  /** Canonical, flattened positive/negative target decisions from documents. */
-  evaluations: TargetEvaluation[];
+  /**
+   * Legacy Reports 4 and 5 only: a byte-identical flattened copy of `documents[].evaluations`.
+   * Report 6 no longer writes it; read `documents[].evaluations` (see `reportEvaluations`).
+   */
+  evaluations?: TargetEvaluation[];
   summary: ReportSummary;
 }
 

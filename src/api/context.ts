@@ -7,6 +7,7 @@ import type { Finding, Report, StableTargetIdentity } from "../core/types.ts";
 import { READABLE_SCREEN_REPORT_SCHEMA_VERSIONS, type ReadableScreenReport, type ScreenFinding } from "../web/types.ts";
 import type { ReportComparison } from "./compare.ts";
 import { READABLE_REPORT_SCHEMA_VERSIONS, RUN_VERDICTS } from "../core/enums.ts";
+import { reportEvaluations } from "../core/exit-reasons.ts";
 
 /**
  * Context-pack schema. 2 adds the required `whatWasNotMeasured` key and the `fingerprint`,
@@ -183,7 +184,7 @@ function repairOptions(finding: Finding): readonly string[] {
 }
 
 function evaluationFor(report: Report, finding: Finding) {
-  const matches = report.evaluations.filter((entry) => entry.ruleId === finding.ruleId && entry.targetRef.nodeKey === finding.target.nodeKey && entry.targetRef.fragmentIndex === finding.target.fragmentIndex);
+  const matches = reportEvaluations(report).filter((entry) => entry.ruleId === finding.ruleId && entry.targetRef.nodeKey === finding.target.nodeKey && entry.targetRef.fragmentIndex === finding.target.fragmentIndex);
   const evaluation = matches.length === 1 ? matches[0]! : null;
   return evaluation ? { status: evaluation.status, reason: evaluation.reason, predicate: evaluation.predicate, measurements: evaluation.measurements, complete: matches.length === 1 } : null;
 }
@@ -283,13 +284,17 @@ const verdictKnown = (value: unknown): boolean => (RUN_VERDICTS as readonly unkn
  * a stamped report missing `documents` was a TypeError, one missing its verdict an empty report
  * without a legacy mark, and `coverage[rule].notMeasured: [null]` a TypeError deep in the pack.
  */
+const legacyRootEvaluations = (raw: Record<string, unknown>): boolean => raw.schemaVersion === 4 || raw.schemaVersion === 5;
+
 function projectableDocument(raw: Record<string, unknown>): boolean {
   return verdictKnown(raw.runVerdict) &&
     records(raw.findings, (finding) => typeof finding.runFindingId === "string" &&
       [finding.stableIdentity, finding.evidence, finding.measurement, finding.target, finding.originalSource].every((part) => asRecord(part) !== null) &&
       Array.isArray(asRecord(finding.originalSource)?.candidates)) &&
-    records(raw.evaluations, (evaluation) => asRecord(evaluation.targetRef) !== null) &&
+    // Reports 4 and 5 carry a root copy of the evaluations; Report 6 carries them per document only.
+    (legacyRootEvaluations(raw) ? records(raw.evaluations, (evaluation) => asRecord(evaluation.targetRef) !== null) : raw.evaluations === undefined) &&
     records(raw.documents, (document) => records(document.findings) && records(document.infrastructure) && records(document.notMeasured) &&
+      (legacyRootEvaluations(raw) || records(document.evaluations, (evaluation) => asRecord(evaluation.targetRef) !== null)) &&
       asRecord(document.coverage) !== null &&
       Object.values(asRecord(document.coverage)!).every((row) => asRecord(row) !== null && records(asRecord(row)!.notMeasured)));
 }
