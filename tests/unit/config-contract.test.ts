@@ -106,13 +106,13 @@ describe("Configuration Contract v1", () => {
    * notion of "enabled" but the rule list an engine would actually run (`activeRules`) and its
    * complement (`disabledRuleIds`), which is what a report prints.
    */
-  it("keeps the six off-by-default rules disabled while preserving explicit enablement", () => {
+  it("keeps the four off-by-default rules disabled while preserving explicit enablement", () => {
     const OFF = "layout/half-empty-page";
 
     const defaults = resolve();
     assert.equal(defaults.activeRules.some((rule) => rule.id === OFF), false, "default profile still runs it");
-    assert.deepEqual(defaults.disabledRuleIds, [OFF, "figure/caption-separated", "figure/dangling-reference", "layout/table-header-not-repeated", "layout/table-column-drift", "layout/empty-box-fragment"], "six measured registry rules are off by default");
-    assert.equal(defaults.activeRules.length, ALL_RULES.length - 6);
+    assert.deepEqual(defaults.disabledRuleIds, [OFF, "figure/caption-separated", "figure/dangling-reference", "layout/empty-box-fragment"], "four measured registry rules are off by default");
+    assert.equal(defaults.activeRules.length, ALL_RULES.length - 4);
     assert.equal(defaults.sources[configPointer("rules", OFF, "enabled")], "default");
 
     const strict = resolve({ profile: "strict" });
@@ -140,6 +140,18 @@ describe("Configuration Contract v1", () => {
     assert.equal(byOptionsOnly.activeRules.some((rule) => rule.id === OFF), true, "an options object must not leave the rule off");
     assert.equal(byOptionsOnly.optionsByRule[OFF]!.minNetFill, 0.4);
     assert.equal(byOptionsOnly.sources[configPointer("rules", OFF, "enabled")], "config");
+  });
+
+  it("runs the two table checks by default at floor 0, so a document of tables they cannot follow does not end exit 4", () => {
+    for (const id of ["layout/table-header-not-repeated", "layout/table-column-drift"]) {
+      const defaults = resolve();
+      assert.equal(defaults.activeRules.some((rule) => rule.id === id), true, `${id} runs by default`);
+      assert.equal(defaults.coverageFloorsByRule[id], 0, `${id}: default floor`);
+      assert.equal(resolve({ profile: "strict" }).coverageFloorsByRule[id], 1, `${id}: strict floor`);
+      assert.equal(resolve({ coverageFloors: { [id]: 0.5 } }).coverageFloorsByRule[id], 0.5, `${id}: a config may raise it`);
+    }
+    // Every other warning rule keeps the severity floor.
+    assert.equal(resolve().coverageFloorsByRule["layout/widow"], 0.5);
   });
 
   it("lets CLI rule selection override file enablement", () => {

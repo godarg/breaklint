@@ -79,8 +79,30 @@ export interface ProfileDefinition {
  *
  * `layout/empty-box-fragment` (0.12.0) is off for a different reason: it was built from a blind
  * panel's finding on our own products and has not yet had its own findings judged on that corpus.
+ * The two figure rules are off because they never fired there, so nothing says how they read.
+ *
+ * `layout/table-header-not-repeated` and `layout/table-column-drift` were off until 0.12.0 for
+ * want of evidence, not for evidence against them. The model panel of 0.12.0 (docs/model-panel.md,
+ * src/rules/model-panel.ts) confirmed nearly all of their findings on ten printed guides, so they
+ * run by default from 0.12.0 on. That is a reading of precision on one corpus, not a calibration.
  */
-export const OFF_BY_DEFAULT_RULE_IDS: ReadonlySet<string> = new Set(["layout/half-empty-page", "figure/caption-separated", "figure/dangling-reference", "layout/table-header-not-repeated", "layout/table-column-drift", "layout/empty-box-fragment"]);
+export const OFF_BY_DEFAULT_RULE_IDS: ReadonlySet<string> = new Set(["layout/half-empty-page", "figure/caption-separated", "figure/dangling-reference", "layout/empty-box-fragment"]);
+
+/**
+ * Default-profile coverage floors that differ from the severity's floor.
+ *
+ * The table rules measure only tables of a structure they can follow: simple `colspan` rows, no
+ * `rowspan`, a header that exists. A document whose tables are all of another kind would decline
+ * every candidate and, at the warning floor of 0.5, end with exit 4 — a run that found nothing
+ * wrong stopped because a rule that was not asked for by name could not look. Turned on by
+ * default in 0.12.0, they therefore start at floor 0 there: every decline stays listed in
+ * `notMeasured` and in the report's declined candidates, it just does not decide the exit code.
+ * `profile: "strict"` (floor 1) and an explicit `coverageFloor` in the config are unchanged.
+ */
+export const DEFAULT_PROFILE_COVERAGE_FLOORS: Readonly<Record<string, number>> = Object.freeze({
+  "layout/table-header-not-repeated": 0,
+  "layout/table-column-drift": 0,
+});
 
 export const PROFILES: Readonly<Record<ProfileName, ProfileDefinition>> = Object.freeze({
   default: Object.freeze({
@@ -96,8 +118,8 @@ export const PROFILES: Readonly<Record<ProfileName, ProfileDefinition>> = Object
   }),
 });
 
-export function defaultCoverageFloor(rule: Rule): number {
-  return COVERAGE_FLOOR_BY_SEVERITY[rule.severity];
+export function defaultCoverageFloor(rule: Pick<Rule, "id" | "severity">): number {
+  return DEFAULT_PROFILE_COVERAGE_FLOORS[rule.id] ?? COVERAGE_FLOOR_BY_SEVERITY[rule.severity];
 }
 
 export function configPointer(...segments: string[]): string {

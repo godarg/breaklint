@@ -31,7 +31,7 @@ error svg/text-overflows-viewport  page 5
   detail     This text extends 72.00 px beyond the SVG viewport …
   …
 
-inputs found: 1 · pages analysed: 5 · rules run: 12 · …
+inputs found: 1 · pages analysed: 5 · rules run: 14 · …
 ```
 
 **No threshold is calibrated:** fixtures show that each rule does what it says, not that its
@@ -105,7 +105,7 @@ options, rules and exceptions: [screen checks](https://github.com/godarg/breakli
 
 ## What is checked
 
-Print: eighteen rules. Two fail a build by default; the others warn, and six run only when enabled.
+Print: eighteen rules. Two fail a build by default; the others warn, and four run only when enabled.
 
 | rule | measures | default |
 |---|---|---|
@@ -124,8 +124,8 @@ Print: eighteen rules. Two fail a build by default; the others warn, and six run
 | [`layout/half-empty-page`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-half-empty-page.md) | a page left mostly empty (experimental, never gates) | off |
 | [`figure/caption-separated`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/figure-caption-separated.md) | a figure or table on another page than its caption | off |
 | [`figure/dangling-reference`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/figure-dangling-reference.md) | a local figure link without a target | off |
-| [`layout/table-header-not-repeated`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-table-header-not-repeated.md) | a continued table without its header | off |
-| [`layout/table-column-drift`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-table-column-drift.md) | continued columns shifting against the header | off |
+| [`layout/table-header-not-repeated`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-table-header-not-repeated.md) | a continued table without its header || warn |
+| [`layout/table-column-drift`](https://github.com/godarg/breaklint/blob/v0.11.1/docs/rules/layout-table-column-drift.md) | continued columns shifting against the header || warn |
 
 `--fail-on warn` lets warnings fail the run; `--profile strict` enables all eighteen.
 

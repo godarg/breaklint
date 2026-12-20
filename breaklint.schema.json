@@ -500,13 +500,13 @@
         },
         "layout/table-header-not-repeated": {
           "type": "number",
-          "minimum": 0.5,
+          "minimum": 0,
           "maximum": 1,
           "description": "May raise the active profile floor; runtime rejects lowering a stricter profile."
         },
         "layout/table-column-drift": {
           "type": "number",
-          "minimum": 0.5,
+          "minimum": 0,
           "maximum": 1,
           "description": "May raise the active profile floor; runtime rejects lowering a stricter profile."
         },

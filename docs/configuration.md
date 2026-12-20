@@ -66,8 +66,8 @@ There are exactly two profiles:
 
 | profile | finding gate | coverage floors | rules enabled |
 |---|---|---|---|
-| `default` | `error` | by severity: error 1, warning 0.5, info 0 | 12 of 18 rules; half-empty-page, empty-box-fragment, both figure checks and both table checks are off |
-| `strict` | `warn` | 1 for every rule | all 18 rules, including the six optional checks; experimental half-empty-page never gates |
+| `default` | `error` | by severity: error 1, warning 0.5, info 0; the two table checks 0 | 14 of 18 rules; half-empty-page, empty-box-fragment and both figure checks are off |
+| `strict` | `warn` | 1 for every rule | all 18 rules, including the four optional checks; experimental half-empty-page never gates |
 
 A config-file `failOn` can replace a profile's gate, and `--fail-on` can replace the file.
 Coverage is different: `coverageFloors` can equal or raise the active profile floor, never lower
@@ -103,7 +103,7 @@ Configuration Contract v1: every v1 file stays valid, and the new default shows 
 
 A rule value is either `true`, `false`, or an options object. `false` disables the rule; any other
 value enables it — `true`, and equally an options object, including an empty one. For the rules that
-run by default this is invisible; for any of the five off-by-default rules it means that
+run by default this is invisible; for any of the four off-by-default rules it means that
 configuring an option also turns the rule on, and a
 `{"rules": {"layout/half-empty-page": false}}` still turns it off under `strict`. The complete rule
 and option surface, including types and defaults, is in the generated
