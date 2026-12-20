@@ -129,8 +129,9 @@ describe("rule registry", () => {
     }
     // Red before the third audit round: "the other sixteen are heuristics that should not break a
     // build unless you ask them to" counted layout/half-empty-page, which is experimental and never
-    // breaks a build, whatever --fail-on asks.
-    const counted = /: (\w+) rules? carr(?:y|ies) a named proof source, and (\w+) (?:other rules? is a heuristic|others are heuristics) that should not break a build unless you ask (?:it|them) to; (\w+) experimental rules? never breaks? a build\./u.exec(message);
+    // breaks a build, whatever --fail-on asks. Red before the fourth: "never breaks a build"
+    // overstated it — a decline of the experimental rule still fails a coverage floor (exit 4).
+    const counted = /: (\w+) rules? carr(?:y|ies) a named proof source, and (\w+) (?:other rules? is a heuristic|others are heuristics) that should not break a build unless you ask (?:it|them) to; findings of (\w+) experimental rules? never trigger exit 1 \(coverage floors still apply\)\./u.exec(message);
     assert.ok(counted, `the usage error no longer counts the rules: ${message}`);
     const proven = ALL_RULES.filter((rule) => rule.severity === "error").length;
     const experimental = ALL_RULES.filter((rule) => rule.experimental).length;
