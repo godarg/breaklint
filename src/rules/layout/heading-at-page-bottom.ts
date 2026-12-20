@@ -29,7 +29,7 @@ export const headingAtPageBottom = defineRule(
     declines: ["env/multicolumn", "env/vertical-writing", "env/invalid-measurement", "env/target-outside-page"],
     remediation: {
       advice:
-        "A heading sits at the bottom of the page with less room than the uncalibrated threshold following it. Add 'break-after: avoid;' to the heading style rule so it advances with its following content, or insert an explicit 'break-before: page;' before the heading.",
+        "A heading sits at the bottom of the page with less room than the uncalibrated threshold following it, or with only an empty fragment of the next box below it. Add 'break-after: avoid;' to the heading style rule so it advances with its following content, or insert an explicit 'break-before: page;' before the heading. If only an empty fragment follows, keep that box together with 'break-inside: avoid' instead.",
       // No trigger/remedied pair ships with this package and no gate re-runs one, so this
       // advice is untested in the sense the field defines.
       tested: false,
@@ -123,12 +123,27 @@ export const headingAtPageBottom = defineRule(
       const remaining = pageBottom - (box.y + box.height);
       const lineHeight = block.lineHeight > 0 ? block.lineHeight : block.effectiveStyle.fontSize * 1.2;
       const remainingInLines = lineHeight > 0 ? remaining / lineHeight : 0;
-      const strandedByStub = below.length === 0 && stubs.length > 0;
+      // Only when NOTHING printed between the heading and the stub: content without a record of its
+      // own (a bare <img>, text in a custom element) is no following block, but it is content after
+      // the heading. Read from the page: any visible line, of any record, starting below the
+      // heading and above the first stub, and the page's ink (text and images, PageRecord.fill),
+      // whose lowest band must end within the heading's own box.
+      const headingBottom = box.y + box.height;
+      const stubTop = Math.min(...stubs.map((b) => renderedBox(snapshot, b)?.y ?? pageBottom));
+      const onPageKeys = new Set(onPage.map((b) => b.nodeKey));
+      const lineBetween = snapshot.textLines.some((line) => line.visible && onPageKeys.has(line.blockKey)
+        && line.box.y >= headingBottom - 0.5 && line.box.y < stubTop - 0.5);
+      const inkBottom = page.contentBox.y + page.fill.vertical * page.contentBox.height;
+      // fill.vertical is rounded to 1/100 of the content height.
+      const inkBelow = page.fill.vertical > 0 && inkBottom > headingBottom + 0.005 * page.contentBox.height + 0.5;
+      const strandedByStub = below.length === 0 && stubs.length > 0 && !lineBetween && !inkBelow;
       const violated = below.length === 0 && (strandedByStub || remainingInLines < minLineHeights);
+      const followingEmpty = { name: "following-empty-fragment-count", value: stubs.length, unit: "blocks", operator: ">", threshold: 0 } as const;
       const measurements = strandedByStub
         ? [
           { name: "following-block-count", value: below.length, unit: "blocks", operator: "=", threshold: 0 },
-          { name: "following-empty-fragment-count", value: stubs.length, unit: "blocks", operator: ">", threshold: 0 },
+          followingEmpty,
+          { name: "printed-content-before-empty-fragment", value: 0, unit: "items", operator: "=", threshold: 0 },
           { name: "remaining-line-heights", value: remainingInLines, unit: "line heights", operator: null, threshold: null },
         ] as const
         : [
@@ -145,8 +160,9 @@ export const headingAtPageBottom = defineRule(
 
       const ending = strandedByStub
         ? `This heading ends page ${block.page}: below it is only an empty fragment of the box that ` +
-          `follows, whose content starts on the next page (${remainingInLines.toFixed(2)} of its own ` +
-          `line heights remain). `
+          `follows, whose content starts on the next page; the room left (${remainingInLines.toFixed(2)} ` +
+          `of its own line heights) does not count. Keep that box together, or let its first lines stay ` +
+          `with it (layout/empty-box-fragment). `
         : `This heading ends page ${block.page} with ${remainingInLines.toFixed(2)} of its own ` +
           `line heights left; the threshold is ${minLineHeights}. Heuristic: the threshold is a ` +
           `chosen default, not a calibrated one. `;
@@ -168,9 +184,10 @@ export const headingAtPageBottom = defineRule(
           fragmentIndex: block.fragmentIndex,
           boxScreen: block.box,
           source: sourceOf(snapshot, block.sid),
-          value: Number(remainingInLines.toFixed(4)),
-          threshold: minLineHeights,
-          unit: "line heights",
+          // On the stub path the measured fact is the empty fragment, not the room: 1 > 0 of them.
+          value: strandedByStub ? stubs.length : Number(remainingInLines.toFixed(4)),
+          threshold: strandedByStub ? 0 : minLineHeights,
+          unit: strandedByStub ? "empty fragments" : "line heights",
         }),
       );
     }

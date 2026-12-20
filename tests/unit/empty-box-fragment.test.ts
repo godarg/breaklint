@@ -75,6 +75,33 @@ describe("layout/empty-box-fragment", () => {
     assert.notEqual(exitCodeFor(withOrphan.verdict), 4, `verdict ${withOrphan.verdict}`);
   });
 
+  it("reports one finding for two stubs with the same box, on the one earlier in the document", () => {
+    const snapshot = sample("empty-box-fragment-trigger");
+    const outer = snapshot.blocks[0]!;
+    // A wrapper and the box it holds, without padding between them: identical boxes.
+    snapshot.blocks.push({ ...structuredClone(outer), nodeKey: "same-a", sid: "s-same", tag: "div" },
+      { ...structuredClone(snapshot.blocks[1]!), nodeKey: "same-b", sid: "s-same" });
+    snapshot.textLines.push(...snapshot.textLines.filter((line) => line.blockKey === snapshot.blocks[1]!.nodeKey)
+      .map((line) => ({ ...line, blockKey: "same-b" })));
+    const report = judge(snapshot, RULE);
+    assert.deepEqual(report.findings.map((finding) => finding.target.nodeKey), [outer.nodeKey]);
+    const excluded = report.evaluations.filter((row) => row.ruleId === RULE && row.status === "excluded");
+    assert.deepEqual(excluded.map((row) => [row.targetRef.nodeKey, row.reason]), [["same-a", "rule/target-inside-empty-fragment"]]);
+  });
+
+  it("declines a decorated fragment whose lines were not measured, instead of passing it", () => {
+    const snapshot = sample("empty-box-fragment-trigger");
+    const stub = snapshot.blocks[0]!;
+    stub.lines = null;
+    stub.notMeasuredReason = "env/invalid-measurement";
+    const report = judge(snapshot, RULE);
+    assert.deepEqual(report.findings, []);
+    const row = report.evaluations.find((entry) => entry.ruleId === RULE && entry.targetRef.nodeKey === stub.nodeKey)!;
+    assert.deepEqual([row.status, row.reason], ["not-measured", "env/invalid-measurement"]);
+    assert.deepEqual(report.notMeasured.map((entry) => [entry.reason, entry.count]), [["env/invalid-measurement", 1]]);
+    assert.equal(report.coverage[RULE]!.measured, 1, "only the continuation with its two lines was measured");
+  });
+
   it("declines a decorated stub in multicolumn flow instead of judging it", () => {
     const snapshot = sample("empty-box-fragment-trigger");
     for (const block of snapshot.blocks) block.effectiveStyle = { ...block.effectiveStyle, columns: "2" };
@@ -92,9 +119,27 @@ describe("layout/heading-at-page-bottom with an empty fragment after the heading
     assert.match(report.findings[0]!.message, /only an empty fragment of the box that follows/u);
     const row = report.evaluations.find((entry) => entry.ruleId === HEADING && entry.targetRef.nodeKey === "h1")!;
     assert.deepEqual(row.measurements.map((m) => [m.name, m.value]), [
-      ["following-block-count", 0], ["following-empty-fragment-count", 1], ["remaining-line-heights", 6.2],
+      ["following-block-count", 0], ["following-empty-fragment-count", 1],
+      ["printed-content-before-empty-fragment", 0], ["remaining-line-heights", 6.2],
     ]);
     assert.equal(row.predicate.violated, true);
+    // The finding's measurement is the empty fragment, not the room, which is above the threshold
+    // and read "6.2 > 2 line heights" next to a finding that says the heading is stranded.
+    const measurement = report.findings[0]!.measurement;
+    assert.deepEqual([measurement.value, measurement.threshold, measurement.unit], [1, 0, "empty fragments"]);
+    assert.match(report.findings[0]!.message, /does not count/u);
+  });
+
+  it("does not report it when content without a record prints between the heading and the stub", () => {
+    // An image with no record: the page's ink reaches below the heading.
+    assert.deepEqual(judge(sample("heading-bottom-clean-unrecorded-image-before-stub"), HEADING).findings, []);
+    // A visible line of another record (the section around both) between them.
+    const snapshot = sample("heading-bottom-trigger-empty-stub");
+    snapshot.blocks.push({ ...structuredClone(snapshot.blocks[0]!), nodeKey: "section", sid: "s-section", tag: "section",
+      box: { x: 48, y: 400, width: 399, height: 200 }, lines: [90] });
+    snapshot.textLines.push({ blockKey: "section", index: 90, box: { x: 48, y: 534, width: 120, height: 15 },
+      visible: true, ownText: true, width: 120, wordBoxes: null });
+    assert.deepEqual(judge(snapshot, HEADING).findings, []);
   });
 
   it("does not report it when a real block follows the stub on the same page", () => {

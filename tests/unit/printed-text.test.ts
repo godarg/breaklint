@@ -10,10 +10,15 @@
  *
  *   - by source: text inside script, style, noscript, template, title and SVG metadata
  *     (`not-rendered:<tag>`);
- *   - by the page: a run whose text the source block never printed on any of its fragments
- *     (`not-rendered:not-printed`) — a span or paragraph the stylesheet hides.
+ *   - by the page: a run placed, in document order, on text its source block did not print
+ *     (`not-rendered:not-printed`) — a span or paragraph the stylesheet hides. Of two identical
+ *     runs only the hidden one is excluded; a run whose text the page does not hold at all (a
+ *     moved footnote, text a script replaced) is measured, as before.
  *
- * The oracle is the authored HTML below and the printed text the collector would report for it,
+ * Snapshots 5–7 carry neither exclusion, so the text rules also apply the tag test to a run's
+ * `ancestorTags` themselves; a stored Snapshot 7 is re-judged below.
+ *
+ * The oracle is the authored HTML below and the printed pieces the collector would report for it,
  * written out by hand — never the assembler's own output. The live counterpart runs the same
  * classes through Chromium and Paged.js (tests/live/printed-lines.test.ts).
  */
@@ -41,25 +46,43 @@ const SOURCE = [
   '<p id="mixed">Gedruckter Text <span class="gone">mit "verstecktem" - Teil</span> endet hier.</p>',
   '<p id="split">Ein "geteiltes" Silben&shy;trennungs - Beispiel.</p>',
   '<p id="running">Kopf "läuft" - am Rand.</p>',
+  '<h2 id="runhead">Kapitel <span class="run">"Eins" - laufend</span></h2>',
+  '<p id="dupe-hidden-first"><span class="gone">"Doppelt" - gleich</span> <span>"Doppelt" - gleich</span></p>',
+  '<p id="dupe-printed-first"><span>"Zweifach" - gleich</span> <span class="gone">"Zweifach" - gleich</span></p>',
+  '<p id="moved">Text <span class="gone">weg</span> mit Fußnote<span class="note">Die "Fußnote" - verschoben.</span> davor.</p>',
   '<p id="real">Ein "echtes" Zitat - gedruckt.</p>',
   "</body></html>",
 ].join("");
 
+type Piece = [text: string, printed: boolean];
+
 /**
- * What the collector reports per fragment, by authored id: the printed text where it differs from
- * the source, or null when everything printed. `split` prints on two pages, and Paged.js cut its
- * word at the soft hyphen and appended U+2011; `running` is the in-flow original of a running
- * header, hidden in the flow and printed in the margin boxes.
+ * What the collector reports per fragment, by authored id: the block's OWN text (a nested source
+ * block's is that block's) in document order, in pieces marked printed or not. `split` prints on
+ * two pages, and Paged.js cut its word at the soft hyphen and appended U+2011. `running` is the
+ * in-flow original of a running header with a source id (`marginCopies`); `runhead` holds a running
+ * span without one, which the collector marks printed by its margin copy's data-ref. In `moved` the
+ * paginator carried the footnote span out of the paragraph into the footnote area: the page holds
+ * the paragraph without it.
  */
-const FRAGMENTS: { authorId: string; plainText: string; printedText: string | null; page: number; marginCopies?: number }[] = [
-  { authorId: "chapter", plainText: "Gedruckter Absatz. var ids … Ja", printedText: "Gedruckter Absatz.Ja", page: 1 },
-  { authorId: "chapter-text", plainText: "Gedruckter Absatz.", printedText: null, page: 1 },
-  { authorId: "gone", plainText: 'Versteckt "per Klasse" - nie gedruckt.', printedText: "", page: 1 },
-  { authorId: "mixed", plainText: 'Gedruckter Text mit "verstecktem" - Teil endet hier.', printedText: "Gedruckter Text  endet hier.", page: 1 },
-  { authorId: "split", plainText: 'Ein "geteiltes" Silben\u2011', printedText: null, page: 1 },
-  { authorId: "split", plainText: "trennungs - Beispiel.", printedText: null, page: 2 },
-  { authorId: "running", plainText: 'Kopf "läuft" - am Rand.', printedText: "", page: 1, marginCopies: 2 },
-  { authorId: "real", plainText: 'Ein "echtes" Zitat - gedruckt.', printedText: null, page: 2 },
+const FRAGMENTS: { authorId: string; plainText: string; pieces: Piece[]; page: number; marginCopies?: number }[] = [
+  { authorId: "chapter", plainText: "Gedruckter Absatz. var ids … Ja", page: 1, pieces: [
+    ['<p>Bitte "JavaScript" aktivieren - danke.</p>Titel "nie" - gedrucktBeschreibung "nie" - gedruckt', false], ["Ja", true]] },
+  { authorId: "chapter-text", plainText: "Gedruckter Absatz.", page: 1, pieces: [["Gedruckter Absatz.", true]] },
+  { authorId: "gone", plainText: 'Versteckt "per Klasse" - nie gedruckt.', page: 1, pieces: [['Versteckt "per Klasse" - nie gedruckt.', false]] },
+  { authorId: "mixed", plainText: 'Gedruckter Text mit "verstecktem" - Teil endet hier.', page: 1,
+    pieces: [["Gedruckter Text ", true], ['mit "verstecktem" - Teil', false], [" endet hier.", true]] },
+  { authorId: "split", plainText: 'Ein "geteiltes" Silben\u2011', page: 1, pieces: [['Ein "geteiltes" Silben\u2011', true]] },
+  { authorId: "split", plainText: "trennungs - Beispiel.", page: 2, pieces: [["trennungs - Beispiel.", true]] },
+  { authorId: "running", plainText: 'Kopf "läuft" - am Rand.', page: 1, marginCopies: 2, pieces: [['Kopf "läuft" - am Rand.', false]] },
+  { authorId: "runhead", plainText: 'Kapitel "Eins" - laufend', page: 1, pieces: [["Kapitel ", true], ['"Eins" - laufend', true]] },
+  { authorId: "dupe-hidden-first", plainText: '"Doppelt" - gleich "Doppelt" - gleich', page: 2,
+    pieces: [['"Doppelt" - gleich', false], [' "Doppelt" - gleich', true]] },
+  { authorId: "dupe-printed-first", plainText: '"Zweifach" - gleich "Zweifach" - gleich', page: 2,
+    pieces: [['"Zweifach" - gleich ', true], ['"Zweifach" - gleich', false]] },
+  { authorId: "moved", plainText: "Text weg mit Fußnote davor.", page: 2,
+    pieces: [["Text ", true], ["weg", false], [" mit Fußnote", true], [" davor.", true]] },
+  { authorId: "real", plainText: 'Ein "echtes" Zitat - gedruckt.', page: 2, pieces: [['Ein "echtes" Zitat - gedruckt.', true]] },
 ];
 
 const corpus = loadCorpus();
@@ -78,7 +101,8 @@ function input(fragments = FRAGMENTS): AssembleSnapshotInput {
     fragmentOrdinal.set(sid, ordinal + 1);
     return {
       ...block, nodeKey: `bl:${sid}:${ordinal}`, sid, page: fragment.page, lines: [], sourceOrder: index,
-      sourceIdentity: sid, plainText: fragment.plainText, printedText: fragment.printedText,
+      sourceIdentity: sid, plainText: fragment.plainText,
+      printSegments: fragment.pieces.map(([text, printed]) => ({ text, printed })),
       marginCopies: fragment.marginCopies ?? 0, display: fragment.marginCopies ? "none" : "block",
     };
   });
@@ -118,12 +142,14 @@ describe("text rules judge printed text only", () => {
     assert.ok(model.runs.some((run) => run.text.startsWith('Ein "echtes"') && !run.excluded));
   });
 
-  it("excludes a run its block never printed, and keeps split, soft-hyphenated and running text", () => {
+  it("excludes a run placed on unprinted text, and keeps split, soft-hyphenated, running and moved text", () => {
     const snapshot = assembleSnapshot(input());
+    const states = (text: string) => snapshot.textRuns.filter((candidate) => candidate.text.startsWith(text))
+      .map((run) => (run.excluded ? run.excludeReason : "measured"));
     const state = (text: string) => {
-      const run = snapshot.textRuns.find((candidate) => candidate.text.startsWith(text));
-      assert.ok(run, `no run starts with ${text}`);
-      return run.excluded ? run.excludeReason : "measured";
+      const found = states(text);
+      assert.equal(found.length, 1, `runs starting with ${text}`);
+      return found[0];
     };
     assert.equal(state('Versteckt "per Klasse"'), "not-rendered:not-printed");
     assert.equal(state('mit "verstecktem"'), "not-rendered:not-printed");
@@ -131,37 +157,70 @@ describe("text rules judge printed text only", () => {
     assert.equal(state(" endet hier."), "measured");
     assert.equal(state('Ein "geteiltes"'), "measured", "a run split over two fragments at a soft hyphen was dropped");
     assert.equal(state('Kopf "läuft"'), "measured", "a running header prints in the margin boxes");
+    assert.equal(state('"Eins" - laufend'), "measured", "a running span without a source id prints in the margin boxes");
     assert.equal(state('Ein "echtes"'), "measured");
     assert.equal(state("var ids"), "not-rendered:script");
+    // Two identical runs, one hidden: the hidden one is excluded, wherever it stands.
+    assert.deepEqual(states('"Doppelt" - gleich'), ["not-rendered:not-printed", "measured"]);
+    assert.deepEqual(states('"Zweifach" - gleich'), ["measured", "not-rendered:not-printed"]);
+    // A run the page does not hold at all is no evidence of hidden text: measured, as before.
+    assert.equal(state('Die "Fußnote"'), "measured", "a footnote the paginator moved out of its paragraph");
+    assert.equal(state("weg"), "not-rendered:not-printed");
+    assert.equal(state(" davor."), "measured", "the run after a moved one keeps its place");
   });
 
   for (const id of ["type/straight-quotes", "type/spaced-hyphen"]) {
     it(`${id}: no finding on unprinted text, and the exclusions stay outside coverage`, () => {
       const report = judge(assembleSnapshot(input()), id);
-      const flagged = report.findings.map((finding) => finding.target.nodeKey).sort();
-      // Printed marks remain findings: split, running and real. Nothing from the script, style,
-      // noscript, SVG metadata, the hidden paragraph or the hidden span.
       const sidOf = (authorId: string) => Object.values(buildSourceModel(injectSourceIds(SOURCE, "printed.html").html, "printed.html").blocks)
         .find((block) => block.authorId === authorId)!.sid;
-      assert.deepEqual(flagged, ["split", "running", "real"].map((authorId) => `bl:${sidOf(authorId)}:0`).sort());
-      assert.equal(report.findings.length, 3);
+      // Printed marks remain findings: split, running, the running span, the printed duplicate of
+      // each pair, the moved footnote and real. Nothing from the script, style, noscript, SVG
+      // metadata, the hidden paragraph, the hidden span or the hidden duplicates.
+      const expected = ["split", "running", "runhead", "dupe-hidden-first", "dupe-printed-first", "moved", "real"];
+      const flagged = [...new Set(report.findings.map((finding) => finding.target.nodeKey))].sort();
+      assert.deepEqual(flagged, expected.map((authorId) => `bl:${sidOf(authorId)}:0`).sort());
       assert.ok(report.findings.every((finding) => finding.ruleId === id));
       const notRendered = report.evaluations.filter((row) => row.ruleId === id && row.reason === "text-not-rendered");
-      assert.equal(notRendered.length, 7, "script, style, noscript, title, desc, hidden paragraph, hidden span");
+      assert.equal(notRendered.length, 10,
+        "script, style, noscript, title, desc, hidden paragraph, hidden span, two hidden duplicates, hidden word");
       assert.ok(notRendered.every((row) => row.status === "excluded"));
       const coverage = report.coverage[id]!;
       assert.equal(coverage.candidates, coverage.measured);
-      assert.equal(coverage.candidates, 7, "chapter-text, SVG label, mixed ×2, split, running, real");
+      assert.equal(coverage.candidates, 15,
+        "chapter-text, SVG label, mixed ×2, split, running, Kapitel, running span, two printed duplicates, moved ×3, real");
     });
   }
 
-  it("a raw snapshot without printed text counts all of its text as printed, as before", () => {
-    const legacy = input(FRAGMENTS.map(({ printedText: _printedText, ...fragment }) => ({ ...fragment, printedText: null })));
-    for (const block of legacy.raw.blocks) delete (block as { printedText?: string | null }).printedText;
+  it("a raw snapshot without print segments counts all of its text as printed, as before", () => {
+    const legacy = input();
+    for (const block of legacy.raw.blocks) delete (block as { printSegments?: unknown }).printSegments;
     const snapshot = assembleSnapshot(legacy);
     assert.ok(!snapshot.textRuns.some((run) => run.excludeReason === "not-rendered:not-printed"));
     // The source-side exclusion does not depend on the collector and still applies.
     assert.equal(snapshot.textRuns.find((run) => run.text.startsWith('Versteckt "per Klasse"'))?.excluded, false);
     assert.equal(snapshot.textRuns.find((run) => run.text.startsWith("var ids"))?.excludeReason, "not-rendered:script");
   });
+
+  for (const id of ["type/straight-quotes", "type/spaced-hyphen"]) {
+    it(`${id}: a stored Snapshot 7, which marks no run excluded, is judged without script, style or metadata text`, () => {
+      // The shape a 0.11 build wrote to disk: schema 7, every run excluded: false, no paint. Read
+      // back from JSON, as a stored snapshot is.
+      const stored = JSON.parse(JSON.stringify(assembleSnapshot(input()))) as Snapshot;
+      stored.schemaVersion = 7;
+      for (const run of stored.textRuns) {
+        run.excluded = false;
+        delete (run as { excludeReason?: string }).excludeReason;
+      }
+      for (const block of stored.blocks) delete block.paint;
+      const report = judge(stored, id);
+      assert.notEqual(report.verdict, "infrastructure", "the stored Snapshot 7 was refused");
+      const notRendered = report.evaluations.filter((row) => row.ruleId === id && row.reason === "text-not-rendered");
+      assert.equal(notRendered.length, 5, "script, style, noscript, title, desc");
+      const chapter = `bl:${Object.values(buildSourceModel(injectSourceIds(SOURCE, "printed.html").html, "printed.html").blocks)
+        .find((block) => block.authorId === "chapter")!.sid}:0`;
+      assert.deepEqual(report.findings.filter((finding) => finding.target.nodeKey === chapter), [],
+        "a finding on the chapter is a finding on its script, style or metadata text");
+    });
+  }
 });

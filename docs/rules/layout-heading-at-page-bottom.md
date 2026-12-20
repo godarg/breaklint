@@ -19,9 +19,9 @@ The threshold is chosen. Using the heading's own line height rather than a fixed
 
 A heading with a measured block under it on the same page is not reported. An empty fragment of a
 box whose content continues on the next page (no line, no image; Snapshot 8 paint facts) is not
-such a block: a heading followed only by one is reported whatever room remains, because what it
-introduces demonstrably started there and moved on. The finding records
-the count of following blocks and remaining heading-line heights. Its message names the outgoing
+such a block: a heading followed only by one, with no line or image printed between them, is
+reported whatever room remains; its measurement is the empty fragment, not the room. The finding
+records the count of following blocks and remaining heading-line heights. Its message names the outgoing
 paginator break kind and determination method, while leaving cause and author intent unknown.
 Inspect the following page and verified source before applying a keep; the threshold does not
 prove that the heading must move or that the suggested remedy will fit.
@@ -47,7 +47,7 @@ also why this rule ships with the severity it has.
 ## Remediation
 
 <!-- begin generated remediation: layout/heading-at-page-bottom -->
-A heading sits at the bottom of the page with less room than the uncalibrated threshold following it. Add 'break-after: avoid;' to the heading style rule so it advances with its following content, or insert an explicit 'break-before: page;' before the heading.
+A heading sits at the bottom of the page with less room than the uncalibrated threshold following it, or with only an empty fragment of the next box below it. Add 'break-after: avoid;' to the heading style rule so it advances with its following content, or insert an explicit 'break-before: page;' before the heading. If only an empty fragment follows, keep that box together with 'break-inside: avoid' instead.
 <!-- end generated remediation: layout/heading-at-page-bottom -->
 
 ## Examples

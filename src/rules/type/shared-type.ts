@@ -1,6 +1,7 @@
 import type { Snapshot, TextRun } from "../../core/types.ts";
 import type { RuleContext } from "../../core/rule.ts";
 import { runMatchesLocale } from "../../core/locale.ts";
+import { NON_RENDERED_TEXT_TAGS } from "../../core/enums.ts";
 
 /**
  * What the language rules never look at.
@@ -53,6 +54,9 @@ export function exclusionReason(
   documentLocale: RuleContext["documentLocale"],
 ): string | null {
   if (run.excluded && run.excludeReason?.startsWith("not-rendered:") === true) return "text-not-rendered";
+  // A Snapshot 5–7 recorded script, style and metadata text as an ordinary run (`excluded: false`):
+  // the tag test is applied here as well, so a stored snapshot gets the exclusion when re-judged.
+  if (run.ancestorTags.some((tag) => NON_RENDERED_TEXT_TAGS.has(tag.toLowerCase()))) return "text-not-rendered";
   if (isExcludedRun(run, locale, extraTags)) return "configured-or-semantic-text-exclusion";
   if (documentLocale?.typeConvention === false) return "language-without-type-convention";
   return null;

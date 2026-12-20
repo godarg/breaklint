@@ -1,0 +1,32 @@
+<!doctype html>
+<!--
+  Running elements, rendered without source ids (tests/live/printed-lines.test.ts).
+
+  THE COMPLICATION is how the collector knows that the hidden in-flow original of a running element
+  prints: Paged.js hides it with display: none and prints a copy in a margin box of every page. The
+  copies were counted by source id, and without source ids (--no-source-map) or on an element that
+  is no source block (a span inside a heading) there is none, so the original's text read as
+  hidden and its marks were never judged. Paged.js's own data-ref, which every copy keeps, ties
+  copy and original in both cases.
+
+    - running: a paragraph that runs into the top-left margin box;
+    - runhead: a heading holding a running span that runs into the top-right margin box;
+    - real: the positive control, a printed paragraph.
+-->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Running text</title>
+<style>
+  @page { size: 148mm 210mm; margin: 15mm; @top-left { content: element(head); } @top-right { content: element(chapter); } }
+  body { font-family: serif; font-size: 12px; line-height: 1.4; }
+  .runblock { position: running(head); }
+  .run { position: running(chapter); }
+</style>
+</head>
+<body>
+<p id="running" class="runblock">Kopf "läuft" - am Rand.</p>
+<h2 id="runhead">Kapitel <span class="run">"Eins" - laufend</span></h2>
+<p id="real">Ein "echtes" Zitat - gedruckt.</p>
+</body>
+</html>

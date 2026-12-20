@@ -13,7 +13,7 @@ const RULE_ID = "layout/empty-box-fragment";
  * layout/empty-box-fragment — a decorated box breaks at a page and leaves a fragment with nothing
  * in it: its border bar, background strip or shadow, and no line and no image.
  *
- * Found by a blind three-model panel on our own products, unanimously and with impact 2–3, on 2 of
+ * Found by a blind three-model panel on the maintainer's own products, unanimously and with impact 2–3, on 2 of
  * 30 random page pairs: a quotation box whose label and stamp were chained to its first paragraph
  * with `break-after: avoid`, so the paginator carried all three to the next page and left the box's
  * top padding, left bar and background behind. No rule saw it — the fragment has no line to split
@@ -37,7 +37,7 @@ export const emptyBoxFragment = defineRule(
     unit: "px",
     defaultOptions: {},
     summary: "A bordered or shaded box breaks at a page and leaves a fragment with no text or image in it.",
-    declines: ["env/multicolumn", "env/vertical-writing", "env/block-paint-unavailable"],
+    declines: ["env/multicolumn", "env/vertical-writing", "env/block-paint-unavailable", "env/invalid-measurement"],
     remediation: {
       advice:
         "A box with a border, background or shadow breaks at a page and one of its fragments holds no line and no image: an empty bar or strip, while its content continues on the other page. Keep the box together with 'break-inside: avoid' on it if it fits on one page, or start it on the next page with 'break-before: page'. Where it must flow, let its first lines stay with it: a label or stamp chained to the first paragraph with 'break-after: avoid' is carried over together with that paragraph, so drop 'break-after: avoid' from the label or stamp.",
@@ -87,8 +87,19 @@ export const emptyBoxFragment = defineRule(
         }));
         continue;
       }
-      measured += 1;
       const content = fragmentContent(snapshot, block);
+      // Paint is known but the fragment's lines are not (`lines: null`): whether it holds text is
+      // unknown, so it is declined, not counted as a measured fragment with content.
+      if (content === "unknown") {
+        const reason = "env/invalid-measurement";
+        notMeasured.push(declined({ scope: "block", ruleId: RULE_ID, reason }));
+        evaluations.push(targetEvaluation({
+          ruleId: RULE_ID, keyType: "block", nodeKey: block.nodeKey, sid: block.sid, fragmentIndex: block.fragmentIndex,
+          boxScreen: block.box, status: "not-measured", reason,
+        }));
+        continue;
+      }
+      measured += 1;
       const visibleLines = snapshot.textLines.filter((line) => line.blockKey === block.nodeKey && line.visible).length;
       // The stub must be drawn: a fragment of zero height paints no bar.
       const drawn = block.box.height > SNAPSHOT_ROUNDING_PX && block.box.width > SNAPSHOT_ROUNDING_PX;
@@ -107,9 +118,14 @@ export const emptyBoxFragment = defineRule(
     }
 
     // A stub nested in another stub on the same page is the same empty frame: one finding, on the
-    // outermost box, whose 'break-inside' decides both.
-    const outermost = empty.filter((inner) => !empty.some((outer) => outer !== inner && outer.page === inner.page
-      && contains(outer.box, inner.box) && !contains(inner.box, outer.box)));
+    // outermost box, whose 'break-inside' decides both. Two stubs with the same box (a wrapper and
+    // the box it holds, without padding between them) are one frame as well: the one earlier in
+    // the document, the outer element, is kept.
+    const order = new Map(snapshot.blocks.map((block, index) => [block.nodeKey, index] as const));
+    const encloses = (outer: BlockRecord, inner: BlockRecord): boolean => outer !== inner && outer.page === inner.page
+      && contains(outer.box, inner.box)
+      && (!contains(inner.box, outer.box) || order.get(outer.nodeKey)! < order.get(inner.nodeKey)!);
+    const outermost = empty.filter((inner) => !empty.some((outer) => encloses(outer, inner)));
     for (const block of empty) {
       if (outermost.includes(block)) continue;
       const index = evaluations.findIndex((row) => row.targetRef.nodeKey === block.nodeKey && row.status === "measured");

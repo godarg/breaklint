@@ -478,11 +478,30 @@ export function loadCorpus(): CorpusEntry[] {
         "The heading has 6.2 of its line heights below it — above the threshold — and the only " +
         "block under it is the empty first fragment of the record box it introduces, whose lines " +
         "are all on page 2. Counted as content, the stub silenced the rule on a heading three " +
-        "judges called stranded (Snapshot 8 paint facts).",
+        "judges called stranded (Snapshot 8 paint facts). The page's ink ends with the heading " +
+        "(fill.vertical 0.8: 532.8 px, the heading's box ends at 530 px).",
       snapshot: (() => {
         const stub = splitBox("q", { y: 560 });
         return snapshot({
-          pages: [page(1), page(2)],
+          pages: [page(1, { fill: { vertical: 0.8, topGap: 0.02, net: 0.75, area: 0.75 } }), page(2)],
+          blocks: [block("h1", { tag: "h2", box: box(48, 510, 399, 20), lineHeight: 20 }), ...stub.blocks],
+          textLines: stub.textLines,
+        });
+      })(),
+    },
+    {
+      name: "heading-bottom-clean-unrecorded-image-before-stub",
+      kind: "clean",
+      about: "layout/heading-at-page-bottom",
+      alsoFires: ["layout/empty-box-fragment"],
+      complication:
+        "The heading and stub of the trigger, but an image without a record of its own (a bare " +
+        "<img> in the section) prints between them: the page's ink reaches 551.9 px (fill.vertical " +
+        "0.83), below the heading's box. No following block, yet content follows the heading.",
+      snapshot: (() => {
+        const stub = splitBox("q", { y: 560 });
+        return snapshot({
+          pages: [page(1, { fill: { vertical: 0.83, topGap: 0.02, net: 0.78, area: 0.78 } }), page(2)],
           blocks: [block("h1", { tag: "h2", box: box(48, 510, 399, 20), lineHeight: 20 }), ...stub.blocks],
           textLines: stub.textLines,
         });

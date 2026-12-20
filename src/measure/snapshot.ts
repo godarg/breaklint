@@ -16,6 +16,7 @@ import {
   BREAK_CAUSE_CASCADE_HINTS,
   BREAK_CAUSE_DETERMINED_BY,
   BREAK_CAUSE_KINDS,
+  NON_RENDERED_TEXT_TAGS,
   SNAPSHOT_SCHEMA_VERSION,
 } from "../core/enums.ts";
 import type {
@@ -82,18 +83,6 @@ export interface SourceModel {
   htmlLang?: string | null;
 }
 
-/**
- * Elements whose text is part of the source but never printed: the contents of a script, a style
- * sheet, a `<noscript>` (raw text while scripting is on, which it is under Paged.js), a
- * `<template>` (parse5 keeps it outside the tree, listed for completeness), a `<title>` and SVG
- * metadata (`<desc>`, `<metadata>`; an SVG `<title>` is the same tag). A text run inside one is
- * recorded as `excluded` with `excludeReason` `not-rendered:<tag>`, so no text rule counts it.
- * Measured before: an inline `<script>` in a chapter section made `type/straight-quotes` report
- * 33, 198 and 39 "occurrences" of JavaScript string quotes on three real chapters.
- */
-export const NON_RENDERED_TEXT_TAGS: ReadonlySet<string> = new Set([
-  "script", "style", "noscript", "template", "title", "desc", "metadata",
-]);
 
 const SOURCE_BLOCK_TAGS = new Set([
   "address", "article", "aside", "blockquote", "caption", "dd", "details", "div", "dl", "dt",
@@ -401,12 +390,14 @@ interface RawBlock extends Omit<BlockRecord, "authorId" | "blockSignature" | "fr
   sourceIdentity: string;
   plainText: string;
   /**
-   * The text this fragment printed, when it differs from `plainText` after `printedKey`: text in a
-   * `display: none` or `visibility: hidden` descendant, or with no laid-out box, is absent. Null
-   * when every text node printed. Absent on raw snapshots written before the field existed, which
-   * then count all of their text as printed, as before.
+   * The fragment's own text (not that of a nested source block) in document order, in pieces
+   * marked printed or not: a text node is printed when it has a laid-out box under a shown parent
+   * (visibility and opacity), or when it lies under the hidden in-flow original of a running
+   * element. `display: none` text is listed as not printed, so that every source run has a place.
+   * Absent on raw snapshots written before the field existed, which then count all of their text
+   * as printed, as before.
    */
-  printedText?: string | null;
+  printSegments?: { text: string; printed: boolean }[];
 }
 
 /** Whitespace, soft hyphens and Paged.js's split hyphen (U+2011) never decide whether text printed. */
@@ -544,6 +535,23 @@ export const SNAPSHOT_SOURCE = `(() => {
     const sid = P.attr(el, "data-bl-sid");
     if (sid) marginCopiesBySid[sid] = (marginCopiesBySid[sid] || 0) + 1;
   }
+  // The same copies by the paginator's own mark, data-ref, which Paged.js puts on EVERY element and
+  // a clone keeps: a running element that is no source block (a <span> inside a heading) and every
+  // running element under --no-source-map carry no source id, so only data-ref ties the margin copy
+  // to its hidden in-flow original. Text under such an original is printed — in the margins.
+  const marginRefs = new Set();
+  for (const page of pagesEls) for (const el of P.all(page, ".pagedjs_margin [data-ref]")) {
+    if (!inFlow(el)) marginRefs.add(P.attr(el, "data-ref"));
+  }
+  const runningCache = new Map();
+  const printsInMargin = (el) => {
+    if (!el || P.nodeType(el) !== 1) return false;
+    if (runningCache.has(el)) return runningCache.get(el);
+    const ref = P.attr(el, "data-ref");
+    const value = (ref !== null && marginRefs.has(ref)) || printsInMargin(P.parent(el));
+    runningCache.set(el, value);
+    return value;
+  };
   const fragments = [];
   const bySidCount = {};
   for (const page of pagesEls) for (const el of P.all(page, SOURCE_BLOCK_SELECTOR)) {
@@ -558,20 +566,48 @@ export const SNAPSHOT_SOURCE = `(() => {
   const blocks = [];
   const textLines = [];
   const fonts = new Set();
+  // The text nodes under an element that can have a box: a display: none subtree has none, and
+  // neither has a script or a style sheet. Visibility is NOT decided here, because it inherits and
+  // can be overridden: p { visibility: hidden } span { visibility: visible } prints the span, and
+  // skipping the hidden paragraph's subtree lost it. Each caller asks shown() of a node's parent.
   const textNodes = (root) => {
     const out = [];
     const visit = (node) => {
       for (const child of P.children(node)) {
         if (child.nodeType === 3) { if ((P.text(child) || "").trim()) out.push(child); continue; }
         if (child.nodeType === 1 && !/^(SCRIPT|STYLE)$/u.test(child.tagName)) {
-          const childStyle = P.style(child, null);
-          if (childStyle.display === "none" || childStyle.visibility === "hidden") continue;
+          if (P.style(child, null).display === "none") continue;
           visit(child);
         }
       }
     };
     visit(root);
     return out;
+  };
+  // Whether an element's own text and paint can be seen: its computed visibility (inherited, so a
+  // visible child of a hidden parent is shown) and no opacity: 0 on it or on an ancestor (opacity
+  // is not inherited, so the ancestors are asked; memoised per element).
+  const fadedCache = new Map();
+  const faded = (el) => {
+    if (!el || P.nodeType(el) !== 1) return false;
+    if (fadedCache.has(el)) return fadedCache.get(el);
+    const value = number(P.style(el, null).opacity, 1) <= 0 || faded(P.parent(el));
+    fadedCache.set(el, value);
+    return value;
+  };
+  // Whether an element strictly between a text node and the block it is measured for has
+  // visibility: hidden or collapse.
+  const hiddenBetween = (node, el) => {
+    for (let at = P.parent(node); at && at !== el && P.nodeType(at) === 1; at = P.parent(at)) {
+      const visibility = P.style(at, null).visibility;
+      if (visibility === "hidden" || visibility === "collapse") return true;
+    }
+    return false;
+  };
+  const shown = (el) => {
+    if (!el || P.nodeType(el) !== 1) return false;
+    const st = P.style(el, null);
+    return st.visibility !== "hidden" && st.visibility !== "collapse" && !faded(el);
   };
   // The natural space of a block: the advance of one U+0020 in its own computed font, plus its
   // letter-spacing, scaled by its effective CSS zoom. It used to be read from the block's FIRST
@@ -666,20 +702,27 @@ export const SNAPSHOT_SOURCE = `(() => {
   // element, a <span style="display: block">). A line is a record's own (TextLine.ownText) when
   // some text on it has that record as its container — the fact the fragmentation rules need,
   // recorded here because a line box shared with floats on both sides cannot be told from theirs
-  // by geometry. An unrecorded float, positioned box or inline-block is transparent: its text is in
-  // the run of the container around it. An unrecorded in-flow block owns its text: its splits are
-  // not judged, and no record is judged on its lines.
+  // by geometry. An unrecorded float, positioned box or atomic inline (inline-block, inline-flex,
+  // inline-grid, inline-table) is transparent: its text is in the run of the container around it,
+  // and so is the text of any block INSIDE an unrecorded atomic inline — the children of an
+  // inline-flex or inline-grid are blockified, and taking the first one as the container made a
+  // flex badge's line nobody's own. An unrecorded in-flow block outside any atomic inline owns its
+  // text: its splits are not judged, and no record is judged on its lines.
+  const ATOMIC_INLINE_DISPLAY = /^inline-(block|flex|grid|table)$/u;
   const containerOf = (node) => {
+    // The nearest unrecorded in-flow block seen since the last atomic inline on the way up.
+    let pending = null;
     for (let at = P.parent(node); at && P.nodeType(at) === 1; at = P.parent(at)) {
       const style = P.style(at, null);
       const display = style.display;
       if (display === "contents" || display === "inline") continue;
-      if (P.closest(at, SOURCE_BLOCK_SELECTOR) === at) return at;
+      if (P.closest(at, SOURCE_BLOCK_SELECTOR) === at) return pending || at;
+      if (ATOMIC_INLINE_DISPLAY.test(display)) { pending = null; continue; }
       const inFlowBlock = !/^inline/u.test(display) && (style.float || style.cssFloat || "none") === "none"
         && style.position !== "absolute" && style.position !== "fixed";
-      if (inFlowBlock) return at;
+      if (inFlowBlock && pending === null) pending = at;
     }
-    return null;
+    return pending;
   };
   // Whitespace that collapses to one space where the text node's white-space collapses it.
   const COLLAPSING_WHITE_SPACE = { normal: true, nowrap: true };
@@ -690,19 +733,21 @@ export const SNAPSHOT_SOURCE = `(() => {
     // spacing and zoom are the block's (so no <code>, <em> or spaced <span> contributes), separated
     // only by collapsible whitespace (so no &nbsp;, no preserved double space).
     const sampleWords = [];
-    // The text this fragment prints: every text node with a laid-out, visible box. Text the source
-    // holds but the page does not (a hidden span, a visibility: hidden paragraph) is absent, and the
-    // source text runs are checked against it in Node (see printedTextOf in assembleSnapshot).
-    const printed = [];
+    // Whether each text node printed: a laid-out box and a shown parent (see printSegmentsOf).
+    const printed = new Map();
     // Text inside an atomic inline — an unrecorded inline-block, inline-flex, inline-grid or
     // inline-table such as a badge or a <kbd> key cap — sits on the line box around it, but its own
     // top is offset by the element's padding, font size and vertical-align, so grouping it by top
     // edge made it a "line" of its own. Measured: a "(5)" badge mid-line, a round "4a" legend badge
     // before a one-line caption and an "Esc" key cap at the end of a full line each became the
     // paragraph's closing line for type/short-last-line (5 of 28 findings on real products). Such
-    // text is grouped after the other text, with the line whose glyph boxes overlap the atomic
-    // element's box most; it widens that line and never moves its top or bottom. Only when no line
-    // overlaps it (a line box holding nothing but atomic inlines) does it form a line, as before.
+    // text is grouped after the other text, with the line whose glyph band the atomic element's box
+    // overlaps most, by at least half of the smaller of the two heights; it widens that line and
+    // never moves its top or bottom. Any overlap was not enough: under tight leading a badge alone
+    // on the next line touches the band above. Without such a line (a line box holding nothing but
+    // atomic inlines) it forms a line, as before. For word spacing the atomic element is ONE word,
+    // its border box, on the line it joined: its inner words sit in their own band and were lost,
+    // and the gap across the whole badge read as one wide space in justified text.
     const deferred = [];
     const atomBoxes = new Map();
     const ATOMIC_INLINE = /^inline-(block|flex|grid|table)$/u;
@@ -727,7 +772,11 @@ export const SNAPSHOT_SOURCE = `(() => {
       // element, not from the block, because a hidden block may hold a visible descendant
       // (p { visibility: hidden } span { visibility: visible } prints the span).
       const parentStyle = P.style(P.parent(node), null);
-      const nodeVisible = (parentStyle && parentStyle.visibility) !== "hidden";
+      const nodeVisible = shown(P.parent(node));
+      // Hidden text inside a hidden descendant forms no line, as before: a visibility: hidden span
+      // makes no visible line box of its own. Hidden because the block itself is hidden, it forms
+      // an invisible line (TextLine.visible false); shown again inside a hidden descendant, a line.
+      if (!nodeVisible && hiddenBetween(node, el)) { printed.set(node, false); continue; }
       let laidOut = false;
       for (const r of P.range(node)) {
         if (r.width <= 0 || r.height <= 0) continue;
@@ -741,7 +790,9 @@ export const SNAPSHOT_SOURCE = `(() => {
         entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height);
         if (!existing) groups.push(entry);
       }
-      if (laidOut && nodeVisible) printed.push(value);
+      printed.set(node, laidOut && nodeVisible);
+      // An atomic inline's words are one unit: its border box, added once it has a line.
+      if (atom) continue;
       if (ownSpacing) {
         for (const r of P.range(node)) {
           if (r.width > 0 && r.height > 0) words.push({ text: value.trim(), x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height) });
@@ -766,6 +817,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       }
     }
     const textGroups = groups.slice();
+    const lineOfAtom = new Map();
     for (const item of deferred) {
       if (!atomBoxes.has(item.atom)) atomBoxes.set(item.atom, P.rect(item.atom));
       const atomBox = atomBoxes.get(item.atom);
@@ -773,7 +825,8 @@ export const SNAPSHOT_SOURCE = `(() => {
       let host = null, best = 0;
       for (const g of textGroups) {
         const overlap = Math.min(bottom, g.bottom) - Math.max(top, g.y);
-        if (overlap > best) { best = overlap; host = g; }
+        const enough = overlap >= 0.5 * Math.min(atomBox.height, g.bottom - g.y);
+        if (overlap > 0 && enough && overlap > best) { best = overlap; host = g; }
       }
       const r = item.r;
       const existing = host || groups.find((g) => Math.abs(g.y - r.y) <= 0.5);
@@ -783,13 +836,18 @@ export const SNAPSHOT_SOURCE = `(() => {
       entry.x = Math.min(entry.x, r.x); entry.right = Math.max(entry.right, r.x + r.width);
       if (!host) { entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height); }
       if (!existing) groups.push(entry);
+      if (!lineOfAtom.has(item.atom)) lineOfAtom.set(item.atom, entry);
+    }
+    if (justify) {
+      for (const [atom, line] of lineOfAtom) {
+        const b = atomBoxes.get(atom);
+        words.push({ text: (P.text(atom) || "").replace(/\s+/gu, " ").trim(), x: round(b.x), y: round(b.y),
+          width: round(b.width), height: round(b.height), line });
+      }
     }
     groups.sort((a, b) => a.y - b.y || a.x - b.x);
-    return { groups, words: justify ? words : null, sampleWords, printedText: printed.join("") };
+    return { groups, words: justify ? words : null, sampleWords, printed };
   };
-  // Whitespace, soft hyphens and the paginator's split hyphen (U+2011, appended where Paged.js cut
-  // a word) do not decide whether a text was printed; the same normalisation runs in Node.
-  const printedKey = (value) => (value || "").replace(/[\\s\\u00ad\\u2011]+/gu, "");
 
   // Paged.js 0.4.3 marks a hyphen at a page split by appending its glyph (U+2011 unless configured;
   // breaklint never configures it) to the text node it cut and adding pagedjs_hyphen to that node's
@@ -799,7 +857,7 @@ export const SNAPSHOT_SOURCE = `(() => {
   // mark belongs to the nearest source block, never to a wrapper further out.
   const HYPHEN_GLYPH = "\\u2011";
   const boundaryHyphenOf = (el) => {
-    const nodes = textNodes(el);
+    const nodes = textNodes(el).filter((node) => shown(P.parent(node)));
     const last = nodes[nodes.length - 1];
     if (!last || !(P.text(last) || "").replace(/\\s+$/u, "").endsWith(HYPHEN_GLYPH)) return false;
     if (P.closest(P.parent(last), SOURCE_BLOCK_SELECTOR) !== el) return false;
@@ -813,8 +871,11 @@ export const SNAPSHOT_SOURCE = `(() => {
   // transparent when its alpha is 0, whichever notation the browser serialises it in.
   const transparent = (color) => !color || transparentPaint(color);
   const INK_SELECTOR = "img,svg,canvas,video,iframe,object,embed,input,select,textarea,button,meter,progress,hr";
-  const paintOf = (el, s) => {
+  const decorationOf = (el, s) => {
     const decoration = [];
+    // A box that is not shown paints nothing of its own: visibility: hidden (its children may still
+    // be shown, and are judged on their own) or opacity: 0 on it or an ancestor.
+    if (s.visibility === "hidden" || s.visibility === "collapse" || faded(el)) return decoration;
     for (const side of ["Top", "Right", "Bottom", "Left"]) {
       const style = s["border" + side + "Style"] || "none";
       if (style !== "none" && style !== "hidden" && number(s["border" + side + "Width"], 0) > 0
@@ -827,15 +888,88 @@ export const SNAPSHOT_SOURCE = `(() => {
       decoration.push("outline");
     }
     decoration.sort();
+    return decoration;
+  };
+  const EMPTY_CONTENT = /^(?:none|normal|""|'')$/u;
+  const generatedContent = (el) => {
+    for (const pseudo of ["::before", "::after"]) {
+      const ps = P.style(el, pseudo);
+      if (!ps || EMPTY_CONTENT.test((ps.content || "none").trim()) || ps.display === "none") continue;
+      if (ps.visibility === "hidden" || ps.visibility === "collapse" || number(ps.opacity, 1) <= 0) continue;
+      return true;
+    }
+    return false;
+  };
+  const splitPart = (el) => P.hasAttr(el, "data-split-to") || P.hasAttr(el, "data-split-from");
+  const listMarker = (el, st) => st.display === "list-item" && !P.hasAttr(el, "data-split-from")
+    && ((st.listStyleType || "none") !== "none" || (st.listStyleImage || "none") !== "none");
+  // Everything else a fragment without a visible line can print: generated content (::before and
+  // ::after labels, icon-font glyphs), a list marker, and a descendant box that paints — a bar of a
+  // CSS chart, a background figure. A descendant that is itself a fragment of a box broken here
+  // (data-split-to/-from) does not count: an empty frame inside an empty frame is still empty.
+  // Counted only where no line is visible, the only case in which it decides anything.
+  const otherInk = (el, s) => {
+    let count = 0;
+    if (!faded(el) && s.visibility !== "hidden" && s.visibility !== "collapse") {
+      if (generatedContent(el)) count += 1;
+      if (listMarker(el, s)) count += 1;
+    }
+    const visit = (node) => {
+      for (const child of P.children(node)) {
+        if (P.nodeType(child) !== 1 || /^(SCRIPT|STYLE|TEMPLATE)$/u.test(child.tagName)) continue;
+        const cs = P.style(child, null);
+        if (cs.display === "none") continue;
+        const r = P.rect(child);
+        if (shown(child) && !splitPart(child) && (r.width > 0 || r.height > 0 || cs.display === "contents")) {
+          if ((r.width > 0 && r.height > 0 && decorationOf(child, cs).length > 0) || generatedContent(child) || listMarker(child, cs)) count += 1;
+        }
+        visit(child);
+      }
+    };
+    visit(el);
+    return count;
+  };
+  const paintOf = (el, s, holdsVisibleLine) => {
+    const decoration = decorationOf(el, s);
     let inkElements = 0;
     for (const ink of P.all(el, INK_SELECTOR)) {
       const r = P.rect(ink);
       if (r.width <= 0 || r.height <= 0) continue;
-      const inkStyle = P.style(ink, null);
-      if (inkStyle.visibility === "hidden" || inkStyle.visibility === "collapse") continue;
+      if (!shown(ink)) continue;
       inkElements += 1;
     }
+    if (!holdsVisibleLine) inkElements += otherInk(el, s);
     return { decoration, inkElements };
+  };
+  // The text a fragment holds of its own — not that of a nested source block, which is that
+  // block's — in document order, each piece marked printed or not: printed when its text node was
+  // laid out under a shown parent (linesFor), or sits under the hidden in-flow original of a running
+  // element, whose copies print in the margins. Every own node is listed, display: none ones
+  // included, so that Node can place each source run at its position and tell a hidden duplicate
+  // from the printed one (see printedRunsOf in assembleSnapshot).
+  const printSegmentsOf = (el, printedByNode) => {
+    const segments = [];
+    const push = (text, printed) => {
+      const last = segments[segments.length - 1];
+      if (last && last.printed === printed) last.text += text;
+      else segments.push({ text, printed });
+    };
+    const visit = (node) => {
+      for (const child of P.children(node)) {
+        const type = P.nodeType(child);
+        if (type === 3) {
+          const text = P.text(child) || "";
+          if (!text.trim()) continue;
+          push(text, printedByNode.get(child) === true || printsInMargin(P.parent(child)));
+          continue;
+        }
+        if (type !== 1 || /^(SCRIPT|STYLE)$/u.test(child.tagName)) continue;
+        if (P.closest(child, SOURCE_BLOCK_SELECTOR) === child) continue;
+        visit(child);
+      }
+    };
+    visit(el);
+    return segments;
   };
   fragments.forEach((item, sourceOrder) => {
     const { page, el, sid, sourceIdentity } = item;
@@ -871,7 +1005,18 @@ export const SNAPSHOT_SOURCE = `(() => {
     const nodeKey = "bl:" + sourceIdentity + ":" + String(seenBySid[sourceIdentity] || 0);
     const base = lineBaseBySid[sourceIdentity] || 0;
     measured.groups.forEach((line, local) => {
-      const lineWords = measured.words === null ? null : measured.words.filter((w) => Math.abs(w.y - line.y) <= 0.5);
+      let lineWords = null;
+      if (measured.words !== null) {
+        // Text words in document order, as before; an atomic inline's one box goes before the first
+        // word to its right, so that its gaps are measured to its edges and not across it.
+        lineWords = measured.words.filter((w) => !w.line && Math.abs(w.y - line.y) <= 0.5);
+        for (const w of measured.words) {
+          if (w.line !== line) continue;
+          const word = { text: w.text, x: w.x, y: w.y, width: w.width, height: w.height };
+          const at = lineWords.findIndex((other) => other.x > w.x);
+          if (at < 0) lineWords.push(word); else lineWords.splice(at, 0, word);
+        }
+      }
       textLines.push({ blockKey: nodeKey, index: base + local,
         box: { x: round(line.x), y: round(line.y), width: round(line.right - line.x), height: round(line.bottom - line.y) },
         visible: line.visible, ownText: line.own, width: round(line.right - line.x), wordBoxes: lineWords });
@@ -881,8 +1026,7 @@ export const SNAPSHOT_SOURCE = `(() => {
     const plainText = P.text(el) || "";
     blocks.push({
       nodeKey, sid, sourceIdentity, sourceOrder, plainText: plainText.replace(/\\s+/g, " ").trim(),
-      // Null when the fragment prints all of its text, which is the common case and costs nothing.
-      printedText: printedKey(measured.printedText) === printedKey(plainText) ? null : measured.printedText,
+      printSegments: printSegmentsOf(el, measured.printed),
       page: pagesEls.indexOf(page) + 1, box: box(el), tag: el.tagName.toLowerCase(),
       classList: (P.attr(el, "class") || "").split(/\\s+/u).filter(Boolean), lineHeight,
       spaceWidth: 0, spaceFacts: facts,
@@ -893,7 +1037,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         fontSize, lineHeight, lang: P.attr(el, "lang") || document.documentElement.lang || "" },
       display: s.display || "", marginCopies: sid ? (marginCopiesBySid[sid] || 0) : 0,
       float: s.float || s.cssFloat || "none", position: s.position || "static",
-      boundaryHyphen: boundaryHyphenOf(el), paint: paintOf(el, s),
+      boundaryHyphen: boundaryHyphenOf(el), paint: paintOf(el, s, measured.groups.some((line) => line.visible)),
       lines: measured.groups.map((_, i) => base + i), inertBreak: null,
     });
     seenBySid[sourceIdentity] = (seenBySid[sourceIdentity] || 0) + 1;
@@ -945,11 +1089,12 @@ export const SNAPSHOT_SOURCE = `(() => {
     // no BlockRecord, but its visible Range boxes still consume the page and must prevent blank.
     const rectangles = [];
     for (const node of textNodes(content)) {
+      if (!shown(P.parent(node))) continue;
       for (const rect of P.range(node)) if (rect.width > 0 && rect.height > 0) rectangles.push(rect);
     }
     for (const el of P.all(content, "img,svg,canvas,video,table")) {
       const style = P.style(el, null);
-      if (style.display === "none" || style.visibility === "hidden") continue;
+      if (style.display === "none" || !shown(el)) continue;
       rectangles.push(box(el));
     }
     const measuredRects = rectangles.map((rect) => clipped(rect, cb)).filter(Boolean);
@@ -1510,7 +1655,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     }
   }
   const mappedNodeKeys = new Set<string>();
-  const blocks: BlockRecord[] = input.raw.blocks.map(({ sourceOrder: _sourceOrder, sourceIdentity, plainText, printedText: _printedText, ...raw }) => {
+  const blocks: BlockRecord[] = input.raw.blocks.map(({ sourceOrder: _sourceOrder, sourceIdentity, plainText, printSegments: _printSegments, ...raw }) => {
     const sid = raw.sid ?? "";
     const fragmentIndex = seen.get(sourceIdentity) ?? 0;
     seen.set(sourceIdentity, fragmentIndex + 1);
@@ -1586,12 +1731,16 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
       }
     }
   }
-  // What each source block printed, over all of its fragments in order. A source run whose text
-  // does not occur in it was not printed — a span or paragraph the stylesheet hides, a
-  // `visibility: hidden` one — and is excluded like a run inside a <script>. The in-flow original
-  // of a running element (`marginCopies > 0`) prints in the margin boxes instead, so all of its
-  // text counts as printed. The test is containment after `printedKey`: a hidden run whose text
-  // also appears printed in the same block stays measured, which is the earlier behaviour.
+  // What each source block printed, over all of its fragments in order (RawBlock.printSegments),
+  // and which of its source runs that covers. The runs of a block are placed IN ORDER on its own
+  // text, each at the first occurrence after the one before (after `printedKey`), so of two
+  // identical runs the hidden one is excluded and the printed one kept — a containment test kept
+  // both or dropped both. A run placed on text that did not print (a span or paragraph the
+  // stylesheet hides with display: none, visibility: hidden or opacity: 0) is excluded like a run
+  // inside a <script>, `not-rendered:not-printed`. A run whose text the page does not hold at all —
+  // a footnote the paginator moved out of the block, text a script replaced — has no place and is
+  // measured, as before: absence is no evidence that the source text is hidden. The in-flow
+  // original of a running element with a source id (`marginCopies > 0`) prints in the margins.
   const fragmentsByIdentity = new Map<string, RawBlock[]>();
   for (const raw of input.raw.blocks) {
     const list = fragmentsByIdentity.get(raw.sourceIdentity) ?? [];
@@ -1602,15 +1751,37 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
   if (!input.sourceMapInjection) {
     for (const [identity, source] of fallbackSourceByIdentity) identityBySourceIndex.set(source.sourceBlockIndex, identity);
   }
-  const printedByIdentity = new Map<string, string | null>();
-  const printedTextOf = (identity: string): string | null => {
-    if (printedByIdentity.has(identity)) return printedByIdentity.get(identity) ?? null;
+  interface Placement { text: string; printed: boolean[]; cursor: number }
+  const placementByIdentity = new Map<string, Placement | null>();
+  const placementOf = (identity: string): Placement | null => {
+    if (placementByIdentity.has(identity)) return placementByIdentity.get(identity) ?? null;
     const fragments = fragmentsByIdentity.get(identity) ?? [];
-    const allPrinted = fragments.some((raw) => raw.marginCopies > 0)
-      || fragments.every((raw) => raw.printedText === null || raw.printedText === undefined);
-    const printed = allPrinted ? null : printedKey(fragments.map((raw) => raw.printedText ?? raw.plainText).join(""));
-    printedByIdentity.set(identity, printed);
-    return printed;
+    let placement: Placement | null = null;
+    if (!fragments.some((raw) => raw.marginCopies > 0) && fragments.some((raw) => raw.printSegments !== undefined)
+      && fragments.some((raw) => (raw.printSegments ?? []).some((segment) => !segment.printed))) {
+      placement = { text: "", printed: [], cursor: 0 };
+      for (const raw of fragments) {
+        for (const segment of raw.printSegments ?? [{ text: raw.plainText, printed: true }]) {
+          const key = printedKey(segment.text);
+          placement.text += key;
+          for (let i = 0; i < key.length; i += 1) placement.printed.push(segment.printed);
+        }
+      }
+    }
+    placementByIdentity.set(identity, placement);
+    return placement;
+  };
+  const UNLISTED_TEXT_REASONS = new Set(["not-rendered:script", "not-rendered:style", "not-rendered:template"]);
+  /** False only for a run placed on text that did not print. */
+  const runPrinted = (identity: string, text: string): boolean => {
+    const placement = placementOf(identity);
+    if (placement === null) return true;
+    const key = printedKey(text);
+    if (key.length === 0) return true;
+    const at = placement.text.indexOf(key, placement.cursor);
+    if (at < 0) return true;
+    placement.cursor = at + key.length;
+    return placement.printed.slice(at, at + key.length).some(Boolean);
   };
   const textRuns: TextRun[] = input.sourceModel.runs.flatMap((run) => {
     const blockKeyValue = input.sourceMapInjection
@@ -1618,12 +1789,16 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
       : firstBlockBySourceIndex.get(run.sourceBlockIndex);
     if (!blockKeyValue) return [];
     const { sid: _sid, sourceBlockIndex: _sourceBlockIndex, ...textRun } = run;
+    const identity = input.sourceMapInjection ? run.sid : identityBySourceIndex.get(run.sourceBlockIndex);
     if (!textRun.excluded) {
-      const identity = input.sourceMapInjection ? run.sid : identityBySourceIndex.get(run.sourceBlockIndex);
-      const printed = identity ? printedTextOf(identity) : null;
-      if (printed !== null && !printed.includes(printedKey(textRun.text))) {
+      if (identity && !runPrinted(identity, textRun.text)) {
         return [{ ...textRun, excluded: true, excludeReason: "not-rendered:not-printed", blockKey: blockKeyValue }];
       }
+    } else if (identity && !UNLISTED_TEXT_REASONS.has(textRun.excludeReason ?? "")) {
+      // Excluded by its tag, but present in the page's text (a <noscript>'s raw text, an SVG
+      // <title>): it takes its place, so that a later run is not placed on it. Script and style
+      // text is never listed by the collector and takes none.
+      runPrinted(identity, textRun.text);
     }
     return [{ ...textRun, blockKey: blockKeyValue }];
   });

@@ -22,15 +22,16 @@ to judge. It usually happens when the box's first children are chained with `bre
 
 ## What counts
 
-A candidate is a fragment of a box split over pages whose own box paints something: a border side,
-a background colour or image, a box shadow or an outline (Snapshot 8 `paint.decoration`). It is
-reported when it holds no visible line, its own or a descendant's, and no visible image, SVG,
-canvas, video, embedded object, form control or `hr` (`paint.inkElements`), and has a height. A
-stub nested in another stub on the same page is excluded (`rule/target-inside-empty-fragment`);
-the finding names the outer box. A box that paints nothing leaves nothing visible and is not a
-candidate. In a stored snapshot without paint facts, an empty fragment is declined as
-`env/block-paint-unavailable`, outside the coverage base; multicolumn and vertical flow are declined as in the other layout
-rules.
+A candidate is a fragment of a split box that paints something of its own, a border side, a
+background, a shadow or an outline, and is not `visibility: hidden` or `opacity: 0` (Snapshot 8
+`paint.decoration`). It is reported when it has a height and prints nothing: no visible line, its
+own or a descendant's, and no other ink (`paint.inkElements`): an image, SVG, canvas, video,
+object, form control, `hr`, generated content or list marker, or a descendant box that paints
+(a chart bar). Anything with `opacity: 0` prints nothing. A stub inside another stub, or
+with the same box, is excluded (`rule/target-inside-empty-fragment`); the finding names the outer
+box. Unmeasured lines decline it (`env/invalid-measurement`); without
+paint facts (a stored snapshot) an empty fragment is declined as `env/block-paint-unavailable`,
+outside the coverage base; multicolumn and vertical flow are declined.
 
 ## Calibration
 
@@ -45,22 +46,33 @@ A box with a border, background or shadow breaks at a page and one of its fragme
 
 ## Examples
 
+Cases `stub` and `remedied` of `tests/fixtures/empty-box-fragment.html`, asserted by the live
+suite (page 148 × 210 mm, margin 15 mm).
+
 ### Firing case (trigger)
 
 ```html
+<style>
+  .record { margin: 28px 0 0; padding: 20px 24px 20px 26px; border-left: 4px solid #3a6; background: #eef6ee; }
+  .record p { margin: 0 0 8px; }
+  .label, .stamp { font-size: 9px; line-height: 13px; break-after: avoid; }
+</style>
 <div style="height: 600px"></div>
-<section style="padding: 20px; border-left: 4px solid; background: #eef6ee;">
-  <p style="break-after: avoid;">THE RECORD</p>
-  <p>The first paragraph does not fit below the label, so all of it moves on.</p>
-</section>
+<section class="record"><p class="label">THE RECORD</p>
+  <p class="stamp">metrics.md, read 2026-08-25</p>
+  <p>The first paragraph does not fit below label and stamp.</p></section>
 ```
 
 ### Non-firing case (remedied)
 
 ```html
+<style>
+  .record { margin: 28px 0 0; padding: 20px 24px 20px 26px; border-left: 4px solid #3a6; background: #eef6ee; }
+  .record p { margin: 0 0 8px; }
+  .label, .stamp { font-size: 9px; line-height: 13px; break-after: avoid; }
+</style>
 <div style="height: 600px"></div>
-<section style="padding: 20px; border-left: 4px solid; background: #eef6ee; break-inside: avoid;">
-  <p style="break-after: avoid;">THE RECORD</p>
-  <p>The first paragraph does not fit below the label, so all of it moves on.</p>
-</section>
+<section class="record" style="break-inside: avoid"><p class="label">THE RECORD</p>
+  <p class="stamp">metrics.md, read 2026-08-25</p>
+  <p>The first paragraph does not fit below label and stamp.</p></section>
 ```
