@@ -60,6 +60,15 @@ describe("panel verdicts follow from the counts alone", () => {
     assert.equal(panelVerdict({ judged: 37, confirmed: 12, rejected: 25 }), "not-supported");
   });
 
+  it("compares the unrounded lower bound with 0.70, so 0.699 is mixed, not supported", () => {
+    // 18 of 20: the exact lower bound is 0.6990; printed, it rounds to 0.70.
+    assert.deepEqual(wilson95(18, 20), [0.7, 0.97], "premise: the printed bound reads 0.70");
+    assert.equal(panelVerdict({ judged: 20, confirmed: 18, rejected: 2 }), "mixed");
+    for (const [k, n] of [[29, 34], [32, 38], [55, 68]] as const) {
+      assert.equal(panelVerdict({ judged: n, confirmed: k, rejected: n - k }), "mixed", `${k} of ${n}`);
+    }
+  });
+
   it("phrases one summary", () => {
     const entry = { judged: 44, confirmed: 44, rejected: 0, undecided: 0, medianImpact: 2, missedOnProbes: 0, note: "" };
     assert.equal(panelSummary(entry), "44 of 44 confirmed (95 % interval 0.92–1.00)");

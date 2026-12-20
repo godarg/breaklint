@@ -70,23 +70,32 @@ export const PANEL_MIN_DECIDED = 10;
 /** Lower 95 % bound a rule needs for `supported`. */
 export const PANEL_SUPPORTED_LOWER = 0.7;
 
-/** Wilson score interval, 95 %, for `k` of `n`. Rounded to two decimals, as every surface prints it. */
-export function wilson95(k: number, n: number): readonly [number, number] | null {
+/** Wilson score interval, 95 %, for `k` of `n`, unrounded and clamped to 0..1. */
+function wilson95Exact(k: number, n: number): readonly [number, number] | null {
   if (n <= 0) return null;
   const z = 1.959964;
   const p = k / n;
   const denom = 1 + (z * z) / n;
   const centre = (p + (z * z) / (2 * n)) / denom;
   const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom;
-  const round = (x: number) => Math.round(Math.min(1, Math.max(0, x)) * 100) / 100;
-  return [round(centre - half), round(centre + half)];
+  const clamp = (x: number) => Math.min(1, Math.max(0, x));
+  return [clamp(centre - half), clamp(centre + half)];
+}
+
+/** Wilson score interval, 95 %, for `k` of `n`. Rounded to two decimals, as every surface prints it. */
+export function wilson95(k: number, n: number): readonly [number, number] | null {
+  const exact = wilson95Exact(k, n);
+  if (exact === null) return null;
+  const round = (x: number) => Math.round(x * 100) / 100;
+  return [round(exact[0]), round(exact[1])];
 }
 
 export function panelVerdict(entry: Pick<RulePanelEntry, "judged" | "confirmed" | "rejected">): PanelVerdict {
   if (entry.judged === 0) return "not-observed";
   const decided = entry.confirmed + entry.rejected;
   if (decided < PANEL_MIN_DECIDED) return "too-few";
-  const interval = wilson95(entry.confirmed, decided);
+  // The unrounded bound decides: a bound of 0.699 prints as 0.70 but does not reach it.
+  const interval = wilson95Exact(entry.confirmed, decided);
   if (interval !== null && interval[0] >= PANEL_SUPPORTED_LOWER) return "supported";
   return entry.confirmed / decided >= 0.5 ? "mixed" : "not-supported";
 }
