@@ -78,7 +78,7 @@ export function renderMarkdown(report: Report, options: MarkdownOptions = {}): s
     out.push("| level | kind | document | detail | measured |", "|---|---|---|---|---|");
     for (const line of infra) {
       out.push(
-        `| ${line.level} | \`${line.kind}\` | ${line.document} | ${line.detail.replace(/\|/gu, "\\|")} | ` +
+        `| ${line.level} | \`${line.kind}\` | ${text(line.document)} | ${text(line.detail)} | ` +
           `${[...line.residue.map((entry) => `unplaced: ${text(entry)}`), ...(line.hint ? [`hint: ${text(line.hint)}`] : []),
             ...line.measured.map((entry) => entry.replace(/\|/gu, "\\|"))].join("; ") || "—"} |`,
       );
@@ -107,7 +107,7 @@ export function renderMarkdown(report: Report, options: MarkdownOptions = {}): s
         middle.push(
           `| ${finding.severity} | \`${finding.ruleId}\` | ` +
             `${finding.page} | ${m.value} ${m.unit} | ${m.threshold} ${m.unit} | ` +
-            `${finding.source ? `${finding.source.file}:${finding.source.line}` : "unknown"} |`,
+            `${finding.source ? `${text(finding.source.file)}:${finding.source.line}` : "unknown"} |`,
         );
       }
       middle.push("");

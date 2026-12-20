@@ -728,6 +728,16 @@ async function runAction(inputs) {
   writeFileSync(files.junit, rendered.junit);
   writeFileSync(files.markdown, rendered.markdown);
   printUntrusted(reporters.render(report, "console", { colour: false }));
+  // The Action's own annotation first: GitHub shows at most 10 error and 10 warning annotations
+  // per step, and per-finding ones printed before it could push the gate statement out of view.
+  if (status !== 0) {
+    annotate(
+      inputs.failOnExit.has(status) ? "error" : "warning",
+      `breaklint: exit ${status}`,
+      `${EXIT_MEANING[status]} — verdict ${report.runVerdict}, ${report.findings?.length ?? 0} finding(s), ` +
+        `${report.pagesAnalysed} page(s) analysed.${inputs.failOnExit.has(status) ? "" : " Not gated by this step."}`,
+    );
+  }
   if (inputs.annotations) emitAnnotations(reporters, report);
 
   setOutput("verdict", report.runVerdict);
@@ -738,14 +748,6 @@ async function runAction(inputs) {
   if (existsSync(evidenceDir)) setOutput("evidence-dir", evidenceDir);
 
   const trailer = gateSentence(status, inputs.failOnExit);
-  if (status !== 0) {
-    annotate(
-      inputs.failOnExit.has(status) ? "error" : "warning",
-      `breaklint: exit ${status}`,
-      `${EXIT_MEANING[status]} — verdict ${report.runVerdict}, ${report.findings?.length ?? 0} finding(s), ` +
-        `${report.pagesAnalysed} page(s) analysed.${inputs.failOnExit.has(status) ? "" : " Not gated by this step."}`,
-    );
-  }
   finish(status, inputs.failOnExit, summaryText(rendered.summary, trailer));
 }
 
@@ -753,17 +755,23 @@ async function runAction(inputs) {
  * One `::error` / `::warning` per finding at its source location, from breaklint's own `github`
  * format, so a pull request shows each finding on the line that produced it. The projection
  * escapes every document-supplied string, and it is written after the stop-commands block ends,
- * where the runner reads workflow commands. A breaklint older than 0.12.0 has no `github` format;
- * the run then goes on without annotations and says so once.
+ * where the runner reads workflow commands. A breaklint older than 0.12.0 has no `github` format
+ * (its render() throws or, in 0.11.x, returns undefined); the run then goes on without annotations
+ * and says so once.
  */
 export function emitAnnotations(reporters, report) {
+  const unavailable = (reason) => {
+    process.stdout.write(`breaklint Action: no per-finding annotations (${reason}); this breaklint has no github format.\n`);
+    return false;
+  };
   let text;
   try {
     text = reporters.render(report, "github");
   } catch (error) {
-    process.stdout.write(`breaklint Action: no per-finding annotations (${error instanceof Error ? error.message : String(error)}); this breaklint has no github format.\n`);
-    return false;
+    return unavailable(error instanceof Error ? error.message : String(error));
   }
+  // 0.11.x renders an unknown format as undefined rather than throwing.
+  if (typeof text !== "string") return unavailable(`render() returned ${text === null ? "null" : typeof text} for github`);
   process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
   return true;
 }

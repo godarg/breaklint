@@ -78,14 +78,25 @@ let scratch = "";
 let reports: Record<"clean" | "findings" | "infrastructure" | "insufficient-coverage", string>;
 let fakeBin = "";
 
-/** A stand-in breaklint package: a scripted CLI and the real reporter module. */
-function fakePackage(dir: string, version = PACKAGE.version, reporter?: string): string {
+/**
+ * A stand-in breaklint package: a scripted CLI and the real reporter module. With `publicEntry`,
+ * its package.json has the `exports["."]` of a real 0.12 install and its entry re-exports this
+ * tree's public API, so the Action projects through `formatReport` as it does on every real
+ * install; without it, through the reporter module (a pre-0.12.0 install).
+ */
+function fakePackage(dir: string, version = PACKAGE.version, reporter?: string, publicEntry = false): string {
   const root = join(dir, "node_modules", "breaklint");
   mkdirSync(join(root, "dist", "cli"), { recursive: true });
   mkdirSync(join(root, "dist", "report"), { recursive: true });
   writeFileSync(join(root, "package.json"), JSON.stringify({
-    name: "breaklint", version, type: "module", exports: { "./package.json": "./package.json" },
+    name: "breaklint", version, type: "module",
+    exports: publicEntry
+      ? { ".": { types: "./dist/index.d.ts", default: "./dist/index.js" }, "./package.json": "./package.json" }
+      : { "./package.json": "./package.json" },
   }));
+  if (publicEntry) {
+    writeFileSync(join(root, "dist", "index.js"), `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "src/index.ts")).href)};\n`);
+  }
   writeFileSync(join(root, "dist", "report", "index.js"), reporter ??
     `export { render } from ${JSON.stringify(pathToFileURL(join(ROOT, "src/report/index.ts")).href)};\n`);
   writeFileSync(join(root, "dist", "cli", "index.js"), `
@@ -602,17 +613,21 @@ describe("the projections are breaklint's own, from one run", () => {
     }
   });
 
-  it("writes the complete Markdown to markdown-file and the capped one to the step summary", BASH_GLOBSTAR_REQUIRED, () => {
+  it("writes the complete Markdown to markdown-file and the capped one to the step summary", BASH_GLOBSTAR_REQUIRED, async () => {
     const report = bookSizedReport({ warnings: 1120 });
     for (const finding of report.findings) finding.message = `${finding.message} ${"long measured explanation ".repeat(6)}`;
     const file = join(scratch, "book-sized.json");
     writeFileSync(file, JSON.stringify(report));
     const workspace = mkdtempSync(join(scratch, "ws-"));
     writeFileSync(join(workspace, "doc.html"), "<!doctype html><p>x</p>");
+    // Every real 0.12 install exports formatReport, so that is the path this file must survive.
+    const installed = fakePackage(workspace, PACKAGE.version, undefined, true);
+    assert.equal((await loadReporters(installed)).source, "public", "the fake install does not take the public path");
     const run = runAction({ workspace, inputs: { paths: "doc.html" }, env: { FAKE_REPORT: file, FAKE_EXIT: String(report.exitCode) } });
     assert.equal(run.outputs["exit-code"], String(report.exitCode), `${run.stdout}${run.stderr}`);
     const markdown = readFileSync(run.outputs["markdown-file"]!, "utf8");
-    // Measured before: the file was the capped projection, so `markdown-file` ("uncut") was not.
+    // Measured before: the file was the capped projection, so `markdown-file` ("uncut") was not;
+    // then again through formatReport, which dropped the option.
     assert.ok(markdown.length > MARKDOWN_MAX_CHARS, `markdown-file has ${markdown.length} characters`);
     assert.doesNotMatch(markdown, /Truncated/u);
     assert.equal(markdown, sourceRender(report, "markdown", { uncapped: true }));
@@ -924,5 +939,47 @@ describe("per-finding annotations", () => {
     assert.equal(result, false);
     assert.match(text, /no per-finding annotations/u);
     assert.doesNotMatch(text, /^::/mu);
+  });
+
+  it("go on without annotations when an older breaklint's render returns no text for github", () => {
+    // 0.11.x: renderRaw() has no `github` case and no default, so render() returns undefined.
+    for (const value of [undefined, null, 42, { text: "x" }]) {
+      const { result, text } = captured(() => emitAnnotations({ render: () => value }, {}));
+      assert.equal(result, false, `render() returning ${JSON.stringify(value)} counted as annotations`);
+      assert.match(text, /no per-finding annotations/u);
+      assert.equal(text.split("\n").filter(Boolean).length, 1, "the gap is said more than once");
+      assert.doesNotMatch(text, /^::/mu);
+    }
+  });
+
+  it("come after the Action's own exit annotation, so GitHub's 10-per-step cap cannot hide the gate", BASH_GLOBSTAR_REQUIRED, () => {
+    for (const [failOnExit, level] of [["1,2,3,4", "error"], ["2,3,4", "warning"]] as const) {
+      const run = withReport("findings", 1, { "fail-on-exit": failOnExit });
+      const commands = run.stdout.split("\n").filter((line) => /^::(?:error|warning)[ :]/u.test(line));
+      assert.ok(commands.length > 1, `fail-on-exit ${failOnExit}: no per-finding annotations to order:\n${run.stdout}`);
+      assert.ok(
+        commands[0]!.startsWith(`::${level} title=breaklint%3A exit 1::`),
+        `fail-on-exit ${failOnExit}: the first annotation is not the Action's own: ${commands[0]}`,
+      );
+      assert.equal(commands.filter((line) => line.includes("title=breaklint%3A exit 1::")).length, 1);
+    }
+  });
+
+  it("leave a clean run clean when the project install is a breaklint older than 0.12.0", BASH_GLOBSTAR_REQUIRED, () => {
+    const workspace = mkdtempSync(join(scratch, "ws-"));
+    writeFileSync(join(workspace, "doc.html"), "<!doctype html><p>x</p>");
+    const real = JSON.stringify(pathToFileURL(join(ROOT, "src/report/index.ts")).href);
+    fakePackage(workspace, "0.11.1",
+      `import { render as current } from ${real};\n` +
+      `export function render(report, format, options) { return format === "github" ? undefined : current(report, format, options); }\n`);
+    const run = runAction({ workspace, inputs: { paths: "doc.html" }, env: { FAKE_REPORT: reports.clean, FAKE_EXIT: "0" } });
+    assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+    assert.equal(run.outputs["exit-code"], "0");
+    assert.equal(run.outputs.verdict, "clean");
+    assert.equal(run.outputs["breaklint-version"], "0.11.1");
+    assert.ok(run.outputs["sarif-file"] && existsSync(run.outputs["sarif-file"]), "sarif-file is not set");
+    assert.ok(run.outputs["markdown-file"] && existsSync(run.outputs["markdown-file"]), "markdown-file is not set");
+    assert.match(run.stdout, /no per-finding annotations/u);
+    assert.doesNotMatch(run.stdout, /breaklint Action: exit 3/u);
   });
 });

@@ -72,7 +72,8 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   English documents.
 - **Each subcommand's `--help`** lists only its own exit codes; "written to" confirmations print the
   absolute path (home shown as `~`).
-- Markdown output is capped at 60 000 characters (the Action's `markdown-file` stays complete);
+- Markdown output is capped at 60 000 characters; the Action's `markdown-file` and
+  `formatReport(report, "markdown", { uncapped: true })` stay complete;
   console and Markdown count experimental findings per rule instead of listing them.
 
 ## 0.11.1 — 2026-11-21

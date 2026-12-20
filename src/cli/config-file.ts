@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
-import { resolve as resolvePath } from "node:path";
 
+import { shownPath } from "../api/output-path.ts";
 import { UsageError } from "../config/resolve.ts";
 import { configFileRecord, discoverConfigFile } from "../config/discover.ts";
 import type { ConfigFileRecord } from "../config/discover.ts";
@@ -18,7 +18,10 @@ export const DEFAULT_CONFIG_FILE = "breaklint.config.json";
  */
 export function loadConfigFile(path: string | undefined): { value: unknown; record: ConfigFileRecord } | undefined {
   const cwd = process.cwd();
-  const candidate = path === undefined ? discoverConfigFile(cwd) : resolvePath(cwd, path);
+  // A named file is resolved as the file system resolves it, as 0.11.1 read it: `link/../x` goes
+  // up from the link's target. `shownPath` keeps the caller's spelling unless that names another
+  // file, so the record names the file actually read.
+  const candidate = path === undefined ? discoverConfigFile(cwd) : shownPath(path);
   if (candidate === null) return undefined;
   if (path !== undefined && !existsSync(candidate)) throw new UsageError(`--config ${path}: file not found.`);
   const record = configFileRecord(candidate, path === undefined ? "discovered" : "cli", cwd);

@@ -25,6 +25,8 @@ import { render as sourceRender } from "../../src/report/index.ts";
 import { READABLE_REPORT_SCHEMA_VERSIONS } from "../../src/core/enums.ts";
 import type { Report } from "../../src/core/types.ts";
 import type { PublicScreenReport } from "../../src/web/types.ts";
+import { bookSizedReport } from "../fixtures/exit-reason-reports.ts";
+import { MARKDOWN_MAX_CHARS } from "../../src/report/markdown.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const FIXTURES = join(ROOT, "tests/fixtures/reports");
@@ -36,7 +38,7 @@ let cli = "";
 let work = "";
 let currentDemo = "";
 let api: {
-  formatReport(report: unknown, format: string, options?: { colour?: boolean }): string;
+  formatReport(report: unknown, format: string, options?: { colour?: boolean; uncapped?: boolean }): string;
   REPORT_FORMATS: readonly string[];
   formatScreenFailure(input: unknown): string | null;
   assertCleanPage(input: unknown): void;
@@ -259,6 +261,13 @@ describe("help: each subcommand lists only the exit codes it can return", () => 
     assert.match(help.stdout, /--out-dir <dir> {3}The evidence directory to check \(default \.\/breaklint-report\)\./u);
     assert.doesNotMatch(help.stdout, /config's/u);
   });
+
+  it("doctor --help gives the discovered --config default, not ./breaklint.config.json", () => {
+    const help = run(["doctor", "--help"]);
+    assert.equal(help.status, 0, show(help));
+    assert.match(help.stdout, /--config <file> {3}The configuration file to validate \(default: the nearest\s+breaklint\.config\.json up to the repository root\)\./u);
+    assert.doesNotMatch(help.stdout, /default \.\/breaklint\.config\.json/u);
+  });
 });
 
 describe("written to: the confirmation names the absolute path", () => {
@@ -355,6 +364,22 @@ describe("doctor: can a print run start here", () => {
     assert.match(checksOf(missing.stdout).checks.find((check) => check.id === "config")!.detail, /absent\.json: file not found/u);
   });
 
+  it("names the discovered configuration file in the fix line, not the working directory's", () => {
+    const dir = peerWorkspace("doctor-discovered-bad-config");
+    mkdirSync(join(dir, ".git"), { recursive: true });
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    writeFileSync(join(dir, "breaklint.config.json"), JSON.stringify({ failOnn: "warn" }));
+    const result = run(["doctor", "--json"], join(dir, "docs"), env());
+    assert.equal(result.status, 2, show(result));
+    const config = checksOf(result.stdout).checks.find((check) => check.id === "config")!;
+    assert.equal(config.status, "fail");
+    assert.match(config.fix ?? "", /^correct \.\.\/breaklint\.config\.json \(/u, `fix: ${config.fix}`);
+    writeFileSync(join(dir, "other.json"), "{");
+    const broken = run(["doctor", "--json", "--config", "other.json"], dir, env());
+    assert.equal(broken.status, 2, show(broken));
+    assert.match(checksOf(broken.stdout).checks.find((check) => check.id === "config")!.fix ?? "", /^correct other\.json \(/u);
+  });
+
   it("fails with exit 2 when the evidence directory cannot be written", { skip: process.getuid?.() === 0 ? "root ignores directory permissions" : false }, () => {
     const dir = peerWorkspace("doctor-readonly-out");
     const locked = join(dir, "locked");
@@ -423,6 +448,19 @@ describe("public API: formatReport", () => {
     assert.throws(() => api.formatReport(fixture("screen2-v0.11.1-overflow.json"), "json"), (error: unknown) => error instanceof TypeError && /not a breaklint document report/u.test(error.message));
     assert.throws(() => api.formatReport({}, "json"), TypeError);
     assert.throws(() => api.formatReport(report, "json", { colour: "yes" } as never), TypeError);
+    assert.throws(() => api.formatReport(report, "markdown", { uncapped: "yes" } as never), TypeError);
+  });
+
+  it("keeps a Markdown projection complete with { uncapped: true }, as the Action's markdown-file needs", () => {
+    const report = bookSizedReport({ warnings: 1120 });
+    for (const finding of report.findings) finding.message = `${finding.message} ${"long measured explanation ".repeat(6)}`;
+    const complete = api.formatReport(report, "markdown", { uncapped: true });
+    assert.ok(complete.length > MARKDOWN_MAX_CHARS, `uncapped Markdown has ${complete.length} characters`);
+    assert.doesNotMatch(complete, /Truncated/u);
+    assert.equal(complete, sourceRender(report, "markdown", { uncapped: true }));
+    const capped = api.formatReport(report, "markdown");
+    assert.ok(capped.length <= MARKDOWN_MAX_CHARS);
+    assert.equal(capped, sourceRender(report, "markdown"));
   });
 
   it("throws its documented TypeError, not a reporter crash, for a report without a printed field", () => {
