@@ -72,7 +72,7 @@ try {
   const report = JSON.parse(readFileSync(reportPath, "utf8"));
   // Literal on purpose: this gate runs against the INSTALLED package and must notice a stamp
   // change rather than follow it. Source of truth: REPORT_SCHEMA_VERSION in src/core/enums.ts.
-  assert.equal(report.schemaVersion, 5);
+  assert.equal(report.schemaVersion, 6);
   assert.equal(report.tool.version, installedManifest.version);
   assert.equal(report.config.contractVersion, 1);
   assert.equal(report.config.profile, "strict");
@@ -134,7 +134,7 @@ try {
   }
 
   process.stdout.write(
-    `installed Configuration Contract v1: report schema 5, exported schema, ` +
+    `installed Configuration Contract v1: report schema ${report.schemaVersion}, exported schema, ` +
       `${leaves(report.config.effective).length} sourced leaves, independent fingerprint, ` +
       `${invalidCases.length} fail-closed controls\n`,
   );
