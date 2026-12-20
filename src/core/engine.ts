@@ -29,6 +29,7 @@ import type { FailOn, RunVerdict, Severity } from "./enums.ts";
 /** Whether this event alone makes the run exit 3. See `NON_FATAL_INFRA_EVENT_KINDS`. */
 const isFatalInfra = (event: InfraEvent): boolean => !IS.nonFatalInfraEventKind.has(event.kind);
 import { fingerprint } from "./fingerprint.ts";
+import { LOCALE_AUTO, resolveDocumentLocale } from "./locale.ts";
 import type { Rule, RuleOptions } from "./rule.ts";
 import { aggregateNotMeasured } from "./rule.ts";
 import type {
@@ -50,6 +51,11 @@ import type {
 } from "./types.ts";
 
 export interface DocumentInput {
+  /**
+   * The root `<html lang>` of the checked source as authored: null when the element has none,
+   * undefined when the input was not observed (a stored snapshot). Read only under locale `auto`.
+   */
+  htmlLang?: string | null;
   fontIdentity?: DocumentReport["fontIdentity"];
   sourceIdentity?: { bySid: Record<string, StableTargetIdentity>; inventory: TargetInventory };
   revision?: DocumentRevision;
@@ -75,6 +81,12 @@ export interface EngineConfig {
   activeRules: readonly Rule[];
   optionsByRule: Readonly<Record<string, RuleOptions>>;
   coverageFloors: Readonly<Record<string, number>>;
+  /**
+   * The effective configuration locale (`auto` or a language tag). When given, each document
+   * report carries `locale`, the language its text was checked in. Rule options that still say
+   * `auto` are resolved per document either way (src/core/locale.ts).
+   */
+  locale?: string;
 }
 
 export interface DocumentOutcome {
@@ -160,12 +172,24 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
       measured: { stage: "snapshot-schema", schemaVersion: snapshot.schemaVersion ?? null, expected: SNAPSHOT_SCHEMA_VERSION },
     });
   }
+  // Locale `auto` is resolved here, once per document, and handed to every rule that reads a
+  // locale as the concrete language — the rules never see `auto` from this path.
+  const documentLocale = resolveDocumentLocale({
+    setting: config.locale ?? LOCALE_AUTO,
+    htmlLang: input.htmlLang,
+    runLanguages: Array.isArray(snapshot.textRuns) ? snapshot.textRuns.map((run) => run.lang ?? "") : [],
+  });
+  const optionsFor = (rule: Rule): RuleOptions => {
+    const options = config.optionsByRule[rule.id] ?? rule.defaultOptions;
+    return options.locale === LOCALE_AUTO ? { ...options, locale: documentLocale.resolved } : options;
+  };
   for (const rule of stampMatches && missingFields.length === 0 ? config.activeRules : []) {
     let result;
     try {
       result = rule.run(snapshot, {
         documentPath: input.path,
-        options: config.optionsByRule[rule.id] ?? rule.defaultOptions,
+        options: optionsFor(rule),
+        documentLocale,
         fingerprint,
       });
     } catch (error) {
@@ -313,6 +337,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
       ...(input.renderArtifact ? { renderArtifact: input.renderArtifact } : {}),
       ...(evidenceCoverage ? { evidenceCoverage } : {}),
       inputIdentity: snapshot.meta.inputIdentity,
+      ...(config.locale !== undefined ? { locale: documentLocale } : {}),
       sourceBinding: {
         input: snapshot.source.input ?? {
           identityStatus: "unknown", rawBytesSha256: null, byteLength: null, encoding: null, complete: false,

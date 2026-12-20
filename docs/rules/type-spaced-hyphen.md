@@ -17,11 +17,13 @@ Permanently a warning. The German orthography ruleset distinguishes hyphen from 
 
 ## Limits and known false alarms
 
-Mathematical use is excluded by a ±12-character neighbourhood test. **That window is chosen and unmeasured**; no corpus of real prose stands behind it. `code`, `pre`, MathML and any run whose `lang` differs from the locale are structurally excluded, on the ancestor chain.
+Mathematical use is excluded by a ±12-character neighbourhood test. **That window is chosen and unmeasured**; no corpus of real prose stands behind it. `code`, `pre`, MathML and any run whose `lang` differs from the document's locale (by default its `<html lang>`, else `de-DE`; see [configuration](../configuration.md#locale)) are structurally excluded, on the ancestor chain.
 
 Configuration may add ancestor tag names with `excludeTags`, for example
 `{"rules":{"type/spaced-hyphen":{"excludeTags":["samp"]}}}`. These are HTML tag names, not CSS
 selectors; they are lower-cased and deduplicated before the rule runs.
+
+Under the default locale `auto`, only German and English documents are checked: a root `lang` naming another language (Hebrew, for instance, types gershayim as `"`) is not judged, and `documents[].locale.note` says so. An explicit `--locale` checks any language with this rule's convention.
 
 ## Calibration
 

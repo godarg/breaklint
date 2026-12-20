@@ -28,6 +28,7 @@ import type {
   Severity,
 } from "./enums.ts";
 import type { ConfigSource, EffectiveConfig, ProfileName } from "../config/contract.ts";
+import type { DocumentLocale } from "./locale.ts";
 
 /** CSS pixels, rounded to 0.01, in the screen coordinate system of the measuring instance. */
 export interface Box {
@@ -707,6 +708,12 @@ export interface DocumentSourceBinding {
 }
 
 export interface DocumentReport {
+  /**
+   * The language the type/ rules checked this document's text in (since 0.12.0; additive). Under
+   * locale `auto` it comes from the root `<html lang>`, else the de-DE fallback with a `note`.
+   * Absent when no snapshot was measured or the caller passed no locale to the engine.
+   */
+  locale?: DocumentLocale;
   fontIdentity?: DocumentFontIdentity;
   path: string;
   revision?: DocumentRevision;
@@ -747,6 +754,14 @@ export interface ReportEnvironment {
 
 export interface ReportConfig {
   contractVersion: 1;
+  /**
+   * The JSON configuration file the run read: `origin` "cli" for `--config`, "discovered" for the
+   * nearest `breaklint.config.json` between the working directory and the repository root; `path`
+   * is relative to the working directory and never names a directory outside it (otherwise the
+   * file name alone, with `redacted: true`). Null when no file was read. Absent in reports written
+   * before 0.12.0. Not part of `effective` or `fingerprint`.
+   */
+  file?: { path: string; origin: "cli" | "discovered"; redacted?: true } | null;
   fingerprint: string;
   profile: ProfileName;
   profileSource: ConfigSource;

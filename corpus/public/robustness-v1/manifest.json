@@ -13,7 +13,7 @@
         "exitCode": 0,
         "pagesAnalysed": 9,
         "rulesRun": 12,
-        "measuredRules": 8,
+        "measuredRules": 10,
         "infrastructureKinds": [
           "geometry-cross-check-passed"
         ],
@@ -74,6 +74,17 @@
         "dargel-kleingewerbe": {
           "rulesRun": 13,
           "measuredRules": 11
+        }
+      }
+    },
+    {
+      "recordedOn": "2026-12-20",
+      "release": "0.12.0",
+      "what": "measuredRules 8 -> 10 for project-gutenberg-gettysburg-address",
+      "why": "document bytes unchanged; locale auto now measures the English text. The default locale is now auto, so this document's <html lang=\"en\"> makes type/straight-quotes and type/spaced-hyphen measure its English runs (84 of 84) instead of skipping them as not de-DE; the run stays exit 0 with warnings only. dargel-kleingewerbe (lang=\"de\") resolves to de and is unchanged. Page count, rule count, infrastructure events and geometry evidence are unchanged for both. Re-measured on the admitted bytes (sha256 2da09414…35d9), not adjusted to make a gate pass.",
+      "previous": {
+        "project-gutenberg-gettysburg-address": {
+          "measuredRules": 8
         }
       }
     }

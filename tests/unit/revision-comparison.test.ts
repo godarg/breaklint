@@ -87,6 +87,21 @@ it("the real host producer + renderer + Git revisions confirm a preserved target
     writeFileSync(source, body(100)); writeFileSync(css, cssBody("navy")); const after = await check();
     assert.equal(after.findings.length, 0); assert.ok(after.evaluations.some(e => e.stableIdentity?.status === "unique" && e.predicate.violated === false));
     const repaired = await compareReports(before, after); assert.equal(repaired.results[0]!.status, "resolved", JSON.stringify({ repaired, fontBefore: before.documents[0]!.fontIdentity, fontAfter: after.documents[0]!.fontIdentity, resources: after.documents[0]!.inputIdentity, infra: after.documents[0]!.infrastructure, notMeasured: after.documents[0]!.notMeasured, coverage: after.documents[0]!.coverage }));
+    // Locale `auto` can judge the same document in another language once its <html lang> changes.
+    // When both reports record the resolved locale per document, it must agree — in either direction.
+    assert.ok(before.documents[0]!.locale && after.documents[0]!.locale, "both reports must carry documents[].locale, or the locale cases are vacuous");
+    assert.equal(before.documents[0]!.locale!.resolved, after.documents[0]!.locale!.resolved);
+    for (const side of ["before", "after"] as const) {
+      const pair = { before: structuredClone(before), after: structuredClone(after) };
+      pair[side].documents[0]!.locale!.resolved = pair[side].documents[0]!.locale!.resolved === "en" ? "de" : "en";
+      const row = (await compareReports(pair.before, pair.after)).results[0]!;
+      assert.equal(row.status, "not-sufficiently-measured", `a different resolved locale in ${side} must not confirm a repair: ${JSON.stringify(row)}`);
+      assert.ok(row.reasons.includes("environment-incompatible-or-unknown"), JSON.stringify(row));
+      const recorded = structuredClone(pair[side]); delete recorded.documents[0]!.locale;
+      const other = side === "before" ? after : before;
+      const oneSided = side === "before" ? await compareReports(recorded, other) : await compareReports(other, recorded);
+      assert.equal(oneSided.results[0]!.status, "resolved", `a report without documents[].locale (<= 0.11) is not judged on it (${side})`);
+    }
     const missingScenarioBefore = structuredClone(before), missingScenarioAfter = structuredClone(after);
     delete (missingScenarioBefore.documents[0]!.comparisonScope as { scenario?: unknown }).scenario;
     delete (missingScenarioAfter.documents[0]!.comparisonScope as { scenario?: unknown }).scenario;

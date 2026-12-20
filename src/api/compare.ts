@@ -58,6 +58,10 @@ function environmentCompatible(before: Report, after: Report, a: DocumentReport,
   const fields = ["browserVersion", "platform", "pagedjsVersion", "locale"] as const;
   if (fields.some(field => !before.environment[field] || before.environment[field] !== after.environment[field])) return false;
   if (JSON.stringify(before.environment) !== JSON.stringify(after.environment)) return false;
+  // Under locale `auto` two equal settings can judge the same document in different languages
+  // (its <html lang> changed); the type/ rules then measured different text. Reports since 0.12.0
+  // record the resolved locale per document, and when both carry it, it must agree.
+  if (a.locale && b.locale && a.locale.resolved !== b.locale.resolved) return false;
   const x = a.fontIdentity; const y = b.fontIdentity;
   if (!x || !y || x.status !== "verified" || y.status !== "verified" || !x.complete || !y.complete || x.method !== "captured-css-fonts-and-cdp-custom-glyphs-v1" || y.method !== x.method || x.fonts.length === 0 || !x.actualFamilies?.length || !y.actualFamilies?.length || x.fonts.some(f => !isHash(f.sha256)) || JSON.stringify(x.fonts) !== JSON.stringify(y.fonts) || JSON.stringify(x.actualFamilies) !== JSON.stringify(y.actualFamilies)) return false;
   for (const [document, identity] of [[a, x], [b, y]] as const) if (identity.fonts.some(font => {

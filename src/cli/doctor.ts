@@ -225,14 +225,15 @@ export async function runDoctorChecks(options: DoctorOptions): Promise<DoctorRes
   // has no field for it, so the config check below cannot change it.
   const outDir = options.outDir ?? DEFAULT_OUT_DIR;
   try {
-    const file = loadConfigFile(options.config);
-    const config = resolveConfig({ file, cli: {} });
+    const loaded = loadConfigFile(options.config);
+    const file = loaded?.value;
+    const config = resolveConfig({ file, fileRecord: loaded?.record ?? null, cli: {} });
     checks.push({
       id: "config",
       status: "ok",
       detail: file === undefined
-        ? `no ${DEFAULT_CONFIG_FILE} in ${cwd}; defaults apply`
-        : `${options.config ?? DEFAULT_CONFIG_FILE} is valid (profile ${config.profile}, fail-on ${config.failOn}, ${config.activeRules.length} rules active)`,
+        ? `no ${DEFAULT_CONFIG_FILE} from ${cwd} up to the repository root; defaults apply`
+        : `${loaded?.record.path ?? options.config ?? DEFAULT_CONFIG_FILE} is valid (profile ${config.profile}, fail-on ${config.failOn}, ${config.activeRules.length} rules active)`,
       fix: null,
     });
   } catch (error) {

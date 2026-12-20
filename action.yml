@@ -38,7 +38,7 @@ inputs:
     required: false
     default: ""
   config:
-    description: Path to a breaklint JSON config file (`--config`). Empty uses ./breaklint.config.json when it exists.
+    description: Path to a breaklint JSON config file (`--config`). Empty uses the nearest breaklint.config.json, searched upward from the workspace to the repository root.
     required: false
     default: ""
   allow-network:

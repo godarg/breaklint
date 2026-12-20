@@ -1,7 +1,8 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import { makeFinding, sourceOf, targetEvaluation } from "../shared.ts";
-import { isExcludedRun, pageOfBlock } from "./shared-type.ts";
+import { exclusionReason, pageOfBlock } from "./shared-type.ts";
+import { concreteLocale } from "../../core/locale.ts";
 
 /** Space, U+002D, space. Not an en dash, not an em dash — the character that is wrong here. */
 const SPACED_HYPHEN = / - /gu;
@@ -25,7 +26,7 @@ export const spacedHyphen = defineRule(
     calibrated: false,
     experimental: false,
     unit: "occurrences",
-    defaultOptions: { locale: "de-DE", mathWindow: 12, maxOccurrences: 0, excludeTags: [] },
+    defaultOptions: { locale: "auto", mathWindow: 12, maxOccurrences: 0, excludeTags: [] },
     summary: "A hyphen stands between spaces where the convention asks for a dash.",
     declines: [],
     remediation: {
@@ -41,7 +42,8 @@ export const spacedHyphen = defineRule(
     const evaluations = [];
     let candidates = 0;
     let measured = 0;
-    const locale = String(ctx.options.locale ?? "de-DE");
+    // The engine resolves `auto` per document; a direct call without one falls back to de-DE.
+    const locale = concreteLocale(ctx.options.locale);
     const windowSize = Number(ctx.options.mathWindow ?? 12);
     const extra = (ctx.options.excludeTags as readonly string[] | undefined) ?? [];
 
@@ -49,9 +51,10 @@ export const spacedHyphen = defineRule(
       candidates += 1;
       // An excluded run is not "not measured" — it is not a candidate for this rule at all.
       // Counting it as declined would make coverage look worse than it is.
-      if (isExcludedRun(run, locale, extra)) {
+      const excludedBecause = exclusionReason(run, locale, extra, ctx.documentLocale);
+      if (excludedBecause !== null) {
         candidates -= 1;
-        evaluations.push(targetEvaluation({ ruleId: "type/spaced-hyphen", keyType: "block", nodeKey: run.blockKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: "configured-or-semantic-text-exclusion" }));
+        evaluations.push(targetEvaluation({ ruleId: "type/spaced-hyphen", keyType: "block", nodeKey: run.blockKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: excludedBecause }));
         continue;
       }
       measured += 1;

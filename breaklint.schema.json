@@ -6,6 +6,10 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Editor annotation that associates this schema; breaklint ignores its value."
+    },
     "profile": {
       "type": "string",
       "enum": [
@@ -24,8 +28,16 @@
     },
     "locale": {
       "type": "string",
-      "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*$",
-      "default": "de-DE"
+      "oneOf": [
+        {
+          "const": "auto"
+        },
+        {
+          "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*$"
+        }
+      ],
+      "default": "auto",
+      "description": "auto: each document's root <html lang> (primary language subtag), else de-DE. A language tag pins every document to it."
     },
     "documentTimeoutMs": {
       "type": "integer",

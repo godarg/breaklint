@@ -9,10 +9,11 @@ not establish. Exit 3 means the checker could not finish; exit 4 that too little
   show that what it says is right for your document. Every finding carries `calibrated: false`.
 - **Only two rules fail a build by default**, the two whose boundary is not a chosen number:
   `layout/unbreakable-block-too-tall` and `svg/text-overflows-viewport`.
-- **Remediation advice is untested.** No test shows a suggested change removing its finding. Run
-  breaklint again after any repair.
-- **Typography is checked in one language.** The `type/*` rules follow `locale` (default `de-DE`;
-  `--locale en-US` for English) and skip text whose `lang` differs.
+- **Remediation advice is untested.** No test shows a suggested change removing its finding. Re-run
+  breaklint after any repair.
+- **Typography: one language per document,** German or English from `<html lang>` (others
+  unchecked), `de-DE` without one, or `--locale`. Nested text in another `lang` is skipped, not
+  checked in it.
 
 ## Environment
 
@@ -64,8 +65,7 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
 - **Figures and tables** are checked conservatively and only when enabled. Anything the checks
   cannot match exactly between source and pages — several bodies or captions, split images,
   missing source addresses, irregular `colspan`, `rowspan` in a table header, documents whose
-  scripts change the DOM — is declined with its reason rather than judged. The decline names what was
-  observed.
+  scripts change the DOM — is declined with its reason rather than judged.
 
 ### The break cause of a page boundary
 

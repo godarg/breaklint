@@ -1,25 +1,37 @@
 import { existsSync, readFileSync } from "node:fs";
+import { resolve as resolvePath } from "node:path";
 
 import { UsageError } from "../config/resolve.ts";
+import { configFileRecord, discoverConfigFile } from "../config/discover.ts";
+import type { ConfigFileRecord } from "../config/discover.ts";
 
-/** The file name the CLI reads when no --config is given, relative to the working directory. */
+/** The file name the CLI looks for when no --config is given. */
 export const DEFAULT_CONFIG_FILE = "breaklint.config.json";
 
 /**
- * The configuration file the CLI reads, parsed but not yet validated: `--config <file>` when given
- * (missing is a usage error), otherwise ./breaklint.config.json when it exists, otherwise none.
- * Shared by the check and `breaklint doctor`, so both discover the same file.
+ * The configuration file the CLI reads, parsed but not yet validated. `--config <file>` must exist.
+ * Without it, the nearest `breaklint.config.json` from the working directory up to the repository
+ * root (the first directory containing `.git`) or the filesystem root is used — see
+ * `src/config/discover.ts`. Either way the file is parsed here and validated by the contract, so a
+ * broken discovered file is exit 2 exactly like a named one. Shared by the check and
+ * `breaklint doctor`, so both discover the same file.
  */
-export function loadConfigFile(path: string | undefined): unknown | undefined {
-  const candidate = path ?? DEFAULT_CONFIG_FILE;
-  if (!existsSync(candidate)) {
-    if (path) throw new UsageError(`--config ${path}: file not found.`);
-    return undefined;
+export function loadConfigFile(path: string | undefined): { value: unknown; record: ConfigFileRecord } | undefined {
+  const cwd = process.cwd();
+  const candidate = path === undefined ? discoverConfigFile(cwd) : resolvePath(cwd, path);
+  if (candidate === null) return undefined;
+  if (path !== undefined && !existsSync(candidate)) throw new UsageError(`--config ${path}: file not found.`);
+  const record = configFileRecord(candidate, path === undefined ? "discovered" : "cli", cwd);
+  const label = path ?? record.path;
+  let text: string;
+  try {
+    text = readFileSync(candidate, "utf8");
+  } catch (error) {
+    throw new UsageError(`--config ${label}: cannot be read (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}).`);
   }
   try {
-    return JSON.parse(readFileSync(candidate, "utf8")) as unknown;
+    return { value: JSON.parse(text) as unknown, record };
   } catch (error) {
-    throw new UsageError(`--config ${candidate}: not valid JSON (${(error as Error).message}).`);
+    throw new UsageError(`--config ${label}: not valid JSON (${(error as Error).message}).`);
   }
 }
-

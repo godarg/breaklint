@@ -71,6 +71,8 @@ describe("Configuration Contract v1 at the CLI and engine boundary", () => {
         value: { rules: { "type/straight-quotes": { excludeSelectors: ["samp"] } } },
         field: /"excludeSelectors" was renamed to "excludeTags"/u,
       },
+      { value: { locale: "Auto" }, field: /locale must be "auto" or a supported language tag/u },
+      { value: { locale: ["auto"] }, field: /locale must be "auto" or a supported language tag/u },
     ];
 
     for (const [index, testCase] of cases.entries()) {
@@ -84,6 +86,35 @@ describe("Configuration Contract v1 at the CLI and engine boundary", () => {
       assert.doesNotMatch(run.stderr, /input not found/u, "config must be validated before the input path");
       assert.equal(existsSync(report), false, "an invalid invocation must not leave a report artifact");
     }
+  });
+
+  it("rejects a malformed --locale with exit 2 and no report", () => {
+    for (const value of ["AUTO", "en_US"]) {
+      const dir = tempDir();
+      const report = join(dir, "report.json");
+      const run = runCli(dir, ["--demo", "--locale", value, "--format", "json", "--out", report]);
+      assert.equal(run.status, 2, `--locale ${value}: ${run.stderr}`);
+      assert.match(run.stderr, /expected "auto" or a valid language tag/u);
+      assert.equal(existsSync(report), false);
+    }
+  });
+
+  it("reports locale auto and each document's resolution; a stored snapshot without a root lang is a fallback", () => {
+    const dir = tempDir();
+    const reportPath = join(dir, "report.json");
+    const run = runCli(dir, ["--demo", "--format", "json", "--out", reportPath]);
+    assert.equal(run.status, 1, run.stderr);
+    const report = JSON.parse(readFileSync(reportPath, "utf8")) as Report;
+    assert.equal(report.config.effective.locale, "auto");
+    assert.equal(report.config.sources["/locale"], "default");
+    assert.equal(report.environment.locale, "auto");
+    const locale = report.documents[0]!.locale!;
+    assert.equal(locale.setting, "auto");
+    assert.equal(locale.resolved, "de-DE");
+    assert.equal(locale.resolvedFrom, "fallback");
+    assert.match(locale.note ?? "", /fallback/u);
+    // The demo's English span stays outside the German fallback, exactly as before 0.12.0.
+    assert.deepEqual(locale.textLanguages.map((entry) => [entry.language, entry.matchesLocale]), [["de", true], ["en", false]]);
   });
 
   it("rejects an empty CLI rule list instead of treating it as no override", () => {

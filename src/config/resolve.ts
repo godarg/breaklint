@@ -12,6 +12,7 @@ import type { ReportConfig } from "../core/types.ts";
 import { ALL_RULES, RULES_BY_ID } from "../rules/index.ts";
 import {
   CONFIG_CONTRACT_VERSION,
+  LOCALE_AUTO,
   OFF_BY_DEFAULT_RULE_IDS,
   PROFILES,
   PROFILE_NAMES,
@@ -28,6 +29,7 @@ import type {
   ProfileName,
 } from "./contract.ts";
 import { DOCUMENT_TIMEOUT_MAX_MS, DOCUMENT_TIMEOUT_MIN_MS, DOCUMENT_TIMEOUT_MS } from "../measure/freeze.ts";
+import type { ConfigFileRecord } from "./discover.ts";
 
 /** The evidence directory of a run without `--out-dir`; a command-line option only, never a config field. */
 export const DEFAULT_OUT_DIR = "breaklint-report";
@@ -37,6 +39,8 @@ export { CONFIG_CONTRACT_VERSION } from "./contract.ts";
 
 export interface ResolvedConfig {
   contractVersion: typeof CONFIG_CONTRACT_VERSION;
+  /** The JSON file the values came from, or null when none was named or discovered. */
+  file: ConfigFileRecord | null;
   profile: ProfileName;
   profileSource: ConfigSource;
   failOn: FailOn;
@@ -82,6 +86,8 @@ function assertOrigin(origin: string): void {
 
 export function resolveConfig(input: {
   file: unknown | undefined;
+  /** Where `file` was read from; reported, never part of the effective config or fingerprint. */
+  fileRecord?: ConfigFileRecord | null;
   cli: {
     profile?: string | undefined;
     failOn?: string | undefined;
@@ -96,10 +102,18 @@ export function resolveConfig(input: {
     documentTimeoutMs?: number | undefined;
   };
 }): ResolvedConfig {
-  return usage(() => resolveValidated(input.file === undefined ? {} : validateConfigFile(input.file), input.cli));
+  return usage(() => resolveValidated(
+    input.file === undefined ? {} : validateConfigFile(input.file),
+    input.cli,
+    input.file === undefined ? null : input.fileRecord ?? null,
+  ));
 }
 
-function resolveValidated(file: ConfigFile, cli: Parameters<typeof resolveConfig>[0]["cli"]): ResolvedConfig {
+function resolveValidated(
+  file: ConfigFile,
+  cli: Parameters<typeof resolveConfig>[0]["cli"],
+  fileRecord: ConfigFileRecord | null,
+): ResolvedConfig {
   const sources: Record<string, ConfigSource> = {};
   const source = (path: string, value: ConfigSource): void => {
     sources[path] = value;
@@ -140,12 +154,12 @@ function resolveValidated(file: ConfigFile, cli: Parameters<typeof resolveConfig
   const outDir = cli.outDir ?? DEFAULT_OUT_DIR;
   if (outDir.trim().length === 0) throw new UsageError("--out-dir needs a non-empty value.");
 
-  const localeRaw = cli.locale ?? file.locale ?? "de-DE";
+  const localeRaw = cli.locale ?? file.locale ?? LOCALE_AUTO;
   let locale: string;
   try {
     locale = canonicalLocale(localeRaw);
   } catch {
-    throw new UsageError(`--locale ${localeRaw}: expected a valid language tag such as de-DE or en-US.`);
+    throw new UsageError(`--locale ${localeRaw}: expected "auto" or a valid language tag such as de-DE or en-US.`);
   }
   const localeSource: ConfigSource = cli.locale !== undefined ? "cli" : file.locale !== undefined ? "config" : "default";
   source(configPointer("locale"), localeSource);
@@ -267,6 +281,7 @@ function resolveValidated(file: ConfigFile, cli: Parameters<typeof resolveConfig
   const activeRules = ALL_RULES.filter((rule) => effectiveRules[rule.id]!.enabled);
   return {
     contractVersion: CONFIG_CONTRACT_VERSION,
+    file: fileRecord,
     profile,
     profileSource,
     failOn,
@@ -299,6 +314,7 @@ export function toReportConfig(
 ): ReportConfig {
   return {
     contractVersion: config.contractVersion,
+    file: config.file,
     fingerprint: config.fingerprint,
     profile: config.profile,
     profileSource: config.profileSource,

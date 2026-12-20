@@ -2873,7 +2873,9 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     if (fatalInfrastructure(infrastructure)) await closePage();
     const finalized = finalizeEvidenceAcquisition(path, snapshot, infrastructure, evidence,
       context.options.evidenceBinding && context.options.sourceMapInjection);
-    return finalized.snapshot ? { ...finalized, ...(fontIdentity ? { fontIdentity } : {}) } : { ...finalized, acquisition };
+    return finalized.snapshot
+      ? { ...finalized, htmlLang: sourceModel.htmlLang ?? null, ...(fontIdentity ? { fontIdentity } : {}) }
+      : { ...finalized, acquisition };
   } catch (error) {
     let cleanup = "";
     try { await closePage(); }

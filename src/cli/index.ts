@@ -65,7 +65,8 @@ export async function main(argv: string[]): Promise<number> {
 
   let config;
   try {
-    config = resolveConfig({ file: loadConfigFile(args.config), cli: args });
+    const loaded = loadConfigFile(args.config);
+    config = resolveConfig({ file: loaded?.value, fileRecord: loaded?.record ?? null, cli: args });
   } catch (error) {
     if (error instanceof UsageError) {
       err(`breaklint: ${error.message}\n`);
@@ -144,6 +145,7 @@ export async function main(argv: string[]): Promise<number> {
       activeRules: config.activeRules,
       optionsByRule: config.optionsByRule,
       coverageFloors: coverageFloorMap(config),
+      locale: config.locale,
     }),
   );
 
@@ -250,8 +252,10 @@ options
   --profile <name>          default | strict. strict gates warnings and requires full coverage.
   --only <rule,...>         Run only these rules.
   --disable <rule,...>      Run everything except these.
-  --config <file>           JSON config (default ./breaklint.config.json).
-  --locale <tag>            Locale for the type/ rules (default de-DE).
+  --config <file>           JSON config (default: the nearest breaklint.config.json from
+                            the working directory up to the repository root).
+  --locale <auto|tag>       Language for the type/ rules. auto (default): each document's
+                            <html lang>, else de-DE. A tag such as en-US pins every document.
   --document-timeout-ms <n> Budget for one document in milliseconds (30000–1800000;
                             default 600000). A timeout ends with exit 3.
   --no-evidence-binding     Skip the evidence marks. Findings keep bindsFinding: false.

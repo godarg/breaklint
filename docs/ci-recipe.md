@@ -120,7 +120,7 @@ missing report, the Action ends with exit 3; an invalid input is exit 2.
 | `fail-on-exit` | `1,2,3,4` | which exit codes fail the step; 2, 3 and 4 are mandatory |
 | `fail-on` | breaklint's | `--fail-on`: `error`, `warn` or `never` |
 | `profile` | breaklint's | `--profile`: `default` or `strict` |
-| `config` | `./breaklint.config.json` if present | `--config`: path to a JSON config ([configuration](configuration.md)) |
+| `config` | nearest `breaklint.config.json` | `--config`: path to a JSON config ([configuration](configuration.md)) |
 | `allow-network` | none (offline) | `--allow-network`: one origin per line, e.g. a font host |
 | `output-dir` | `$RUNNER_TEMP/breaklint-report` | where the reports and `evidence/` go |
 | `chrome-path` | `$BREAKLINT_CHROME`, else `google-chrome` | absolute path to Chrome |

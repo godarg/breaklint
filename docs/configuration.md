@@ -5,9 +5,12 @@ introduced in 0.2.0, every accepted field has four obligations: it is validated,
 appears in the canonical JSON report, and carries the source that won during resolution. Anything
 unknown is rejected with exit 2 before an input document is opened.
 
-The default file is `breaklint.config.json`. A different JSON file can be selected with
-`--config <file>`. JavaScript configuration is intentionally unsupported because loading it would
-execute repository code inside the checking process.
+Without `--config <file>`, breaklint uses the nearest `breaklint.config.json`, searching from the
+working directory upward and stopping at the first directory that contains `.git`, or at the
+filesystem root. The report's `config.file` names the file used (`origin` `cli` or `discovered`,
+path relative to the working directory; a path naming a directory outside it is reduced to the
+file name with `redacted: true`), or is `null`. JavaScript configuration is intentionally
+unsupported because loading it would execute repository code inside the checking process.
 
 ## Checking the environment
 
@@ -30,9 +33,10 @@ exported input schema. They are described in [`screen-checks.md`](screen-checks.
 
 ```json
 {
+  "$schema": "./node_modules/breaklint/breaklint.schema.json",
   "profile": "default",
   "failOn": "warn",
-  "locale": "de-DE",
+  "locale": "auto",
   "documentTimeoutMs": 600000,
   "rules": {
     "layout/half-empty-page": true,
@@ -46,9 +50,9 @@ exported input schema. They are described in [`screen-checks.md`](screen-checks.
 ```
 
 The generated schema is shipped at `breaklint.schema.json` and exported by the package as
-`breaklint/config.schema.json`. Associate it with `breaklint.config.json` in the editor's workspace
-settings. Do not add a `$schema` property to the runtime file: the contract rejects unknown
-top-level fields, and `$schema` is an editor annotation rather than a breaklint setting.
+`breaklint/config.schema.json`. A top-level `"$schema": "./node_modules/breaklint/breaklint.schema.json"`
+associates it in most editors. breaklint ignores that value, but it must be a string; every other
+unknown top-level field is still rejected.
 
 ## Resolution and profiles
 
@@ -80,6 +84,20 @@ One document has a default acquisition budget of 600000 ms (10 minutes). Set
 are present. The value must be an integer from 30000 to 1800000 ms. Invalid values stop before
 Chrome starts with exit 2. Exceeding the budget ends with exit 3 and names the
 effective budget. A larger budget is not a page-count or memory guarantee.
+
+## Locale
+
+`locale` decides which language `type/straight-quotes` and `type/spaced-hyphen` check. The default
+is `auto`: each document uses the primary language of its root `<html lang>` (`en-GB` and `en_GB`
+become `en`). `auto` checks only languages whose convention these rules document, German and
+English; for any other root language the rules judge no text, and the document's `locale.note`
+says so. Without a usable root `lang`, `auto` falls back to `de-DE`, the default before 0.12.0, and
+the report says so. A language tag such as `en-US`, in the file or as `--locale`, applies to every
+document instead, in any language. Either way, text whose nearest `lang` names another language is
+skipped, not checked in that language. `auto` is case-sensitive; anything that
+is neither `auto` nor a language tag is exit 2. Adding `auto` and making it the default keeps
+Configuration Contract v1: every v1 file stays valid, and the new default shows in
+`config.effective.locale` and therefore in the fingerprint.
 
 ## Rules and options
 
@@ -126,7 +144,13 @@ The canonical document JSON report uses report schema 5 and records:
 - the selected profile and its `profileSource`, plus the finding gate and rule enablement;
 - every effective rule option and coverage floor;
 - a source for every effective leaf: `default`, `profile`, `config`, or `cli`;
-- a 64-character SHA-256 `config.fingerprint`.
+- a 64-character SHA-256 `config.fingerprint`;
+- `config.file`: the file read, or `null` (not fingerprinted);
+- `documents[].locale`: per document, the `setting`, the root `htmlLang`, the `resolved` locale, how
+  it was chosen (`resolvedFrom`: `setting`, `html-lang` or `fallback`), whether the `type/*` rules
+  judged that language (`typeConvention`), the languages of its text (`textLanguages`), and a
+  `note` for a fallback or an unjudged language. A stored snapshot records no root `lang`, so
+  `--demo` reports a fallback.
 
 The profile is reported with its source but excluded from `config.effective`, because its effects
 already appear as `failOn` and per-rule floors. The fingerprint covers canonicalised effective
