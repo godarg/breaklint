@@ -173,6 +173,15 @@ export interface BlockRecord {
    * snapshots; a rule that needs it declines such a block as `env/block-paint-unavailable`.
    */
   paint?: BlockPaint;
+  /**
+   * Whether the browser paints the element itself (Snapshot 8, optional): checkVisibility with
+   * visibility, content-visibility and opacity, an ancestor's opacity included. `false` for
+   * `visibility: hidden`, `opacity: 0` on it or an ancestor, and an element without a box of its
+   * own (display: contents), whose descendants are judged by its lines and `paint`. Absent when
+   * the browser cannot answer and on snapshots written before the field: unknown, never read as
+   * painted. Read by the print witness (src/rules/placement.ts).
+   */
+  painted?: boolean;
   /** Either populated, or `notMeasuredReason` says why not. Never silently empty. */
   lines: number[] | null;
   notMeasuredReason?: EnvId;

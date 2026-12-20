@@ -515,6 +515,9 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
         || !decoration.every((part) => (BLOCK_DECORATIONS as readonly unknown[]).includes(part))
         || !Number.isSafeInteger(paint.inkElements) || Number(paint.inkElements) < 0) missing.add("BlockRecord.paint");
     }
+    // Optional (Snapshot 8) as well: absent is unknown to the print witness; present, it must be a
+    // boolean — a writer that records anything else cannot be trusted with the other paint facts.
+    if (b.painted !== undefined && typeof b.painted !== "boolean") missing.add("BlockRecord.painted");
   }
   for (const line of snapshot.textLines ?? []) {
     if (typeof (line as unknown as Record<string, unknown>).ownText !== "boolean") missing.add("TextLine.ownText");

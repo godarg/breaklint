@@ -437,5 +437,20 @@ describe("the engine honors its explicit snapshot reader contract", () => {
       assert.equal(report.verdict, "infrastructure", `malformed paint ${JSON.stringify(paint)} was judged`);
       assert.ok(report.infrastructure.some((event) => event.kind === "checker-crashed" && event.detail.includes("BlockRecord.paint")));
     }
+    // So is `painted`: absent is unknown, a boolean is the browser's answer, anything else is refused.
+    for (const painted of ["true", 1, null]) {
+      const malformed = structuredClone(current);
+      (malformed.blocks[0] as unknown as { painted: unknown }).painted = painted;
+      const report = runDocument({ path: "doc.html", snapshot: malformed, infrastructure: [] }, engine).report;
+      assert.equal(report.verdict, "infrastructure", `malformed painted ${JSON.stringify(painted)} was judged`);
+      assert.ok(report.infrastructure.some((event) => event.kind === "checker-crashed" && event.detail.includes("BlockRecord.painted")));
+    }
+    for (const painted of [true, false, undefined]) {
+      const valid = structuredClone(current);
+      if (painted === undefined) delete (valid.blocks[0] as { painted?: boolean }).painted;
+      else valid.blocks[0]!.painted = painted;
+      const report = runDocument({ path: "doc.html", snapshot: valid, infrastructure: [] }, engine).report;
+      assert.notEqual(report.verdict, "infrastructure", `painted ${String(painted)} was refused`);
+    }
   });
 });

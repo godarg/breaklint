@@ -366,7 +366,9 @@ export const NON_RENDERED_TEXT_TAGS: ReadonlySet<string> = new Set([
  * `BlockRecord.boundaryHyphen` and `TextLine.ownText`. 6 adds the optional authored figure
  * inventory and separately measured body fragments. 7 adds the table inventory. 8 adds the
  * optional `BlockRecord.paint` (decoration and ink elements per fragment); a block without it is
- * declined by the rules that need it. 8 also changes what `TextRun.excluded` covers: a run the page
+ * declined by the rules that need it. 8 also adds the optional `BlockRecord.painted` (the browser's
+ * checkVisibility, opacity included); absent, a record's paint is unknown to the print witness
+ * (src/rules/placement.ts), which then makes no copy of its element. 8 also changes what `TextRun.excluded` covers: a run the page
  * did not print (inside a tag of NON_RENDERED_TEXT_TAGS, `excludeReason` `not-rendered:<tag>`, or
  * placed on hidden text, `not-rendered:not-printed`) is excluded; a 5–7 marks neither, and the text
  * rules apply the tag test to its `ancestorTags` themselves. Readers retain 5: absent figure data stays unknown and
