@@ -112,20 +112,22 @@ identical across operating systems.
 
 ## Context packs, bundles and comparisons
 
-Three subcommands, and the matching API functions, work on finished reports. They accept a
+Four subcommands, and the matching API functions, work on finished reports. They accept a
 canonical document report — readers accept Report 4 and 5 — and `context` and `bundle` also
 accept the separate screen-report profile (readers accept Screen 1 and 2). They never acquire
 documents, start a browser, or turn report strings into commands.
 
 ```sh
+breaklint render report.json --format sarif --out report.sarif
 breaklint context report.json --out context.json
 breaklint bundle report.json --out-dir review --evidence-dir breaklint-report
 breaklint compare before.json after.json --out comparison.json
 ```
 
 ```ts
-import { createContextPack, renderReport, writeReportBundle } from "breaklint";
+import { createContextPack, formatReport, renderReport, writeReportBundle } from "breaklint";
 
+const sarif = formatReport(report, "sarif");
 const context = createContextPack(report, { maxFindings: 40 });
 const html = renderReport(report, { theme: "dark" });
 const bundle = writeReportBundle(report, {
@@ -133,6 +135,11 @@ const bundle = writeReportBundle(report, {
   evidenceDir: "./run/evidence",
 });
 ```
+
+**`render`** projects a saved document report into any `--format` without measuring again, so
+SARIF, JUnit or Markdown need no second run; `formatReport(report, format)` is the same call.
+`json` writes the same report re-serialised, with paths under the home directory shown as `~`;
+it is not migrated. A screen report, or one missing a field the reporters print, is refused.
 
 **`context`** writes a bounded projection for an AI agent or another reader. It names the run,
 whether its finding selection is complete and why entries were omitted, carries an
@@ -167,13 +174,14 @@ kept unchanged. [`revision-comparison.md`](revision-comparison.md) describes the
 |---:|---|
 | 0 | the output was written completely |
 | 1 | `compare --fail-on-new` only: at least one result is `new` |
-| 2 | invalid invocation or input: unknown option, a file that is not a breaklint report of a readable version, an output that would overwrite an input, a non-empty bundle directory |
+| 2 | invalid invocation or input: unknown option, a file that is not a breaklint report of a readable version, an output that would overwrite an input, a non-empty bundle directory, a missing or unknown `render --format` |
 | 3 | the output could not be written, or the after report of `compare` is `infrastructure` |
 | 4 | `compare` only: the after report is `insufficient-coverage`, or findings exist and none can be matched: no stable identity, or no document of the same comparison scope |
 
 A before report that ended `infrastructure` or `insufficient-coverage` produces a warning on
-stderr and does not change the exit code. `breaklint compare --help`, `context --help` and
-`bundle --help` print the same table.
+stderr and does not change the exit code. Each subcommand's `--help` lists only the codes it can
+return. A file written with `--out` is confirmed on stdout with its absolute path; a path under
+the home directory is shown as `~/…`, as in every message.
 
 ## Screen reports
 

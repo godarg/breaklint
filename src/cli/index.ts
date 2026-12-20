@@ -16,7 +16,7 @@
 
 import { randomUUID } from "node:crypto";
 import { readFileSync, existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { dirname, extname, relative, resolve as resolvePath } from "node:path";
+import { dirname, extname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { SUPPORTED_PAGEDJS_VERSION } from "../core/enums.ts";
@@ -30,6 +30,8 @@ import { CLI_SUBCOMMANDS, runSubcommand } from "./subcommands.ts";
 import type { Snapshot } from "../core/types.ts";
 import type { RenderEnvironment } from "../acquire/render-run.ts";
 import { err, flushOutput, notice, out } from "./out.ts";
+import { shownPath } from "../api/output-path.ts";
+import { loadConfigFile } from "./config-file.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const VERSION = readPackageVersion();
@@ -178,24 +180,11 @@ export async function main(argv: string[]): Promise<number> {
   if (args.outFile) {
     mkdirSync(dirname(resolvePath(args.outFile)), { recursive: true });
     writeFileSync(args.outFile, rendered);
-    notice(`breaklint: ${config.format} report written to ${relative(process.cwd(), args.outFile)}\n`);
+    notice(`breaklint: ${config.format} report written to ${shownPath(args.outFile)}\n`);
   } else {
     out(rendered);
   }
   return report.exitCode;
-}
-
-function loadConfigFile(path: string | undefined): unknown | undefined {
-  const candidate = path ?? "breaklint.config.json";
-  if (!existsSync(candidate)) {
-    if (path) throw new UsageError(`--config ${path}: file not found.`);
-    return undefined;
-  }
-  try {
-    return JSON.parse(readFileSync(candidate, "utf8")) as unknown;
-  } catch (error) {
-    throw new UsageError(`--config ${candidate}: not valid JSON (${(error as Error).message}).`);
-  }
 }
 
 function loadDemoSnapshot(): {
@@ -236,9 +225,11 @@ usage
   breaklint compare <before.json> <after.json> [--out <file>] [--repository <dir>] [--fail-on-new]
   breaklint context <report.json> [--out <file>] [--max-findings <n>] [--max-text <n>] [--comparison <file>]
   breaklint bundle <report.json> --out-dir <dir> [--evidence-dir <dir>] [--title <text>] [--theme light|dark] [--comparison <file>] [--max-findings <n>]
+  breaklint render <report.json> --format <format> [--out <file>]
+  breaklint doctor [--json] [--launch] [--config <file>] [--out-dir <dir>]
 
-  The three subcommands have their own options, ranges and exit codes:
-      breaklint compare --help, breaklint context --help, breaklint bundle --help
+  The subcommands have their own options, ranges and exit codes:
+      breaklint compare --help, context --help, bundle --help, render --help, doctor --help
 
   There is no directory recursion and no glob expansion in the tool. Use the shell:
       breaklint docs/**/*.html

@@ -97,11 +97,15 @@ export const REPORT_FILES = Object.freeze({
 export const EVIDENCE_DIR = "evidence";
 
 /**
- * The installed package's reporter module, relative to its root. Not a public export: the npm
- * package's `exports` map exposes only the API, the package.json and the config schema, and
- * Node's `imports` field serves only the package's own modules, so no package-internal specifier
- * exists that this runner could use instead. The path is therefore held by
- * `tests/unit/action-runner.test.ts` against a fresh build of `src/`.
+ * The installed package's public projection function. From 0.12.0 the package entry exports
+ * `formatReport(report, format, { colour })`, and the Action uses it like any other consumer.
+ */
+export const PUBLIC_FORMAT_EXPORT = "formatReport";
+
+/**
+ * The reporter module of installs before 0.12.0, relative to the package root: a project install
+ * (`use-project-install`) may still hold one. Not a public export, so it is used only when the
+ * package entry has no `formatReport`; the path is held by `tests/unit/action-runner.test.ts`.
  */
 export const REPORTER_MODULE = "dist/report/index.js";
 
@@ -504,16 +508,68 @@ function resolveChrome(inputs) {
   return null;
 }
 
+/** The file the package's own `exports["."]` names for `import`, or null when it names none. */
+function publicEntryFile(root) {
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  } catch {
+    return null;
+  }
+  const dot = manifest?.exports?.["."];
+  const target = typeof dot === "string" ? dot : dot?.import ?? dot?.default;
+  if (typeof target !== "string" || !target.startsWith("./") || target.split("/").includes("..")) return null;
+  const file = join(root, ...target.slice(2).split("/"));
+  return existsSync(file) ? file : null;
+}
+
+/**
+ * `{ render(report, format, options), source }`: the package's public `formatReport` when its
+ * entry exports one, otherwise the pre-0.12.0 reporter module. `source` says which was used.
+ *
+ * `formatReport` checks its input, and the report it gets here is the one breaklint has just
+ * written for this run: its exit code is the verdict. Should that report ever fail the check (a
+ * shape the reader refuses on purpose, such as a non-finite measurement written as null), the
+ * verdict must not turn into an Action failure. The projection then falls back to the unvalidated
+ * reporter module and says so once with a ::warning annotation. Anything else formatReport throws,
+ * and a build without the module, still ends the step.
+ */
 export async function loadReporters(root) {
+  const entry = publicEntryFile(root);
   const file = join(root, ...REPORTER_MODULE.split("/"));
+  if (entry) {
+    const api = await import(pathToFileURL(entry).href);
+    if (typeof api[PUBLIC_FORMAT_EXPORT] === "function") {
+      const unvalidated = existsSync(file) ? await import(pathToFileURL(file).href) : null;
+      let warned = false;
+      const render = (report, format, options = {}) => {
+        try {
+          return api[PUBLIC_FORMAT_EXPORT](report, format, options);
+        } catch (error) {
+          if (!(error instanceof TypeError) || typeof unvalidated?.render !== "function") throw error;
+          if (!warned) {
+            warned = true;
+            annotate(
+              "warning",
+              "breaklint Action: report projected without its input check",
+              `${PUBLIC_FORMAT_EXPORT}() refused the report this run wrote (${error.message}); ` +
+                `SARIF, JUnit, Markdown and the log summary were projected from ${REPORTER_MODULE} instead. The verdict is unchanged.`,
+            );
+          }
+          return unvalidated.render(report, format, options);
+        }
+      };
+      return { render, source: "public" };
+    }
+  }
   if (!existsSync(file)) {
-    throw infrastructure(`this breaklint build has no reporter module at ${REPORTER_MODULE}; the Action cannot project SARIF, JUnit or Markdown from it.`);
+    throw infrastructure(`this breaklint build exports no ${PUBLIC_FORMAT_EXPORT}() and has no reporter module at ${REPORTER_MODULE}; the Action cannot project SARIF, JUnit or Markdown from it.`);
   }
   const reporters = await import(pathToFileURL(file).href);
   if (typeof reporters.render !== "function") {
     throw infrastructure("the installed breaklint reporter module exports no render(); the Action cannot project SARIF, JUnit or Markdown from it.");
   }
-  return reporters;
+  return { render: reporters.render, source: "legacy" };
 }
 
 // ---------------------------------------------------------------------------------------------

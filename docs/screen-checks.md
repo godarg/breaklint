@@ -12,7 +12,7 @@ read what they find on your pages, then turn the result into an assertion.
 
 ```ts
 import { test, expect } from '@playwright/test';
-import { checkPage } from 'breaklint';
+import { assertCleanPage, checkPage } from 'breaklint';
 
 test('account overview', async ({ page }, testInfo) => {
   await page.goto('/account');              // navigation, sign-in and data setup stay yours
@@ -28,12 +28,14 @@ test('account overview', async ({ page }, testInfo) => {
   });
 
   expect(ok).toBe(true);                    // step 1, report mode: passes even with findings
-  // expect(report.runVerdict).toBe('clean'); // step 2, gate: fails on any finding at or above failOn
+  // assertCleanPage(report);               // step 2, gate
 });
 ```
 
 `ok` is `true` when the verdict is `clean` or `findings`, and `false` for `insufficient-coverage`
-and `infrastructure`. A runnable version against a static page is in
+and `infrastructure`. `assertCleanPage(result)` throws unless the verdict is `clean`, no finding of
+any severity exists, the capture did not drift and every target was measured; its message lists
+each failure. `formatScreenFailure(result)` returns that text, or `null`. A runnable version is in
 [`examples/playwright/`](../examples/playwright/layout.spec.ts).
 
 `checkPage` does not import Playwright, navigate, change authentication or network policy, alter

@@ -25,3 +25,6 @@ export type {
   ScreenDriftDetail, HostBuildContainerBinding, HostBuildContainer,
 } from "./web/types.ts";
 export type { DocumentFontIdentity } from "./core/types.ts";
+export { formatReport, REPORT_FORMATS } from "./api/format-report.ts";
+export type { ReportFormat, FormatReportOptions } from "./api/format-report.ts";
+export { assertCleanPage, formatScreenFailure } from "./api/screen-assert.ts";

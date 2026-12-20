@@ -46,4 +46,5 @@ export function summaryText(markdown: string, trailer: string, limit?: number): 
 export function shadowingPeers(cwd: string): { name: string; dir: string; version: string | null }[];
 export function main(): Promise<void>;
 export const REPORTER_MODULE: string;
-export function loadReporters(root: string): Promise<{ render(report: unknown, format: string, options?: { colour?: boolean }): string }>;
+export const PUBLIC_FORMAT_EXPORT: string;
+export function loadReporters(root: string): Promise<{ render(report: unknown, format: string, options?: { colour?: boolean }): string; source: "public" | "legacy" }>;

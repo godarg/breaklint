@@ -40,6 +40,7 @@ import {
   INPUT_DEFAULTS,
   PEERS,
   REPORTER_MODULE,
+  PUBLIC_FORMAT_EXPORT,
   REPORT_FILES,
   SUMMARY_LIMIT_BYTES,
   gateSentence,
@@ -612,16 +613,19 @@ describe("the projections are breaklint's own, from one run", () => {
   });
 });
 
-describe("the reporter module the Action loads from an installed package", () => {
+describe("the reporter the Action loads from an installed package", () => {
   /*
-   * The runner imports REPORTER_MODULE from the installed package, a module the package does not
-   * export (see its comment in action/run.mjs). Only the CI job exercised that path until this
-   * test: it builds src/ exactly as `npm run build` does, into a scratch package root inside the
-   * repository (so the build resolves this checkout's node_modules), and loads it through the
-   * runner's own loadReporters(). Moving or renaming src/report/index.ts, changing
-   * REPORTER_MODULE, or changing render()'s (report, format, { colour }) contract turns it red.
+   * From 0.12.0 the runner projects through the package's public `formatReport` export, found via
+   * the installed package.json's own `exports["."]`; installs without it (a project install of an
+   * older version) still go through REPORTER_MODULE, a module the package does not export. Only
+   * the CI job exercised either path until this test: it builds src/ exactly as `npm run build`
+   * does, into a scratch package root inside the repository (so the build resolves this checkout's
+   * node_modules), and loads it through the runner's own loadReporters(), once with this
+   * repository's package.json (public path) and once with an exports map that has no "." entry
+   * (legacy path). Removing the export, moving src/report/index.ts, changing REPORTER_MODULE, or
+   * changing the (report, format, { colour }) contract turns it red.
    */
-  it("exists in a fresh build at the path the runner uses, with render(report, format, { colour })", async () => {
+  it("uses the public formatReport export of a fresh build, and the reporter module without it", async () => {
     const build = JSON.parse(readFileSync(join(ROOT, "tsconfig.build.json"), "utf8")) as { compilerOptions: { outDir: string } };
     assert.equal(build.compilerOptions.outDir, "dist");
     assert.ok(REPORTER_MODULE.startsWith("dist/"), "the reporter module is outside the built directory");
@@ -632,16 +636,48 @@ describe("the reporter module the Action loads from an installed package", () =>
       const tsc = spawnSync(process.execPath, [join(ROOT, "node_modules/typescript/bin/tsc"), "-p", join(ROOT, "tsconfig.build.json"), "--outDir", join(packageRoot, "dist")], { cwd: ROOT, encoding: "utf8" });
       assert.equal(tsc.status, 0, `the build failed:\n${tsc.stdout}${tsc.stderr}`);
       assert.ok(existsSync(join(packageRoot, REPORTER_MODULE)), `a fresh build has no ${REPORTER_MODULE}`);
-      const reporters = await loadReporters(packageRoot);
-      for (const [state, report] of Object.entries(canonicalReportStates())) {
-        for (const format of ["sarif", "junit", "markdown"] as const) {
-          assert.equal(reporters.render(report, format), sourceRender(report, format), `${state} ${format}`);
+      const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as Record<string, unknown>;
+      for (const [arm, exportsMap, expectedSource] of [
+        ["public", manifest.exports, "public"],
+        ["legacy", { "./package.json": "./package.json" }, "legacy"],
+      ] as const) {
+        writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ ...manifest, exports: exportsMap }));
+        const reporters = await loadReporters(packageRoot);
+        assert.equal(reporters.source, expectedSource, `${arm}: the runner loaded the ${reporters.source} reporter`);
+        for (const [state, report] of Object.entries(canonicalReportStates())) {
+          for (const format of ["sarif", "junit", "markdown"] as const) {
+            assert.equal(reporters.render(report, format), sourceRender(report, format), `${arm} ${state} ${format}`);
+          }
+          const text = reporters.render(report, "console", { colour: false });
+          assert.equal(text, sourceRender(report, "console", { colour: false }), `${arm} ${state} console`);
+          assert.doesNotMatch(text, /\u001b\[/u, `${arm} ${state}: { colour: false } still wrote ANSI escapes`);
+          assert.match(reporters.render(report, "console", { colour: true }), /\u001b\[/u, `${arm} ${state}: the colour option is not read`);
         }
-        const text = reporters.render(report, "console", { colour: false });
-        assert.equal(text, sourceRender(report, "console", { colour: false }), `${state} console`);
-        assert.doesNotMatch(text, /\u001b\[/u, `${state}: { colour: false } still wrote ANSI escapes`);
-        assert.match(reporters.render(report, "console", { colour: true }), /\u001b\[/u, `${state}: the colour option is not read`);
+        if (arm === "public") {
+          // The run's own report failing formatReport's input check (here a non-finite measurement
+          // written as null, which the reader refuses on purpose) must not turn the verdict into an
+          // Action failure: the projection falls back to the reporter module, with one warning.
+          const report = structuredClone(canonicalReportStates().findings);
+          assert.ok(report.findings.length > 0, "the findings state has no finding to break");
+          (report.findings[0]!.measurement as { value: unknown }).value = null;
+          const written: string[] = [];
+          const write = process.stdout.write;
+          process.stdout.write = ((chunk: string | Uint8Array) => { written.push(String(chunk)); return true; }) as typeof process.stdout.write;
+          let projected: Record<string, string>;
+          try {
+            projected = Object.fromEntries((["sarif", "junit", "markdown"] as const).map((format) => [format, reporters.render(report, format)]));
+          } finally {
+            process.stdout.write = write;
+          }
+          for (const format of ["sarif", "junit", "markdown"] as const) {
+            assert.equal(projected[format], sourceRender(report, format), `public fallback ${format}`);
+          }
+          const warnings = written.filter((line) => line.startsWith("::warning title=breaklint Action%3A report projected without its input check::"));
+          assert.equal(warnings.length, 1, `expected exactly one ::warning annotation:\n${written.join("")}`);
+          assert.match(warnings[0]!, /formatReport\(\) refused the report this run wrote .*measurement\.value/u);
+        }
       }
+      assert.equal(PUBLIC_FORMAT_EXPORT, "formatReport");
     } finally {
       rmSync(packageRoot, { recursive: true, force: true });
     }
