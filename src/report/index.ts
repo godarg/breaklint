@@ -6,12 +6,14 @@ import { renderMarkdown } from "./markdown.ts";
 import { renderJunit } from "./junit.ts";
 import { renderSarif } from "./sarif.ts";
 import { renderHtml } from "./html.ts";
+import { renderAgent } from "./agent.ts";
+import { renderGithub } from "./github.ts";
 import { redactReport } from "./redact.ts";
 
 /**
  * One reporter module. `--demo` and the live path both come through here, nothing else.
  *
- * The redaction sits HERE rather than in each reporter, because it is the one place all six share
+ * The redaction sits HERE rather than in each reporter, because it is the one place all reporters share
  * and a per-reporter guard is a guard five people can forget. It was added after a repair leaked
  * an absolute path: projecting infrastructure events to the console was right, but the projection
  * printed `InfraEvent.measured` raw and the resolved browser path lives in that field. A report is
@@ -24,25 +26,39 @@ import { redactReport } from "./redact.ts";
  * time. Applied to the report, there is nothing between `homedir()` and the match, so a seventh
  * reporter or a new escape cannot reopen it. See `redact.ts` for the measurement.
  */
-export function render(report: Report, format: OutputFormat, opts: { colour?: boolean } = {}): string {
+export interface RenderOptions {
+  colour?: boolean;
+  /**
+   * Internal: Markdown without its `MARKDOWN_MAX_CHARS` cap. Only the GitHub Action passes it, for
+   * its `markdown-file` output; every other Markdown a reader sees (stdout, step summary) is capped.
+   * An older reporter module ignores the option, and its Markdown was never capped.
+   */
+  uncapped?: boolean;
+}
+
+export function render(report: Report, format: OutputFormat, opts: RenderOptions = {}): string {
   return renderRaw(redactReport(report), format, opts);
 }
 
-function renderRaw(report: Report, format: OutputFormat, opts: { colour?: boolean }): string {
+function renderRaw(report: Report, format: OutputFormat, opts: RenderOptions): string {
   switch (format) {
     case "json":
       return renderJson(report);
     case "console":
       return renderConsole(report, opts);
     case "markdown":
-      return renderMarkdown(report);
+      return renderMarkdown(report, { uncapped: opts.uncapped === true });
     case "junit":
       return renderJunit(report);
     case "sarif":
       return renderSarif(report);
     case "html":
       return renderHtml(report);
+    case "agent":
+      return renderAgent(report);
+    case "github":
+      return renderGithub(report);
   }
 }
 
-export { renderJson, renderConsole, renderMarkdown, renderJunit, renderSarif, renderHtml };
+export { renderJson, renderConsole, renderMarkdown, renderJunit, renderSarif, renderHtml, renderAgent, renderGithub };

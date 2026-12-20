@@ -1,14 +1,20 @@
 /**
  * Assembles the report from document outcomes.
  *
- * One thing here is easy to get wrong and was: `summary.gateTriggeredBy` names what moved the
- * *verdict*, not what findings existed. When coverage or infrastructure decided, it is `null`
- * even though findings are present. Otherwise a reader sees `"error"` next to exit 4 and
- * concludes the error caused it. `gateCandidate` carries what the finding gate would have said,
- * so nothing is lost by being precise.
+ * `summary.gateTriggeredBy` names the severity of the findings that reach the configured gate.
+ * Until Report 5 it was `null` whenever coverage or infrastructure decided the verdict, so that a
+ * reader would not see `"error"` next to exit 4 and conclude the error caused it. That precision
+ * hid the errors themselves: on a 228-page book two error findings stood behind an exit 4 and no
+ * human surface named them. Since Report 6 the gate severity is always stated, and
+ * `summary.exitReasons` says which cause decided and which stand behind it — so the reader is told
+ * both facts instead of one of them.
+ *
+ * Report 6 also stops writing the root `evaluations`: it was `documents.flatMap(d => d.evaluations)`
+ * — the same objects in the same order — and on large documents it doubled the file.
  */
 
 import { aggregateVerdict, exitCodeFor, gateCandidate, gateTriggeredBy } from "./engine.ts";
+import { computeExitReasons } from "./exit-reasons.ts";
 import type { DocumentOutcome } from "./engine.ts";
 import type { FailOn, ReportMode, ReportSource } from "./enums.ts";
 import { REPORT_SCHEMA_VERSION } from "./enums.ts";
@@ -30,7 +36,6 @@ export function buildReport(input: {
 }): Report {
   const documents = input.outcomes.map((o) => o.report);
   const findings = documents.flatMap((d) => d.findings);
-  const evaluations = documents.flatMap((d) => d.evaluations);
   const runId = input.runId ?? "unbound-legacy-run";
   for (const [index, finding] of findings.entries()) {
     finding.runFindingId = `${runId}:${index}:${finding.fingerprint}`;
@@ -41,7 +46,6 @@ export function buildReport(input: {
   );
 
   const measuredRules = new Set(input.outcomes.flatMap((o) => o.measuredRuleIds)).size;
-  const decidedByFindings = verdict === "findings";
   const ambiguousGroups = new Set(findings.filter((f) => f.ambiguity).map((f) => f.fingerprint)).size;
 
   return {
@@ -64,7 +68,6 @@ export function buildReport(input: {
     config: input.config,
     documents,
     findings,
-    evaluations,
     summary: {
       error: findings.filter((f) => f.severity === "error").length,
       warn: findings.filter((f) => f.severity === "warn").length,
@@ -72,8 +75,9 @@ export function buildReport(input: {
       experimental: findings.filter((f) => f.experimental).length,
       suppressed: 0,
       ambiguousGroups,
-      gateTriggeredBy: decidedByFindings ? gateTriggeredBy(findings, input.failOn) : null,
+      gateTriggeredBy: gateTriggeredBy(findings, input.failOn),
       gateCandidate: gateCandidate(findings),
+      exitReasons: computeExitReasons({ inputsFound: documents.length, documents, failOn: input.failOn }),
     },
   };
 }

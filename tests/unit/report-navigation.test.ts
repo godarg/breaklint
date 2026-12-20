@@ -235,18 +235,25 @@ describe("human report navigation", () => {
     const navigation = /<details class="finding-navigation">[\s\S]*?<\/details>/u.exec(html)?.[0] ?? "";
     assert.match(navigation.replace(/<[^>]+>/gu, ""), /layout\/widow[^\n]*2 findings/u);
     assert.equal((html.match(/<article class="finding /gu) ?? []).length, 5);
+    // Since 0.12 console and Markdown count experimental findings per rule and list only the
+    // others; HTML and JSON keep every one. Until then all five were listed on every surface.
     for (const finding of report.findings) {
-      assert.ok(renderConsole(report).includes(`Visible measurement ${finding.page}:`));
-      assert.ok(renderMarkdown(report).includes(`Visible measurement ${finding.page}:`));
       assert.ok(html.includes(`Visible measurement ${finding.page}:`));
+      assert.equal(renderConsole(report).includes(`Visible measurement ${finding.page}:`), !finding.experimental, `console, finding ${finding.page}`);
+      assert.equal(renderMarkdown(report).includes(`Visible measurement ${finding.page}:`), !finding.experimental, `markdown, finding ${finding.page}`);
     }
+    assert.match(renderConsole(report), /^ {2}layout\/half-empty-page: 1 finding on 1 page$/mu);
+    assert.match(renderMarkdown(report), /^\| layout\/half-empty-page \| 1 \| 1 \|$/mu);
   });
 
   it("includes each actual message and rule remedy with its tested flag in Markdown as inert text", () => {
     const report = findingsReportState();
     report.findings[0]!.message = "Measured <script>alert(1)</script> | value\ncontinued. [link](javascript:alert(1))";
     const output = renderMarkdown(report);
-    for (const finding of report.findings) {
+    // Experimental findings are counted per rule (see above); every other one keeps its section,
+    // and its rule's remediation is printed once in "Fix hints".
+    assert.ok(report.findings.some((finding) => finding.experimental), "fixture premise: one experimental finding");
+    for (const finding of report.findings.filter((item) => !item.experimental)) {
       assert.ok(output.includes(finding.runFindingId));
       if (finding.remediation) {
         const visibleText = output.replace(/&lt;/gu, "<").replace(/&gt;/gu, ">").replace(/&amp;/gu, "&").replace(/\\\|/gu, "|");

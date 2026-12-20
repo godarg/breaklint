@@ -251,7 +251,7 @@ export const FAIL_ON_VALUES = ["error", "warn", "never"] as const;
 export type FailOn = (typeof FAIL_ON_VALUES)[number];
 
 /** Output formats. `json` is the truth; every other format is a lossy projection of it. */
-export const OUTPUT_FORMATS = ["json", "sarif", "console", "html", "junit", "markdown"] as const;
+export const OUTPUT_FORMATS = ["json", "sarif", "console", "html", "junit", "markdown", "agent", "github"] as const;
 export type OutputFormat = (typeof OUTPUT_FORMATS)[number];
 
 /** Proof classes for `error`. `C` is defined but claimed by no v1 rule — no spike supports it. */
@@ -312,11 +312,16 @@ export const SUPPORTED_PDFJS_VERSION = "6.2.108";
 /**
  * Report and snapshot evolve independently; a version stamp must not claim an unperformed
  * migration — and, in the other direction, a structure change must not travel under an unchanged
- * stamp. 5 adds the optional `Finding.remediation`. Readers accept 4 and 5; only the emitter moved.
+ * stamp. 5 adds the optional `Finding.remediation`. 6 adds `summary.exitReasons`, sets
+ * `summary.gateTriggeredBy` whatever verdict decided, and drops the root `evaluations`, which was a
+ * byte-identical copy of `documents[].evaluations`. Readers accept 4, 5 and 6.
  */
-export const REPORT_SCHEMA_VERSION = 5;
-/** Document report shapes this build can read. A 4 simply carries no `remediation`. */
-export const READABLE_REPORT_SCHEMA_VERSIONS: readonly number[] = [4, 5];
+export const REPORT_SCHEMA_VERSION = 6;
+/**
+ * Document report shapes this build can read. A 4 carries no `remediation`; a 4 or 5 carries the
+ * root `evaluations` copy and no `exitReasons`, which readers derive from its documents.
+ */
+export const READABLE_REPORT_SCHEMA_VERSIONS: readonly number[] = [4, 5, 6];
 /**
  * The measurement snapshot's own shape. 5 adds the required `BlockRecord.display`,
  * `BlockRecord.marginCopies`, `BlockRecord.float`, `BlockRecord.position`,

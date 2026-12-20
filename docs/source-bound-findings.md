@@ -8,7 +8,7 @@ are deliberately not exported. Document renderer peers remain optional for scree
 
 | Contract | Version | Boundary |
 |---|---:|---|
-| Document report | 5 | Findings, positive/declined evaluations, artifact/source/evidence identity; readers accept 4 and 5 |
+| Document report | 6 | Findings, per-document positive/declined evaluations, stated exit reasons, artifact/source/evidence identity; readers accept 4, 5 and 6 |
 | Measured snapshot | 7 | Adds source-bound table rows/cells, printed fragments and flow witnesses. Readers accept Snapshot 5, 6 and 7; missing inventories decline the enabled checks. Figure inventories can include legacy named anchors and authored caption order for cell-bound table bodies. |
 | Configuration | 1 | Existing generated `breaklint/config.schema.json` |
 | Producer record | `studio-producer-record-v1` | Host-launched producer, FD 3, captured bytes |

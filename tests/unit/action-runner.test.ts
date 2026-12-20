@@ -52,6 +52,8 @@ import {
   summaryText,
 } from "../../action/run.mjs";
 import { canonicalReportStates } from "../fixtures/report-states.ts";
+import { bookSizedReport } from "../fixtures/exit-reason-reports.ts";
+import { MARKDOWN_MAX_CHARS } from "../../src/report/markdown.ts";
 import { render as sourceRender } from "../../src/report/index.ts";
 import { junitProblems, markdownProblems, sarifProblems } from "../tools/report-format-checks.mjs";
 import { ARMS, checkArm } from "../tools/action-selftest.mjs";
@@ -590,10 +592,32 @@ describe("the projections are breaklint's own, from one run", () => {
     };
     assert.equal(report.exitCode, 1);
     const headingIds = [...markdown.matchAll(/^### ([0-9a-f-]{36}:\d+:[0-9a-f]{64}) — /gmu)].map(match => match[1]);
-    assert.deepEqual(headingIds, report.findings.map(finding => finding.runFindingId), "Action Markdown IDs must match its own canonical JSON");
+    // Markdown lists gating findings first, so compare the identities, not the order.
+    assert.deepEqual([...headingIds].sort(), report.findings.map(finding => finding.runFindingId).sort(), "Action Markdown IDs must match its own canonical JSON");
     for (const [index, finding] of report.findings.entries()) {
       assert.equal(finding.runFindingId, `${report.runId}:${index}:${finding.fingerprint}`);
     }
+  });
+
+  it("writes the complete Markdown to markdown-file and the capped one to the step summary", BASH_GLOBSTAR_REQUIRED, () => {
+    const report = bookSizedReport({ warnings: 1120 });
+    for (const finding of report.findings) finding.message = `${finding.message} ${"long measured explanation ".repeat(6)}`;
+    const file = join(scratch, "book-sized.json");
+    writeFileSync(file, JSON.stringify(report));
+    const workspace = mkdtempSync(join(scratch, "ws-"));
+    writeFileSync(join(workspace, "doc.html"), "<!doctype html><p>x</p>");
+    const run = runAction({ workspace, inputs: { paths: "doc.html" }, env: { FAKE_REPORT: file, FAKE_EXIT: String(report.exitCode) } });
+    assert.equal(run.outputs["exit-code"], String(report.exitCode), `${run.stdout}${run.stderr}`);
+    const markdown = readFileSync(run.outputs["markdown-file"]!, "utf8");
+    // Measured before: the file was the capped projection, so `markdown-file` ("uncut") was not.
+    assert.ok(markdown.length > MARKDOWN_MAX_CHARS, `markdown-file has ${markdown.length} characters`);
+    assert.doesNotMatch(markdown, /Truncated/u);
+    assert.equal(markdown, sourceRender(report, "markdown", { uncapped: true }));
+    assert.deepEqual(markdownProblems(markdown, report.runVerdict), []);
+    const capped = sourceRender(report, "markdown");
+    assert.ok(capped.length <= MARKDOWN_MAX_CHARS);
+    assert.ok(run.summary.startsWith(capped.trimEnd()), "the step summary is the capped projection");
+    assert.match(run.summary, /^> \*\*Truncated:\*\* this Markdown is capped at 60000 characters/mu);
   });
 
   it("names every file in its outputs and hands breaklint the files it was asked to write", BASH_GLOBSTAR_REQUIRED, () => {

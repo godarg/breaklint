@@ -181,7 +181,8 @@ const rows: Row[] = [
     what: "an error finding AND coverage below the floor — coverage wins over findings",
     exit: 4,
     verdict: "insufficient-coverage",
-    gate: null,
+    // Report 6: the gating errors are named even though another verdict decided.
+    gate: "error",
     build: () =>
       run({
         documents: [
@@ -214,7 +215,8 @@ const rows: Row[] = [
     what: "findings plus a crashed checker — a crashed checker may have swallowed findings",
     exit: 3,
     verdict: "infrastructure",
-    gate: null,
+    // Report 6: the gating errors are named even though another verdict decided.
+    gate: "error",
     build: () =>
       run({
         documents: [
@@ -274,7 +276,8 @@ const rows: Row[] = [
     // thumb: losing the evidence is narrow, and a page whose own marks all miss is not.
     exit: 3,
     verdict: "infrastructure",
-    gate: null,
+    // Report 6: the gating errors are named even though another verdict decided.
+    gate: "error",
     build: () =>
       run({
         documents: [
@@ -417,7 +420,8 @@ const rows: Row[] = [
     what: "several documents: the strongest verdict wins",
     exit: 3,
     verdict: "infrastructure",
-    gate: null,
+    // Report 6: the gating errors are named even though another verdict decided.
+    gate: "error",
     build: () =>
       run({
         documents: [
@@ -447,10 +451,11 @@ const rows: Row[] = [
   },
   {
     id: "M4",
-    what: "gateTriggeredBy is null when coverage decided, even though findings exist",
+    what: "coverage decides, and gateTriggeredBy still names the errors behind it (Report 6; null until Report 5)",
     exit: 4,
     verdict: "insufficient-coverage",
-    gate: null,
+    // Report 6: the gating errors are named even though another verdict decided.
+    gate: "error",
     build: () =>
       run({
         documents: [ERROR_DOC, { name: "widow-clean-multicolumn", ruleIds: ["layout/widow"] }],
@@ -526,6 +531,15 @@ describe("exit matrix", () => {
       assert.equal(report.exitCode, row.exit, `exit code (${row.id})`);
       assert.equal(report.runVerdict, row.verdict, `run verdict (${row.id})`);
       assert.equal(report.summary.gateTriggeredBy, row.gate, `gateTriggeredBy (${row.id})`);
+      // And the stated causes agree with all three: the first one is the deciding verdict, and a
+      // gate severity exists exactly when a `gate/*` cause is listed behind or as the decision.
+      const reasons = report.summary.exitReasons ?? [];
+      // A usage row is synthesised over a built report; exit 2 writes no report in a real run.
+      if (row.verdict !== "usage") {
+        if (row.verdict === "clean") assert.deepEqual(reasons, [], `exitReasons of a clean run (${row.id})`);
+        else assert.equal(reasons[0]?.verdict, row.verdict, `first exit reason (${row.id}): ${JSON.stringify(reasons)}`);
+        assert.equal(reasons.some((reason) => reason.code.startsWith("gate/")), row.gate !== null, `gate causes (${row.id})`);
+      }
     });
   }
 

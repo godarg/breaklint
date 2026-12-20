@@ -712,7 +712,10 @@ async function runAction(inputs) {
   const rendered = {
     sarif: reporters.render(report, "sarif"),
     junit: reporters.render(report, "junit"),
-    markdown: reporters.render(report, "markdown"),
+    // The file is the complete Markdown (`markdown-file` promises it uncut); the step summary is
+    // the capped projection, which fits GitHub's limits and points at the JSON for the rest.
+    markdown: reporters.render(report, "markdown", { uncapped: true }),
+    summary: reporters.render(report, "markdown"),
   };
   JSON.parse(rendered.sarif);
   writeFileSync(files.sarif, rendered.sarif);
@@ -736,7 +739,7 @@ async function runAction(inputs) {
         `${report.pagesAnalysed} page(s) analysed.${inputs.failOnExit.has(status) ? "" : " Not gated by this step."}`,
     );
   }
-  finish(status, inputs.failOnExit, summaryText(rendered.markdown, trailer));
+  finish(status, inputs.failOnExit, summaryText(rendered.summary, trailer));
 }
 
 function isSameFile(a, b) {

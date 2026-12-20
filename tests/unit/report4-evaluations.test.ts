@@ -1,3 +1,4 @@
+import { reportEvaluations } from "../../src/core/exit-reasons.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
@@ -40,8 +41,8 @@ describe("Report4 target evaluations", () => {
 
     const cleanReport = run(clean);
     const declinedReport = run(declined);
-    const cleanRow = cleanReport.evaluations.find((row) => row.ruleId === shortLastLine.id)!;
-    const declinedRow = declinedReport.evaluations.find((row) => row.ruleId === shortLastLine.id)!;
+    const cleanRow = reportEvaluations(cleanReport).find((row) => row.ruleId === shortLastLine.id)!;
+    const declinedRow = reportEvaluations(declinedReport).find((row) => row.ruleId === shortLastLine.id)!;
 
     assert.equal(cleanReport.findings.length, 0);
     assert.equal(declinedReport.findings.length, 0);
@@ -67,7 +68,7 @@ describe("Report4 target evaluations", () => {
       snapshot.blocks[0]!.effectiveStyle.fontSize = item.fontSize;
       snapshot.textLines.at(-1)!.width = item.width;
       const report = run(snapshot);
-      const evaluation = report.evaluations.find((row) => row.ruleId === shortLastLine.id)!;
+      const evaluation = reportEvaluations(report).find((row) => row.ruleId === shortLastLine.id)!;
       assert.equal(evaluation.predicate.connective, "all");
       assert.equal(evaluation.predicate.violated, item.expected, `width=${item.width}, fontSize=${item.fontSize}`);
       const [ratio, ems] = evaluation.measurements;
@@ -89,7 +90,7 @@ describe("Report4 target evaluations", () => {
     assert.equal(report.profileKind, "document");
     assert.equal(finding.originalSource.status, "unavailable");
     assert.equal(finding.actionability, "unknown-source");
-    assert.ok(report.evaluations.some((item) => item.targetRef.nodeKey === finding.target.nodeKey));
+    assert.ok(reportEvaluations(report).some((item) => item.targetRef.nodeKey === finding.target.nodeKey));
   });
 
   it("keeps the inspected input location while resolving only exact producer originals", () => {

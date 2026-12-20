@@ -1,0 +1,189 @@
+/**
+ * Why the run has its exit code, as data (Report 6 `summary.exitReasons`).
+ *
+ * The verdict precedence picks ONE exit code from several causes, and before Report 6 only the
+ * winning one was named, as a free-text `documents[].exitReason`. Measured on a 228-page book: the
+ * run ended exit 4 on coverage, `gateTriggeredBy` was null, and two error findings — the only two
+ * findings with a proof source — were invisible on every human surface. A reader fixed the coverage
+ * shortfall, expected 0, and got 1. Every contributing cause is listed here instead, strongest
+ * verdict first, so the cause behind the decision is visible before it decides.
+ *
+ * Derived only from fields Reports 4 and 5 already carry, so a reader can compute the same list
+ * for a legacy report (`exitReasonsOf`) and no projection needs a second rule for old input.
+ */
+
+import { EXIT_CODE_BY_VERDICT, IS, VERDICT_PRECEDENCE } from "./enums.ts";
+import type { FailOn, RunVerdict } from "./enums.ts";
+import { isGatingFinding } from "./engine.ts";
+import type { DocumentReport, ExitReason, Finding, InfraEvent, Report, TargetEvaluation } from "./types.ts";
+
+/** The subset of a report this derivation reads. */
+export interface ExitReasonInput {
+  inputsFound: number;
+  documents: readonly Pick<DocumentReport, "path" | "verdict" | "exitReason" | "pages" | "coverage" | "infrastructure" | "evidenceCoverage" | "findings">[];
+  failOn: FailOn;
+}
+
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+/** Residue Paged.js left in an overflow column, when the event carries a non-empty probe result. */
+export function eventResidueCount(event: Pick<InfraEvent, "measured">): number {
+  const residue = event.measured?.fragmentainerResidue as { count?: unknown } | undefined;
+  return typeof residue?.count === "number" && residue.count > 0 ? residue.count : 0;
+}
+
+/** The hint printed beside a render-unstable event's unplaceable-content residue, in every projection. */
+export const RESIDUE_HINT = "content could not be placed: allow breaks inside / shrink the element";
+
+/**
+ * The same residue behind a failed geometry cross-check. The event is a disagreement between the
+ * probe and the layout tree first; the residue explains it, so the hint says both.
+ */
+export const CROSS_CHECK_RESIDUE_HINT =
+  "the probe and the layout tree disagree because Paged.js left content unplaced; make the listed elements fit a page, then rerun";
+
+/** The residue hint for an event of this kind, or null when the kind has none. */
+export function residueHint(event: Pick<InfraEvent, "kind" | "measured">): string | null {
+  if (eventResidueCount(event) === 0) return null;
+  if (event.kind === "render-unstable") return RESIDUE_HINT;
+  if (event.kind === "geometry-cross-check-failed") return CROSS_CHECK_RESIDUE_HINT;
+  return null;
+}
+
+function infraHint(event: InfraEvent): string {
+  const residue = residueHint(event);
+  if (residue) return residue;
+  switch (event.kind) {
+    case "render-unstable":
+      return "the PDF did not reproduce the measured layout; read the event's drift sample before changing the document";
+    case "font-load-failed":
+      return "a font did not load; check its @font-face URL and the network policy";
+    case "pagination-aborted":
+    case "after-rendered-missing":
+      return "Paged.js did not finish; check the document's scripts and CSS for errors";
+    case "checker-crashed":
+      return "a check crashed, which is a breaklint defect; keep the JSON report for the issue";
+    case "limit-exceeded":
+      return "the document exceeds a measurement limit; split it or check fewer pages per run";
+    default:
+      return "the run could not measure; the document may be fine. Read documents[].infrastructure";
+  }
+}
+
+const FINDINGS_HINT = "read each finding's message, source and evidence; findings[].remediation is untested advice";
+
+function reason(verdict: ExitReason["verdict"], fields: Omit<ExitReason, "verdict" | "exitCode">): ExitReason {
+  return { code: fields.code, verdict, exitCode: EXIT_CODE_BY_VERDICT[verdict] as ExitReason["exitCode"], ruleId: fields.ruleId,
+    document: fields.document, count: fields.count, detail: fields.detail, hint: fields.hint };
+}
+
+/** Every contributing cause of the exit code, ordered by verdict precedence. Empty when clean. */
+export function computeExitReasons(input: ExitReasonInput): ExitReason[] {
+  const out: ExitReason[] = [];
+  if (input.inputsFound === 0) {
+    out.push(reason("insufficient-coverage", { code: "coverage/no-input", ruleId: null, document: null, count: 0,
+      detail: "no input document was found, so nothing was judged", hint: "check the input paths; the shell expands globs, breaklint does not" }));
+  }
+  for (const document of input.documents) {
+    const infrastructure = Array.isArray(document.infrastructure) ? document.infrastructure : [];
+    const fatal = infrastructure.filter((event) => !IS.nonFatalInfraEventKind.has(event.kind));
+    const byKind = new Map<string, InfraEvent[]>();
+    for (const event of fatal) {
+      const group = byKind.get(event.kind);
+      if (group) group.push(event);
+      else byKind.set(event.kind, [event]);
+    }
+    let infraReasons = 0;
+    for (const [kind, events] of byKind) {
+      const first = events[0]!;
+      const ruleId = typeof first.measured?.ruleId === "string" ? first.measured.ruleId : null;
+      out.push(reason("infrastructure", { code: `infrastructure/${kind}`, ruleId, document: document.path, count: events.length,
+        // Copied verbatim: flattening here broke the home-directory redaction, which runs later on the
+        // report — a home path with a newline no longer matched, and the account name reached the
+        // JSON. Projections flatten after redaction.
+        detail: String(first.detail ?? kind), hint: infraHint(first) }));
+      infraReasons += 1;
+    }
+    if (document.verdict === "infrastructure" && infraReasons === 0) {
+      out.push(reason("infrastructure", { code: "infrastructure/unexplained", ruleId: null, document: document.path, count: 1,
+        detail: document.exitReason ?? "the document verdict is infrastructure", hint: infraHint({ kind: "renderer-missing", detail: "", measured: null }) }));
+    }
+
+    // A document that never produced a snapshot has no coverage of its own; its gaps are the
+    // infrastructure failure's consequence and are stated by it.
+    const coverageReasonsBefore = out.length;
+    const unmeasuredBecauseBroken = fatal.length > 0 && document.pages === 0;
+    if (!unmeasuredBecauseBroken) {
+      const evidence = document.evidenceCoverage;
+      if (evidence?.required && evidence.status !== "complete") {
+        out.push(reason("insufficient-coverage", { code: "coverage/evidence-incomplete", ruleId: null, document: document.path,
+          count: Math.max(0, evidence.expectedPages - evidence.boundPages),
+          detail: `${evidence.boundPages} of ${plural(evidence.expectedPages, "page")} carry bound evidence (${evidence.status})`,
+          hint: "page evidence must bind on every page; read documents[].evidence for the unbound pages" }));
+      }
+      if (infrastructure.some((event) => event.kind === "empty-input")) {
+        out.push(reason("insufficient-coverage", { code: "coverage/empty-input", ruleId: null, document: document.path, count: 0,
+          detail: "the document produced no content to check", hint: "check that the input is the generated document, not an empty shell" }));
+      }
+      const rows = Object.entries(document.coverage ?? {}).sort(([a], [b]) => compareText(a, b));
+      if (fatal.length === 0 && !infrastructure.some((event) => event.kind === "empty-input") &&
+        !rows.some(([, coverage]) => coverage.measured > 0)) {
+        out.push(reason("insufficient-coverage", { code: "coverage/no-rule-measured", ruleId: null, document: document.path, count: 0,
+          detail: "no rule measured a single candidate", hint: "check --only/--disable and that the input is the paginated document" }));
+      }
+      for (const [ruleId, coverage] of rows) {
+        if (coverage.ok) continue;
+        const ratio = coverage.coverage === null ? "no applicable base" : `${Math.floor(coverage.coverage * 1000) / 10}%`;
+        out.push(reason("insufficient-coverage", { code: "coverage/below-floor", ruleId, document: document.path,
+          count: Math.max(0, coverage.candidates - coverage.measured),
+          detail: `${coverage.measured} of ${plural(coverage.candidates, "applicable candidate")} measured (${ratio}); floor ${Math.round(coverage.floor * 1000) / 10}%`,
+          hint: "read documents[].notMeasured for this rule: a declined candidate was not measured, which is not a pass" }));
+      }
+    }
+    if (document.verdict === "insufficient-coverage" && out.length === coverageReasonsBefore) {
+      out.push(reason("insufficient-coverage", { code: "coverage/unexplained", ruleId: null, document: document.path, count: 0,
+        detail: document.exitReason ?? "the document verdict is insufficient-coverage", hint: "read documents[].coverage and documents[].notMeasured" }));
+    }
+
+    const gating = new Map<string, Finding[]>();
+    for (const finding of Array.isArray(document.findings) ? document.findings : []) {
+      if (!isGatingFinding(finding, input.failOn)) continue;
+      const key = `${finding.severity}\u0000${finding.ruleId}`;
+      // Push into the existing group: copying the array per finding made this quadratic (80 000
+      // gating findings took 9.6 s on every buildReport).
+      const group = gating.get(key);
+      if (group) group.push(finding);
+      else gating.set(key, [finding]);
+    }
+    for (const findings of gating.values()) {
+      const first = findings[0]!;
+      const pages = [...new Set(findings.map((finding) => finding.page))].sort((a, b) => a - b);
+      const shown = pages.length > 8 ? `${pages.slice(0, 8).join(", ")} and ${pages.length - 8} more` : pages.join(", ");
+      out.push(reason("findings", { code: `gate/${first.severity}`, ruleId: first.ruleId, document: document.path, count: findings.length,
+        detail: `${plural(findings.length, `${first.severity} finding`)} ${findings.length === 1 ? "reaches" : "reach"} fail-on ${input.failOn}; page${pages.length === 1 ? "" : "s"} ${shown}`,
+        hint: FINDINGS_HINT }));
+    }
+  }
+  const rank = (verdict: RunVerdict) => VERDICT_PRECEDENCE.indexOf(verdict);
+  return out.sort((a, b) => rank(a.verdict) - rank(b.verdict) ||
+    compareText(a.document ?? "", b.document ?? "") || compareText(a.ruleId ?? "", b.ruleId ?? "") || compareText(a.code, b.code));
+}
+
+/** The stated reasons of a report; derived from its documents for Reports 4 and 5. */
+export function exitReasonsOf(report: Pick<Report, "summary" | "inputsFound" | "documents" | "config">): ExitReason[] {
+  const stated = report.summary?.exitReasons;
+  if (Array.isArray(stated)) return stated;
+  return computeExitReasons({ inputsFound: report.inputsFound, documents: report.documents ?? [], failOn: report.config?.failOn ?? "error" });
+}
+
+/** Target decisions of a document report: `documents[].evaluations`, or the legacy root copy. */
+export function reportEvaluations(report: Pick<Report, "documents" | "evaluations">): TargetEvaluation[] {
+  return Array.isArray(report.evaluations) ? report.evaluations : (report.documents ?? []).flatMap((document) => document.evaluations ?? []);
+}

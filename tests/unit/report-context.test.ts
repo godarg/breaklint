@@ -9,6 +9,7 @@ import { createContextPack, CONTEXT_SCHEMA_VERSION } from "../../src/api/context
 import { ALL_RULES } from "../../src/rules/index.ts";
 import { REPORT_SCHEMA_VERSION, READABLE_REPORT_SCHEMA_VERSIONS } from "../../src/core/enums.ts";
 import { renderReport, writeReportBundle } from "../../src/api/bundle.ts";
+import { asStoredReport4, asStoredReport5 } from "../fixtures/legacy-reports.ts";
 import type { Report } from "../../src/core/types.ts";
 import type { PublicScreenReportV1 } from "../../src/web/types.ts";
 import type { ReportComparison } from "../../src/api/compare.ts";
@@ -193,7 +194,7 @@ describe("bounded public report views", () => {
       location: { file: "src/edition.html", line: 7, column: 3, offset: 11, endLine: 9, endColumn: 4, endOffset: 99, coordinateSystem: "utf8-bytes-unicode-codepoints-v1" },
       integrity: { sha256: "a".repeat(64), byteLength: 100, role: "authoring" }, candidates: [],
     };
-    const matching = report.evaluations.find((entry) => entry.ruleId === finding.ruleId && entry.targetRef.nodeKey === finding.target.nodeKey && entry.targetRef.fragmentIndex === finding.target.fragmentIndex);
+    const matching = report.documents.flatMap((document) => document.evaluations).find((entry) => entry.ruleId === finding.ruleId && entry.targetRef.nodeKey === finding.target.nodeKey && entry.targetRef.fragmentIndex === finding.target.fragmentIndex);
     assert.ok(matching, "fixture must retain the independently emitted target evaluation");
     const comparison: ReportComparison = { schemaVersion: 1, identityContract: "logical-source-value-v1", beforeRunId: "before", afterRunId: report.runId, results: [{ status: "resolved", beforeRunFindingId: "before-finding", afterRunFindingIds: [], reasons: ["positive-target-measurement"] }] };
     const context = createContextPack(report, { comparison });
@@ -375,10 +376,7 @@ describe("bounded public report views", () => {
    * artifact it names is the failure this project has already recorded once.
    */
   it("reads a stored schema-4 report as a document report, not as legacy", () => {
-    const four = clone();
-    four.schemaVersion = 4;
-    for (const doc of four.documents) for (const f of doc.findings) delete f.remediation;
-    for (const f of four.findings) delete f.remediation;
+    const four = asStoredReport4(clone());
     const context = createContextPack(four);
     assert.equal(context.canonicalReport.schemaVersion, 4);
     assert.notEqual(context.selection.reason, "legacy-or-invalid-report-cannot-establish-source-or-repair-claims");
@@ -389,8 +387,27 @@ describe("bounded public report views", () => {
   });
 
   it("emits the schema stamp that matches its own structure", () => {
-    assert.equal(REPORT_SCHEMA_VERSION, 5, "Finding.remediation changed the canonical report's structure; the stamp moves with it");
-    assert.ok(READABLE_REPORT_SCHEMA_VERSIONS.includes(4) && READABLE_REPORT_SCHEMA_VERSIONS.includes(5));
+    // 5 added Finding.remediation; 6 added summary.exitReasons and dropped the root evaluations copy.
+    assert.equal(REPORT_SCHEMA_VERSION, 6, "summary.exitReasons and the dropped root evaluations changed the canonical report's structure; the stamp moves with it");
+    assert.deepEqual([...READABLE_REPORT_SCHEMA_VERSIONS], [4, 5, 6]);
     assert.equal(createContextPack(clone()).canonicalReport.schemaVersion, REPORT_SCHEMA_VERSION);
+  });
+
+  /*
+   * Report 6 moved the evaluations: the root copy is gone and each document carries its own. A
+   * reader that still required the root copy would show every Report 6 as the legacy stub, and one
+   * that stopped reading it would lose the target decisions of a stored Report 5. Both directions.
+   */
+  it("projects a Report 6 without root evaluations and a stored Report 5 with them identically", () => {
+    const six = clone();
+    assert.equal("evaluations" in six, false, "Report 6 writes no root evaluations");
+    const five = asStoredReport5(six);
+    assert.ok(Array.isArray(five.evaluations) && five.evaluations.length > 0, "the Report 5 control carries the root copy");
+    const fromSix = createContextPack(six), fromFive = createContextPack(five);
+    assert.notEqual(fromSix.selection.reason, "legacy-or-invalid-report-cannot-establish-source-or-repair-claims");
+    assert.deepEqual({ ...fromFive, canonicalReport: null }, { ...fromSix, canonicalReport: null });
+    // A Report 6 that still carries a root copy is not a Report 6.
+    const forged = { ...six, evaluations: five.evaluations };
+    assert.equal(createContextPack(forged).selection.reason, "legacy-or-invalid-report-cannot-establish-source-or-repair-claims");
   });
 });

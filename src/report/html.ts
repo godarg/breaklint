@@ -3,6 +3,7 @@ import { LABELS } from "./mandatory.ts";
 import { buildHtmlReportModel } from "./html-model.ts";
 import { REPORT_HTML_STYLES } from "./html-styles.ts";
 import { projectDecisions, type ReportDecisions } from "./decisions.ts";
+import { firstIssueLine, whyExitLine } from "./exit.ts";
 
 /**
  * A CSS string literal for text the report does not control (the run id is caller-supplied through
@@ -359,6 +360,18 @@ ${decisions.declines.map((decline) => `<li><span class="decline-count"><strong>C
 </section>`;
 }
 
+/**
+ * Why the exit code, and the finding to open first, directly under the banner. Outside the header
+ * on purpose: the header may not break in print, and inside it this line pushed the tallest
+ * unbreakable unit of a clean A4 report past 40 % of the content box.
+ */
+function renderExitExplanation(report: Report): string {
+  const first = firstIssueLine(report);
+  return `<div class="exit-explanation">
+<p class="exit-reason">${esc(whyExitLine(report))}</p>${first ? `\n<p class="first-issue">${esc(first)}</p>` : ""}
+</div>`;
+}
+
 export function renderHtml(report: Report): string {
   const model = buildHtmlReportModel(report);
   const decisions = projectDecisions(report);
@@ -385,6 +398,7 @@ export function renderHtml(report: Report): string {
 </header>
 ${renderContents(model, decisions)}
 <main id="report">
+${renderExitExplanation(report)}
 <section aria-labelledby="summary-heading">
 <h2 id="summary-heading">Run summary</h2>
 <dl class="summary-grid">

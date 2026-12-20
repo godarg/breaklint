@@ -29,7 +29,7 @@ import type { PublicScreenReport } from "../../src/web/types.ts";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const FIXTURES = join(ROOT, "tests/fixtures/reports");
 const PACKAGE = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { peerDependencies: Record<string, string> };
-const FORMATS = ["json", "sarif", "console", "html", "junit", "markdown"] as const;
+const FORMATS = ["json", "sarif", "console", "html", "junit", "markdown", "agent", "github"] as const;
 
 let stage = "";
 let cli = "";

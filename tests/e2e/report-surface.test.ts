@@ -100,7 +100,10 @@ describe("HTML Report Surface v2", () => {
       assert.doesNotMatch(html, /Nothing reached the gate/u);
       assert.doesNotMatch(html, /The requested checks completed without/u);
       assert.match(html, /Finding gate candidate<\/dt><dd>error/u);
-      assert.match(html, /gate triggered by<\/dt><dd>none/u);
+      // Report 6 names the gating severity behind a partial run (until Report 5: "none"); the
+      // exit line beside it says that coverage or infrastructure decided.
+      assert.match(html, /gate triggered by<\/dt><dd>error/u);
+      assert.match(html, /class="exit-reason">why exit [34]: [^<]*behind it: [^<]*gating error finding/u);
     }
   });
 
