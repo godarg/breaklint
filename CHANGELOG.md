@@ -71,7 +71,9 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
 - **Snapshot 8** adds per-fragment paint facts (`BlockRecord.paint`, optional `BlockRecord.painted`);
   readers accept Snapshot 5–8. A stored snapshot without `paint` declines `layout/empty-box-fragment`
   as `env/block-paint-unavailable`, outside the coverage base; without `painted`, a copy beside the
-  page whose element shows no visible line or ink is declined, not excluded.
+  page whose element shows no visible line or ink is declined, not excluded. So a stored Snapshot 5–7
+  with a moved box without text (an image-only `break-inside: avoid` figure) can now end with exit 4
+  where an earlier build of this release excluded the copy: nothing in it proves the box printed.
 - **Default runs change.** 15 of 18 rules run by default (was 12 of 17). Config fingerprints of
   default runs change because `effective.locale` is now `auto`; `compare` treats reports with a
   different resolved locale as environment-incompatible. Pass `--locale de-DE` for the 0.11

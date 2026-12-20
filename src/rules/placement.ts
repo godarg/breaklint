@@ -44,6 +44,11 @@
  *      included). `visibility: hidden` without a visible line or ink, and `opacity: 0` on the
  *      element or an ancestor, are unpainted. A block record without `painted` (Snapshot 5–8
  *      written before the field, hand-built snapshots) is UNKNOWN unless a line or ink shows paint.
+ *      Deliberately so for a stored Snapshot 5–7: its moved box without text (an image-only figure)
+ *      has no witness, its copy is declined and the run can end with exit 4. Taking an on-page
+ *      twin of unknown paint for the witness instead would reopen what the paint check closed (a
+ *      record at opacity 0 on page 1 making the only visible fragment a copy); the limit is
+ *      stated in CHANGELOG.md and docs/known-limits.md.
  * THE ORDER. Paged.js leaves its copy beside the page it moved the element FROM, before the page
  * the element printed on: measured, the copy lies beside page 2 and its printed twins on pages 3
  * and 4, or (a copy between printed fragments) beside page 1 with a printed fragment on page 2. A

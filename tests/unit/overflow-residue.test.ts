@@ -15,6 +15,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import { exitCodeFor, runDocument } from "../../src/core/engine.ts";
@@ -1212,5 +1213,30 @@ describe("a copy lies beside the page its element was moved from (fourth audit r
 
     const svgSnap = snapshot([page(1), page(2, { isLast: true })], [], [], [chart("svg:printed", 1, 44.84, "s-label"), chart("svg:lost", 2, RESIDUE_X, "s-label")]);
     assert.deepEqual(pagePlacement(svgSnap).target("svg-text", "svg:lost"), { placement: "outside-page", printed: 0 });
+  });
+
+  it("declines a textless copy of a stored pre-0.12 snapshot (no paint facts) and says so in the known limits", () => {
+    // A Snapshot 7 collector recorded neither `paint` nor `painted`: an image-only figure moved whole
+    // from page 1 to page 2 shows no visible line and no ink, so nothing proves that it printed and
+    // its copy is declined, not excluded. Fail-safe by design; a stored snapshot re-judged this way
+    // can end with exit 4. Red before: the known limits did not say so.
+    const legacy = (b: BlockRecord): BlockRecord => (({ painted: _, ...rest }) => rest)(figureStyle(b)) as BlockRecord;
+    const text = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)));
+    const copy = legacy(block("s-fig", 0, 2, 1, box(RESIDUE_X, top(1) + 500, 704, 300)));
+    const printed = legacy(block("s-fig", 1, 2, 2, box(44.84, top(2) + 52.91, 704, 300)));
+    const snap = { ...snapshot([page(1), page(2, { isLast: true })], [text, copy, printed], [line(text)]), schemaVersion: 7 };
+    assert.equal(pagePlacement(snap).of(copy), "outside-page");
+    const report = run(snap);
+    assert.ok(report.evaluations.some((e) => e.ruleId === "layout/unbreakable-block-too-tall" && e.targetRef.nodeKey === copy.nodeKey && e.reason === "env/target-outside-page"));
+    assert.equal(report.verdict, "insufficient-coverage");
+    // Control: the same figure as Snapshot 8 records it, painted, is a witness and its copy residue.
+    const current = snapshot([page(1), page(2, { isLast: true })], [text, figureStyle({ ...copy, painted: true }), figureStyle({ ...printed, painted: true })], [line(text)]);
+    assert.equal(pagePlacement(current).of(current.blocks[1]!), "overflow-residue");
+    assert.equal(run(current).verdict, "clean");
+
+    const limits = readFileSync(new URL("../../docs/known-limits.md", import.meta.url), "utf8").replace(/\s+/gu, " ");
+    assert.ok(/declined[^.]*older stored snapshot's textless copy/u.test(limits), "docs/known-limits.md does not say that an older snapshot's textless copy is declined");
+    const changelog = readFileSync(new URL("../../CHANGELOG.md", import.meta.url), "utf8").replace(/\s+/gu, " ");
+    assert.ok(/stored Snapshot 5–7[^.]*without text[^.]*exit 4/u.test(changelog), "CHANGELOG.md does not say that re-judging a stored Snapshot 5–7 can now end with exit 4");
   });
 });

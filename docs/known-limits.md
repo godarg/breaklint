@@ -55,15 +55,15 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
   Paged.js can silently lose content in both cases.
 - **Content the paginator could not place.** Content beside a page goes unjudged: copies of what
   printed visibly there or later are excluded (`rule/overflow-residue`), the rest declined
-  (`env/target-outside-page`). Table rows there can change the PDF: exit 3. A responsive figure
+  (`env/target-outside-page`; an older stored snapshot's textless copy too). Table rows there can change the PDF: exit 3. A responsive figure
   copied beside its own page: declined.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a
   block split into three or more pieces. A block split into exactly two pieces is reported only if
   the first piece alone exceeds the page.
 - **SVG text.** Text with complex paint — `<use>` references, filters, masks, or a stroke "halo"
   that touches the viewport edge — and SVG roots with borders, padding, rounded clipping or
-  rotating transforms are declined, not guessed. Because the viewport rule is an error rule that
-  needs full coverage, one declined label ends the run with exit 4.
+  rotating transforms are declined, not guessed. The viewport rule needs full coverage: one declined
+  label ends the run with exit 4.
 - **Figures and tables** are checked conservatively and only when enabled. Anything the checks
   cannot match exactly between source and pages — several bodies or captions, split images,
   missing source addresses, irregular `colspan`, `rowspan` in a table header, documents whose
