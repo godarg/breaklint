@@ -4,9 +4,10 @@
  * Before this existed, the GitHub Action imported `dist/report/index.js` by path, a module the
  * package does not export, and consumers who wanted SARIF or JUnit from a saved `report.json` had
  * to do the same or run the checker again. This is the same `render()` the CLI uses after a run,
- * behind the input check the CLI's report readers apply: a value that is not a document report of
- * a readable schema, or a format that does not exist, is a `TypeError` naming what is wrong, never
- * an empty projection a pipeline could read as success.
+ * behind the input check the CLI's report readers apply, extended by the run-level fields the
+ * reporters print (counters, mode, gate, severity counts): a value that is not a document report
+ * of a readable schema, lacks one of those fields, or a format that does not exist, is a
+ * `TypeError` naming what is wrong, never a half-empty projection a pipeline could read as success.
  *
  * Nothing is re-measured. The report's verdict, findings and coverage are projected as recorded;
  * `json` returns the report itself (paths under the home directory redacted, as every reporter
@@ -14,7 +15,7 @@
  */
 import { OUTPUT_FORMATS, READABLE_REPORT_SCHEMA_VERSIONS, type OutputFormat } from "../core/enums.ts";
 import type { Report } from "../core/types.ts";
-import { assertReadableReport } from "../cli/report-input.ts";
+import { assertRenderableReport } from "../cli/report-input.ts";
 import { render } from "../report/index.ts";
 
 export type ReportFormat = OutputFormat;
@@ -29,7 +30,8 @@ export const REPORT_FORMATS: readonly ReportFormat[] = OUTPUT_FORMATS;
 
 /**
  * Projects a canonical document report (readable schema versions only) into `format`. Throws a
- * `TypeError` for an unknown format or for a value that is not a readable document report.
+ * `TypeError` for an unknown format or for a value that is not a readable document report with
+ * every field the reporters print.
  */
 export function formatReport(report: Report, format: ReportFormat, options: FormatReportOptions = {}): string {
   if (!(OUTPUT_FORMATS as readonly unknown[]).includes(format)) {
@@ -40,7 +42,7 @@ export function formatReport(report: Report, format: ReportFormat, options: Form
   }
   let readable: Report;
   try {
-    readable = assertReadableReport(report, "document");
+    readable = assertRenderableReport(report);
   } catch (error) {
     throw new TypeError(
       `formatReport: not a breaklint document report of schema ${READABLE_REPORT_SCHEMA_VERSIONS.join(" or ")}: ` +

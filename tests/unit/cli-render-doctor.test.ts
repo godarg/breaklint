@@ -15,13 +15,14 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { render as sourceRender } from "../../src/report/index.ts";
+import { READABLE_REPORT_SCHEMA_VERSIONS } from "../../src/core/enums.ts";
 import type { Report } from "../../src/core/types.ts";
 import type { PublicScreenReport } from "../../src/web/types.ts";
 
@@ -143,6 +144,59 @@ describe("render: re-projects a saved document report without rendering again", 
     assert.equal(readFileSync(copy, "utf8"), before, "the input was overwritten");
   });
 
+  // Fields the reporters print but compare, context and bundle do not read: a saved report without
+  // one used to render as "pages analysed: undefined" (exit 0), or, without summary, crash with a
+  // raw TypeError and exit 3.
+  // `any`: each mutator reaches into the parsed JSON of a report at a different depth.
+  type Json = Record<string, any>;
+  const PRINTED_FIELDS: [string, (report: Json) => void][] = [
+    ["summary", (report) => { delete report.summary; }],
+    ["pagesAnalysed", (report) => { delete report.pagesAnalysed; }],
+    ["inputsFound", (report) => { delete report.inputsFound; }],
+    ["rulesRun", (report) => { delete report.rulesRun; }],
+    ["measuredRules", (report) => { delete report.measuredRules; }],
+    ["mode", (report) => { delete report.mode; }],
+    ["summary.gateTriggeredBy", (report) => { delete report.summary.gateTriggeredBy; }],
+    ["summary.error", (report) => { report.summary.error = "2"; }],
+    ["config.failOn", (report) => { delete report.config.failOn; }],
+  ];
+
+  it("refuses with exit 2 a report that lacks a field the reporters print, naming the field", () => {
+    const dir = caseDir("render-unprintable");
+    for (const [field, strip] of PRINTED_FIELDS) {
+      for (const [label, path] of documentInputs()) {
+        const report = JSON.parse(readFileSync(path, "utf8")) as Json;
+        strip(report);
+        const input = join(dir, `${field}.json`);
+        writeFileSync(input, JSON.stringify(report));
+        for (const format of FORMATS) {
+          const result = run(["render", input, "--format", format], dir);
+          assert.equal(result.status, 2, `${label} without ${field}, ${format}: ${show(result)}`);
+          assert.equal(result.stdout, "", `${label} without ${field}, ${format}: something was projected`);
+          assert.match(result.stderr, new RegExp(`^breaklint: report is not a breaklint report .*${escaped(field)} `, "u"), `${label} ${field} ${format}`);
+          assert.doesNotMatch(result.stderr, /\n\s+at /u, `${label} ${field} ${format}: a stack trace was printed`);
+        }
+      }
+    }
+  });
+
+  it("re-serialises json with home paths shown as ~ (not byte-identical, not migrated)", () => {
+    const dir = caseDir("render-json-home");
+    const home = caseDir("render-json-home/home");
+    const report = JSON.parse(readFileSync(join(FIXTURES, "report4-v0.5.0-demo.json"), "utf8")) as Report;
+    report.documents[0]!.path = join(home, "book/demo.html");
+    const input = join(dir, "report.json");
+    writeFileSync(input, JSON.stringify(report));
+    const result = run(["render", input, "--format", "json"], dir, { ...process.env, HOME: home });
+    assert.equal(result.status, 0, show(result));
+    const projected = JSON.parse(result.stdout) as Report;
+    assert.equal(projected.documents[0]!.path, "~/book/demo.html");
+    assert.equal(projected.schemaVersion, 4, "render migrated the report");
+    assert.notEqual(result.stdout, readFileSync(input, "utf8"), "the bytes were expected to be re-serialised");
+    const help = run(["render", "--help"]);
+    assert.match(help.stdout, /json re-serialises the report with\n\s+paths under the home directory shown as ~; it is not migrated\./u);
+  });
+
   it("ends with exit 3 when the output cannot be written", { skip: process.getuid?.() === 0 ? "root ignores directory permissions" : false }, () => {
     const dir = caseDir("render-readonly");
     chmodSync(dir, 0o555);
@@ -178,11 +232,32 @@ describe("help: each subcommand lists only the exit codes it can return", () => 
     });
   }
 
+  it("compare and render name the readable report schemas from READABLE_REPORT_SCHEMA_VERSIONS", () => {
+    const versions = READABLE_REPORT_SCHEMA_VERSIONS.join(" or ");
+    for (const sub of ["compare", "render"]) {
+      const help = run([sub, "--help"]).stdout.replace(/\s+/gu, " ");
+      assert.ok(help.includes(`(schema ${versions})`), `${sub} --help does not name schema ${versions}`);
+    }
+    // A Report 6 must be a change of that one constant: no help text or docstring may spell the
+    // accepted versions out by hand.
+    const sources = readdirSync(join(ROOT, "src"), { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts"));
+    assert.ok(sources.length > 50, "src/ was not read");
+    const listed = sources.filter((file) => /schema\s+\d+ (?:or|and) \d+/u.test(readFileSync(join(ROOT, "src", file), "utf8")));
+    assert.deepEqual(listed, [], "hard-coded readable schema versions in src/");
+  });
+
   it("the main help names render and doctor", () => {
     const main = run(["--help"]);
     assert.equal(main.status, 0);
     assert.match(main.stdout, /breaklint render <report\.json> --format <format> \[--out <file>\]/u);
     assert.match(main.stdout, /breaklint doctor \[--json\] \[--launch\] \[--config <file>\] \[--out-dir <dir>\]/u);
+  });
+
+  it("doctor --help gives the real --out-dir default, not a config field that does not exist", () => {
+    const help = run(["doctor", "--help"]);
+    assert.equal(help.status, 0, show(help));
+    assert.match(help.stdout, /--out-dir <dir> {3}The evidence directory to check \(default \.\/breaklint-report\)\./u);
+    assert.doesNotMatch(help.stdout, /config's/u);
   });
 });
 
@@ -202,6 +277,19 @@ describe("written to: the confirmation names the absolute path", () => {
       const path = /written to (\S+)/u.exec(line)![1]!;
       assert.ok(isAbsolute(path), `not absolute: ${line}`);
     }
+  });
+
+  it("shows a target under the home directory as ~/… (the redaction every message applies)", () => {
+    const home = caseDir("home-confirmation");
+    const dir = caseDir("home-confirmation/work");
+    const env = { ...process.env, HOME: home };
+    const check = run(["--demo", "--format", "json", "--out", "out/demo.json"], dir, env);
+    assert.equal(check.status, 1, show(check));
+    assert.equal(check.stdout, `breaklint: json report written to ~/${relative(home, join(dir, "out/demo.json"))}\n`);
+    const rendered = run(["render", "out/demo.json", "--format", "sarif", "--out", "demo.sarif"], dir, env);
+    assert.equal(rendered.status, 0, show(rendered));
+    assert.equal(rendered.stdout, "breaklint: sarif report written to ~/work/demo.sarif\n");
+    assert.ok(existsSync(join(dir, "demo.sarif")), "the confirmed file does not exist where the redacted path points");
   });
 });
 
@@ -278,6 +366,8 @@ describe("doctor: can a print run start here", () => {
       const outDir = checksOf(result.stdout).checks.find((check) => check.id === "out-dir")!;
       assert.equal(outDir.status, "fail");
       assert.match(outDir.detail, /locked\/evidence is not writable/u);
+      // The configuration file has no outDir field (it is rejected as unknown): the fix names only --out-dir.
+      assert.equal(outDir.fix, "pass a writable evidence directory: --out-dir <dir>");
       writeFileSync(join(dir, "file"), "");
       const blocked = run(["doctor", "--json", "--out-dir", "file/evidence"], dir, env());
       assert.equal(blocked.status, 2, show(blocked));
@@ -333,6 +423,20 @@ describe("public API: formatReport", () => {
     assert.throws(() => api.formatReport(fixture("screen2-v0.11.1-overflow.json"), "json"), (error: unknown) => error instanceof TypeError && /not a breaklint document report/u.test(error.message));
     assert.throws(() => api.formatReport({}, "json"), TypeError);
     assert.throws(() => api.formatReport(report, "json", { colour: "yes" } as never), TypeError);
+  });
+
+  it("throws its documented TypeError, not a reporter crash, for a report without a printed field", () => {
+    for (const field of ["summary", "pagesAnalysed", "inputsFound", "rulesRun", "measuredRules", "mode"]) {
+      const report = JSON.parse(readFileSync(currentDemo, "utf8")) as Record<string, unknown>;
+      delete report[field];
+      for (const format of FORMATS) {
+        assert.throws(
+          () => api.formatReport(report, format),
+          (error: unknown) => error instanceof TypeError && new RegExp(`^formatReport: not a breaklint document report of schema .*: ${field} `, "u").test(error.message),
+          `${field} ${format}`,
+        );
+      }
+    }
   });
 });
 

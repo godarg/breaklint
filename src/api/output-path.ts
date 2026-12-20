@@ -36,7 +36,9 @@ export function physicalPath(path: string): string {
  * The absolute path to show for an output: the caller's spelling made absolute, unless that
  * spelling names a different file than the one `physicalPath()` resolves (only a `..` after a
  * symlink does), in which case the physical path. Confirmation lines use it, so a CI log names the
- * written file whatever the working directory of the step was.
+ * written file whatever the working directory of the step was. The CLI prints it through `out.ts`,
+ * which redacts the home directory like every message: a target under `$HOME` (on GitHub-hosted
+ * runners, the workspace) is confirmed as `~/…`.
  */
 export function shownPath(path: string): string {
   const physical = physicalPath(path);

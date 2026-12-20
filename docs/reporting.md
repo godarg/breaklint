@@ -138,7 +138,8 @@ const bundle = writeReportBundle(report, {
 
 **`render`** projects a saved document report into any `--format` without measuring again, so
 SARIF, JUnit or Markdown need no second run; `formatReport(report, format)` is the same call.
-`json` writes the report back unchanged, not migrated. A screen report is refused.
+`json` writes the same report re-serialised, with paths under the home directory shown as `~`;
+it is not migrated. A screen report, or one missing a field the reporters print, is refused.
 
 **`context`** writes a bounded projection for an AI agent or another reader. It names the run,
 whether its finding selection is complete and why entries were omitted, carries an
@@ -179,7 +180,8 @@ kept unchanged. [`revision-comparison.md`](revision-comparison.md) describes the
 
 A before report that ended `infrastructure` or `insufficient-coverage` produces a warning on
 stderr and does not change the exit code. Each subcommand's `--help` lists only the codes it can
-return. A file written with `--out` is confirmed on stdout with its absolute path.
+return. A file written with `--out` is confirmed on stdout with its absolute path; a path under
+the home directory is shown as `~/…`, as in every message.
 
 ## Screen reports
 

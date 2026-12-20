@@ -29,6 +29,9 @@ import type {
 } from "./contract.ts";
 import { DOCUMENT_TIMEOUT_MAX_MS, DOCUMENT_TIMEOUT_MIN_MS, DOCUMENT_TIMEOUT_MS } from "../measure/freeze.ts";
 
+/** The evidence directory of a run without `--out-dir`; a command-line option only, never a config field. */
+export const DEFAULT_OUT_DIR = "breaklint-report";
+
 export type { ConfigFile, ConfigSource, EffectiveConfig, ProfileName } from "./contract.ts";
 export { CONFIG_CONTRACT_VERSION } from "./contract.ts";
 
@@ -134,7 +137,7 @@ function resolveValidated(file: ConfigFile, cli: Parameters<typeof resolveConfig
   if (!IS.outputFormat.has(formatRaw)) throw new UsageError(`--format ${formatRaw} is not a known output format.`);
   const format = formatRaw as OutputFormat;
 
-  const outDir = cli.outDir ?? "breaklint-report";
+  const outDir = cli.outDir ?? DEFAULT_OUT_DIR;
   if (outDir.trim().length === 0) throw new UsageError("--out-dir needs a non-empty value.");
 
   const localeRaw = cli.locale ?? file.locale ?? "de-DE";

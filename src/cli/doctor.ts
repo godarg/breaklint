@@ -20,7 +20,7 @@ import { accessSync, constants, existsSync, readFileSync, statSync } from "node:
 import { dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { resolveConfig, UsageError } from "../config/resolve.ts";
+import { DEFAULT_OUT_DIR, resolveConfig, UsageError } from "../config/resolve.ts";
 import { DEFAULT_CONFIG_FILE, loadConfigFile } from "./config-file.ts";
 import { out } from "./out.ts";
 
@@ -221,11 +221,12 @@ export async function runDoctorChecks(options: DoctorOptions): Promise<DoctorRes
 
   checks.push(await launchCheck(options.launch, checks, cwd));
 
-  let outDir = options.outDir ?? "breaklint-report";
+  // The evidence directory is a command-line option only (`--out-dir`); the configuration file
+  // has no field for it, so the config check below cannot change it.
+  const outDir = options.outDir ?? DEFAULT_OUT_DIR;
   try {
     const file = loadConfigFile(options.config);
-    const config = resolveConfig({ file, cli: options.outDir === undefined ? {} : { outDir: options.outDir } });
-    outDir = config.outDir;
+    const config = resolveConfig({ file, cli: {} });
     checks.push({
       id: "config",
       status: "ok",
@@ -255,7 +256,7 @@ export async function runDoctorChecks(options: DoctorOptions): Promise<DoctorRes
       : outOk
         ? `${absoluteOut} is writable${nearest.dir === absoluteOut ? "" : ` (would be created in ${nearest.dir})`}`
         : `${absoluteOut} is not writable (${nearest.dir} denies write access)`,
-    fix: outOk ? null : "pass a writable evidence directory: --out-dir <dir> (or set outDir in the config)",
+    fix: outOk ? null : "pass a writable evidence directory: --out-dir <dir>",
   });
 
   const ok = checks.every((check) => check.status !== "fail");
@@ -329,7 +330,7 @@ would use, the configuration file and the evidence directory. Every failed check
   --json            Print the result as JSON instead of a checklist.
   --launch          Also start the found browser once and close it again.
   --config <file>   The configuration file to validate (default ./${DEFAULT_CONFIG_FILE}).
-  --out-dir <dir>   The evidence directory to check (default: the config's, else ./breaklint-report).
+  --out-dir <dir>   The evidence directory to check (default ./${DEFAULT_OUT_DIR}).
 
 ${exitCodes}`;
 }

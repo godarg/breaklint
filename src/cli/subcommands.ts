@@ -13,7 +13,7 @@ import { OUTPUT_FORMATS, READABLE_REPORT_SCHEMA_VERSIONS, type OutputFormat } fr
 import { formatReport } from "../api/format-report.ts";
 import { doctorHelp, runDoctor } from "./doctor.ts";
 import { err, notice, out } from "./out.ts";
-import { assertReadableReport } from "./report-input.ts";
+import { assertReadableReport, assertRenderableReport } from "./report-input.ts";
 
 export const CLI_SUBCOMMANDS = new Set(["compare", "context", "bundle", "render", "doctor"]);
 
@@ -68,15 +68,16 @@ function readJsonFile(path: string, label: string): unknown {
 }
 
 /** The CLI boundary: only a report of a readable version whose consumed fields have their types. */
-function readReportFile(path: string, label: string, accept: "document"): Report;
+function readReportFile(path: string, label: string, accept: "document" | "renderable-document"): Report;
 function readReportFile(path: string, label: string, accept: "document-or-screen"): Report | ReadableScreenReport;
-function readReportFile(path: string, label: string, accept: "document" | "document-or-screen"): Report | ReadableScreenReport {
+function readReportFile(path: string, label: string, accept: "document" | "renderable-document" | "document-or-screen"): Report | ReadableScreenReport {
   const raw = readJsonFile(path, label);
   try {
-    return assertReadableReport(raw, accept);
+    // `render` projects through every reporter, which print run-level fields the other readers skip.
+    return accept === "renderable-document" ? assertRenderableReport(raw) : assertReadableReport(raw, accept);
   } catch (error) {
     const documentVersions = READABLE_REPORT_SCHEMA_VERSIONS.join(" or ");
-    const wanted = accept === "document"
+    const wanted = accept !== "document-or-screen"
       ? `document report of schema ${documentVersions}`
       : `document report of schema ${documentVersions}, or a screen report of schema ${READABLE_SCREEN_REPORT_SCHEMA_VERSIONS.join(" or ")}`;
     throw new UsageError(`${label} is not a breaklint report (${path}): ${error instanceof Error ? error.message : String(error)}; expected a ${wanted}.`);
@@ -269,10 +270,10 @@ function subcommandHelp(name: string): string {
   if (name === "compare") {
     return `usage: breaklint compare <before.json> <after.json> [--out <file>] [--repository <dir>] [--fail-on-new]
 
-Compares two compatible canonical breaklint document reports (schema 4 or 5) and emits a canonical
-JSON comparison. A finding can be matched across the two reports only when it carries a stable
-identity, which producer-bound runs (checkProducedDocuments) record; findings of a plain CLI run
-compare as "unmatchable".
+Compares two compatible canonical breaklint document reports (schema
+${READABLE_REPORT_SCHEMA_VERSIONS.join(" or ")}) and emits a canonical JSON comparison. A finding can be matched
+across the two reports only when it carries a stable identity, which producer-bound runs
+(checkProducedDocuments) record; findings of a plain CLI run compare as "unmatchable".
 
   --out <file>         Write the comparison to a file instead of stdout. It must not be an input.
   --repository <dir>   The Git repository both producer-bound reports were captured from. Needed to
@@ -300,7 +301,8 @@ ${exitCodeHelp(name)}`;
 Projects a canonical document report (schema ${READABLE_REPORT_SCHEMA_VERSIONS.join(" or ")}) into another reporter format without
 rendering or measuring anything again. The verdict, findings and coverage are the report's own.
 
-  --format <format>     ${OUTPUT_FORMATS.join(" | ")} (required). json writes the report back unchanged.
+  --format <format>     ${OUTPUT_FORMATS.join(" | ")} (required). json re-serialises the report with
+                        paths under the home directory shown as ~; it is not migrated.
   --out <file>          Write the projection to a file instead of stdout. It must not be the input.
 
 ${exitCodeHelp(name)}`;
@@ -539,7 +541,7 @@ function runRender(argv: readonly string[]): number {
   if (format === undefined) {
     throw new UsageError(`render requires --format <format> (${OUTPUT_FORMATS.join(" | ")}).`);
   }
-  const report = readReportFile(files[0]!, "report", "document");
+  const report = readReportFile(files[0]!, "report", "renderable-document");
   if (outFile) assertOutputIsNotAnInput(outFile, [{ label: "report", path: files[0]! }]);
   const rendered = formatReport(report, format, { colour: outFile === undefined && process.stdout.isTTY === true });
   emitText(rendered, outFile, `${format} report`);
