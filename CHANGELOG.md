@@ -12,8 +12,8 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
 - **`breaklint rules`** lists every rule with its severity, whether it runs by default and the
   model panel's result (`--json` for tools). [docs/model-panel.md](docs/model-panel.md) gives the
   method, the per-rule table and its limits.
-- **New rule `layout/empty-box-fragment`** (warning, on by default): a bordered or shaded box breaks
-  at a page and leaves a fragment with no line and no image in it. The panel saw this defect
+- **New rule `layout/empty-box-fragment`** (warning, on by default at coverage floor 0): a bordered
+  or shaded box breaks at a page and leaves a fragment with no line and no image in it. The panel saw this defect
   where no rule reported it, then confirmed all 20 of the new rule's findings.
   `layout/heading-at-page-bottom` also reports a heading followed on its page only by such a stub.
 - **The two table checks run by default.** `layout/table-header-not-repeated` (44 of 44 confirmed)
@@ -51,13 +51,17 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   `type/short-last-line`, `layout/widow` and `layout/orphan` no longer see phantom lines.
 - **Stable evidence.** The same document no longer flips between exit 1 and exit 4
   (`coverage/evidence-incomplete`): pages are rasterised with pdf.js's `print` intent, and pixels
-  the unmarked PDF also produces are no longer blamed on the evidence overlay.
+  the unmarked PDF also produces are no longer blamed on the evidence overlay. Each evidence
+  record's `overlayCheck` states the count before that excusal (`unattributedDiffPx`) and the
+  rasteriser's own noise (`baselineSelfDiffPx`), both optional.
 - Capped projections (console, Markdown, agent) always keep the gating findings.
 
 ### Upgrading from 0.11
 
-- **Report schema 6.** `summary.exitReasons` is new and `summary.gateTriggeredBy` is always set;
-  the root `Report.evaluations` copy is removed: read `documents[].evaluations`. Readers accept
+- **Report schema 6.** `summary.exitReasons` is new. `summary.gateTriggeredBy` names the gating
+  severity whatever verdict decided: an exit 3 or 4 report with a gating error now says `"error"`
+  where Report 5 said `null`. The root `Report.evaluations` copy is removed: read
+  `documents[].evaluations`. Readers accept
   Report 4, 5 and 6. Screen 2, context pack 2, comparison 1 and Configuration Contract 1 are
   unchanged.
 - **Snapshot 8** adds per-fragment paint facts (`BlockRecord.paint`); readers accept Snapshot 5–8.

@@ -66,7 +66,7 @@ There are exactly two profiles:
 
 | profile | finding gate | coverage floors | rules enabled |
 |---|---|---|---|
-| `default` | `error` | by severity: error 1, warning 0.5, info 0; the two table checks 0 | 15 of 18 rules; half-empty-page and both figure checks are off |
+| `default` | `error` | by severity: error 1, warning 0.5, info 0; the table checks and empty-box-fragment 0 | 15 of 18 rules; half-empty-page and both figure checks are off |
 | `strict` | `warn` | 1 for every rule | all 18 rules, including the three optional checks; experimental half-empty-page never gates |
 
 A config-file `failOn` can replace a profile's gate, and `--fail-on` can replace the file.
@@ -122,7 +122,7 @@ For `type/spaced-hyphen` and `type/straight-quotes`, `excludeTags` is a list of 
 as `samp` or `span`. It is not a CSS selector list. Values are lower-cased, deduplicated and sorted
 before use and fingerprinting. The older misleading name `excludeSelectors` is not accepted.
 
-The optional table checks are `layout/table-header-not-repeated` (enablement only) and
+The table checks are `layout/table-header-not-repeated` (enablement only) and
 `layout/table-column-drift` (`maxColumnDriftPx`, default 2 CSS px). The latter accepts a finite
 non-negative number as a chosen warning tolerance. It does not relax the source-membership or
 geometry requirements. For example:

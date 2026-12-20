@@ -659,7 +659,19 @@ export interface Evidence {
      */
     referenceDyMm: number;
   } | null;
-  overlayCheck: { styleViolations: number; rasterDiffPx: number; removed: boolean };
+  overlayCheck: {
+    styleViolations: number;
+    /** Pixels only the overlay explains: they differ from the baseline and from its second rasterisation. */
+    rasterDiffPx: number;
+    removed: boolean;
+    /**
+     * Report 6, optional. Marked against baseline before the noise check; present when the pixel
+     * comparison ran. Above `rasterDiffPx` when the rasteriser's own noise excused pixels.
+     */
+    unattributedDiffPx?: number;
+    /** Report 6, optional. Baseline against its second rasterisation; present when one was made. */
+    baselineSelfDiffPx?: number;
+  };
   bindsFinding: boolean;
   unplacedMarks?: { sid: string; side: "start" | "end"; reason: "fragment-outside-page" }[];
   /** Bytes actually written by this run. Absent on legacy/imported evidence. */

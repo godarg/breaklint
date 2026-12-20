@@ -356,6 +356,7 @@ export async function produceEvidence(input: ProduceEvidenceInput): Promise<Evid
   let pagesMarked: RasterPage[];
   let pagesBaseline: RasterPage[];
   let diffPixels: number;
+  let comparison: OverlayComparison;
   try {
     pagesMarked = await rasterizer.rasterise(keyMarked, marked, dpi);
     pagesBaseline = await rasterizer.rasterise(keyBaseline, baseline, dpi);
@@ -392,6 +393,10 @@ export async function produceEvidence(input: ProduceEvidenceInput): Promise<Evid
       }
     }
     diffPixels = diff.pixels;
+    // Carried into every evidence record, not only into the event below: when the second baseline
+    // excuses every counted pixel there is no event, and the record is the only place that shows
+    // the verdict depended on the excusal.
+    comparison = { unattributedDiffPx: raw.pixels, baselineSelfDiffPx };
     if (diff.pixels !== 0) {
       infrastructure.push({
         kind: "mark-raster-diff",
@@ -403,7 +408,7 @@ export async function produceEvidence(input: ProduceEvidenceInput): Promise<Evid
           rasterDiffPx: diff.pixels,
           pagesMarked: diff.pagesA,
           pagesBaseline: diff.pagesB,
-          // Both written out, so a reader can tell an overlay effect from a noisy rasteriser.
+          // Both also on every evidence record's overlayCheck, event or not.
           unattributedDiffPx: raw.pixels,
           baselineSelfDiffPx,
         },
@@ -513,6 +518,7 @@ export async function produceEvidence(input: ProduceEvidenceInput): Promise<Evid
       ambiguousMarks: conformance?.ambiguous ?? 0,
       styleViolations: violations.length,
       rasterDiffPx: diffPixels,
+      comparison,
       overlayRemoved: !clean,
       bindingPossible: clean,
       overlayInstalled: true,
@@ -729,6 +735,14 @@ export function matchMarks(marks: readonly PlacedMark[], pages: readonly PdfText
 
 const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
 
+/** The pixel comparison's counts before the noise check, as `Evidence.overlayCheck` states them. */
+interface OverlayComparison {
+  /** Marked against baseline, every differing pixel. */
+  unattributedDiffPx: number;
+  /** Baseline against its second rasterisation; null when no second baseline was rasterised. */
+  baselineSelfDiffPx: number | null;
+}
+
 interface FinishInput {
   pdf: Uint8Array;
   withOverlay: boolean;
@@ -738,6 +752,8 @@ interface FinishInput {
   ambiguousMarks: number;
   styleViolations: number;
   rasterDiffPx: number;
+  /** Set when the pixel comparison ran to the end. */
+  comparison?: OverlayComparison;
   overlayRemoved: boolean;
   bindingPossible: boolean;
   /** False on the path where binding was switched off and no layer ever existed. */
@@ -906,6 +922,8 @@ async function finish(input: FinishInput): Promise<EvidenceOutcome> {
             styleViolations: input.styleViolations,
             rasterDiffPx: input.rasterDiffPx,
             removed: input.overlayRemoved,
+            ...(input.comparison === undefined ? {} : { unattributedDiffPx: input.comparison.unattributedDiffPx }),
+            ...(input.comparison?.baselineSelfDiffPx == null ? {} : { baselineSelfDiffPx: input.comparison.baselineSelfDiffPx }),
           },
           bindsFinding: pageBound,
           unplacedMarks: unplacedHere.map(({ sid, side, reason }) => ({ sid, side, reason })),

@@ -1,6 +1,6 @@
 # Known limits
 
-What breaklint 0.11 does not measure, where it stops instead of guessing, and what its results do
+What breaklint 0.12 does not measure, where it stops instead of guessing, and what its results do
 not establish. Exit 3 means the checker could not finish; exit 4 that too little was measured.
 
 ## Results

@@ -70,9 +70,12 @@ pages where breaklint reported nothing; it is a hint about recall, not a measure
 
 The first round judged findings of 0.11.1 and found three causes of wrong findings, each fixed at
 its root in 0.12.0: content Paged.js left beside the page was measured as if printed, `<script>`
-text counted as running text, and inline badges were read as short last lines. On the corpus
-that removed 34 `layout/widow`, 37 `layout/orphan` and 5 `type/short-last-line` findings; the panel had rejected all but one of
-them. It also saw a defect no rule reported, an empty piece of a box carried onto a page, now
+text counted as running text, and inline badges were read as short last lines. On the corpus the
+three fixes together removed 34 `layout/widow`, 37 `layout/orphan`, 2
+`layout/unbreakable-block-too-tall`, 5 `type/short-last-line` and 3 `type/straight-quotes`
+findings; the panel had rejected all but one of these 81 (a short last line it confirmed). They
+also added 3 `type/straight-quotes` findings, 2 of them confirmed. The first round also saw a
+defect no rule reported, an empty piece of a box carried onto a page, now
 `layout/empty-box-fragment`. A second round judged every finding 0.12.0 reports that 0.11.1 did
 not. The table rules and the new rule were confirmed often enough to run by default.
 

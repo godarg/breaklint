@@ -19,13 +19,18 @@ import { before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { ENV_IDS, EXIT_CODE_BY_VERDICT, NON_APPLICABLE_ENV_IDS, RUN_VERDICTS, TOOL_CAPABILITY_ENV_IDS } from "../../src/core/enums.ts";
+import { DEFAULT_PROFILE_COVERAGE_FLOORS, PROFILES } from "../../src/config/contract.ts";
 import { ALL_RULES } from "../../src/rules/index.ts";
 import { positiveLevers, proposedLevers, sentencesOf } from "../tools/remediation-levers.ts";
 
 const CLI = fileURLToPath(new URL("../../src/cli/index.ts", import.meta.url));
 const TEXT = readFileSync(new URL("../../docs/agent-contract.md", import.meta.url), "utf8").replace(/\r\n/gu, "\n");
 const RULE_IDS = new Set(ALL_RULES.map((rule) => rule.id));
-const RULE_TOKEN = /^(layout|svg|type|artifact)\/[a-z0-9-]+$/u;
+const RULE_TOKEN = /^(layout|svg|type|artifact|figure)\/[a-z0-9-]+$/u;
+const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+  "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+/** "15" or "fifteen" → 15; anything else NaN. */
+const numberOf = (token: string): number => /^\d+$/u.test(token) ? Number(token) : NUMBER_WORDS.indexOf(token.toLowerCase()) === -1 ? Number.NaN : NUMBER_WORDS.indexOf(token.toLowerCase());
 
 /** Runs the real CLI and returns its JSON report, whatever the exit code. */
 function demoJson(args: readonly string[] = []): Record<string, unknown> {
@@ -93,6 +98,31 @@ describe("docs/agent-contract.md", () => {
     );
     const usage = rows.find((row) => row[2] === "usage");
     assert.match(usage![3]!, /No report is written/u, "the exit-2 row must say that no report is written");
+  });
+
+  it("states the default rule set, its off-by-default rules and its floor-0 rules as PROFILES.default has them", () => {
+    // Red in the 0.12.0 candidate: it said "Default enables 12" with five checks off, while the
+    // default profile ran 15 of 18 and only half-empty-page and the two figure checks were off.
+    const text = blocks(TEXT).find((block) => /Default enables/u.test(block));
+    assert.ok(text, "docs/agent-contract.md no longer states the default rule set; this guard has lost its subject");
+    const strict = /Strict enables all (\w+)/u.exec(text)?.[1];
+    assert.equal(numberOf(strict ?? ""), ALL_RULES.length, "strict rule count");
+    const statement = /Default enables (\w+);([^.]*?)\bare off\b([^.]*)\./u.exec(text);
+    assert.ok(statement, `the default sentence is not "Default enables N; ... are off ...": ${text}`);
+    const enabled = ALL_RULES.filter((rule) => PROFILES.default.enabledByDefault(rule));
+    assert.equal(numberOf(statement[1]!), enabled.length, "default rule count");
+    assert.deepEqual(backticked(statement[2]!).sort(), ALL_RULES.filter((rule) => !PROFILES.default.enabledByDefault(rule)).map((rule) => rule.id).sort(),
+      "the rules the contract calls off by default");
+    assert.deepEqual(backticked(statement[3]!).filter((token) => RULE_TOKEN.test(token)).sort(), Object.keys(DEFAULT_PROFILE_COVERAGE_FLOORS).sort(),
+      "the rules the contract says run at default floor 0");
+    assert.ok(Object.values(DEFAULT_PROFILE_COVERAGE_FLOORS).every((floor) => floor === 0), "premise: every default-profile override is floor 0");
+  });
+
+  it("counts the error rules and the warnings as the registry has them", () => {
+    const sentence = /What separates the two `error` rules from the (\w+) candidate warnings/u.exec(TEXT.replace(/\s+/gu, " "));
+    assert.ok(sentence, "the error/warning sentence has moved; this guard has lost its subject");
+    assert.equal(ALL_RULES.filter((rule) => rule.severity === "error").length, 2);
+    assert.equal(numberOf(sentence[1]!), ALL_RULES.filter((rule) => rule.severity === "warn").length, "warning rule count");
   });
 
   it("names the exit-4 reason a run without any decline actually gives", () => {

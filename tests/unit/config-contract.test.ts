@@ -142,8 +142,8 @@ describe("Configuration Contract v1", () => {
     assert.equal(byOptionsOnly.sources[configPointer("rules", OFF, "enabled")], "config");
   });
 
-  it("runs the two table checks by default at floor 0, so a document of tables they cannot follow does not end exit 4", () => {
-    for (const id of ["layout/table-header-not-repeated", "layout/table-column-drift"]) {
+  it("runs the two table checks and empty-box-fragment by default at floor 0, so their declines do not end exit 4", () => {
+    for (const id of ["layout/table-header-not-repeated", "layout/table-column-drift", "layout/empty-box-fragment"]) {
       const defaults = resolve();
       assert.equal(defaults.activeRules.some((rule) => rule.id === id), true, `${id} runs by default`);
       assert.equal(defaults.coverageFloorsByRule[id], 0, `${id}: default floor`);

@@ -53,11 +53,13 @@
  * otherwise be invisible, and `environment.rasterizerVersion` would be a claim about a file
  * nobody executed.
  *
- * What this file does NOT solve, stated rather than left to be discovered: it holds a whole
- * rasterised document in the page at once. Peak memory grows with the page count, and a long
- * book can exhaust the rasteriser page. The pixel buffers are dropped as soon as the comparison
- * is done and only the canvases are kept for encoding, which halves the peak after that point —
- * but the comparison itself still needs both documents resident.
+ * What this file does NOT solve, stated rather than left to be discovered: it holds whole
+ * rasterised documents in the page at once. Peak memory grows with the page count, and a long
+ * book can exhaust the rasteriser page. The comparison needs the marked and the baseline document
+ * resident, and a third — the baseline rasterised again — while the noise check runs
+ * (`evidence.ts`, step 6, only on a non-zero count). The second baseline is released right after;
+ * the pixel buffers are dropped as soon as the comparison is done and only the canvases of the
+ * delivered document are kept for encoding.
  */
 
 import { createServer, type Server } from "node:http";

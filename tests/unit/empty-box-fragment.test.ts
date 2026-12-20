@@ -14,6 +14,7 @@ import { describe, it } from "node:test";
 
 import { exitCodeFor, runDocument } from "../../src/core/engine.ts";
 import type { BlockRecord, Snapshot } from "../../src/core/types.ts";
+import { resolveConfig } from "../../src/config/resolve.ts";
 import { RULES_BY_ID } from "../../src/rules/index.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
 
@@ -95,6 +96,31 @@ describe("layout/empty-box-fragment", () => {
       { activeRules: [RULES_BY_ID.get(RULE)!, RULES_BY_ID.get("layout/orphan")!], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
     assert.equal(withOrphan.coverage["layout/orphan"]!.measured > 0, true, "premise: orphan measures the split box");
     assert.notEqual(exitCodeFor(withOrphan.verdict), 4, `verdict ${withOrphan.verdict}`);
+  });
+
+  it("in the default profile, declines a split box in multicolumn flow without ending exit 4", () => {
+    // Red before 0.12.0 shipped: the rule ran by default at the warning floor 0.5, so a document
+    // 0.11.1 passed (the rule did not exist) ended exit 4 on declines nobody asked for.
+    const snapshot = sample("empty-box-fragment-trigger");
+    // A shaded two-column box (a glossary, a sidebar) that breaks at a page.
+    for (const block of snapshot.blocks.slice(0, 2)) block.effectiveStyle.columns = "auto 2";
+    const defaults = resolveConfig({ file: undefined, cli: {} });
+    // A rule that measures the rest of the document, so the run is not empty.
+    const measuring = "layout/orphaned-continuation-page";
+    const report = runDocument({ path: "authored.html", snapshot, infrastructure: [] }, {
+      activeRules: defaults.activeRules.filter((rule) => rule.id === RULE || rule.id === measuring),
+      optionsByRule: defaults.optionsByRule, coverageFloors: defaults.coverageFloorsByRule, failOn: defaults.failOn,
+    }).report;
+    assert.equal(report.coverage[measuring]!.measured > 0, true, "premise: another rule measured");
+    assert.deepEqual(report.findings.filter((finding) => finding.ruleId === RULE), []);
+    assert.deepEqual(report.notMeasured.filter((row) => row.ruleId === RULE).map((row) => row.reason), ["env/multicolumn"],
+      "the decline stays listed");
+    assert.equal(report.coverage[RULE]!.measured, 0, "premise: nothing was measured");
+    assert.equal(report.coverage[RULE]!.floor, 0);
+    assert.equal(report.coverage[RULE]!.ok, true);
+    assert.notEqual(exitCodeFor(report.verdict), 4, `verdict ${report.verdict}`);
+    // strict still asks for every candidate.
+    assert.equal(resolveConfig({ file: { profile: "strict" }, cli: {} }).coverageFloorsByRule[RULE], 1);
   });
 
   it("reports one finding for two stubs with the same box, on the one earlier in the document", () => {
