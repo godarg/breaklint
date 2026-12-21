@@ -42,8 +42,8 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
 - **Content Paged.js left beside the page** (overflow residue) is no longer judged as printed: on
   the panel's corpus this removed 37 of 38 `layout/orphan` and 34 `layout/widow` findings, all of
   which the panel had rejected; the 2 rejected `layout/unbreakable-block-too-tall` findings on a
-  copy move to the block's printed fragment, measured on its printed height (a block Paged.js moved
-  and that still split over two pages is judged on both printed fragments). Rules number a
+  copy move to the block's printed fragment, measured on its printed height (a block that
+  split over two pages and left a copy beside an earlier one is judged on both printed fragments). Rules number a
   split by its printed fragments, judge text, references, captions and tables on the record that
   printed (typography evidence binds there too, a table-backed or responsive figure keeps its
   caption check, two table fragments beside one page are declined instead of exit 3), and
@@ -115,6 +115,10 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   default runs change because `effective.locale` is now `auto`; `compare` treats reports with a
   different resolved locale as environment-incompatible. Pass `--locale de-DE` for the 0.11
   behaviour.
+- **A configuration above the working directory now applies**, up to the repository root. Pass
+  `--config` to name one, or put a `breaklint.config.json` in the working directory.
+- **Exit 4 has a new cause:** content that printed on no page (`env/content-not-printed`).
+- **`parse5` 8.1.1** replaces 8.0.1 (GHSA-wp8c-jm64-5g84, denial of service).
 - **New findings are possible** from the table checks, from `layout/empty-box-fragment`, from
   `layout/heading-at-page-bottom` above an empty box fragment, and from the `type/*` rules on
   English documents.

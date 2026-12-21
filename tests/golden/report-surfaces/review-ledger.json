@@ -14801,6 +14801,1945 @@
           "reviewedNormalizedRgbaSha256": "4bc820f9cf0f6c3abd8034fa638e1f0b7199ead6922781ebebf8c8ffae456c08"
         }
       }
+    },
+    {
+      "round": 12,
+      "record": "current",
+      "outcome": "pass",
+      "reviewedAt": "2026-12-21T22:08:00.790Z",
+      "reviewers": [
+        {
+          "handle": "@ClaudeOpus-clean",
+          "kind": "delegated-ai",
+          "actual_model": "claude-opus-5-6",
+          "promptSha256": "2b69542d304076397b21e9027cf642efb95d88fba00dd8a6e1019b11b694dde1",
+          "outputSha256": "e1a3705c49d00f4780eedbb1c059a08624f4f7c8fc9a37066f41eb881edebbe9",
+          "nativeReceipt": {
+            "path": "maintainer-evidence:breaklint/0.12.0/round12/clean-native-receipt.json",
+            "sha256": "7083149424d727c57db4e36c6f724ff1d938628f887dedea9999e1b40f7aee20",
+            "imageCount": 37
+          },
+          "receivedImages": [
+            {
+              "path": "clean--light--desktop.png",
+              "sha256": "697e7c61da99c389a46185a1e7a58b0b24315556e959e4ea059ce0b352063281"
+            },
+            {
+              "path": "clean--light--desktop--tile-01.png",
+              "sha256": "5c91d26bd255d7514f038dd81a0939b77db89491480b09181d8ac449afeca260"
+            },
+            {
+              "path": "clean--light--desktop--tile-02.png",
+              "sha256": "c7568e8461de1b4f26ad49cf8076be60edac40893f3aa09cc84e8f911537d86c"
+            },
+            {
+              "path": "clean--light--desktop--tile-03.png",
+              "sha256": "0927c1b79b81148f65f00d8039c80ceaefc426b975461172d53b71b8b5a062b1"
+            },
+            {
+              "path": "clean--light--desktop--tile-04.png",
+              "sha256": "b9e5a760f134e962182acfeada4891def1cb7fbb9a9e648d4e0ca5ba7dc8ad2f"
+            },
+            {
+              "path": "clean--light--tablet.png",
+              "sha256": "67f86679167b3e99e7293072b5b59cdce45bdc664be011dabb470bf944610993"
+            },
+            {
+              "path": "clean--light--tablet--tile-01.png",
+              "sha256": "8f8e7162dd5228144857a7201d000ae701db0b64cf19219f7c0ccfa389b96c7b"
+            },
+            {
+              "path": "clean--light--tablet--tile-02.png",
+              "sha256": "01d298834f85fa0c8df6b356ea2c05f19219058eb10c0e6ed05471d4a2aa4d3d"
+            },
+            {
+              "path": "clean--light--tablet--tile-03.png",
+              "sha256": "7fc3dc3c5e7085560776eabdf6884efec133c931e8ef607ac17c0982919d279e"
+            },
+            {
+              "path": "clean--light--tablet--tile-04.png",
+              "sha256": "8f3527b72a9601fc5dfbac1546661e2cbe54df6645221d93a131e044d28048a6"
+            },
+            {
+              "path": "clean--light--mobile.png",
+              "sha256": "4770ed9628ce747e5632d170256fd70cf98bb59f25a8171213a768d4b6250978"
+            },
+            {
+              "path": "clean--light--mobile--tile-01.png",
+              "sha256": "3c1b191122c408239c5ad28020ee30f8d80cf420147e031de9f71968f2abf2f9"
+            },
+            {
+              "path": "clean--light--mobile--tile-02.png",
+              "sha256": "e7935f3f39bccf3b3c905b7c5817dbd8845408f9197dfb66bf983bb61e04d5d7"
+            },
+            {
+              "path": "clean--light--mobile--tile-03.png",
+              "sha256": "3923427d6e1af246e0e5b9cc33a12cc0c5043c9f50bf49bdff27f022decd2ea6"
+            },
+            {
+              "path": "clean--light--mobile--tile-04.png",
+              "sha256": "27e7d78db7a7d88d71d5cfd9ee3739ec2cabd23e63cabb9a7344f276ec7aac1b"
+            },
+            {
+              "path": "clean--light--mobile--tile-05.png",
+              "sha256": "981d703619307c04361eee1706432d3322d268893cda1ffd3f8c0fe5eb145e69"
+            },
+            {
+              "path": "clean--light--mobile--tile-06.png",
+              "sha256": "a89767b469c82f2ddbd75f05fb7573d341aeb1d24a3d9a813fdbedc145b77358"
+            },
+            {
+              "path": "clean--dark--desktop.png",
+              "sha256": "c9159c73880155ded7db927f0664356da5a245b5afa46427d719c559fd9efab5"
+            },
+            {
+              "path": "clean--dark--desktop--tile-01.png",
+              "sha256": "ac58684ea9c9f916b5af3a6dbac6b6fa39c1223e72698bd86b718ff42a5f6237"
+            },
+            {
+              "path": "clean--dark--desktop--tile-02.png",
+              "sha256": "b43c9d49eecea75f2d13e491125d3af7869936bce7dd4abb319b2dee646c1104"
+            },
+            {
+              "path": "clean--dark--desktop--tile-03.png",
+              "sha256": "2a59ad9bc8d09338cd96d5fafe7aed57762d9931384b7c072d942d80f34d901b"
+            },
+            {
+              "path": "clean--dark--desktop--tile-04.png",
+              "sha256": "ba53af1f3047c5aacebe3e02771ef89e64adb88c18218977b32daf0aa837d333"
+            },
+            {
+              "path": "clean--dark--tablet.png",
+              "sha256": "db5474bcb4b1ec02b3bfb7996a84f5989d4fe318f4de7db80051d9c6448ec1d4"
+            },
+            {
+              "path": "clean--dark--tablet--tile-01.png",
+              "sha256": "2235c8c89336fb0da5c1840974ee5a476f13a53b01748e9675252d8dc9371eff"
+            },
+            {
+              "path": "clean--dark--tablet--tile-02.png",
+              "sha256": "354481afd876441a70bedf776fc29976cbef834fa1e61c8b334e5210ad945d97"
+            },
+            {
+              "path": "clean--dark--tablet--tile-03.png",
+              "sha256": "8b38eb4b7e9bb4f7e3b5a7291f71a785c628684627d3ed0410ce92d434500905"
+            },
+            {
+              "path": "clean--dark--tablet--tile-04.png",
+              "sha256": "ff42d30a1ee21318b7a6075404d92197aef2b6ddb54fd23a5c94217a3144c842"
+            },
+            {
+              "path": "clean--dark--mobile.png",
+              "sha256": "0afe26713946be2a856da1b455780ee939cf8d6dc21ae5f6edb296f7c8df92d9"
+            },
+            {
+              "path": "clean--dark--mobile--tile-01.png",
+              "sha256": "f3455173842ea30ecbca19ca1e704da5fd2ef0787e64327e77e591a73e6a48fa"
+            },
+            {
+              "path": "clean--dark--mobile--tile-02.png",
+              "sha256": "62526cd34e4e47f4ce96f109d2230e81d09f014fda19e430fb2d761c608a7767"
+            },
+            {
+              "path": "clean--dark--mobile--tile-03.png",
+              "sha256": "deb4ee9d95385dafc71f97c0eda00c6f98b7e1d38b4366466db85e2f4bda8cb3"
+            },
+            {
+              "path": "clean--dark--mobile--tile-04.png",
+              "sha256": "85a1655d387facd9770c09033ff85e74a0fd40418b63fb14cc0e20d76d2fc457"
+            },
+            {
+              "path": "clean--dark--mobile--tile-05.png",
+              "sha256": "72d5def954b55e70a6bc0ffbefb52460d89365b19c6e9931933904fa3dcead8c"
+            },
+            {
+              "path": "clean--dark--mobile--tile-06.png",
+              "sha256": "740abb83d88ee09b7aa9894d83704fafc4a567ae822b663bf0c2ca1b0312da53"
+            },
+            {
+              "path": "clean--a4-page-1.png",
+              "sha256": "0ed54b396954157bdbcee3da35517a2dbfee8a4133b109ad888983b05890a8f8"
+            },
+            {
+              "path": "clean--a4-page-2.png",
+              "sha256": "e89e0848576eead43a80bdf793b4d8bf85db9b55a43c9b958ea5b0704271b9ea"
+            },
+            {
+              "path": "clean--a4-page-3.png",
+              "sha256": "64cd8efce5e53e692a21595b5585c8e1546927f0a5cc857e9dba8a00175c9ef4"
+            }
+          ]
+        },
+        {
+          "handle": "@ClaudeOpus-findings",
+          "kind": "delegated-ai",
+          "actual_model": "claude-opus-5-6",
+          "promptSha256": "7f062683bf5c5236b5593016107ba1be51ff4cf4f876aa17f2b1927fd1de569c",
+          "outputSha256": "01065600e7e72269816d6ccb9eed85e8b4e08717047b8afa20b32ac258140272",
+          "nativeReceipt": {
+            "path": "maintainer-evidence:breaklint/0.12.0/round12/findings-native-receipt.json",
+            "sha256": "389b831f236ce48210b92d46baefb1c85f5ced476185676e20fa456b2921e250",
+            "imageCount": 76
+          },
+          "receivedImages": [
+            {
+              "path": "findings--light--desktop.png",
+              "sha256": "87be878a536f231117abf2f5c3fb82659b02fd4a58d95c0559c3257c2f2cccae"
+            },
+            {
+              "path": "findings--light--desktop--tile-01.png",
+              "sha256": "d8b7b91590cc47b80f0a12a975b29c585c8040ed91d54465e5e4030a5075deb9"
+            },
+            {
+              "path": "findings--light--desktop--tile-02.png",
+              "sha256": "7b4756eac5c73f6147ff18c65b66cc7ae951dc8b27fdab3e252b72876eb0e93f"
+            },
+            {
+              "path": "findings--light--desktop--tile-03.png",
+              "sha256": "a1ee80771ec0c5a5b827bb3522c387ab4e118b1c137779cee34dba22ca46150f"
+            },
+            {
+              "path": "findings--light--desktop--tile-04.png",
+              "sha256": "ddf3356b4646bf8d77ef6dc6822f024302fd2683a9a94637c1c9c34e3943c4d9"
+            },
+            {
+              "path": "findings--light--desktop--tile-05.png",
+              "sha256": "9db0debb0cc3b1d6470222c84c7f5e745d84b8cc66bfcac8da6cb3fa6f2c3ccb"
+            },
+            {
+              "path": "findings--light--desktop--tile-06.png",
+              "sha256": "ce4b9502a1c275751876878c65643ebf7d018578fc41a5167d3e74afcab53a71"
+            },
+            {
+              "path": "findings--light--desktop--tile-07.png",
+              "sha256": "cc3efa6f8012f5329940369a216d2c7825018434733646c74e83c361e95a2f6c"
+            },
+            {
+              "path": "findings--light--desktop--tile-08.png",
+              "sha256": "24bb412b83d88243eda831bfe3524d676e6024ecedd867cf6ec534503a636918"
+            },
+            {
+              "path": "findings--light--tablet.png",
+              "sha256": "2370312c7ab4e71d04564122d2c640badae40dbd2a5a2d13dd7cb05b71d8d6a7"
+            },
+            {
+              "path": "findings--light--tablet--tile-01.png",
+              "sha256": "f99b696f372c339f00117a3004b1bffa9ae1a098b698b36adc09c8f86de7f62a"
+            },
+            {
+              "path": "findings--light--tablet--tile-02.png",
+              "sha256": "70646d42197ca3e18e81075cce69dd41f9c02135de1ac1eb66d7eb711323e53e"
+            },
+            {
+              "path": "findings--light--tablet--tile-03.png",
+              "sha256": "477179138edd86112be8a791eb897e523a0a4721fb7894c1c4c170b2248168d8"
+            },
+            {
+              "path": "findings--light--tablet--tile-04.png",
+              "sha256": "cc1ff4b5d05d0ad7b81552693168af0f184409fc052c7c7b6a5c9d256678289a"
+            },
+            {
+              "path": "findings--light--tablet--tile-05.png",
+              "sha256": "c3fc6f882d62f7add0721426258fa7a8ce9177d645a2a4c38717e800801fdb6b"
+            },
+            {
+              "path": "findings--light--tablet--tile-06.png",
+              "sha256": "86f66751738b3f985a7c41da364ee96daa1fe3c6eb160cc288e6d980dd5c0222"
+            },
+            {
+              "path": "findings--light--tablet--tile-07.png",
+              "sha256": "863cdb4b0992f09dfe540f9a1fd01f4d12fd85d60e6147b5ddcd142d081e9759"
+            },
+            {
+              "path": "findings--light--tablet--tile-08.png",
+              "sha256": "a6ed65e40cbfdc7733367e6207d9a87db68e789d33440e6ac346aff2efd9547d"
+            },
+            {
+              "path": "findings--light--mobile.png",
+              "sha256": "89bac0ca97cd69f241a78af21a97005ca54c33e09be04c9cae91db1588797007"
+            },
+            {
+              "path": "findings--light--mobile--tile-01.png",
+              "sha256": "119c96d5c3f06806fbd6bcfe74be813076eeb3262991af2aa88b634eb77236f6"
+            },
+            {
+              "path": "findings--light--mobile--tile-02.png",
+              "sha256": "92cda9f9b85ed6d653e533f9fc269ce7733bfd779761e6d50ffed8727f8f65de"
+            },
+            {
+              "path": "findings--light--mobile--tile-03.png",
+              "sha256": "221ce5eba806e12230a8fe173e11ace94d5457f50adc5ab1749f1b5732337706"
+            },
+            {
+              "path": "findings--light--mobile--tile-04.png",
+              "sha256": "5222240bdc1a5b332fb8342d79a0cb970a895032edd77cbff67b0e5f1781ff11"
+            },
+            {
+              "path": "findings--light--mobile--tile-05.png",
+              "sha256": "d225d3c68c3db71f0f85477f1290dd6d0e631630b78756ad57c85816f2c85fd2"
+            },
+            {
+              "path": "findings--light--mobile--tile-06.png",
+              "sha256": "3071712cdb5b80c6b769d112235d898b56a1208301478ec67b96f1847ef807b8"
+            },
+            {
+              "path": "findings--light--mobile--tile-07.png",
+              "sha256": "62ab1cb21471c66e85c92f9ad870cc493f002e1668b6eaa5016242736d5898d2"
+            },
+            {
+              "path": "findings--light--mobile--tile-08.png",
+              "sha256": "da079d3bf50866a4a7bd2f3ab452f92b620d42765e1dacaa1d4d07c1d54879d7"
+            },
+            {
+              "path": "findings--light--mobile--tile-09.png",
+              "sha256": "f08bedd2bd3a2f3e1057c0a1f0def6746dc56c4d5d58fe90d5517661f079485b"
+            },
+            {
+              "path": "findings--light--mobile--tile-10.png",
+              "sha256": "513758a9a565cb2666fa85794d0793d7bac9593401ea759f2d8deea01d552f97"
+            },
+            {
+              "path": "findings--light--mobile--tile-11.png",
+              "sha256": "0f5d883fe405e7683c81cdd3e0b800a48b3a99cd32963f0f85de7c6294cc4946"
+            },
+            {
+              "path": "findings--light--mobile--tile-12.png",
+              "sha256": "6fc8d43670846b7e880a0409f7389be3edd0d8b987c39192ae6ee84a1b11bd85"
+            },
+            {
+              "path": "findings--light--mobile--tile-13.png",
+              "sha256": "008c617289139afdb3d4d38c383694737ddc6d8b3737be9ece71a488e5bc65e1"
+            },
+            {
+              "path": "findings--light--mobile--tile-14.png",
+              "sha256": "dc2a0fd2eaf17d33e70dfca4669dd81d5655cb0391598c5e93fa4b74e4fd0d19"
+            },
+            {
+              "path": "findings--light--mobile--tile-15.png",
+              "sha256": "6d18f27531079973d6b94c7fdebe912837eb8e2316cdb10172d3938f5f725de3"
+            },
+            {
+              "path": "findings--dark--desktop.png",
+              "sha256": "355b0d553d28518db67fff2f86f14a9cd6e8bf1d1feb25bbe8f2851584981f4a"
+            },
+            {
+              "path": "findings--dark--desktop--tile-01.png",
+              "sha256": "cc9352cdd9e41c27a21ffef344b12ccab81b49d91b8e6f481203f3feceb89e7a"
+            },
+            {
+              "path": "findings--dark--desktop--tile-02.png",
+              "sha256": "ecd08624889a0281fc4b5d8d10218f9a72f77474eaa05541e5eb7772fb4a1d45"
+            },
+            {
+              "path": "findings--dark--desktop--tile-03.png",
+              "sha256": "702e8848e0db72badd69cdbbe45f92584696095181edee16b094bbc7bd9ff26f"
+            },
+            {
+              "path": "findings--dark--desktop--tile-04.png",
+              "sha256": "591903d491676c063ba552a0869ce2c172f8856d7a6178a4e2313b7cb007b577"
+            },
+            {
+              "path": "findings--dark--desktop--tile-05.png",
+              "sha256": "cbdaa1253d559f69638af12628ef1615a17de0d8b2142dbec89ebde19b40d514"
+            },
+            {
+              "path": "findings--dark--desktop--tile-06.png",
+              "sha256": "0e037b4664116eaf4d68b4ff8479e2319079813e4b5bae15b37713220281ba1b"
+            },
+            {
+              "path": "findings--dark--desktop--tile-07.png",
+              "sha256": "4826b3b7f6592c528757a07da8c8e41b1a15595ebb38542336c8ceadb667ec5b"
+            },
+            {
+              "path": "findings--dark--desktop--tile-08.png",
+              "sha256": "7f653d622cf66fd42b2c4efc70021a7c0732f1148d8b6f89f68b888b4aa89508"
+            },
+            {
+              "path": "findings--dark--tablet.png",
+              "sha256": "1db9f3f5247894248c8ec7ba7ca2dba08d605874ff1974e92c9a30f109123e41"
+            },
+            {
+              "path": "findings--dark--tablet--tile-01.png",
+              "sha256": "ee2c201bd649946d3f0e991bc1710ae1fdc60b5ddaa918710b58cf2fbf549a79"
+            },
+            {
+              "path": "findings--dark--tablet--tile-02.png",
+              "sha256": "a3133bb4032848c5943094bd9e4099962a86d6c08c35224697c4b09cee338a46"
+            },
+            {
+              "path": "findings--dark--tablet--tile-03.png",
+              "sha256": "d5269405623f1394f272eaa285d589155072ca81dfb1c85107e7c8f8beec49ea"
+            },
+            {
+              "path": "findings--dark--tablet--tile-04.png",
+              "sha256": "214e949850c31f89f8d777d8a041a90e5605baec27cbcd1669a237cf67eedcac"
+            },
+            {
+              "path": "findings--dark--tablet--tile-05.png",
+              "sha256": "c25ec423f14905b9f42c01499e29be992cb8787e82c92129f7145262ac04fa3b"
+            },
+            {
+              "path": "findings--dark--tablet--tile-06.png",
+              "sha256": "2562d649dddf0b7af60e61a60829dcd3b86096c35963f893e0c0d0c6174d7e2a"
+            },
+            {
+              "path": "findings--dark--tablet--tile-07.png",
+              "sha256": "75ba20fa7d19cd28cd3fd416ccbdf0645bb6352375a0b572ef62596450eb6503"
+            },
+            {
+              "path": "findings--dark--tablet--tile-08.png",
+              "sha256": "1f24cab13f54c64a7fbe7d9fa4e7b833d85536d11fd89941c92e1c34090c9c34"
+            },
+            {
+              "path": "findings--dark--mobile.png",
+              "sha256": "086b240e16c4fa941c227ac182cf88b6c56501bbd5091bb0190a83ddf7b17ed1"
+            },
+            {
+              "path": "findings--dark--mobile--tile-01.png",
+              "sha256": "84df12a3c37c3b00b93cc9927037385435a405873774642df3e5e1c7e6a09512"
+            },
+            {
+              "path": "findings--dark--mobile--tile-02.png",
+              "sha256": "2e1c4026c3205221105ecde2b02bdc517f3a2000d4c269b4e02bc9fa14efb426"
+            },
+            {
+              "path": "findings--dark--mobile--tile-03.png",
+              "sha256": "31e50511856df8b5703da00ae36f96791b7985593449aaa89d2ecda868376375"
+            },
+            {
+              "path": "findings--dark--mobile--tile-04.png",
+              "sha256": "367fbcc38799e8624e46a22c5ff3484a37430bbd8d49ecc24497ce4da14eae25"
+            },
+            {
+              "path": "findings--dark--mobile--tile-05.png",
+              "sha256": "35203ffaffdae06c27aa54a526896c1baf233019b853b2176eaeb3339cb7b862"
+            },
+            {
+              "path": "findings--dark--mobile--tile-06.png",
+              "sha256": "0499d21a2fb110f927f630af3f4556f47644ce0d34382ca9ec0cdb99db31d3c6"
+            },
+            {
+              "path": "findings--dark--mobile--tile-07.png",
+              "sha256": "250529ed078f4d7ebb007873fec6b50ca807a05fbab0fe924195b2012df06559"
+            },
+            {
+              "path": "findings--dark--mobile--tile-08.png",
+              "sha256": "3f23d94d248340dea8f1c412904506957d42792ed837415cd0db4199b22eb653"
+            },
+            {
+              "path": "findings--dark--mobile--tile-09.png",
+              "sha256": "d043e19d26918979c1981a6aba16ab048cd25e280a3a371060061f57caff2513"
+            },
+            {
+              "path": "findings--dark--mobile--tile-10.png",
+              "sha256": "86111438e9f6b5e1479d95006a1fdfbe302c0c11542e8f8795eff73c7c8a1ce7"
+            },
+            {
+              "path": "findings--dark--mobile--tile-11.png",
+              "sha256": "3a6471948fcc00d4640eda92227edc3035e976862b11bac8eff89b4273b2f592"
+            },
+            {
+              "path": "findings--dark--mobile--tile-12.png",
+              "sha256": "bfb5691ae2eb4c80eab8b01728e9fbf82100704943d267751427f02a5761504e"
+            },
+            {
+              "path": "findings--dark--mobile--tile-13.png",
+              "sha256": "3bfc34ac4a15688e994b72ed3e16ab1c822a349ef1197796a720b469deaaa3f8"
+            },
+            {
+              "path": "findings--dark--mobile--tile-14.png",
+              "sha256": "9be54134e3b7d3eb94ef0a9e3fef5810b684fe8fabb74a4f9a61dae7c636d4c2"
+            },
+            {
+              "path": "findings--dark--mobile--tile-15.png",
+              "sha256": "79ce79480c2a493b5043e24867ee24edfaa606e1aee0318ab4145577f64795dc"
+            },
+            {
+              "path": "findings--a4-page-1.png",
+              "sha256": "99d9f0d3db3faa0692cff62adfd32783217e51d774281b9b45453cb28029d99f"
+            },
+            {
+              "path": "findings--a4-page-2.png",
+              "sha256": "85b8d0ea23e77c6bc926f3729a78d9d61862379976765933700136c6d313bcea"
+            },
+            {
+              "path": "findings--a4-page-3.png",
+              "sha256": "046db426b626bbdef9024c482d63a844c3dcbb9467ec1b41ee867fe1c2a38c20"
+            },
+            {
+              "path": "findings--a4-page-4.png",
+              "sha256": "881cb841dd96c5eeed967ebdb92bd799403a605de63b4b3f4d3d704abd204e04"
+            },
+            {
+              "path": "findings--a4-page-5.png",
+              "sha256": "bff9cfdebb7b0a954901d222cad4e7f35a297d31d38a60fee0254f588b84ffcd"
+            },
+            {
+              "path": "findings--a4-page-6.png",
+              "sha256": "e9d5998cbd0ade43daa8533dd64bc535f270c822a9ae47eeee9c8860102c6b8c"
+            },
+            {
+              "path": "findings--a4-page-7.png",
+              "sha256": "ff40ee97f72cc539ba59e5fa10d7a2adfc4614b41132154288f7c7b5f51dae85"
+            },
+            {
+              "path": "findings--a4-page-8.png",
+              "sha256": "2deab30c53d85e116913d082f221a48874b337685ddddc0e38c92a34739c36cf"
+            }
+          ]
+        },
+        {
+          "handle": "@ClaudeOpus-infrastructure",
+          "kind": "delegated-ai",
+          "actual_model": "claude-opus-5-6",
+          "promptSha256": "26c33e281ff7c06a7a24dda1d35628373593c73c60864ba53f3b2675aedf9256",
+          "outputSha256": "6d0e83d26c5e82f97f57c94189d12bee0be39574de3040f211c54d277073d467",
+          "nativeReceipt": {
+            "path": "maintainer-evidence:breaklint/0.12.0/round12/infrastructure-native-receipt.json",
+            "sha256": "34c0a1619505dfe4cde06ff0827f50b63694a44ba74f29e01392d1400989c76e",
+            "imageCount": 78
+          },
+          "receivedImages": [
+            {
+              "path": "infrastructure--light--desktop.png",
+              "sha256": "cb3be6a6c55e6b41782572f10ec2835b6c659f1c47e445ed6ddb7409422971d8"
+            },
+            {
+              "path": "infrastructure--light--desktop--tile-01.png",
+              "sha256": "50cd708808331ba29c6ccc1cfd7b5d81ab23011fde9be46b048ff1cc0d72dc8b"
+            },
+            {
+              "path": "infrastructure--light--desktop--tile-02.png",
+              "sha256": "10eeb27feec7741888e60897ea9e77ae82a869a477be39041c005d242557a59d"
+            },
+            {
+              "path": "infrastructure--light--desktop--tile-03.png",
+              "sha256": "bfba52176dc1d4c76cd13fa3cf46b64114cc01405be6aa944117a99e6fa3705e"
+            },
+            {
+              "path": "infrastructure--light--desktop--tile-04.png",
+              "sha256": "503537f50ce1cdef19932180681f00f65abbd80b7eb74dcafd55218c59dc5fd6"
+            },
+            {
+              "path": "infrastructure--light--desktop--tile-05.png",
+              "sha256": "3c5b5b96c455b4d9ac51a1f24bc24dd68b00febeae46ad59ee1e5240e6c69e4f"
+            },
+            {
+              "path": "infrastructure--light--desktop--tile-06.png",
+              "sha256": "32f5de27bb0e9db85dfa9847f0d31c29ca3c3827fced4641b0a45648e3dbd60f"
+            },
+            {
+              "path": "infrastructure--light--desktop--tile-07.png",
+              "sha256": "d2f590a50f2d5d86da4d2d043dfb832624629fff08e0e0be0318fbb4c495d5a6"
+            },
+            {
+              "path": "infrastructure--light--desktop--tile-08.png",
+              "sha256": "c8361e57dc00fd8c29a7f0f5566369f19575bfa0f134d14b021e3f89c49f49a5"
+            },
+            {
+              "path": "infrastructure--light--tablet.png",
+              "sha256": "00f1183d9f492de6e6baf8caab8e308251416639b24af65b049e28a68cacf190"
+            },
+            {
+              "path": "infrastructure--light--tablet--tile-01.png",
+              "sha256": "537386302d1580c7a7bd784e699787a403d33fe9f3b53c43a76249dd3938aa1c"
+            },
+            {
+              "path": "infrastructure--light--tablet--tile-02.png",
+              "sha256": "79664d79dc641aa9feef4315f3de95b45ac801c8d845ed32b51b73cda348c9a1"
+            },
+            {
+              "path": "infrastructure--light--tablet--tile-03.png",
+              "sha256": "5d05f928d94f7b64bbbb156bd00b2187a40cae26d6622989367338a8e187a9a1"
+            },
+            {
+              "path": "infrastructure--light--tablet--tile-04.png",
+              "sha256": "53420369770d62e1095b4759a4cd8cf8603154024f73c0e82b9217ccdd5255a8"
+            },
+            {
+              "path": "infrastructure--light--tablet--tile-05.png",
+              "sha256": "03a851d10c85c228fe9c7927aef9d4548667bac8a14a85d3d44669602a3ee67d"
+            },
+            {
+              "path": "infrastructure--light--tablet--tile-06.png",
+              "sha256": "4c50c4d30389998397cc5df32b725308c818fda1181c3e64abee0e35f1fb2a4d"
+            },
+            {
+              "path": "infrastructure--light--tablet--tile-07.png",
+              "sha256": "d0a24780963e9f09c7be1ee0377d5e5fead48125bf38833eccc0c4d30b585ae1"
+            },
+            {
+              "path": "infrastructure--light--tablet--tile-08.png",
+              "sha256": "2811ca2ee53cf98c2ebb34ab5e35a776f82f7290d456c62ffe8c5444822e1d26"
+            },
+            {
+              "path": "infrastructure--light--tablet--tile-09.png",
+              "sha256": "b4476c94f113c4db987d4d958e64d6aa3e279d5e803959f989e5468336d54db4"
+            },
+            {
+              "path": "infrastructure--light--mobile.png",
+              "sha256": "dacc3d06ec6b9d634748a409433c04d5a8e3fc6f6c4199e212fff92625285dc6"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-01.png",
+              "sha256": "44934cdcac5486b2d0096b56c071f2d0180bedc53f7cb279e13f8b274aee36bf"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-02.png",
+              "sha256": "261839181a8bcde44796fc7edfbb13eb81af0f5c69e789ea9e626a2e82dfd302"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-03.png",
+              "sha256": "cf39df76fb98824c4df3a582d402ee9004cda4a4b90f4eb52f043512590b9d5f"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-04.png",
+              "sha256": "1ec0b49df50affd0d07c64b43cd9f0060e255559a97d97cd0372234510a5b1ff"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-05.png",
+              "sha256": "558b3013c5a2dd0b25797a7e51f62d45e700597acfa3cdcffc7e9deb2ff61046"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-06.png",
+              "sha256": "732eaf473f75fec0a780e02e1e234a84fcdaf1be114c1becfd6662885c2243a6"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-07.png",
+              "sha256": "e7b85f6f54f38c2ca0006fe6d7ab8214792f72ff79caf88e942b953bce8a450f"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-08.png",
+              "sha256": "7880a9518241b557264ced972f6e43f79c8c8ce73594e40be54d137ba9cb1b85"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-09.png",
+              "sha256": "d01b1d96b19aef824b06bc4504d1da8e489fc8592cd73c2a7713b69f4908f76a"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-10.png",
+              "sha256": "f02144d464fcbddd43ca6b38c4e881f1e349efd4d002fbf6393563789993a0e8"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-11.png",
+              "sha256": "adfa7d98a9098f4cdd35acadab3ba2f840e3432bd4998fa41aba9d14ea88680a"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-12.png",
+              "sha256": "b1698c85886880566feb3312e881f452b299659ffdc71586da8947fdc84279fb"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-13.png",
+              "sha256": "38508e15d38d43fde8cf4152c81f3ff52fe77bbaad5d3f4c665108daa2cfa1f5"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-14.png",
+              "sha256": "b0f415625b2f24dd0420952bd1d111b459f35221604a05606aba4618c7102fc0"
+            },
+            {
+              "path": "infrastructure--light--mobile--tile-15.png",
+              "sha256": "0f9280e3f7c9dfd02eec335a92d34241d4f27114403b7a1b4244d8474b7f51b7"
+            },
+            {
+              "path": "infrastructure--dark--desktop.png",
+              "sha256": "2877c183e89405c28f62ee645f1afb8ddb50d82659b9989d5dc1f504f226c0a2"
+            },
+            {
+              "path": "infrastructure--dark--desktop--tile-01.png",
+              "sha256": "93e16cbcd6d624e1bd7ec220cb39169d83b9317ac63e6db6ddf4306f41567a6c"
+            },
+            {
+              "path": "infrastructure--dark--desktop--tile-02.png",
+              "sha256": "5ce71e7f7b51d3a5000e557c02524e25ddcb416c9db442c31ed05ccf78f9a2c5"
+            },
+            {
+              "path": "infrastructure--dark--desktop--tile-03.png",
+              "sha256": "60b36c20da1ec592e89875ff5f4e71e4ccba29d32351dbb6aad7a9deab58a1d1"
+            },
+            {
+              "path": "infrastructure--dark--desktop--tile-04.png",
+              "sha256": "7c7d70c4c707e3a7d4bd30088e524df8fbaf2fa0253398e71debc0aae683787d"
+            },
+            {
+              "path": "infrastructure--dark--desktop--tile-05.png",
+              "sha256": "ffe54265954c768a63d9737656daa3b4264f823e7b54fc71a799f7a75f1227ae"
+            },
+            {
+              "path": "infrastructure--dark--desktop--tile-06.png",
+              "sha256": "454aa0f620ad9c6ced11054804a4e7358af86b1acee3dd3f7eccf165b5498949"
+            },
+            {
+              "path": "infrastructure--dark--desktop--tile-07.png",
+              "sha256": "7bed9583e386e95d291b643ee2b4c1ed7e686e131cc036ec7f8572206d3436dc"
+            },
+            {
+              "path": "infrastructure--dark--desktop--tile-08.png",
+              "sha256": "83e93b350b6da49da48bde8da6e674e02d86e936af493cee8bc1d445c18fb5e6"
+            },
+            {
+              "path": "infrastructure--dark--tablet.png",
+              "sha256": "e2ab83347120e8a908835ca682b636589703a734da301d8cfc707eea8d8b7e77"
+            },
+            {
+              "path": "infrastructure--dark--tablet--tile-01.png",
+              "sha256": "f2a1f69626c599e7305ad34a70186095951f39fedbb7cc7363fc0bca84b355f0"
+            },
+            {
+              "path": "infrastructure--dark--tablet--tile-02.png",
+              "sha256": "936125a17a833b6bedb666c775d5672ff86545faac31daa5ec798eb8a250b6fd"
+            },
+            {
+              "path": "infrastructure--dark--tablet--tile-03.png",
+              "sha256": "9b370f0cb23191882399f6f26e43831ef0840270f7dc50cf0fa141a30dd1282c"
+            },
+            {
+              "path": "infrastructure--dark--tablet--tile-04.png",
+              "sha256": "85ddab3c84aa2f4a7640f893ac96e2c3b16d4a14449258d21a7a329ffc6b3898"
+            },
+            {
+              "path": "infrastructure--dark--tablet--tile-05.png",
+              "sha256": "e4d45eba42f85834c87effc733c8e918a358790e7d76cd6f74d7091a336fb5e2"
+            },
+            {
+              "path": "infrastructure--dark--tablet--tile-06.png",
+              "sha256": "f0f616c8d84a1f1bdc1b3b43b05cdbc2d710ede511a032c75c54359c9cf9cabe"
+            },
+            {
+              "path": "infrastructure--dark--tablet--tile-07.png",
+              "sha256": "7f423538751b92385b937c43c344c2061629ef01a1640744547ffde3356dd53f"
+            },
+            {
+              "path": "infrastructure--dark--tablet--tile-08.png",
+              "sha256": "56d92ce07b41b9975b68e86351cc3493734e6f225ac50c4d61997e544e230fd6"
+            },
+            {
+              "path": "infrastructure--dark--tablet--tile-09.png",
+              "sha256": "a7eea597c90f1cfcc8755781fdb678953905c72bd20f856824935ca5242e6804"
+            },
+            {
+              "path": "infrastructure--dark--mobile.png",
+              "sha256": "2a857cf77bb554d79a41b02f8a27ed7ec429ac761a429f83d848f454103d1f50"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-01.png",
+              "sha256": "e6a2717813c02e0cab2601b6d9fc0bf63a827fd89058f996658996cef464b084"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-02.png",
+              "sha256": "96650ea4aef62d3b4b8d73c3df3d9e736e20fd8e2e48678cf05d3bc44c92198d"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-03.png",
+              "sha256": "730b9dad9783b4c29b2d5d88a2a58dfc058719437994ba22888db383ca96a17b"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-04.png",
+              "sha256": "d9b3ad8f5fdc99e37dec5cb0dc96bb8718469e95e5c3f219d85f199264d5afc1"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-05.png",
+              "sha256": "e643540510bbca26c24332d302c60d52a8a3b2b0f3862b019eb0d0e094c171e5"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-06.png",
+              "sha256": "96a0fbcfffcffba8a9383730595177f3c8a67ad9dd16776f741e6dca4b05775f"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-07.png",
+              "sha256": "ccae58bb83f2bcbd5b370fb8e3cfa864ffc0b7c1f03c92c9524519eab99abac8"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-08.png",
+              "sha256": "3aba6eea4b378162c0ac26d1e2dbe719d1a66a1784575ab32b2924950f02dd72"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-09.png",
+              "sha256": "9ec87ccb7a70c842beacfb251d685ccfca63cb5a0ada5c0691271cb8a9677551"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-10.png",
+              "sha256": "2289a2ca24b50f527a6a95a6446347faa864ad50e9c290776dbeb3e7e8273a7a"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-11.png",
+              "sha256": "a49c4ef838a548d790cebcfc5e0ed2fc7f80e5f4fa7fdaf6441bf8c308d241c4"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-12.png",
+              "sha256": "ba625f9cbadde7f41fb2ca7eceb31d282be90ffd1a287ed833db37fb8394ec2d"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-13.png",
+              "sha256": "8c8d8c9a44444fedf17f5a89b166d567732e98037539495a07b25f0294963e93"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-14.png",
+              "sha256": "a50df9685d1f2dd092f34bc4c9557bd0e504d0319fd041ec88019eac9e07a6c8"
+            },
+            {
+              "path": "infrastructure--dark--mobile--tile-15.png",
+              "sha256": "cfce34cf46a29ed98088b8070a9b36275dfae79af6743677bdff21a4d311162b"
+            },
+            {
+              "path": "infrastructure--a4-page-1.png",
+              "sha256": "6950a50313c532a7f9c8a6b8a76cda896468748822e9fbf5a1c39575230b3d91"
+            },
+            {
+              "path": "infrastructure--a4-page-2.png",
+              "sha256": "eec2e92bbaed20772c2854194155fc20bf7ce91a5a8f34d3df8fce1fc562609c"
+            },
+            {
+              "path": "infrastructure--a4-page-3.png",
+              "sha256": "9a09c2ad55e7aeb4d8912a8c90c1d15d7d52ca856aaf94c73d9be40cee978991"
+            },
+            {
+              "path": "infrastructure--a4-page-4.png",
+              "sha256": "1da06c01ec787575f27dbfb4133cc6a0591321f156c0d37ad7d54e6138dd2016"
+            },
+            {
+              "path": "infrastructure--a4-page-5.png",
+              "sha256": "5344d1caa5447c2d0d953ba5ce043e5d747fd636adbd649945a0e52865d6c79a"
+            },
+            {
+              "path": "infrastructure--a4-page-6.png",
+              "sha256": "5791408ffc656c62b939b8aff5a7e523aa927321e0d7c5a572856aedcb65e6a3"
+            },
+            {
+              "path": "infrastructure--a4-page-7.png",
+              "sha256": "2bb42721f2bb1215a58fdbd82e8154ddc4abe9043560a9ef7049ccb241171828"
+            },
+            {
+              "path": "infrastructure--a4-page-8.png",
+              "sha256": "708dfad66dcaa655872ab7d02fb39314cbf88eb36251eea6a1eac12493d09439"
+            }
+          ]
+        },
+        {
+          "handle": "@ClaudeOpus-insufficient-coverage",
+          "kind": "delegated-ai",
+          "actual_model": "claude-opus-5-6",
+          "promptSha256": "50cf4e64dedaae86692326fa69f5fde1476a3259c2470b0c12f6031c34ebe150",
+          "outputSha256": "c89d66eae27bac5d9c020bc1802295a81c9bb4fceaf5bc20e58e41da92070ba4",
+          "nativeReceipt": {
+            "path": "maintainer-evidence:breaklint/0.12.0/round12/insufficient-coverage-native-receipt.json",
+            "sha256": "cc4a1891ea719a138e30c5542f94252af3b75e87ae60c1547186fc592dc73c7a",
+            "imageCount": 79
+          },
+          "receivedImages": [
+            {
+              "path": "insufficient-coverage--light--desktop.png",
+              "sha256": "9fe5e7b8e9bd1638456822791e1541f4c084e6f52af7ff1bfbe1a903964f013d"
+            },
+            {
+              "path": "insufficient-coverage--light--desktop--tile-01.png",
+              "sha256": "e80f278daa85967c124bb065b03f957b66c9b8bf3267d787ad341f2ad0f33572"
+            },
+            {
+              "path": "insufficient-coverage--light--desktop--tile-02.png",
+              "sha256": "fc1249a2800f7049129fde30d9614dfb089755c88d9fd562f8b12cf7a835998e"
+            },
+            {
+              "path": "insufficient-coverage--light--desktop--tile-03.png",
+              "sha256": "c9fb76dae59543a8c5edec3a4a4756d6f632c79bc01c9151a49b0643e496d3c2"
+            },
+            {
+              "path": "insufficient-coverage--light--desktop--tile-04.png",
+              "sha256": "aef360206bc8afd481ec95746f222f25e44de1e7fbe0ff661246a0a8e9a08338"
+            },
+            {
+              "path": "insufficient-coverage--light--desktop--tile-05.png",
+              "sha256": "3f5eab8aebdc2b8eda4276098f8ec2cbfa78f4eadc27517b3d9c16512be22133"
+            },
+            {
+              "path": "insufficient-coverage--light--desktop--tile-06.png",
+              "sha256": "5f146ab122d1314c1fbf9a061b5dfcdb349400adca4b68b280332290f480fefe"
+            },
+            {
+              "path": "insufficient-coverage--light--desktop--tile-07.png",
+              "sha256": "6ea6f50ecdbe85fef953b7dea35c0f41d060b46966e525ac4fee915ef496fb55"
+            },
+            {
+              "path": "insufficient-coverage--light--desktop--tile-08.png",
+              "sha256": "72e64ee183b0d4a76be799d40d528b4db8d7b7145cfa402d24ff6f4160ff389d"
+            },
+            {
+              "path": "insufficient-coverage--light--tablet.png",
+              "sha256": "3d17b69ae92890c1c5fd3138b21989a82a048b70cac72c8bd2eb3bdcbaa2237f"
+            },
+            {
+              "path": "insufficient-coverage--light--tablet--tile-01.png",
+              "sha256": "c46591cabe243e0c2f3b63fcfeaddee6521519e74c6ce5895396a922448dab25"
+            },
+            {
+              "path": "insufficient-coverage--light--tablet--tile-02.png",
+              "sha256": "aad860544d39db1a5f844def1f921503efae872d396eeb73baa7e1b32507f815"
+            },
+            {
+              "path": "insufficient-coverage--light--tablet--tile-03.png",
+              "sha256": "da1b963b895244f8ccd66381494a2b98af06034f40b3c4fb6c9b6bfbfbfd0167"
+            },
+            {
+              "path": "insufficient-coverage--light--tablet--tile-04.png",
+              "sha256": "4aa4819e671d69691dcfe97ef90e1e2dec10786936372dc1388411aeb1759261"
+            },
+            {
+              "path": "insufficient-coverage--light--tablet--tile-05.png",
+              "sha256": "e07fb21a165d2a5c8d377c760f51df9e683deed47cdc6d276a96c9933fa35893"
+            },
+            {
+              "path": "insufficient-coverage--light--tablet--tile-06.png",
+              "sha256": "efde37e0c9aeabe778b99c680de479f422f1f5282e27887bd89ed57fa4babefa"
+            },
+            {
+              "path": "insufficient-coverage--light--tablet--tile-07.png",
+              "sha256": "2a8e71d4098f0bf109552ae6de1df635e5219de19758443912855301fe1c987e"
+            },
+            {
+              "path": "insufficient-coverage--light--tablet--tile-08.png",
+              "sha256": "6f614238a4bdcd0bb62d9268a2caa523c3ce5e0976c7c87e282891a237ecdd56"
+            },
+            {
+              "path": "insufficient-coverage--light--tablet--tile-09.png",
+              "sha256": "e8633b0eb1b7018e5fb1e5257867570f3dec6953578221868f5f67a2fdf36cf5"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile.png",
+              "sha256": "0eef953d00f3b230e3ae81702a387916336305203368b7181b70fac9cc1fa4ac"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-01.png",
+              "sha256": "70fada920e055f1cc8abd9a57ed37c1d92ae1d7781b354d03d59690b7cc22871"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-02.png",
+              "sha256": "568db04879f6f8c685581ae59418451071525ff1bcafc5c52672de6ca32586d4"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-03.png",
+              "sha256": "037da6876498d93e8bf9af40fc37dd8d0a5793a4a7675eeee246d45bdd0a2ae6"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-04.png",
+              "sha256": "a8b4955f6d4bfdf5504e48233036861a3d3421a56994cca32fa62695c19d23cc"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-05.png",
+              "sha256": "95438cd34f9d62e70c3f1d95a8f3f2cc1ebf48704283096b103003505566ae18"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-06.png",
+              "sha256": "7398db691bdcd4f1d0982256991d230cbda48074d508032ca18c3522b3e733a9"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-07.png",
+              "sha256": "9246ed787c6f9ac8bf455d4748380cc238d4c9093914fc56c7845b06e6087eee"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-08.png",
+              "sha256": "7c95dc0c3e53ed46adc98230d9f24ba65b2c0366ccf088e246210c3558f98fe4"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-09.png",
+              "sha256": "d9419dd39d11fb7610b61d5ea7e2c7e9e3205003e67c434cbf4af5d6e16a1799"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-10.png",
+              "sha256": "de9e0f17b62e1c681bf001667137d17566bcfcca21ce91f7530d35479f0d59bb"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-11.png",
+              "sha256": "9cb85fc4f1193aa2fa9fddfd45213ff17b64634b5bd837cef789715237036be5"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-12.png",
+              "sha256": "bd8c836e2b59ed9632a613742a91cd08330ea449c858c4f9ec9964d5035ab7f7"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-13.png",
+              "sha256": "763f5d0f4fc743a90b04067ffa3d6c10dc17409d9fd7735baad9b18df0f6cd9a"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-14.png",
+              "sha256": "e48efffde47278d7a2e6d4b9441725cfb29450547542f504b8b028e3bc4b6c1f"
+            },
+            {
+              "path": "insufficient-coverage--light--mobile--tile-15.png",
+              "sha256": "7885d0f9cd9546d471fc814cc2ffae6e14b794d04045e9c9e36fc6f688be87e6"
+            },
+            {
+              "path": "insufficient-coverage--dark--desktop.png",
+              "sha256": "362f5eadd2672c28644fc12900ab1390df20dee7f2caa916d11eeb19039ac624"
+            },
+            {
+              "path": "insufficient-coverage--dark--desktop--tile-01.png",
+              "sha256": "21cef29c6a6a3b3f6d7bcd5f63be5898a4d923d7368f4f013a017cf23c9461d0"
+            },
+            {
+              "path": "insufficient-coverage--dark--desktop--tile-02.png",
+              "sha256": "d8432d2a1f091ec7c9d6d8070042563a3242fef66b7740a1e8d3212c6d1bbd09"
+            },
+            {
+              "path": "insufficient-coverage--dark--desktop--tile-03.png",
+              "sha256": "b3956686f7a148229cb065b25c220ab83d60955aef875a5c6b49bf24d39d24aa"
+            },
+            {
+              "path": "insufficient-coverage--dark--desktop--tile-04.png",
+              "sha256": "8a22629ad5e56c15bbd275e3ad0b9113873c6f11a0178ef5dec30e8a906c391e"
+            },
+            {
+              "path": "insufficient-coverage--dark--desktop--tile-05.png",
+              "sha256": "1ada2ff53ef8ee70ff04fe4a3e5ced271c6f6588745a1c0431ebac5e34402319"
+            },
+            {
+              "path": "insufficient-coverage--dark--desktop--tile-06.png",
+              "sha256": "ff97d3769d4b13cb71ecf57dcfb8e97cd153bc8dc3dae6e1b82c1e8a2bcde937"
+            },
+            {
+              "path": "insufficient-coverage--dark--desktop--tile-07.png",
+              "sha256": "bed502422771c603c389d9befa9c7dab5e6b44098a42a08d6ac89fbc652db1d3"
+            },
+            {
+              "path": "insufficient-coverage--dark--desktop--tile-08.png",
+              "sha256": "d9745d002426a32d092937c212a280b4f18697e73552408d04ea4529bc3be6fd"
+            },
+            {
+              "path": "insufficient-coverage--dark--tablet.png",
+              "sha256": "be3ed0bb24aef00042dabd9f61dabc9b877cd73f28a2498387907a1d48474e81"
+            },
+            {
+              "path": "insufficient-coverage--dark--tablet--tile-01.png",
+              "sha256": "5cb166c8c110f25beb66eda65d51f9b307a2324802e0f4a05fdc22d05253e272"
+            },
+            {
+              "path": "insufficient-coverage--dark--tablet--tile-02.png",
+              "sha256": "c3dd7a2bb4e741175af28bdbcdfbd3726b42c5633052c08f78053c996ca8e731"
+            },
+            {
+              "path": "insufficient-coverage--dark--tablet--tile-03.png",
+              "sha256": "3a130f2884e62bd3cc22a1e13307cbf60e1763af6a9f054ce3cce16dbdad772c"
+            },
+            {
+              "path": "insufficient-coverage--dark--tablet--tile-04.png",
+              "sha256": "208d634fda956650d11838aba520ba978af1a6db584c77f7a003b491297db207"
+            },
+            {
+              "path": "insufficient-coverage--dark--tablet--tile-05.png",
+              "sha256": "c1df65ac4128cc9a9362f253969612ae08c18f9ce67a81ffc07b36df2329fc17"
+            },
+            {
+              "path": "insufficient-coverage--dark--tablet--tile-06.png",
+              "sha256": "a5d7800ef7270e207a32fe7c3f341387a55ef1e683c1b3502cec1f1866b2f6c4"
+            },
+            {
+              "path": "insufficient-coverage--dark--tablet--tile-07.png",
+              "sha256": "02eeb794af929318ffa76295459617bdaacc349cbeccc885567607ec65d4e41e"
+            },
+            {
+              "path": "insufficient-coverage--dark--tablet--tile-08.png",
+              "sha256": "5f99203be51a49b1b0b9cb560a9d8e4764a54adebc5e919008170ef671d26626"
+            },
+            {
+              "path": "insufficient-coverage--dark--tablet--tile-09.png",
+              "sha256": "baafd27fe07d46843fcb7a5a21cd6ab80bdf1959e27cfdfd3b108bc8f4ac6d31"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile.png",
+              "sha256": "14b7fc81ca25c2bb96c223c39eab78590a149a726a4d5384677276c527d6177b"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-01.png",
+              "sha256": "9614843f048ba5b78af2298f3ee20be41cc341c316a8a9c87ca59c24731f975c"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-02.png",
+              "sha256": "1138ed2c0077871b0686b8fe93999b0678a92d2afcbf6b9d9cfd48f13683bc09"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-03.png",
+              "sha256": "e98e14ae5e80e13a79a9c1a9e294f34b84696224be477e77b9c2b58854b2b7ed"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-04.png",
+              "sha256": "0ac3c7815387ed0d0d958f2d71c22ca5c224d136d397a6b82f3fa23715e41fe3"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-05.png",
+              "sha256": "b793329545c6c5ab0970f4683dc6d855120d51545fec3d0ea06fa571aec365c5"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-06.png",
+              "sha256": "b718257c17063c935bbcff885c5c4eec36bcf21c9307e4e74e3c52133ac04a02"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-07.png",
+              "sha256": "a2e0c14bee610bc8f4db2bd6c9d93e19c99069d4698c820f5bb145988879e6b6"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-08.png",
+              "sha256": "839d1e89b44356b3eee4b229392d237e4d64cda9485bf9e8adc9578b08179359"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-09.png",
+              "sha256": "2444638b5f99eee5c10291d64904c566f89a03d2fa71a7babede6d530bbb646b"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-10.png",
+              "sha256": "d9bb05c2f6564a80d1f2d29d4a672b15fa1cab77bace714f11847dc775a413dc"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-11.png",
+              "sha256": "1c0030e69bd692ceb838224b408049b1e09024525915b20afb929bdfb6039365"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-12.png",
+              "sha256": "2bd89b82eefa91abfba36637abd8bc3d78272db5e2c7aefa7486797e2ac8ae4b"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-13.png",
+              "sha256": "dddabc502b7eeb6bc23587824adefc0a20d5fa875891b8b57ba8221855026b72"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-14.png",
+              "sha256": "b7884bc3ff9b2e38c02bb370662706f3aca5e90b032d9e08e358645d1af9d295"
+            },
+            {
+              "path": "insufficient-coverage--dark--mobile--tile-15.png",
+              "sha256": "ce2842225cf4259cc67a7cc47a89741a8a6e82b2ac8e718b8d7b02c8365bc6a5"
+            },
+            {
+              "path": "insufficient-coverage--a4-page-1.png",
+              "sha256": "ecb70f9ce1a63bd685a1fdcad49fca9e38ef197d5c2905d85ea5b25380633539"
+            },
+            {
+              "path": "insufficient-coverage--a4-page-2.png",
+              "sha256": "c6c17c7e1bba9ad8a708e6451e8832f17dc295f5e3c7c4aab8f3ef66401168bf"
+            },
+            {
+              "path": "insufficient-coverage--a4-page-3.png",
+              "sha256": "3112a28c9bb6ebbcda5f89fa575bcc01cb342cb1eedbb4e0e694666b49b7ad34"
+            },
+            {
+              "path": "insufficient-coverage--a4-page-4.png",
+              "sha256": "045f725be4280fe9dcb646459b8d74fee4c6e70bc5b94503d4bf2ac8c3bdfa4b"
+            },
+            {
+              "path": "insufficient-coverage--a4-page-5.png",
+              "sha256": "c4733fabaadf7063dc51ad0e9fea2558118f20e1c4a4458ae24420dbdd605593"
+            },
+            {
+              "path": "insufficient-coverage--a4-page-6.png",
+              "sha256": "700c5177f293ea7c30256ae74894af76a824a4149da189b3f5dcde887b555380"
+            },
+            {
+              "path": "insufficient-coverage--a4-page-7.png",
+              "sha256": "efa134cd20efae7fe5224527d570e12c450941abd4e24db3e1225095b99d3908"
+            },
+            {
+              "path": "insufficient-coverage--a4-page-8.png",
+              "sha256": "8ce561ae3f550eea4ee1e7553c957fe609ff5e6f1860c5e4a209707ae938122b"
+            },
+            {
+              "path": "insufficient-coverage--a4-page-9.png",
+              "sha256": "0ac0a5e631e5ad39b8855b3dba39a912102898ad06052479293d35ed9ba3e467"
+            }
+          ]
+        }
+      ],
+      "delegation": {
+        "founder": "@Founder",
+        "date": "2026-12-20",
+        "sessionQuoteSha256": "1989d12f37195030249c2724678d913634c24f53312db95f2133f997f9475568",
+        "statement": "release-specific delegation recorded",
+        "release": "0.12.0",
+        "revoked": false
+      },
+      "binding": {
+        "reviewInputFingerprint": "640f7a1653b7d456d79b386919be777b15938dd644a2a8cad75996ca38c63a1d",
+        "renderManifestGeneratedAt": "2026-12-21T22:05:35.054Z",
+        "reviewEnvironment": {
+          "reviewArtifactContractVersion": 4,
+          "screenPixelContractVersion": 1,
+          "browser": "Google Chrome 159.0.8154.112",
+          "platform": "darwin",
+          "architecture": "arm64",
+          "nodeMajor": "24",
+          "deviceScaleFactor": 1,
+          "browserRenderArgs": [
+            "--deterministic-mode",
+            "--disable-gpu",
+            "--disable-lcd-text",
+            "--disable-skia-runtime-opts",
+            "--font-render-hinting=none",
+            "--force-color-profile=srgb",
+            "--hide-scrollbars"
+          ],
+          "viewports": {
+            "desktop": {
+              "width": 1440,
+              "height": 1000
+            },
+            "tablet": {
+              "width": 768,
+              "height": 1024
+            },
+            "mobile": {
+              "width": 390,
+              "height": 844
+            }
+          },
+          "themes": [
+            "light",
+            "dark"
+          ],
+          "print": {
+            "media": "print",
+            "format": "A4 from CSS @page",
+            "rasterDpi": 110,
+            "rasterizer": "pdftoppm version 26.12.0",
+            "contentViewportCssPx": {
+              "width": 703,
+              "height": 1123
+            }
+          }
+        }
+      },
+      "physicalArtifactsReviewed": {
+        "screens": 24,
+        "screenTiles": 218,
+        "pdfs": 4,
+        "rasterPages": 28
+      },
+      "findings": {
+        "blocker": 0,
+        "high": 0,
+        "medium": 4,
+        "low": 29
+      },
+      "note": "Delegated AI sight review of every assigned full screen PNG, viewport tile and A4 page raster for breaklint 0.12.0; PDF cells judged through their rasters. Four fresh sessions, one per report state, Read tool only. Not a human review and not provider authentication.",
+      "cells": {
+        "print/clean/pdf": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-clean",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "Judged through its A4 rasters, the document has three pages numbered Page 1 of 3 to Page 3 of 3; pages 2 and 3 carry a running header with verdict, exit code and run id, while page 1 has the full masthead. Verdict, counts, configuration hash, declines and all 13 coverage rows agree with the screen report; only the on-screen navigation is omitted. The metadata grid breaks between pages 1 and 2 and the declined list between pages 2 and 3, but no entry is cut or lost.",
+          "reviewArtifactFingerprint": "cbfb637005bee5a2637626cc8689cfbe71aa1e7a79121b4c3fb7b3e3c8d74040",
+          "reviewedArtifacts": [
+            "clean--a4.pdf"
+          ],
+          "reviewedRawSha256": "4e3b99ee2d3ffef23d646ec42de1c92cec91c7259e7cb1b422e7ad940146a599",
+          "reviewedPages": [
+            1,
+            2,
+            3
+          ]
+        },
+        "print/clean/raster-set": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-clean",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "All three page rasters are sharp, with dark text on white, consistent margins and no content touching the running headers or page numbers. The coverage table fits complete on page 3 with its header row and aligned numeric columns, followed by the end-of-report line. On page 2 the right border of the two boxed panels is much fainter than the other sides, and on page 1 the narrow coverage card leaves tall empty zero-count cards; both are cosmetic.",
+          "reviewArtifactFingerprint": "4c03e0b7eafd2c7b45bdfc932e2af2210b07a66b1a7faa191bb5e9f6e711f180",
+          "reviewedArtifacts": [
+            "clean--a4-page-1.png",
+            "clean--a4-page-2.png",
+            "clean--a4-page-3.png"
+          ],
+          "reviewedRawSha256": [
+            "0ed54b396954157bdbcee3da35517a2dbfee8a4133b109ad888983b05890a8f8",
+            "e89e0848576eead43a80bdf793b4d8bf85db9b55a43c9b958ea5b0704271b9ea",
+            "64cd8efce5e53e692a21595b5585c8e1546927f0a5cc857e9dba8a00175c9ef4"
+          ],
+          "reviewedPages": [
+            1,
+            2,
+            3
+          ]
+        },
+        "print/findings/pdf": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-findings",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "Judged through the eight A4 rasters: pages 2 to 8 carry a running header with verdict, exit code and run id, page 1 carries the full title panel, and every page is numbered 'Page n of 8'. Verdict, counts, all six findings and all 13 coverage rows match the screen version. Low: the screen's collapsed 'Findings by rule' entry has no printed counterpart, but no finding is lost because every one is printed in full.",
+          "reviewArtifactFingerprint": "b2d9bdd0f31d1c6a12d89704b0688f2af043f2f82d464663f087d8e3d74edc6f",
+          "reviewedArtifacts": [
+            "findings--a4.pdf"
+          ],
+          "reviewedRawSha256": "e88556929d43351ab5875b05efa5c708b5a59098634122b24cdd422c893f8b24",
+          "reviewedPages": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+          ]
+        },
+        "print/findings/raster-set": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-findings",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "All eight pages are present, sharp and within the margins, and the coverage table fits complete on page 8 with aligned columns. Medium: the run-summary grid splits between pages 1 and 2, finding 05 between pages 6 and 7 and the declined list between pages 7 and 8, while pages 3 to 5 leave large blank areas at the bottom. The continued part of finding 05 is labelled 'FINDING 05 · type/spaced-hyphen · REMEDIATION AND EVIDENCE', so the context is kept.",
+          "reviewArtifactFingerprint": "9eef5bbdf912e1ee4394f83d6318c97e61fba5febb0d6da992d025c64e464045",
+          "reviewedArtifacts": [
+            "findings--a4-page-1.png",
+            "findings--a4-page-2.png",
+            "findings--a4-page-3.png",
+            "findings--a4-page-4.png",
+            "findings--a4-page-5.png",
+            "findings--a4-page-6.png",
+            "findings--a4-page-7.png",
+            "findings--a4-page-8.png"
+          ],
+          "reviewedRawSha256": [
+            "99d9f0d3db3faa0692cff62adfd32783217e51d774281b9b45453cb28029d99f",
+            "85b8d0ea23e77c6bc926f3729a78d9d61862379976765933700136c6d313bcea",
+            "046db426b626bbdef9024c482d63a844c3dcbb9467ec1b41ee867fe1c2a38c20",
+            "881cb841dd96c5eeed967ebdb92bd799403a605de63b4b3f4d3d704abd204e04",
+            "bff9cfdebb7b0a954901d222cad4e7f35a297d31d38a60fee0254f588b84ffcd",
+            "e9d5998cbd0ade43daa8533dd64bc535f270c822a9ae47eeee9c8860102c6b8c",
+            "ff40ee97f72cc539ba59e5fa10d7a2adfc4614b41132154288f7c7b5f51dae85",
+            "2deab30c53d85e116913d082f221a48874b337685ddddc0e38c92a34739c36cf"
+          ],
+          "reviewedPages": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+          ]
+        },
+        "print/infrastructure/pdf": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-infrastructure",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "Judged through the A4 rasters: eight pages numbered 'Page 1 of 8' to 'Page 8 of 8', with a running header naming breaklint, 'Checker failed · exit 3' and the run id on pages 2 to 8, while page 1 carries the masthead instead. Verdict, counts, findings, declines and coverage values match the screen version. The run-summary metadata grid breaks after its first row, leaving eight fields at the top of page 2 without a heading, which is a medium roughness but loses no facts. The collapsed 'Findings by rule' entry from the screen does not appear in print; the individual findings are all present.",
+          "reviewArtifactFingerprint": "a84c714aac2a2de6e9527eb3b4920a45af3a98bbec7d60c378fa59eb0047c9e4",
+          "reviewedArtifacts": [
+            "infrastructure--a4.pdf"
+          ],
+          "reviewedRawSha256": "ed678df3780b3a6097a53246230beefc2894ea3c1d189d32d9cd7f9a777787cd",
+          "reviewedPages": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+          ]
+        },
+        "print/infrastructure/raster-set": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-infrastructure",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "All eight page rasters are present, sharp and in sequence, with no content clipped at the margins or overlapping the running header or page number. Finding 05 splits between pages 6 and 7, but the continuation is labelled 'FINDING 05 · type/spaced-hyphen · REMEDIATION AND EVIDENCE', so it stays attributable. The full 13-row coverage table fits on page 8 together with its header and the end-of-report line. Low polish: blank space at the bottom of pages 4 and 5, the declined list split across pages 7 and 8, and a faint right border on the cards.",
+          "reviewArtifactFingerprint": "e761e52c2d2436fe612afc406621091691b15dd7ffa83b33babecd1ff511c044",
+          "reviewedArtifacts": [
+            "infrastructure--a4-page-1.png",
+            "infrastructure--a4-page-2.png",
+            "infrastructure--a4-page-3.png",
+            "infrastructure--a4-page-4.png",
+            "infrastructure--a4-page-5.png",
+            "infrastructure--a4-page-6.png",
+            "infrastructure--a4-page-7.png",
+            "infrastructure--a4-page-8.png"
+          ],
+          "reviewedRawSha256": [
+            "6950a50313c532a7f9c8a6b8a76cda896468748822e9fbf5a1c39575230b3d91",
+            "eec2e92bbaed20772c2854194155fc20bf7ce91a5a8f34d3df8fce1fc562609c",
+            "9a09c2ad55e7aeb4d8912a8c90c1d15d7d52ca856aaf94c73d9be40cee978991",
+            "1da06c01ec787575f27dbfb4133cc6a0591321f156c0d37ad7d54e6138dd2016",
+            "5344d1caa5447c2d0d953ba5ce043e5d747fd636adbd649945a0e52865d6c79a",
+            "5791408ffc656c62b939b8aff5a7e523aa927321e0d7c5a572856aedcb65e6a3",
+            "2bb42721f2bb1215a58fdbd82e8154ddc4abe9043560a9ef7049ccb241171828",
+            "708dfad66dcaa655872ab7d02fb39314cbf88eb36251eea6a1eac12493d09439"
+          ],
+          "reviewedPages": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+          ]
+        },
+        "print/insufficient-coverage/pdf": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-insufficient-coverage",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "Judged through its A4 rasters, the document has nine pages numbered 'Page 1 of 9' to 'Page 9 of 9', and pages 2 to 9 carry a running header with the verdict, exit 4 and the run id. Verdict, counts, all six findings, declined candidates and 13 coverage rows match the screen report; only the collapsed 'Findings by rule' disclosure is missing (low). Pagination is loose: page 2 is about one third empty, and cards 02 and 03 on pages 4 and 5 end in large blank areas before their remediation appears on the next page (medium). The 'Gate triggered by: error' wording is also confusing in print (medium).",
+          "reviewArtifactFingerprint": "cd77b132200371c2266f4d9700f115c417b9b64eedc5d10c57a98662c130027f",
+          "reviewedArtifacts": [
+            "insufficient-coverage--a4.pdf"
+          ],
+          "reviewedRawSha256": "9405cf69811689cb3050c5f63b61234608fd3c4c6c45e5762ed23c21eaa83fd2",
+          "reviewedPages": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        "print/insufficient-coverage/raster-set": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-insufficient-coverage",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "All nine page rasters are present, sharp and unclipped, with dark text on white and content inside the margins. Continued cards are identified by headings such as 'FINDING 02 - layout/unbreakable-block-too-tall - REMEDIATION AND EVIDENCE', and the coverage table repeats its column header on page 9 after splitting between rows. The run-summary facts split between pages 1 and 2, and cards 02 and 03 show large blank interiors on pages 4 and 5 (medium). Page 9 is mostly empty after the 'End of report' line, which is normal for a last page.",
+          "reviewArtifactFingerprint": "aba5f87baca84f8c7b5f8be3dcdab514c0f4583263c766f0afe405244c60ae75",
+          "reviewedArtifacts": [
+            "insufficient-coverage--a4-page-1.png",
+            "insufficient-coverage--a4-page-2.png",
+            "insufficient-coverage--a4-page-3.png",
+            "insufficient-coverage--a4-page-4.png",
+            "insufficient-coverage--a4-page-5.png",
+            "insufficient-coverage--a4-page-6.png",
+            "insufficient-coverage--a4-page-7.png",
+            "insufficient-coverage--a4-page-8.png",
+            "insufficient-coverage--a4-page-9.png"
+          ],
+          "reviewedRawSha256": [
+            "ecb70f9ce1a63bd685a1fdcad49fca9e38ef197d5c2905d85ea5b25380633539",
+            "c6c17c7e1bba9ad8a708e6451e8832f17dc295f5e3c7c4aab8f3ef66401168bf",
+            "3112a28c9bb6ebbcda5f89fa575bcc01cb342cb1eedbb4e0e694666b49b7ad34",
+            "045f725be4280fe9dcb646459b8d74fee4c6e70bc5b94503d4bf2ac8c3bdfa4b",
+            "c4733fabaadf7063dc51ad0e9fea2558118f20e1c4a4458ae24420dbdd605593",
+            "700c5177f293ea7c30256ae74894af76a824a4149da189b3f5dcde887b555380",
+            "efa134cd20efae7fe5224527d570e12c450941abd4e24db3e1225095b99d3908",
+            "8ce561ae3f550eea4ee1e7553c957fe609ff5e6f1860c5e4a209707ae938122b",
+            "0ac0a5e631e5ad39b8855b3dba39a912102898ad06052479293d35ed9ba3e467"
+          ],
+          "reviewedPages": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9
+          ]
+        },
+        "screen/clean/dark/desktop": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-clean",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "White headings and body text contrast strongly with the near-black page, and the muted grey explanations and labels stay legible. The lime accent bar, white masthead frame and PASS · EXIT 0 badge are distinct, while panel borders and row rules are subtle but visible. Layout and all values match the light desktop view, including the largely empty zero-count cards.",
+          "reviewArtifactFingerprint": "f3249b96d8e246d37e02790e5ecf55e47dcd4b0844a721de9cfc1fe96e51af22",
+          "reviewedArtifacts": [
+            "clean--dark--desktop.png",
+            "clean--dark--desktop--tile-01.png",
+            "clean--dark--desktop--tile-02.png",
+            "clean--dark--desktop--tile-03.png",
+            "clean--dark--desktop--tile-04.png"
+          ],
+          "reviewedRawSha256": "c9159c73880155ded7db927f0664356da5a245b5afa46427d719c559fd9efab5",
+          "reviewedNormalizedRgbaSha256": "243e241d05c57b216f9bf76a0bf4d8c06ffd0344505b1487602cffa758095fae"
+        },
+        "screen/clean/dark/mobile": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-clean",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "The single-column layout keeps the masthead, wrapped navigation, cards and metadata inside the viewport with strong text contrast. The two-line coverage rows are separated by visible rules, and results such as 'Coverage met' and 'No candidates' stand out in bold white. The small stacked table header is the densest part but remains legible, and the content matches the light mobile view.",
+          "reviewArtifactFingerprint": "034c735e44fe5bf4d334038233a5f59386dac77bdb372dced52f360bdeb20d70",
+          "reviewedArtifacts": [
+            "clean--dark--mobile.png",
+            "clean--dark--mobile--tile-01.png",
+            "clean--dark--mobile--tile-02.png",
+            "clean--dark--mobile--tile-03.png",
+            "clean--dark--mobile--tile-04.png",
+            "clean--dark--mobile--tile-05.png",
+            "clean--dark--mobile--tile-06.png"
+          ],
+          "reviewedRawSha256": "0afe26713946be2a856da1b455780ee939cf8d6dc21ae5f6edb296f7c8df92d9",
+          "reviewedNormalizedRgbaSha256": "0dcf43f1681c97626c5e300ded117f0036ae428b7e4268dc2472089128d10e4a"
+        },
+        "screen/clean/dark/tablet": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-clean",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "The 2x2 cards, two-column metadata and seven-column coverage table fit the width with no clipping or overlap. Grey labels and the monospace coverage explanation are readable on the dark cards. Rule-id wrapping after the slash and the stranded separator dot match the light tablet view, and the numbers are identical.",
+          "reviewArtifactFingerprint": "ccc90e383a7d89dccdcb0387999e6e00c97dd13ed36f0f60425c3b628421759b",
+          "reviewedArtifacts": [
+            "clean--dark--tablet.png",
+            "clean--dark--tablet--tile-01.png",
+            "clean--dark--tablet--tile-02.png",
+            "clean--dark--tablet--tile-03.png",
+            "clean--dark--tablet--tile-04.png"
+          ],
+          "reviewedRawSha256": "db5474bcb4b1ec02b3bfb7996a84f5989d4fe318f4de7db80051d9c6448ec1d4",
+          "reviewedNormalizedRgbaSha256": "6ab739e16e1680ed020b4c0ab13fef6cf789a05076ef579be2020fb5d553738e"
+        },
+        "screen/clean/light/desktop": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-clean",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "Near-black text on the off-white page and white panels is clearly legible, and the grey secondary text and small uppercase labels remain readable. The four summary cards, the four-column metadata grid and the right-aligned numeric table columns line up, and the configuration hash wraps to three lines inside its column. The Errors, Warnings and Information cards are mostly empty because they stretch to the coverage card height. Tile 04 holds only a thin strip of page background, with no content lost.",
+          "reviewArtifactFingerprint": "3e7bf4dbfea5bc58a1767e54acf614c74bace8a203dd14758beb5e61fe40eb4d",
+          "reviewedArtifacts": [
+            "clean--light--desktop.png",
+            "clean--light--desktop--tile-01.png",
+            "clean--light--desktop--tile-02.png",
+            "clean--light--desktop--tile-03.png",
+            "clean--light--desktop--tile-04.png"
+          ],
+          "reviewedRawSha256": "697e7c61da99c389a46185a1e7a58b0b24315556e959e4ea059ce0b352063281",
+          "reviewedNormalizedRgbaSha256": "672e5b33ea6b952a77cfb07b1f01770e2c231cbe09384635e4b8cd5ba90aef8d"
+        },
+        "screen/clean/light/mobile": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-clean",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "Content stacks into one column without visible horizontal overflow; the run id, navigation links and configuration hash wrap within the margins. The coverage table changes to two-line rows with rule and result above the five numbers, under a matching two-line header that is compact but understandable. Rows cut at tile boundaries, such as the Pages analysed value, are intact in the full-page image.",
+          "reviewArtifactFingerprint": "ce7d6eb60b9996d90ae3c125ea6cd031f689a1ac834f5fec71cb41192e716f53",
+          "reviewedArtifacts": [
+            "clean--light--mobile.png",
+            "clean--light--mobile--tile-01.png",
+            "clean--light--mobile--tile-02.png",
+            "clean--light--mobile--tile-03.png",
+            "clean--light--mobile--tile-04.png",
+            "clean--light--mobile--tile-05.png",
+            "clean--light--mobile--tile-06.png"
+          ],
+          "reviewedRawSha256": "4770ed9628ce747e5632d170256fd70cf98bb59f25a8171213a768d4b6250978",
+          "reviewedNormalizedRgbaSha256": "be615331bddeaf2273b9bc90e290fe5e3a79d6bd5f459050645747351fd7b9d6"
+        },
+        "screen/clean/light/tablet": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-clean",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "The masthead keeps the version, schema and full run id on one line inside the frame, and the summary reflows to a 2x2 card grid with two-column metadata. All seven coverage columns fit, although 'No candidates' sits close to the right edge. Three long layout rule ids wrap after 'layout/', and one declined entry leaves a separator dot at the line end; both stay readable.",
+          "reviewArtifactFingerprint": "d76b5d1f2518af6bd3bebd4caf60c3ffaf32f5c9b2e397d7ab4ef3c7c486a713",
+          "reviewedArtifacts": [
+            "clean--light--tablet.png",
+            "clean--light--tablet--tile-01.png",
+            "clean--light--tablet--tile-02.png",
+            "clean--light--tablet--tile-03.png",
+            "clean--light--tablet--tile-04.png"
+          ],
+          "reviewedRawSha256": "67f86679167b3e99e7293072b5b59cdce45bdc664be011dabb470bf944610993",
+          "reviewedNormalizedRgbaSha256": "b884cd6a1fe3d174bfb31513e80275cf9ce65affe4b5529304db9928f0ef1618"
+        },
+        "screen/findings/dark/desktop": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-findings",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "Near-white text on near-black panels is clearly legible, and the orange ERROR labels and card top borders stand out from the white WARNING ones. Muted grey labels and notes, light blue links and the outlined 'untested' and 'EXPERIMENTAL' badges remain readable. Layout, wording and numbers match the light desktop version, including the half-used remediation boxes.",
+          "reviewArtifactFingerprint": "58ddd93250b58c0223eb5b83e96dcdf58547ace00c79860c81a3c9d33ec8398c",
+          "reviewedArtifacts": [
+            "findings--dark--desktop.png",
+            "findings--dark--desktop--tile-01.png",
+            "findings--dark--desktop--tile-02.png",
+            "findings--dark--desktop--tile-03.png",
+            "findings--dark--desktop--tile-04.png",
+            "findings--dark--desktop--tile-05.png",
+            "findings--dark--desktop--tile-06.png",
+            "findings--dark--desktop--tile-07.png",
+            "findings--dark--desktop--tile-08.png"
+          ],
+          "reviewedRawSha256": "355b0d553d28518db67fff2f86f14a9cd6e8bf1d1feb25bbe8f2851584981f4a",
+          "reviewedNormalizedRgbaSha256": "2472ba4d03c003801ad5548342ae6bce7838c0e16f60704b2202f1506e27787c"
+        },
+        "screen/findings/dark/mobile": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-findings",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "The single-column layout stays within the viewport, and headings, body text, muted labels and links all have sufficient visible contrast on the dark surfaces. Long identifiers such as layout/unbreakable-block-too-tall and the evidence filenames wrap without collisions. The two-line coverage header has the same minor mapping effort as in light mode, and tile 15 is only a thin dark strip.",
+          "reviewArtifactFingerprint": "f2616238c96bf9863fcfc22d2157e6e506665b60dbd55cc36efebc0f9b8538c0",
+          "reviewedArtifacts": [
+            "findings--dark--mobile.png",
+            "findings--dark--mobile--tile-01.png",
+            "findings--dark--mobile--tile-02.png",
+            "findings--dark--mobile--tile-03.png",
+            "findings--dark--mobile--tile-04.png",
+            "findings--dark--mobile--tile-05.png",
+            "findings--dark--mobile--tile-06.png",
+            "findings--dark--mobile--tile-07.png",
+            "findings--dark--mobile--tile-08.png",
+            "findings--dark--mobile--tile-09.png",
+            "findings--dark--mobile--tile-10.png",
+            "findings--dark--mobile--tile-11.png",
+            "findings--dark--mobile--tile-12.png",
+            "findings--dark--mobile--tile-13.png",
+            "findings--dark--mobile--tile-14.png",
+            "findings--dark--mobile--tile-15.png"
+          ],
+          "reviewedRawSha256": "086b240e16c4fa941c227ac182cf88b6c56501bbd5091bb0190a83ddf7b17ed1",
+          "reviewedNormalizedRgbaSha256": "697717ea332501f05a4e0eb3737a67647eabbd7973393c647be6379e6bb336bf"
+        },
+        "screen/findings/dark/tablet": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-findings",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "The two-column cards and metadata keep the same alignment as in the light theme, and the thin grey card borders still separate the findings on the dark background. The coverage table shows all 13 rows with readable numbers and bold results and no clipping at the right edge. Evidence links are light blue and wrap cleanly, though without an underline.",
+          "reviewArtifactFingerprint": "f168be19dbba4085e622687b996015949501af604cd72ac7837a503009ba1270",
+          "reviewedArtifacts": [
+            "findings--dark--tablet.png",
+            "findings--dark--tablet--tile-01.png",
+            "findings--dark--tablet--tile-02.png",
+            "findings--dark--tablet--tile-03.png",
+            "findings--dark--tablet--tile-04.png",
+            "findings--dark--tablet--tile-05.png",
+            "findings--dark--tablet--tile-06.png",
+            "findings--dark--tablet--tile-07.png",
+            "findings--dark--tablet--tile-08.png"
+          ],
+          "reviewedRawSha256": "1db9f3f5247894248c8ec7ba7ca2dba08d605874ff1974e92c9a30f109123e41",
+          "reviewedNormalizedRgbaSha256": "b54dbd9f39b6d597d735a91bad8acec41d4ac19d2400b5535947230a54e4cde8"
+        },
+        "screen/findings/light/desktop": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-findings",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "The white verdict panel with rust side bar, FAIL · EXIT 1 badge and large serif heading states the failing result clearly, and dark text on the off-white background is easy to read. The four summary cards, the four-column metadata grid and the right-aligned numeric coverage columns line up, and the configuration hash wraps inside its column. Low: remediation text fills only about half of its wide grey box, and the widow advice ends with a lone }'. line.",
+          "reviewArtifactFingerprint": "a961f78da2cfd426ce5ddf5d99c59cd5cef092bd3698fd6554ca3e833cd2a91f",
+          "reviewedArtifacts": [
+            "findings--light--desktop.png",
+            "findings--light--desktop--tile-01.png",
+            "findings--light--desktop--tile-02.png",
+            "findings--light--desktop--tile-03.png",
+            "findings--light--desktop--tile-04.png",
+            "findings--light--desktop--tile-05.png",
+            "findings--light--desktop--tile-06.png",
+            "findings--light--desktop--tile-07.png",
+            "findings--light--desktop--tile-08.png"
+          ],
+          "reviewedRawSha256": "87be878a536f231117abf2f5c3fb82659b02fd4a58d95c0559c3257c2f2cccae",
+          "reviewedNormalizedRgbaSha256": "7cd752dd0fbd93099db6aa33984660f02ef4d72867b984181aca92f851ae9d6b"
+        },
+        "screen/findings/light/mobile": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-findings",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "Everything stacks into one column at 390 px without visible horizontal overflow; the run id, configuration hash, rule names and evidence filenames all wrap inside their containers. Finding numbers 01 to 06 stay clear of the severity labels, and the remediation boxes use the full width well. Low: the coverage table uses a two-line header over two-line rows, which is readable but takes a moment to map. Tile 15 is only a thin strip of page background.",
+          "reviewArtifactFingerprint": "d7a305227505453cb99446ca2cd1013f47c7be8fcfb8a94d2c132a66850962b4",
+          "reviewedArtifacts": [
+            "findings--light--mobile.png",
+            "findings--light--mobile--tile-01.png",
+            "findings--light--mobile--tile-02.png",
+            "findings--light--mobile--tile-03.png",
+            "findings--light--mobile--tile-04.png",
+            "findings--light--mobile--tile-05.png",
+            "findings--light--mobile--tile-06.png",
+            "findings--light--mobile--tile-07.png",
+            "findings--light--mobile--tile-08.png",
+            "findings--light--mobile--tile-09.png",
+            "findings--light--mobile--tile-10.png",
+            "findings--light--mobile--tile-11.png",
+            "findings--light--mobile--tile-12.png",
+            "findings--light--mobile--tile-13.png",
+            "findings--light--mobile--tile-14.png",
+            "findings--light--mobile--tile-15.png"
+          ],
+          "reviewedRawSha256": "89bac0ca97cd69f241a78af21a97005ca54c33e09be04c9cae91db1588797007",
+          "reviewedNormalizedRgbaSha256": "f8e82dec3d782b2df3e45bbf5968734f0d58bd20926b9d8e749e5ba0d26c0745"
+        },
+        "screen/findings/light/tablet": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-findings",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "The summary cards reflow to two by two and the metadata to two columns, with the full run id still fitting on the header line. Long evidence filenames wrap within the cards, and the seven-column coverage table fits, with long rule names breaking after 'layout/'. The table is tight on the right, but 'No candidates' is fully visible and nothing overlaps.",
+          "reviewArtifactFingerprint": "1d266152a412fdb2d8e2678b86416ac7f4769822eee97dcfa900c43476bdfc2d",
+          "reviewedArtifacts": [
+            "findings--light--tablet.png",
+            "findings--light--tablet--tile-01.png",
+            "findings--light--tablet--tile-02.png",
+            "findings--light--tablet--tile-03.png",
+            "findings--light--tablet--tile-04.png",
+            "findings--light--tablet--tile-05.png",
+            "findings--light--tablet--tile-06.png",
+            "findings--light--tablet--tile-07.png",
+            "findings--light--tablet--tile-08.png"
+          ],
+          "reviewedRawSha256": "2370312c7ab4e71d04564122d2c640badae40dbd2a5a2d13dd7cb05b71d8d6a7",
+          "reviewedNormalizedRgbaSha256": "01a133a07a0c98bee11cfab5685a516b7de4889fb4077f93c8af206aff67a8ae"
+        },
+        "screen/infrastructure/dark/desktop": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-infrastructure",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "Near-white text on near-black surfaces is crisp, and the orange masthead bar and ERROR labels stand out clearly from the white WARNING labels. Muted labels, the grey note box and light-blue links all stay legible on the dark panels. Layout, wording and numbers match the light desktop version, including 2 errors, 4 warnings and 20 of 22 evaluations measured. The half-empty remediation boxes and count tiles recur as low polish.",
+          "reviewArtifactFingerprint": "697f87a6adf50755a2311c49f53dea637119dbfadb39bed81d658ba620cfcb62",
+          "reviewedArtifacts": [
+            "infrastructure--dark--desktop.png",
+            "infrastructure--dark--desktop--tile-01.png",
+            "infrastructure--dark--desktop--tile-02.png",
+            "infrastructure--dark--desktop--tile-03.png",
+            "infrastructure--dark--desktop--tile-04.png",
+            "infrastructure--dark--desktop--tile-05.png",
+            "infrastructure--dark--desktop--tile-06.png",
+            "infrastructure--dark--desktop--tile-07.png",
+            "infrastructure--dark--desktop--tile-08.png"
+          ],
+          "reviewedRawSha256": "2877c183e89405c28f62ee645f1afb8ddb50d82659b9989d5dc1f504f226c0a2",
+          "reviewedNormalizedRgbaSha256": "a445c6070979eeb03540fc05c02d7cb79ec04cf272db48e61796d311559985e3"
+        },
+        "screen/infrastructure/dark/mobile": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-infrastructure",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "The single-column layout keeps the failure verdict, exit code and reason lines readable at the top, with strong contrast on the dark background. Finding fields stack in a clear label-over-value order, and the remediation boxes use the full card width without overflow. Blue links, grey secondary text and the outlined 'untested' and 'EXPERIMENTAL' badges remain legible. The two-line coverage rows with the stacked header take a moment to decode, but values and labels line up.",
+          "reviewArtifactFingerprint": "9770bf75cbc8e3bc0caa2daaff38bb8ba49470f2aa2861509064b0334eb7e54b",
+          "reviewedArtifacts": [
+            "infrastructure--dark--mobile.png",
+            "infrastructure--dark--mobile--tile-01.png",
+            "infrastructure--dark--mobile--tile-02.png",
+            "infrastructure--dark--mobile--tile-03.png",
+            "infrastructure--dark--mobile--tile-04.png",
+            "infrastructure--dark--mobile--tile-05.png",
+            "infrastructure--dark--mobile--tile-06.png",
+            "infrastructure--dark--mobile--tile-07.png",
+            "infrastructure--dark--mobile--tile-08.png",
+            "infrastructure--dark--mobile--tile-09.png",
+            "infrastructure--dark--mobile--tile-10.png",
+            "infrastructure--dark--mobile--tile-11.png",
+            "infrastructure--dark--mobile--tile-12.png",
+            "infrastructure--dark--mobile--tile-13.png",
+            "infrastructure--dark--mobile--tile-14.png",
+            "infrastructure--dark--mobile--tile-15.png"
+          ],
+          "reviewedRawSha256": "2a857cf77bb554d79a41b02f8a27ed7ec429ac761a429f83d848f454103d1f50",
+          "reviewedNormalizedRgbaSha256": "2bea6889c9216121e90f6f9b1943ec600cedc70156a980fc2403b5f9f5f3bd67"
+        },
+        "screen/infrastructure/dark/tablet": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-infrastructure",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "The two-column summary and metadata grids align as in the light theme, and the masthead line with version, schema and run id fits its frame. Card borders are subtle but visible, and the bright top rules separate the findings well. The coverage table fits all seven columns with readable grey headers and bold results, and no text touches or crosses the right edge. Evidence filenames and the ambiguity note wrap cleanly inside their cards.",
+          "reviewArtifactFingerprint": "5ebc915a2e2464122ac3d799c212f66009460142c4f33293c694fc215d4e7e51",
+          "reviewedArtifacts": [
+            "infrastructure--dark--tablet.png",
+            "infrastructure--dark--tablet--tile-01.png",
+            "infrastructure--dark--tablet--tile-02.png",
+            "infrastructure--dark--tablet--tile-03.png",
+            "infrastructure--dark--tablet--tile-04.png",
+            "infrastructure--dark--tablet--tile-05.png",
+            "infrastructure--dark--tablet--tile-06.png",
+            "infrastructure--dark--tablet--tile-07.png",
+            "infrastructure--dark--tablet--tile-08.png",
+            "infrastructure--dark--tablet--tile-09.png"
+          ],
+          "reviewedRawSha256": "e2ab83347120e8a908835ca682b636589703a734da301d8cfc707eea8d8b7e77",
+          "reviewedNormalizedRgbaSha256": "d2843796a31f9ccbd637a8a435ecd91fb538b68146b3479884339a6d56eabd5e"
+        },
+        "screen/infrastructure/light/desktop": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-infrastructure",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "The masthead shows 'ERROR · EXIT 3', 'Checker failed' and 'Build fails (exit 3).' in dark text on white with a rust side bar, and the run id fits on one line. The four summary tiles, the four-column metadata grid and the 13-row coverage table align cleanly, and the 64-character configuration hash wraps inside its column. Muted grey text and teal evidence links remain readable on the off-white and white backgrounds. Low polish only: remediation text uses about half of its box and leaves a lone \"}'.\" line, the count tiles are mostly empty, and Proof source 'A' is unexplained.",
+          "reviewArtifactFingerprint": "c899364dc43a16d046a9b5ce4c45b60f3be992077a137f3d5b08d9ff33f54d26",
+          "reviewedArtifacts": [
+            "infrastructure--light--desktop.png",
+            "infrastructure--light--desktop--tile-01.png",
+            "infrastructure--light--desktop--tile-02.png",
+            "infrastructure--light--desktop--tile-03.png",
+            "infrastructure--light--desktop--tile-04.png",
+            "infrastructure--light--desktop--tile-05.png",
+            "infrastructure--light--desktop--tile-06.png",
+            "infrastructure--light--desktop--tile-07.png",
+            "infrastructure--light--desktop--tile-08.png"
+          ],
+          "reviewedRawSha256": "cb3be6a6c55e6b41782572f10ec2835b6c659f1c47e445ed6ddb7409422971d8",
+          "reviewedNormalizedRgbaSha256": "b4eaa687c8a1b59d8e42a519baa35b8ecc304807fbe2a8f6689f6eb6e1cc5683"
+        },
+        "screen/infrastructure/light/mobile": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-infrastructure",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "At 390 px everything stacks into one column with no visible horizontal overflow; the run id, configuration hash and long evidence filenames all wrap within the margins. Finding cards keep severity, rule, page, measured value and threshold clearly readable, and the index numbers 01 to 06 do not collide with headings. The coverage table switches to two lines per rule with a stacked header (Rule/Result above the numeric labels), which is dense but still maps to the values. Text cut at tile edges continues in the next tile and is a capture boundary, not clipping.",
+          "reviewArtifactFingerprint": "547d6586bc9ea97eafb1d2e22b9b0c1d84a7fcecfa03f97f48969156efaeee32",
+          "reviewedArtifacts": [
+            "infrastructure--light--mobile.png",
+            "infrastructure--light--mobile--tile-01.png",
+            "infrastructure--light--mobile--tile-02.png",
+            "infrastructure--light--mobile--tile-03.png",
+            "infrastructure--light--mobile--tile-04.png",
+            "infrastructure--light--mobile--tile-05.png",
+            "infrastructure--light--mobile--tile-06.png",
+            "infrastructure--light--mobile--tile-07.png",
+            "infrastructure--light--mobile--tile-08.png",
+            "infrastructure--light--mobile--tile-09.png",
+            "infrastructure--light--mobile--tile-10.png",
+            "infrastructure--light--mobile--tile-11.png",
+            "infrastructure--light--mobile--tile-12.png",
+            "infrastructure--light--mobile--tile-13.png",
+            "infrastructure--light--mobile--tile-14.png",
+            "infrastructure--light--mobile--tile-15.png"
+          ],
+          "reviewedRawSha256": "dacc3d06ec6b9d634748a409433c04d5a8e3fc6f6c4199e212fff92625285dc6",
+          "reviewedNormalizedRgbaSha256": "1087c47240f6e34b9786cc60afc09e37b734194a55639f26d803aad3d7006f3f"
+        },
+        "screen/infrastructure/light/tablet": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-infrastructure",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "At 768 px the summary becomes a 2x2 tile grid and the metadata two columns, with the masthead run id still inside the frame. The navigation wraps 'Coverage details' to a second line without collision, and long evidence filenames wrap inside their cards. All seven coverage columns fit; longer rule names break after 'layout/' and 'No candidates' stays inside the right edge. The Errors tile is largely empty beside the tall coverage-trust tile, which is only polish.",
+          "reviewArtifactFingerprint": "7f50b035d94f52aa243ec4a5f5d96e6e3b2271527efd534d0fe51bbc7970f20e",
+          "reviewedArtifacts": [
+            "infrastructure--light--tablet.png",
+            "infrastructure--light--tablet--tile-01.png",
+            "infrastructure--light--tablet--tile-02.png",
+            "infrastructure--light--tablet--tile-03.png",
+            "infrastructure--light--tablet--tile-04.png",
+            "infrastructure--light--tablet--tile-05.png",
+            "infrastructure--light--tablet--tile-06.png",
+            "infrastructure--light--tablet--tile-07.png",
+            "infrastructure--light--tablet--tile-08.png",
+            "infrastructure--light--tablet--tile-09.png"
+          ],
+          "reviewedRawSha256": "00f1183d9f492de6e6baf8caab8e308251416639b24af65b049e28a68cacf190",
+          "reviewedNormalizedRgbaSha256": "86c1d1e70bddfa5195c41ebcc8b8143ecf1b5d1ba0f8698a21c5daa1cd70d404"
+        },
+        "screen/insufficient-coverage/dark/desktop": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-insufficient-coverage",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "Off-white text on near-black panels is clearly legible, and the grey labels and secondary paragraphs remain readable. Orange ERROR and 'Below floor' markers and light-blue links stand out well, while card borders are subtle but visible. Layout, wording and numbers match the light desktop view, including the half-empty remediation boxes and stranded \"}'.\" line (low) and the confusing 'Gate triggered by: error' fact (medium).",
+          "reviewArtifactFingerprint": "f51bec7b72c9f99ca91c9c2dfdf92a10fde8dc62a77ed5dd33a7ad17f72d3e4b",
+          "reviewedArtifacts": [
+            "insufficient-coverage--dark--desktop.png",
+            "insufficient-coverage--dark--desktop--tile-01.png",
+            "insufficient-coverage--dark--desktop--tile-02.png",
+            "insufficient-coverage--dark--desktop--tile-03.png",
+            "insufficient-coverage--dark--desktop--tile-04.png",
+            "insufficient-coverage--dark--desktop--tile-05.png",
+            "insufficient-coverage--dark--desktop--tile-06.png",
+            "insufficient-coverage--dark--desktop--tile-07.png",
+            "insufficient-coverage--dark--desktop--tile-08.png"
+          ],
+          "reviewedRawSha256": "362f5eadd2672c28644fc12900ab1390df20dee7f2caa916d11eeb19039ac624",
+          "reviewedNormalizedRgbaSha256": "527e822050705cceca744bee4a8cd04d034a01864ca76303247a3388c04d56da"
+        },
+        "screen/insufficient-coverage/dark/mobile": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-insufficient-coverage",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "The single-column dark layout keeps the verdict, exit code and gate effect readable in the first screen, and the explanation of exit 4 wraps cleanly. Blue evidence links and orange error markers have strong contrast on the dark cards, and long filenames break within the card width. The two-line coverage rows remain aligned under a small, dense two-tier header (low). 'Gate triggered by: error' is as confusing here as in the other views (medium).",
+          "reviewArtifactFingerprint": "fb59b5448abb47c215b10fd9879b597a0e9889bac8467791fea6755a0715dd60",
+          "reviewedArtifacts": [
+            "insufficient-coverage--dark--mobile.png",
+            "insufficient-coverage--dark--mobile--tile-01.png",
+            "insufficient-coverage--dark--mobile--tile-02.png",
+            "insufficient-coverage--dark--mobile--tile-03.png",
+            "insufficient-coverage--dark--mobile--tile-04.png",
+            "insufficient-coverage--dark--mobile--tile-05.png",
+            "insufficient-coverage--dark--mobile--tile-06.png",
+            "insufficient-coverage--dark--mobile--tile-07.png",
+            "insufficient-coverage--dark--mobile--tile-08.png",
+            "insufficient-coverage--dark--mobile--tile-09.png",
+            "insufficient-coverage--dark--mobile--tile-10.png",
+            "insufficient-coverage--dark--mobile--tile-11.png",
+            "insufficient-coverage--dark--mobile--tile-12.png",
+            "insufficient-coverage--dark--mobile--tile-13.png",
+            "insufficient-coverage--dark--mobile--tile-14.png",
+            "insufficient-coverage--dark--mobile--tile-15.png"
+          ],
+          "reviewedRawSha256": "14b7fc81ca25c2bb96c223c39eab78590a149a726a4d5384677276c527d6177b",
+          "reviewedNormalizedRgbaSha256": "e5a5f9c23ca0f51e19692027bb201cd1778fbbd77be743169d3184d3a596e05c"
+        },
+        "screen/insufficient-coverage/dark/tablet": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-insufficient-coverage",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "The two-column tiles and facts reflow as in the light theme, and the hero, navigation and finding cards show no overlap or clipping. The muted Note box and the EXPERIMENTAL badge are the dimmest elements but are still readable. The coverage table keeps all seven columns, with layout/widow at 50% against 100% highlighted in orange. The 'Gate triggered by: error' label is the main comprehension weakness (medium).",
+          "reviewArtifactFingerprint": "a8326f6a2f260db289280e3b0f83f0fffd32480be2bc58a5d168786f80b67a8c",
+          "reviewedArtifacts": [
+            "insufficient-coverage--dark--tablet.png",
+            "insufficient-coverage--dark--tablet--tile-01.png",
+            "insufficient-coverage--dark--tablet--tile-02.png",
+            "insufficient-coverage--dark--tablet--tile-03.png",
+            "insufficient-coverage--dark--tablet--tile-04.png",
+            "insufficient-coverage--dark--tablet--tile-05.png",
+            "insufficient-coverage--dark--tablet--tile-06.png",
+            "insufficient-coverage--dark--tablet--tile-07.png",
+            "insufficient-coverage--dark--tablet--tile-08.png",
+            "insufficient-coverage--dark--tablet--tile-09.png"
+          ],
+          "reviewedRawSha256": "be3ed0bb24aef00042dabd9f61dabc9b877cd73f28a2498387907a1d48474e81",
+          "reviewedNormalizedRgbaSha256": "ed40d34cdb8e31b872c8ded7bcecd3a6c838b21d1f5048ddab768f97092a9503"
+        },
+        "screen/insufficient-coverage/light/desktop": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-insufficient-coverage",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "The bordered hero shows 'Not enough was measured', the INCOMPLETE - EXIT 4 badge and 'Build fails (exit 4)' in black on white, and the four summary tiles and four-column facts grid align cleanly. The 64-character configuration hash wraps inside its column, and the 13-row coverage table has right-aligned numbers with layout/widow marked 'Below floor' in rust red. 'Gate triggered by: error' sits awkwardly beside a coverage-caused exit 4 (medium). Remediation text uses only about half of its shaded box and the widow advice ends in a stranded \"}'.\" line (low).",
+          "reviewArtifactFingerprint": "c45e33ec380d31740fba79d8290136615dd567ba4ea89fca3a16cb378b8b4500",
+          "reviewedArtifacts": [
+            "insufficient-coverage--light--desktop.png",
+            "insufficient-coverage--light--desktop--tile-01.png",
+            "insufficient-coverage--light--desktop--tile-02.png",
+            "insufficient-coverage--light--desktop--tile-03.png",
+            "insufficient-coverage--light--desktop--tile-04.png",
+            "insufficient-coverage--light--desktop--tile-05.png",
+            "insufficient-coverage--light--desktop--tile-06.png",
+            "insufficient-coverage--light--desktop--tile-07.png",
+            "insufficient-coverage--light--desktop--tile-08.png"
+          ],
+          "reviewedRawSha256": "9fe5e7b8e9bd1638456822791e1541f4c084e6f52af7ff1bfbe1a903964f013d",
+          "reviewedNormalizedRgbaSha256": "e9d3e671f424477385acb28eb1eeb0b8baf25d65d3a1560ece3d45c8f8bc99e0"
+        },
+        "screen/insufficient-coverage/light/mobile": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-insufficient-coverage",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "At 390 px everything stacks into one column, and the run id, configuration hash and evidence filenames wrap without clipping or horizontal overflow. The coverage table becomes two-line rows with rule and result above the five numbers; the numbers line up under their headers, but the two-tier header is small and dense (low). Finding cards keep their number, severity and page reference clear of each other. 'Gate triggered by: error' remains confusing next to the coverage verdict (medium).",
+          "reviewArtifactFingerprint": "2f80aa57b889677fc7154249490d492aff2e37ea0632eef84ced4b3bd3904015",
+          "reviewedArtifacts": [
+            "insufficient-coverage--light--mobile.png",
+            "insufficient-coverage--light--mobile--tile-01.png",
+            "insufficient-coverage--light--mobile--tile-02.png",
+            "insufficient-coverage--light--mobile--tile-03.png",
+            "insufficient-coverage--light--mobile--tile-04.png",
+            "insufficient-coverage--light--mobile--tile-05.png",
+            "insufficient-coverage--light--mobile--tile-06.png",
+            "insufficient-coverage--light--mobile--tile-07.png",
+            "insufficient-coverage--light--mobile--tile-08.png",
+            "insufficient-coverage--light--mobile--tile-09.png",
+            "insufficient-coverage--light--mobile--tile-10.png",
+            "insufficient-coverage--light--mobile--tile-11.png",
+            "insufficient-coverage--light--mobile--tile-12.png",
+            "insufficient-coverage--light--mobile--tile-13.png",
+            "insufficient-coverage--light--mobile--tile-14.png",
+            "insufficient-coverage--light--mobile--tile-15.png"
+          ],
+          "reviewedRawSha256": "0eef953d00f3b230e3ae81702a387916336305203368b7181b70fac9cc1fa4ac",
+          "reviewedNormalizedRgbaSha256": "07a126ed687661a86eeddd1635d412eab625b83df3d6d5277326e8845f81d857"
+        },
+        "screen/insufficient-coverage/light/tablet": {
+          "status": "pass",
+          "reviewer": "@ClaudeOpus-insufficient-coverage",
+          "reviewedAt": "2026-12-21T22:08:00.790Z",
+          "note": "At 768 px the summary tiles reflow to two by two, the facts to two columns and the section navigation to two rows, with no overflow. Long rule names such as layout/unbreakable-block-too-tall break after the slash in the coverage table, and all seven columns stay readable, although 'No candidates' runs close to the right edge. Long evidence filenames wrap inside their cards. The confusing 'Gate triggered by: error' label (medium) and the stranded \"}'.\" line (low) are also present here.",
+          "reviewArtifactFingerprint": "56e7f500897036a12fb082213f94374d9e99fbcf8395ebb0c5e0886a3c80ee01",
+          "reviewedArtifacts": [
+            "insufficient-coverage--light--tablet.png",
+            "insufficient-coverage--light--tablet--tile-01.png",
+            "insufficient-coverage--light--tablet--tile-02.png",
+            "insufficient-coverage--light--tablet--tile-03.png",
+            "insufficient-coverage--light--tablet--tile-04.png",
+            "insufficient-coverage--light--tablet--tile-05.png",
+            "insufficient-coverage--light--tablet--tile-06.png",
+            "insufficient-coverage--light--tablet--tile-07.png",
+            "insufficient-coverage--light--tablet--tile-08.png",
+            "insufficient-coverage--light--tablet--tile-09.png"
+          ],
+          "reviewedRawSha256": "3d17b69ae92890c1c5fd3138b21989a82a048b70cac72c8bd2eb3bdcbaa2237f",
+          "reviewedNormalizedRgbaSha256": "0f8d33f51812ffb3fd09c7a8cac035e4742e4c8d2759c069cdbc1683c088bb95"
+        }
+      }
     }
   ]
 }
