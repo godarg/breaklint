@@ -61,22 +61,26 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   keep measuring the table, also when a straddling cell's right-aligned text is cut off. A target
   its author positioned off the page, out of the flow and away from the overflow column (a
   screen-reader table or a screen-only chart at `left: -10000px`), is excluded
-  (`rule/target-positioned-off-page`), not declined. `layout/orphaned-continuation-page` still
-  reports a blank page that holds only a 0 px fragment after a copy, or only the continuation of
-  an element positioned off the page.
+  (`rule/target-positioned-off-page`), not declined, and so is one outside an ancestor that clips
+  it (a carousel card beyond an `overflow: hidden` track, a `clip-path`). `layout/orphaned-continuation-page` still
+  reports a blank page that holds only a fragment that paints nothing after a copy, or only the
+  continuation of an element positioned off the page.
 - **Content that printed nowhere ends the run with exit 4** (`env/content-not-printed`, a
   document-level decline; `summary.exitReasons` code `coverage/content-not-printed`), whatever the
   per-rule coverage floors absorb: a record in the flow left in the overflow column, or clipped
   past the page's inline-end edge (a table wider than the page). Before, a one-page `rtl` document
-  missing eight of its paragraphs came back clean. Content under a positioned ancestor, hidden
-  decoration and empty boxes do not count; a tail left on a printed line's baseline does, and is
-  stated beside any exit-3 cause.
+  missing eight of its paragraphs came back clean. Content under a positioned ancestor, content its
+  author clipped, hidden decoration and empty boxes do not count; a tail left on a printed line's
+  baseline does, and is stated beside any exit-3 cause. A stored Snapshot 5–7, which records
+  neither positioned ancestors nor clipping, never ends with it.
 - **Only printed text is judged.** Text inside `<script>`, `<style>`, hidden or fully transparent
   elements and running headers no longer reaches `type/straight-quotes`, `type/spaced-hyphen`,
   `type/short-last-line` or `type/excessive-word-spacing`; text runs are placed by position.
 - **Inline badges** (key caps, inline-block and inline-flex labels) stay in their line, so
-  `type/short-last-line`, `layout/widow` and `layout/orphan` no longer see phantom lines; nor
-  does an absolutely positioned footnote marker or visually-hidden label count as a paragraph line.
+  `type/short-last-line`, `layout/widow` and `layout/orphan` no longer see phantom lines, also not
+  from an image-replacement icon; nor does an absolutely positioned footnote marker or
+  visually-hidden label count as a paragraph line (`type/excessive-word-spacing` still judges a
+  positioned annotation printed on the page).
 - **Stable evidence.** The same document no longer flips between exit 1 and exit 4
   (`coverage/evidence-incomplete`): pages are rasterised with pdf.js's `print` intent, and pixels
   the unmarked PDF also produces are no longer blamed on the evidence overlay. Each evidence
@@ -92,8 +96,10 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   `documents[].evaluations`. Readers accept
   Report 4, 5 and 6. Screen 2, context pack 2, comparison 1 and Configuration Contract 1 are
   unchanged.
-- **Snapshot 8** adds per-fragment paint facts (`BlockRecord.paint`, optional `BlockRecord.painted`);
-  readers accept Snapshot 5–8. A stored snapshot without `paint` declines `layout/empty-box-fragment`
+- **Snapshot 8** adds per-fragment paint facts (`BlockRecord.paint`, optional `BlockRecord.painted`)
+  and optional placement facts (`PageRecord.direction`, `TextLine.outOfFlow`, `TextLine.clipped`,
+  `BlockRecord.outOfFlowAncestor`, `BlockRecord.clipped`, `SvgRecord.outOfFlowAncestor`,
+  `SvgRecord.clipped`); readers accept Snapshot 5–8. A stored snapshot without `paint` declines `layout/empty-box-fragment`
   as `env/block-paint-unavailable`, outside the coverage base; without `painted`, a copy beside the
   page whose element shows no visible line or ink is declined, not excluded. So a stored Snapshot 5–7
   with a moved box without text (an image-only `break-inside: avoid` figure) can now end with exit 4

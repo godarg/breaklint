@@ -5,15 +5,13 @@ not establish. Exit 3 means the checker could not finish; exit 4 that too little
 
 ## Results
 
-- **Every threshold is uncalibrated.** Fixtures show that each rule does what it says; they do not
-  show that what it says is right for your document. Every finding carries `calibrated: false`.
+- **Every threshold is uncalibrated.** Fixtures show that each rule does what it says, not that it
+  is right for your document. Every finding carries `calibrated: false`.
 - **Only two rules fail a build by default**, the two whose boundary is not a chosen number:
   `layout/unbreakable-block-too-tall` and `svg/text-overflows-viewport`.
-- **Remediation advice is untested.** No test shows a suggested change removing its finding; re-run
-  after repairing.
+- **Remediation advice is untested.** Re-run after repairing.
 - **Typography: one language per document,** German or English from `<html lang>` (others
-  unchecked), `de-DE` without one, or `--locale`. Nested text in another `lang` is skipped, not
-  checked in it.
+  unchecked), `de-DE` without one, or `--locale`. Nested text in another `lang` is skipped.
 
 ## Environment
 
@@ -21,9 +19,8 @@ not establish. Exit 3 means the checker could not finish; exit 4 that too little
   guarantee as an interface. Any other resolved version ends with exit 3; no flag overrides it.
 - **macOS and Linux.** Live runs rely on POSIX process groups. On Windows only `--demo` and the rule
   and reporter chain work; no `os` field blocks the install.
-- **Fonts must load.** A missing font changes breaks and can produce phantom findings, so a
-  declared font that fails to load stops the run. Rendering varies across machines;
-  page images are evidence, not a baseline.
+- **Fonts must load.** A declared font that fails to load stops the run: a missing font changes
+  breaks. Rendering varies across machines; page images are evidence, not a baseline.
 - **Images.** A failed image decode is tolerated only when the HTML declares a positive `width` and
   `height` and the rendered box matches both; anything else stops the run.
 - **Time and memory.** One document may take 600000 ms by default (`--document-timeout-ms`,
@@ -54,12 +51,14 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
   Paged.js can silently lose content in both cases.
 - **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
   excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older
-  stored snapshot's textless copy too); in-flow text or ink printed nowhere or clipped: exit 4
-  (`env/content-not-printed`). Lost middles and wrapper parts pass for copies; an image or
-  text-less SVG left beside its printed wrapper goes undetected. Table rows there: exit 3; copied
-  responsive figures: declined. `rtl` pages bind no evidence. Positioned content off the page
-  elsewhere: excluded (`rule/target-positioned-off-page`). Lines outside their element's box are
-  never claimed lost.
+  stored snapshot's textless copy too); in-flow text or ink printed nowhere or cut at the page
+  edge: exit 4 (`env/content-not-printed`). A legacy Snapshot 5–7 never ends with
+  `env/content-not-printed`: it records no positioned ancestors or clipping. Lost middles and
+  wrapper parts pass for copies; an image or text-less SVG left beside its printed wrapper goes
+  undetected. Table rows there: exit 3; copied responsive figures: declined. `rtl` pages bind no
+  evidence. Content positioned off the page elsewhere or outside an ancestor that clips it
+  (`overflow`, `clip-path`) is excluded (`rule/target-positioned-off-page`); neither it nor lines
+  outside their element's box are claimed lost.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a
   block split into three or more pieces, or into two after Paged.js moved it; otherwise one split
   in two is reported only if its first piece alone exceeds the page.
@@ -91,10 +90,10 @@ Screen checks are uncalibrated; start in report mode.
   than of shadows and box colours), capture drift, a font timeout or a truncated inventory.
 - **Overflow** is measured on HTML boxes; SVG text is judged against its viewport, and clipping
   by an HTML ancestor is still reported.
-- **Small text and touch targets** are measured in CSS pixels; scaling through an SVG `viewBox` or
-  a transform is not taken into account.
-- **Overlap between siblings** is off by default (`geometry.rules.siblingOverlap`), because
-  intentional layering is common.
+- **Small text and touch targets** are measured in CSS pixels; `viewBox` or transform scaling is
+  ignored.
+- **Overlap between siblings** is off by default (`geometry.rules.siblingOverlap`): intentional
+  layering is common.
 - **Source locations** point to a verified build container at best, never a JSX line.
 
 ## Repair comparison
