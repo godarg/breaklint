@@ -1798,4 +1798,67 @@ describe("positioned ancestors, ink, row evidence and witness agreement (fifth r
     }
   });
 
+  it("judges a table's records by rows: text clipped in a cell that straddles the page edge is the cell's loss", () => {
+    // A two-page table whose right-hand cell straddles the page edge, its right-aligned text entirely
+    // past it. Red before: the table's continuation record had that text as a part beside the page,
+    // was placed outside it, the header rule's finding was withdrawn, and the loss was called the
+    // overflow column.
+    const W = 1100;
+    const cell = (sid: string, x: number, y: number, width: number, tag = "td") => ({ sid, tag, text: sid, colSpan: 1, rowSpan: 1, box: box(x, y, width, 24), visible: true });
+    const y1 = top(1) + 900, y2 = top(2) + 52.91;
+    const row = (sid: string, y: number, tag = "td") => ({ sid, cells: [cell(`${sid}-a`, 44.84, y, 600, tag), cell(`${sid}-b`, 644.84, y, 500, tag)] });
+    const fragments = [
+      { page: 1, flowReason: null, visible: true, box: box(44.84, y1, W, 48), rows: [row("h", y1, "th"), row("r1", y1 + 24)] },
+      { page: 2, flowReason: null, visible: true, box: box(44.84, y2, W, 24), rows: [row("r2", y2)] },
+    ];
+    const table = (n: number, pageNumber: number, at: Box): BlockRecord => ({ ...block("s-t", n, 2, pageNumber, at), tag: "table", display: "table", lines: null });
+    const tr = (sid: string, pageNumber: number, y: number): BlockRecord => ({ ...block(sid, 0, 1, pageNumber, box(44.84, y, W, 24)), tag: "tr", display: "table-row", lines: null });
+    const td = (sid: string, pageNumber: number, y: number): BlockRecord => block(sid, 0, 1, pageNumber, box(644.84, y, 500, 24));
+    const records = [table(0, 1, fragments[0]!.box), tr("s-h", 1, y1), tr("s-r1", 1, y1 + 24), td("s-r1-b", 1, y1 + 24),
+      table(1, 2, fragments[1]!.box), tr("s-r2", 2, y2), td("s-r2-b", 2, y2)];
+    // The right-aligned figure in each right-hand cell lies past the page edge (793.69), inside its cell.
+    const figure = (of: BlockRecord, y: number) => textLine(of, 0, box(1040, y + 4, 90, 16));
+    const lines = records.flatMap((record) => {
+      const y = record.box.y;
+      if (record.tag === "table") return [];
+      return [figure(record, y)];
+    });
+    const tableLines = [figure(records[0]!, y1 + 24), figure(records[4]!, y2)];
+    const snap = snapshot([page(1), page(2, { isLast: true })], records, [...lines, ...tableLines]);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"],
+      rows: ["h", "r1", "r2"].map((sid) => ({ sid, cells: ["a", "b"].map((side) =>
+        ({ sid: `${sid}-${side}`, tag: sid === "h" ? "th" : "td", text: `${sid}-${side}`, colSpan: 1, rowSpan: 1 })) })), fragments }] };
+    const placement = pagePlacement(snap);
+    for (const record of records.filter((r) => r.tag !== "td")) assert.equal(placement.of(record), "page", record.nodeKey);
+    const report = judgeWith(snap, "layout/table-header-not-repeated");
+    assert.deepEqual(report.findings.map((f) => `${f.ruleId}@${f.target.nodeKey}`), ["layout/table-header-not-repeated@bl:s-t:1"]);
+    // The clipped figures are the cells' loss, and they lie just past the edge: clipped, not the overflow column.
+    assert.deepEqual(lostKeys(snap), ["bl:s-r1-b:0:clipped", "bl:s-r2-b:0:clipped"]);
+  });
+
+  it("does not take a zero SVG viewport at the origin for an SVG beside a later page", () => {
+    // Red before: a 0x0 viewport touches page 1 and no later page, so the same SVG was on the page on
+    // page 1 and outside it on page 2.
+    const zero = { ...chart("svg:z", 2, 0, "s-z"), viewportScreen: box(0, 0, 0, 0) };
+    const snap = snapshot([page(1), page(2, { isLast: true })], [], [], [zero]);
+    assert.equal(pagePlacement(snap).target("svg-text", "svg:z")?.placement, "page");
+  });
+
+  it("excludes a wrapper's line inside an SVG copy beside the page even when its element prints on no later page", () => {
+    // A section that ends on page 1 holds an inline chart whose copy lies beside page 1; the chart
+    // printed on page 2 (shared label source id). Red before: the copy's label made the printed
+    // section partly off its page and the run ended with exit 4.
+    const section: BlockRecord = { ...block("s-sec", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)), tag: "section", display: "block" };
+    const copy = chart("svg:copy", 1, RESIDUE_X, "s-label");
+    const printed = chart("svg:printed", 2, 60, "s-label");
+    const heading = textLine(section, 0, box(44.84, top(1) + 60, 300, 20));
+    const label = textLine(section, 1, copy.texts[0]!.boxScreen);
+    const snap = snapshot([page(1), page(2, { isLast: true })], [section], [heading, label], [copy, printed]);
+    assert.equal(pagePlacement(snap).of(section), "page");
+    assert.deepEqual(lostKeys(snap), []);
+    // Control: without the printed twin the chart beside the page is no copy, and its label is a part.
+    const alone = snapshot([page(1), page(2, { isLast: true })], [section], [heading, label], [copy]);
+    assert.equal(pagePlacement(alone).of(section), "outside-page");
+  });
+
 });

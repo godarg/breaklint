@@ -24,11 +24,14 @@
  *   - tests/fixtures/wide-table-clipped.html: a table wider than the page prints every row with its
  *     right-hand columns clipped; the table rules keep their findings and the clipping is reported.
  *   - tests/fixtures/svg-residue-wrapper.html: an inline SVG chart's copy beside the page does not make
- *     the section that holds it, and printed its heading, partly off its page.
+ *     the section that holds it, and printed its heading, partly off its page — even without the
+ *     later witness of the section's own records.
  *   - tests/fixtures/rtl-overflow-baseline.html: a tail Paged.js left beside the page on the same
  *     baseline as the printed head stays a line of its own; the run ends with exit 4.
  *   - tests/fixtures/offscreen-block-child.html: paragraphs under a visually-hidden wrapper and an
  *     off-canvas panel, beside an ltr page, are not claimed lost.
+ *   - tests/fixtures/wide-table-straddle.html: right-aligned amounts clipped past the page edge in
+ *     cells that straddle it keep the table measured; the cells report the clipping.
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -64,6 +67,7 @@ const SVG_WRAPPER_FIXTURE = "tests/fixtures/svg-residue-wrapper.html";
 const NOTE_END_FIXTURE = "tests/fixtures/offscreen-note-end.html";
 const BASELINE_FIXTURE = "tests/fixtures/rtl-overflow-baseline.html";
 const BLOCK_CHILD_FIXTURE = "tests/fixtures/offscreen-block-child.html";
+const STRADDLE_TABLE_FIXTURE = "tests/fixtures/wide-table-straddle.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -93,6 +97,7 @@ describe("targets outside their page, live", () => {
   let noteEnd: DocumentInput | null = null;
   let baseline: DocumentInput | null = null;
   let blockChild: DocumentInput | null = null;
+  let straddleTable: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -101,7 +106,8 @@ describe("targets outside their page, live", () => {
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
     result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE, RTL_LOST_FIXTURE,
-      RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE, NOTE_END_FIXTURE, BASELINE_FIXTURE, BLOCK_CHILD_FIXTURE].map((fixture) => join(REPO, fixture)), {
+      RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE, NOTE_END_FIXTURE, BASELINE_FIXTURE, BLOCK_CHILD_FIXTURE,
+      STRADDLE_TABLE_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -122,6 +128,7 @@ describe("targets outside their page, live", () => {
     noteEnd = result.documents[9] ?? null;
     baseline = result.documents[10] ?? null;
     blockChild = result.documents[11] ?? null;
+    straddleTable = result.documents[12] ?? null;
   });
 
   after(() => {
@@ -132,7 +139,8 @@ describe("targets outside their page, live", () => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
-    for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper, noteEnd, baseline, blockChild]) {
+    for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper, noteEnd, baseline, blockChild,
+      straddleTable]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -363,6 +371,16 @@ describe("targets outside their page, live", () => {
       assert.equal(coverage.measured, coverage.candidates, id);
     }
     assert.equal(report.verdict, "clean");
+    // Without the section's later records — no later witness of its own — the copy's label is
+    // still no part of it: the label lies inside an SVG copy beside the page, whose twin printed
+    // later. Red before (fifth review round): the section was placed outside the page and lost.
+    const section = sections.find((record) => {
+      const pageBox = snapshot.pages.find((p) => p.pageNumber === record.page)!.pageBox!;
+      return snapshot.textLines.some((line) => line.blockKey === record.nodeKey && line.visible && line.box.x > pageBox.x + pageBox.width);
+    })!;
+    const alone = { ...snapshot, blocks: snapshot.blocks.filter((block) => !(block.sid === section.sid && block.page > section.page)) };
+    assert.equal(pagePlacement(alone).of(section), "page");
+    assert.deepEqual(pagePlacement(alone).lost, []);
   });
 
   it("keeps a tail left beside the page on the printed head's baseline a line of its own, and ends with exit 4", (t) => {
@@ -412,6 +430,36 @@ describe("targets outside their page, live", () => {
     const report = judge(blockChild!);
     assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/content-not-printed"), []);
     assert.notEqual(report.exitReason, "env/content-not-printed");
+  });
+
+  it("keeps a wide table measured when right-aligned amounts are clipped in cells that straddle the page edge", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = straddleTable?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const table = snapshot.tableIndex?.tables.find((item) => item.fragments.length === 3);
+    assert.ok(table, `no table over three pages: ${JSON.stringify(snapshot.tableIndex?.tables.map((item) => item.fragments.length))}`);
+    // Premise: on every page, an amount cell straddles the page edge and its text lies entirely past it.
+    for (const fragment of table.fragments) {
+      const pageBox = snapshot.pages.find((p) => p.pageNumber === fragment.page)!.pageBox!;
+      const edge = pageBox.x + pageBox.width;
+      const straddling = snapshot.blocks.filter((block) => block.page === fragment.page && block.tag === "td" && block.box.x < edge && block.box.x + block.box.width > edge);
+      assert.ok(straddling.length > 0, `page ${fragment.page}: no amount cell straddles the page edge`);
+      assert.ok(straddling.every((cell) => snapshot.textLines.some((line) => line.blockKey === cell.nodeKey && line.visible && line.box.x > edge)),
+        `page ${fragment.page}: an amount is no longer past the page edge`);
+    }
+    const placement = pagePlacement(snapshot);
+    for (const block of snapshot.blocks.filter((item) => ["table", "thead", "tbody", "tr"].includes(item.tag))) {
+      assert.equal(placement.of(block), "page", `${block.tag} ${block.nodeKey} on page ${block.page}`);
+    }
+    const report = judge(straddleTable!);
+    const tableFindings = report.findings.filter((finding) => finding.ruleId.startsWith("layout/table-")).map((finding) => `${finding.ruleId}@${finding.page}`).sort();
+    assert.deepEqual(tableFindings, [
+      "layout/table-column-drift@2", "layout/table-column-drift@3",
+      "layout/table-header-not-repeated@2", "layout/table-header-not-repeated@3",
+    ]);
+    assert.ok(placement.lost.length > 0 && placement.lost.every((entry) => ["td", "th"].includes(entry.block.tag) && entry.where === "clipped"),
+      JSON.stringify(placement.lost.map((entry) => `${entry.block.tag}:${entry.where}`)));
+    assert.equal(report.exitReason, "env/content-not-printed");
   });
 
   it("does not take a margin note positioned beside an ltr page, on the inline-end side, for a part lost there", (t) => {

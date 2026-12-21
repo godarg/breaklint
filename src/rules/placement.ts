@@ -74,7 +74,10 @@
  * (`env/table-structure-unsupported`). A line of a block record that lies inside another record
  * entirely beside the same page belongs to that record (a copy or lost content nested in a
  * wrapper), which is placed and judged on its own; it does not make the wrapper partly off. Nor
- * does a line whose text sits under a positioned element (`TextLine.outOfFlow`), nor — when the
+ * does a line inside an SVG copy beside the page (an inline chart whose twin printed later), nor —
+ * for any record but a table cell — a line inside a table row that touches the page: a table and
+ * the records around it are judged by rows, and text clipped at the page edge is its cell's loss.
+ * Nor does a line whose text sits under a positioned element (`TextLine.outOfFlow`), nor — when the
  * record's element has a witness on a strictly later page — any line outside the page box: the
  * copy of content without a record of its own (an inline SVG, a custom element), THE ORDER again.
  * A table fragment's rows are not excused that way: the table rules measure every row of it; a row
@@ -412,14 +415,81 @@ function offPageBoxes(snapshot: Snapshot): Map<number, { nodeKey: string; box: B
   return byPage;
 }
 
+const SVG_PLACEMENTS = new WeakMap<Snapshot, Map<string, { placement: Placement; printed: number }>>();
+/**
+ * The placement of every SVG root, by its node key; computed once per snapshot. An SVG whose
+ * viewport (a box of positive size) lies entirely outside its page box is a copy when an SVG on a
+ * page of a strictly LATER page shares one of its text source ids (`sourceAddressKey`), and outside
+ * the page otherwise. A zero viewport at the origin is no position: it touches the page box of
+ * page 1 and of no later page.
+ */
+function svgPlacements(snapshot: Snapshot): Map<string, { placement: Placement; printed: number }> {
+  let byKey = SVG_PLACEMENTS.get(snapshot);
+  if (byKey === undefined) {
+    const pageBoxes = pageBoxesOf(snapshot);
+    const offSvg = new Set<string>();
+    for (const svg of snapshot.svg) {
+      const pageBox = pageBoxes.get(svg.page);
+      if (pageBox && hasLayoutBox(svg.viewportScreen) && disjoint(svg.viewportScreen, pageBox)) offSvg.add(svg.nodeKey);
+    }
+    const svgTextSids = (svg: Snapshot["svg"][number]) => svg.texts.map((text) => text.sourceAddressKey).filter((sid): sid is string => !!sid);
+    byKey = new Map();
+    for (const svg of snapshot.svg) {
+      if (!offSvg.has(svg.nodeKey)) {
+        byKey.set(svg.nodeKey, { placement: "page", printed: 1 });
+        continue;
+      }
+      const sids = new Set(svgTextSids(svg));
+      const printed = snapshot.svg.filter((other) => !offSvg.has(other.nodeKey) && copyWitnessed(svg.page, [other.page]) &&
+        svgTextSids(other).some((sid) => sids.has(sid))).length;
+      byKey.set(svg.nodeKey, { placement: printed > 0 ? "overflow-residue" : "outside-page", printed });
+    }
+    SVG_PLACEMENTS.set(snapshot, byKey);
+  }
+  return byKey;
+}
+
+/** The tags of the records of a table's cells, which report text clipped at the page edge themselves. */
+const CELL_TAGS = new Set(["td", "th"]);
+
+const ON_PAGE_ROWS = new WeakMap<Snapshot, Map<number, Box[]>>();
+/** The boxes of the table-row records that touch their page box, by page; indexed once per snapshot. */
+function onPageRows(snapshot: Snapshot): Map<number, Box[]> {
+  let byPage = ON_PAGE_ROWS.get(snapshot);
+  if (byPage === undefined) {
+    byPage = new Map();
+    const pageBoxes = pageBoxesOf(snapshot);
+    for (const block of snapshot.blocks) {
+      const pageBox = pageBoxes.get(block.page);
+      if (block.tag !== "tr" || pageBox === undefined || !hasLayoutBox(block.box) || disjoint(block.box, pageBox)) continue;
+      byPage.set(block.page, [...(byPage.get(block.page) ?? []), block.box]);
+    }
+    ON_PAGE_ROWS.set(snapshot, byPage);
+  }
+  return byPage;
+}
+
 /**
  * A block record's evidence before the later-witness excuse: its printed box, its paint, and its
- * visible in-flow lines as its parts, less those inside another record entirely beside the page.
+ * visible in-flow lines as its parts, less those inside another record entirely beside the page or
+ * inside an SVG copy beside it (`svgPlacements`: an inline chart whose twin printed later, which
+ * the SVG rules settle on their own), and — for any record but a table cell — less those inside a
+ * table row that touches the page. A table and the records around it are judged by ROWS, like a
+ * table fragment (`tableFragmentEvidence`): a row that touches the page printed, and text of it
+ * clipped at the page edge (a right-aligned number in a cell wider than the space left) is lost by
+ * its cell's record, not by the table, its body, its row or a wrapper. Judging the table by that
+ * text placed a wide table's continuation outside the page and withdrew its true
+ * `layout/table-header-not-repeated` and `layout/table-column-drift` findings.
  */
 function ownBlockEvidence(snapshot: Snapshot, block: BlockRecord): PrintEvidence {
-  const beside = (offPageBoxes(snapshot).get(block.page) ?? []).filter((other) => other.nodeKey !== block.nodeKey);
+  const beside = (offPageBoxes(snapshot).get(block.page) ?? []).filter((other) => other.nodeKey !== block.nodeKey).map((other) => other.box);
+  const svgPlacement = svgPlacements(snapshot);
+  for (const svg of snapshot.svg) {
+    if (svg.page === block.page && svgPlacement.get(svg.nodeKey)?.placement === "overflow-residue") beside.push(svg.viewportScreen);
+  }
+  const rows = CELL_TAGS.has(block.tag) ? [] : onPageRows(snapshot).get(block.page) ?? [];
   const parts = linesOfBlock(snapshot, block.nodeKey).filter((line) => line.outOfFlow !== true).map((line) => line.box)
-    .filter((part) => !beside.some((other) => !disjoint(part, other.box)));
+    .filter((part) => !beside.some((other) => !disjoint(part, other)) && !rows.some((row) => contains(row, part)));
   return { page: block.page, geometry: renderedBox(snapshot, block), paint: blockPaint(snapshot, block), parts };
 }
 
@@ -651,23 +721,7 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
 
   // SVG roots, by their viewport. Their text targets carry source ids (`sourceAddressKey`); a copy
   // shares them with the SVG that printed.
-  const offSvg = new Set<string>();
-  for (const svg of snapshot.svg) {
-    const pageBox = pageBoxes.get(svg.page);
-    if (pageBox && disjoint(svg.viewportScreen, pageBox)) offSvg.add(svg.nodeKey);
-  }
-  const svgTextSids = (svg: Snapshot["svg"][number]) => svg.texts.map((text) => text.sourceAddressKey).filter((sid): sid is string => !!sid);
-  const svgByKey = new Map<string, { placement: Placement; printed: number }>();
-  for (const svg of snapshot.svg) {
-    if (!offSvg.has(svg.nodeKey)) {
-      svgByKey.set(svg.nodeKey, { placement: "page", printed: 1 });
-      continue;
-    }
-    const sids = new Set(svgTextSids(svg));
-    const printed = snapshot.svg.filter((other) => !offSvg.has(other.nodeKey) && copyWitnessed(svg.page, [other.page]) &&
-      svgTextSids(other).some((sid) => sids.has(sid))).length;
-    svgByKey.set(svg.nodeKey, { placement: printed > 0 ? "overflow-residue" : "outside-page", printed });
-  }
+  const svgByKey = svgPlacements(snapshot);
 
   const result: PagePlacement = {
     of: (block) => placementByKey.get(block.nodeKey) ?? "page",
