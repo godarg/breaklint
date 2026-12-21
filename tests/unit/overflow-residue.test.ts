@@ -258,7 +258,9 @@ describe("targets outside their page", () => {
     assert.deepEqual([tall.candidates, tall.measured, tall.ok], [1, 0, false]);
     assert.ok(report.notMeasured.some((n) => n.ruleId === "layout/unbreakable-block-too-tall" && n.reason === "env/target-outside-page" && n.count === 1));
     assert.equal(report.verdict, "insufficient-coverage");
-    assert.match(report.exitReason ?? "", / below its coverage floor$/u);
+    // The figure and the cell printed on no page: the document-level decline decides, before any floor.
+    assert.equal(report.exitReason, "env/content-not-printed");
+    assert.deepEqual(report.notMeasured.filter((n) => n.reason === "env/content-not-printed").map((n) => `${n.scope}:${n.ruleId}:${n.count}`), ["document:null:3"]);
   });
 
   it("withdraws a decline a rule had counted on a copy", () => {
@@ -1577,6 +1579,8 @@ describe("only a part in the overflow column is lost beside the page (sixth audi
  *   - P1/P3: in `dir=rtl` the overflow column lies to the LEFT of the page (lost records at x =
  *     -1520 px beside a page box at x = 198), and text an author moves off the screen lies to the
  *     right. The side is the fragmentainer's inline end (`PageRecord.direction`).
+ *   - P2: content that printed nowhere was declined rule by rule and absorbed by the 0.5 coverage
+ *     floors: eight paragraphs missing from a one-page PDF came back clean.
  */
 describe("the overflow column's side, lost content and clipped columns (seventh audit round)", () => {
   const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
@@ -1603,7 +1607,7 @@ describe("the overflow column's side, lost content and clipped columns (seventh 
     assert.equal(judgePrint(ltr, { page: 1, geometry: box(50, top(1) + 300, 600, 60), paint: "painted", parts: [box(RESIDUE_X, top(1) + 52.91, 614, 20)] }).partlyOff, true);
   });
 
-  it("places a list item whose tail lies left of its rtl page outside the page", () => {
+  it("places a list item whose tail lies left of its rtl page outside the page, and the run is not clean", () => {
     // The measured repro (rtl-straddle2.html): one page, the li's head on it, its tail beside it to the left.
     const paragraphs = Array.from({ length: 3 }, (_, i) => prose(block(`s-p${i}`, 0, 1, 1, box(RTL_X + 75.59, top(1) + 75.59 + i * 60, 642.5, 40))));
     const item: BlockRecord = { ...prose(block("s-li", 0, 1, 1, box(RTL_RESIDUE_X, top(1) + 75.59, RTL_X + 718 - RTL_RESIDUE_X, 900), { lines: [0, 1, 2] })), tag: "li", display: "list-item" };
@@ -1615,6 +1619,9 @@ describe("the overflow column's side, lost content and clipped columns (seventh 
     ];
     const snap = snapshot([rtlPage(1, { isLast: true })], [...paragraphs, item], lines);
     assert.equal(pagePlacement(snap).of(item), "outside-page");
+    const report = run(snap);
+    assert.equal(report.verdict, "insufficient-coverage");
+    assert.equal(report.exitReason, "env/content-not-printed");
     // Control: the same page read as ltr (a snapshot without the direction) never looks left.
     const { direction: _, ...ltrPage } = rtlPage(1, { isLast: true });
     const legacy = snapshot([ltrPage], [...paragraphs, item], lines);
@@ -1628,6 +1635,44 @@ describe("the overflow column's side, lost content and clipped columns (seventh 
     assert.equal(pagePlacement(snapshot([page(1, { isLast: true })], [paragraph], lines)).of(paragraph), "page");
     const inFlow = lines.map(({ outOfFlow: _, ...l }) => l);
     assert.equal(pagePlacement(snapshot([page(1, { isLast: true })], [paragraph], inFlow)).of(paragraph), "outside-page");
+  });
+
+  it("ends a run whose paragraphs printed nowhere with exit 4, whatever the coverage floors absorb", () => {
+    // rtl-18.html: 18 paragraphs, 1 page, 8 of them in the overflow column. short-last-line measured 10 of 18: above its floor.
+    const printed = Array.from({ length: 10 }, (_, i) => prose(block(`s-p${i}`, 0, 1, 1, box(RTL_X + 75.59, top(1) + 75.59 + i * 90, 642.5, 80), { lines: [0, 1] })));
+    const lost = Array.from({ length: 8 }, (_, i) => prose(block(`s-q${i}`, 0, 1, 1, box(RTL_RESIDUE_X, top(1) + 75.59 + i * 90, 642.5, 80), { lines: [0, 1] })));
+    const lines = [...printed, ...lost].flatMap((p) => [textLine(p, 0, box(p.box.x, p.box.y, 642.5, 20)), textLine(p, 1, box(p.box.x + 500, p.box.y + 20, 100, 20))]);
+    const snap = snapshot([rtlPage(1, { isLast: true })], [...printed, ...lost], lines);
+    const placement = pagePlacement(snap);
+    assert.deepEqual(placement.lost.map((item) => `${item.block.sid}:${item.where}`), lost.map((p) => `${p.sid}:overflow-column`));
+    const report = run(snap);
+    assert.equal(report.coverage["type/short-last-line"]?.ok, true, "the premise: the floor absorbs the eight declines");
+    assert.equal(report.verdict, "insufficient-coverage");
+    assert.equal(exitCodeFor(report.verdict), 4);
+    assert.equal(report.exitReason, "env/content-not-printed");
+    const row = report.notMeasured.find((n) => n.reason === "env/content-not-printed");
+    assert.deepEqual([row?.scope, row?.ruleId, row?.count], ["document", null, 8]);
+    assert.match(row?.detail ?? "", /8 left in the paginator's overflow column/u);
+  });
+
+  it("raises no document-level decline for decoration moved off the page on purpose", () => {
+    const paragraph = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 40)));
+    // An absolutely positioned toast beside the page, a paragraph inside an off-canvas menu, a
+    // visually-hidden heading to the left, and one hidden at opacity 0 in the overflow column.
+    const toast: BlockRecord = { ...prose(block("s-toast", 0, 1, 1, box(PAGE_W + 400, top(1) + 60, 300, 40))), position: "absolute" };
+    const menu: BlockRecord = { ...prose(block("s-nav", 0, 1, 1, box(PAGE_W + 20, top(1), 300, 600))), tag: "nav", position: "fixed" };
+    const inMenu = prose(block("s-navp", 0, 1, 1, box(PAGE_W + 30, top(1) + 20, 280, 40)));
+    const hidden: BlockRecord = { ...prose(block("s-sr", 0, 1, 1, box(-10000, top(1) + 60, 300, 40))), tag: "h2" };
+    const faded: BlockRecord = { ...prose(block("s-fade", 0, 1, 1, box(RESIDUE_X, top(1) + 60, 300, 40))), painted: false };
+    const blocks = [paragraph, toast, menu, inMenu, hidden, faded];
+    const snap = snapshot([page(1, { isLast: true })], blocks, blocks.filter((b) => b !== faded).map(line));
+    assert.deepEqual(pagePlacement(snap).lost, []);
+    const report = run(snap);
+    assert.deepEqual(report.notMeasured.filter((n) => n.reason === "env/content-not-printed"), []);
+    assert.notEqual(report.exitReason, "env/content-not-printed");
+    // Control: the paragraph in the menu, out of the menu, lies beside the page in the flow.
+    const loose = snapshot([page(1, { isLast: true })], [paragraph, inMenu], [paragraph, inMenu].map(line));
+    assert.deepEqual(pagePlacement(loose).lost.map((item) => `${item.block.sid}:${item.where}`), ["s-navp:clipped"]);
   });
 
   it("refuses a snapshot whose direction or out-of-flow flag is malformed", () => {

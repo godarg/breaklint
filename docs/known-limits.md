@@ -48,16 +48,16 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
 - **Footnotes.** Paged.js footnotes end the run with exit 3: per-run identifiers make the control
   run differ.
 - **Margin boxes and fixed elements.** Nothing printed in a page margin box (running headers and
-  footers) is measured by block, line or page rules, and `position: fixed` elements are not
-  measured at all.
+  footers) is measured by block, line or page rules; `position: fixed` elements are not
+  measured.
 - **Multi-column bodies and `display: contents` headings.** A print `column-count` or
   `column-width` on `body`, or a non-empty heading with `display: contents`, ends with exit 3:
   Paged.js can silently lose content in both cases.
-- **Content the paginator could not place** (beside the page; left of it in `rtl`): copies of
-  what printed later are excluded (`rule/overflow-residue`), the rest declined
-  (`env/target-outside-page`; an older stored snapshot's textless copy too); a lost middle passes
-  for a copy. Table rows there: exit 3. A responsive figure copied beside its page: declined. `rtl`
-  pages bind no evidence.
+- **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
+  excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older
+  stored snapshot's textless copy too); in-flow content printed nowhere or clipped: exit 4
+  (`env/content-not-printed`). Lost middles pass for copies. Table rows there: exit 3; copied
+  responsive figures: declined. `rtl` pages bind no evidence.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a
   block split into three or more pieces. A block split into exactly two pieces is reported only if
   the first piece alone exceeds the page.

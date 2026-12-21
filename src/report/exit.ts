@@ -78,6 +78,7 @@ function phrase(reason: ExitReason): string {
     case "coverage/no-rule-measured": return `no rule measured a candidate${where}`;
     case "coverage/evidence-incomplete": return `evidence unbound on ${plural(reason.count, "page")}${where}`;
     case "coverage/empty-input": return `empty document${where}`;
+    case "coverage/content-not-printed": return `${plural(reason.count, "block")} printed on no page${where}`;
     case "coverage/no-input": return "no input document";
     default:
       if (reason.code.startsWith("gate/")) return `${plural(reason.count, `${reason.code.slice(5)} finding`)} of ${reason.ruleId}${where}`;

@@ -33,6 +33,7 @@ import { LOCALE_AUTO, resolveDocumentLocale } from "./locale.ts";
 import type { Rule, RuleOptions } from "./rule.ts";
 import { aggregateNotMeasured } from "./rule.ts";
 import { pagePlacement, settlePlacement } from "../rules/placement.ts";
+import type { LostContent } from "../rules/placement.ts";
 import type {
   DocumentReport,
   DocumentRenderArtifact,
@@ -249,8 +250,15 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
     if (result.measured > 0) measuredRuleIds.push(rule.id);
   }
 
+  // Content that printed nowhere is a fact about the document, not about one rule: its records are
+  // declined rule by rule (`env/target-outside-page`), and a coverage floor of 0.5 absorbed eight
+  // paragraphs missing from a one-page PDF. It ends the run with exit 4 on its own.
+  const lost = stampMatches && missingFields.length === 0 ? pagePlacement(snapshot).lost : [];
+  if (lost.length > 0) documentNotMeasured.push(contentNotPrinted(lost));
+
   const verdict = documentVerdict({
     infrastructure,
+    contentNotPrinted: lost.length,
     coverage,
     measuredRuleCount: measuredRuleIds.length,
     findings,
@@ -370,7 +378,8 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
         files: snapshot.source.files ?? [],
       },
       verdict,
-      exitReason: exitReasonFor(verdict, infrastructure, coverage, measuredRuleIds.length, evidenceCoverage),
+      exitReason: lost.length > 0 && verdict === "insufficient-coverage" ? "env/content-not-printed"
+        : exitReasonFor(verdict, infrastructure, coverage, measuredRuleIds.length, evidenceCoverage),
       pages: snapshot.pages.length,
       coverage,
       findings,
@@ -405,8 +414,25 @@ function evidenceCoverageFor(input: DocumentInput): DocumentEvidenceCoverage | u
   };
 }
 
+/** The document-level decline for content that printed nowhere, with where it lies and on which pages. */
+function contentNotPrinted(lost: readonly LostContent[]): NotMeasured {
+  const pages = [...new Set(lost.map((item) => item.block.page))].sort((a, b) => a - b);
+  const shown = pages.length > 8 ? `${pages.slice(0, 8).join(", ")} and ${pages.length - 8} more` : pages.join(", ");
+  const column = lost.filter((item) => item.where === "overflow-column").length;
+  const clipped = lost.length - column;
+  const parts = [
+    column > 0 ? `${column} left in the paginator's overflow column (Paged.js could not place them)` : null,
+    clipped > 0 ? `${clipped} beyond the page's inline-end edge, clipped (wider than the page)` : null,
+  ].filter((part): part is string => part !== null);
+  return {
+    scope: "document", ruleId: null, reason: "env/content-not-printed", target: null, count: lost.length,
+    detail: `${lost.length} block${lost.length === 1 ? "" : "s"} printed on no page: ${parts.join("; ")}; page${pages.length === 1 ? "" : "s"} ${shown}`,
+  };
+}
+
 function documentVerdict(input: {
   infrastructure: InfraEvent[];
+  contentNotPrinted: number;
   coverage: Record<string, RuleCoverage>;
   measuredRuleCount: number;
   findings: Finding[];
@@ -416,6 +442,7 @@ function documentVerdict(input: {
   // Not every infrastructure event means exit 3. `NON_FATAL_INFRA_EVENT_KINDS` names the narrow
   // that do not, each for a reason the contract states; everything else does.
   if (input.infrastructure.some((e) => isFatalInfra(e))) return "infrastructure";
+  if (input.contentNotPrinted > 0) return "insufficient-coverage";
   if (input.evidenceCoverage?.required && input.evidenceCoverage.status !== "complete") return "insufficient-coverage";
   if (input.measuredRuleCount === 0) return "insufficient-coverage";
   if (Object.values(input.coverage).some((c) => !c.ok)) return "insufficient-coverage";

@@ -35,6 +35,13 @@ export const ENV_IDS = [
    * counted against coverage.
    */
   "env/target-outside-page",
+  /**
+   * Document-level (scope `document`, no rule): content of the document printed nowhere — a record
+   * in the flow that Paged.js left in an overflow column or that lies beyond the page's inline-end
+   * edge, clipped (`PagePlacement.lost`, src/rules/placement.ts). The run ends with exit 4 whatever
+   * the per-rule coverage floors say: a document whose content went missing must not come back clean.
+   */
+  "env/content-not-printed",
   /** A collector projection supplied unusable geometry; never report it as a clean measurement. */
   "env/invalid-measurement",
   "env/figure-index-unavailable",

@@ -81,6 +81,15 @@
  * size is not one: Paged.js puts nothing there, and taking it for lost content declined ordinary
  * documents.
  *
+ * LOST CONTENT (`PagePlacement.lost`). An `outside-page` record is declined rule by rule, and a
+ * coverage floor of 0.5 absorbed eight paragraphs missing from a one-page PDF. So every record that
+ * printed nowhere — in the flow (not absolutely or fixed positioned, not inside an off-page record
+ * that is), painted or of unknown paint, and either `partlyOff` or entirely beyond its page box's
+ * inline-end edge, level with the page — is also listed here, and the engine ends the run with exit
+ * 4 (`env/content-not-printed`), whatever the floors say. That covers residue Paged.js stopped on
+ * and the columns of a table wider than the page, clipped at its edge. Content moved to the
+ * inline-start side, above or below the page was moved there on purpose and is not listed.
+ *
  * Unknown is never a witness. Where the evidence is missing or ambiguous — paint unknown, no
  * geometry, no page box, or two sources about one element that disagree (a table's block records
  * and its table fragments: when both exist, both must show a witness) — nothing is a copy: every
@@ -105,6 +114,23 @@ import { hasLayoutBox, linesOfBlock, renderedBox } from "./shared.ts";
 
 export type Placement = "page" | "overflow-residue" | "outside-page";
 
+/**
+ * How far past the page box's inline-end edge Paged.js's overflow column starts at the least: its
+ * column gap is `margin-left + margin-right + bleed + 1000px` (src/measure/fragmentainer.ts). Only
+ * used to say WHERE lost content lies; whether it is lost does not depend on it.
+ */
+export const OVERFLOW_COLUMN_MIN_GAP_PX = 1000;
+
+/** One record of content that printed nowhere (`PagePlacement.lost`). */
+export interface LostContent {
+  block: BlockRecord;
+  /**
+   * `overflow-column`: it did not print whole, or lies at least one column gap past the page's
+   * inline-end edge, where Paged.js leaves what it did not place. `clipped`: it lies just past that
+   * edge, inside the gap — a column of a table or a box wider than the page, cut off by the sheet.
+   */
+  where: "overflow-column" | "clipped";
+}
 
 export interface PagePlacement {
   /** The placement of a block record of this snapshot; `page` for one it has not seen. */
@@ -133,12 +159,27 @@ export interface PagePlacement {
   /** Every block record placed off the page, in snapshot order. */
   readonly offPage: readonly BlockRecord[];
   /**
+   * The CONTENT THAT PRINTED NOWHERE, in snapshot order (LOST CONTENT, header): every `outside-page`
+   * record that sits in the flow, paints, and either did not print whole (`partlyOff`) or lies
+   * entirely beyond its page box's inline-end edge, level with the page — residue Paged.js stopped
+   * on, or a column of a table wider than the page, clipped at its edge. The engine turns any of
+   * them into a document-level decline (`env/content-not-printed`) that ends the run with exit 4,
+   * whatever the per-rule coverage floors say.
+   */
+  readonly lost: readonly LostContent[];
+  /**
    * The placement of an evaluation or finding target, and how many printed records its element has:
    * a block record by its node key, an SVG by the node key its `svg-text` targets carry. An SVG
    * beside the page is a copy when one of its text source ids is in an SVG on a page. Null for any
    * other target (a page, a resource, generated content).
    */
   target(keyType: string, nodeKey: string): { placement: Placement; printed: number } | null;
+}
+
+/** Whether `inner` lies within `outer` (edges included). */
+function contains(outer: Box, inner: Box): boolean {
+  return inner.x >= outer.x && inner.y >= outer.y &&
+    inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
 }
 
 /** Whether two boxes share no point. Touching counts as on the page: only clear separation is off. */
@@ -520,6 +561,29 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
     placementByKey.set(block.nodeKey, witnesses > 0 ? "overflow-residue" : "outside-page");
     offPage.push(block);
   }
+  // LOST CONTENT (header): an outside-page record in the flow that paints and did not print whole
+  // or lies beyond its page's inline-end edge. A record positioned out of the flow, or inside an
+  // off-page record that is (an off-canvas menu, a visually-hidden block), lies where its author
+  // put it; one entirely to the inline-start side, above or below the page was moved there on purpose.
+  const outOfFlow = (block: BlockRecord) => block.position === "absolute" || block.position === "fixed";
+  const lost: LostContent[] = [];
+  for (const block of offPage) {
+    if (placementByKey.get(block.nodeKey) !== "outside-page" || outOfFlow(block) || blockPaint(snapshot, block) === "unpainted") continue;
+    const pageBox = pageBoxes.get(block.page);
+    const at = renderedBox(snapshot, block);
+    if (pageBox === undefined || at === null) continue;
+    const insidePositioned = (offPageBoxes(snapshot).get(block.page) ?? []).some((other) => other.nodeKey !== block.nodeKey &&
+      outOfFlow(byKey.get(other.nodeKey)!) && contains(other.box, at));
+    if (insidePositioned) continue;
+    if (partlyOff.has(block.nodeKey)) {
+      lost.push({ block, where: "overflow-column" });
+      continue;
+    }
+    if (!besidePage(at, pageBox)) continue;
+    const gap = pageBox.direction === "rtl" ? pageBox.x - (at.x + at.width) : at.x - (pageBox.x + pageBox.width);
+    lost.push({ block, where: gap >= OVERFLOW_COLUMN_MIN_GAP_PX - 1 ? "overflow-column" : "clipped" });
+  }
+
   // The element's chain without its residue, in collector order: what the rules judge as printed.
   const printedByElement = new Map<string, BlockRecord[]>();
   for (const [element, group] of byElement) {
@@ -581,6 +645,7 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
       return { index: printed.indexOf(block), count: printed.length };
     },
     offPage,
+    lost,
     target(keyType, nodeKey) {
       if (keyType === "svg-text") return svgByKey.get(nodeKey) ?? null;
       if (keyType !== "block") return null;

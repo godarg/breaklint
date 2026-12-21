@@ -13,8 +13,9 @@
  *   - tests/fixtures/offscreen-text.html: text moved off the screen on purpose (an image-replacement
  *     heading, a visually-hidden label far to the left) records a visible line outside the page
  *     box, to its left. Paged.js puts nothing there; the records printed whole and the run is clean.
- *   - tests/fixtures/rtl-overflow-straddle.html: in rtl the overflow column lies to the LEFT of the
- *     page. A list item Paged.js stopped in printed nowhere: it is declined, never measured.
+ *   - tests/fixtures/rtl-overflow-straddle.html and rtl-overflow-lost.html: in rtl the overflow column
+ *     lies to the LEFT of the page. A list item Paged.js stopped in, and eight paragraphs it never
+ *     placed, printed nowhere: the run ends with exit 4, env/content-not-printed.
  *   - tests/fixtures/rtl-offscreen-text.html: the same off-screen text in rtl lies to the RIGHT, on the
  *     inline-start side; the run is clean.
  *
@@ -45,6 +46,7 @@ const LOST_FIXTURE = "tests/fixtures/overflow-lost.html";
 const PAINT_FIXTURE = "tests/fixtures/paint-witness.html";
 const OFFSCREEN_FIXTURE = "tests/fixtures/offscreen-text.html";
 const RTL_STRADDLE_FIXTURE = "tests/fixtures/rtl-overflow-straddle.html";
+const RTL_LOST_FIXTURE = "tests/fixtures/rtl-overflow-lost.html";
 const RTL_OFFSCREEN_FIXTURE = "tests/fixtures/rtl-offscreen-text.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
@@ -68,6 +70,7 @@ describe("targets outside their page, live", () => {
   let paint: DocumentInput | null = null;
   let offscreen: DocumentInput | null = null;
   let rtlStraddle: DocumentInput | null = null;
+  let rtlLost: DocumentInput | null = null;
   let rtlOffscreen: DocumentInput | null = null;
 
   before(async () => {
@@ -76,7 +79,7 @@ describe("targets outside their page, live", () => {
       assert.fail(`this suite cannot run without: ${missing.join(", ")}. Set BREAKLINT_LIVE_OPTIONAL=1 to skip.`);
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
-    result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE,
+    result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE, RTL_LOST_FIXTURE,
       RTL_OFFSCREEN_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
@@ -91,7 +94,8 @@ describe("targets outside their page, live", () => {
     paint = result.documents[2] ?? null;
     offscreen = result.documents[3] ?? null;
     rtlStraddle = result.documents[4] ?? null;
-    rtlOffscreen = result.documents[5] ?? null;
+    rtlLost = result.documents[5] ?? null;
+    rtlOffscreen = result.documents[6] ?? null;
   });
 
   after(() => {
@@ -102,7 +106,7 @@ describe("targets outside their page, live", () => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
-    for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlOffscreen]) {
+    for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -235,9 +239,28 @@ describe("targets outside their page, live", () => {
       `the fixture no longer straddles its page to the left: ${JSON.stringify(lines.map((line) => line.box))}`);
     const placement = pagePlacement(snapshot);
     assert.equal(placement.of(item), "outside-page");
-    const rows = judge(rtlStraddle!).evaluations.filter((row) => row.targetRef.nodeKey === item.nodeKey);
-    assert.ok(rows.length > 0 && rows.every((row) => row.status !== "measured"), rows.map((row) => `${row.ruleId}:${row.status}:${row.reason}`).join(", "));
-    assert.ok(rows.some((row) => row.reason === "env/target-outside-page"));
+    assert.ok(placement.lost.some((entry) => entry.block.nodeKey === item.nodeKey));
+    const report = judge(rtlStraddle!);
+    assert.equal(report.verdict, "insufficient-coverage");
+    assert.equal(report.exitReason, "env/content-not-printed");
+  });
+
+  it("ends an rtl document whose paragraphs Paged.js left beside the page with exit 4, whatever the floors absorb", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = rtlLost?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const placement = pagePlacement(snapshot);
+    // Premise: Paged.js made one page and left paragraphs to the left of it.
+    assert.equal(snapshot.pages.length, 1, "Paged.js now paginates the fixture; it no longer loses content");
+    const lostParagraphs = placement.lost.filter((entry) => entry.block.tag === "p");
+    assert.ok(lostParagraphs.length >= 4, `only ${lostParagraphs.length} lost paragraphs`);
+    assert.deepEqual([...new Set(lostParagraphs.map((entry) => entry.where))], ["overflow-column"]);
+    const report = judge(rtlLost!);
+    assert.equal(report.coverage["type/short-last-line"]?.ok, true, "the premise: the coverage floor absorbs the per-rule declines");
+    assert.equal(report.verdict, "insufficient-coverage");
+    assert.equal(report.exitReason, "env/content-not-printed");
+    const row = report.notMeasured.find((n) => n.reason === "env/content-not-printed");
+    assert.deepEqual([row?.scope, row?.ruleId, row?.count], ["document", null, placement.lost.length]);
   });
 
   it("does not take text moved off the screen to the right of an rtl page for a part lost beside it", (t) => {
@@ -260,8 +283,9 @@ describe("targets outside their page, live", () => {
     }
     const placement = pagePlacement(snapshot);
     for (const id of ["logo", "p1", "p2", "p3"]) assert.equal(placement.of(record(id)), "page", `#${id}`);
+    assert.deepEqual(placement.lost, []);
     const report = judge(rtlOffscreen!);
-    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page"), []);
+    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
     assert.equal(report.verdict, "clean");
   });
 });

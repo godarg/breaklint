@@ -54,6 +54,12 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   moved off the screen on purpose (a visually-hidden label at `left: -10000px`, or `right:
   -10000px` in `rtl`; an image-replacement heading at `text-indent: -9999px`; text inside an
   absolutely positioned element) does not count.
+- **Content that printed nowhere ends the run with exit 4** (`env/content-not-printed`, a
+  document-level decline; `summary.exitReasons` code `coverage/content-not-printed`), whatever the
+  per-rule coverage floors absorb: a record in the flow left in the overflow column, or clipped
+  past the page's inline-end edge (a table wider than the page). Before, a one-page `rtl` document
+  missing eight of its paragraphs came back clean. Positioned and hidden off-page decoration does
+  not count.
 - **Only printed text is judged.** Text inside `<script>`, `<style>`, hidden or fully transparent
   elements and running headers no longer reaches `type/straight-quotes`, `type/spaced-hyphen`,
   `type/short-last-line` or `type/excessive-word-spacing`; text runs are placed by position.

@@ -81,7 +81,7 @@ Declines stay visible when coverage meets its floor: meeting a floor does not er
 measured.
 
 Overflow-column copies of printed content are `excluded` (`rule/overflow-residue`); content printed
-on no page is declined (`env/target-outside-page`) and counts against coverage.
+on no page is declined (`env/target-outside-page`); in the flow, exit 4 (`env/content-not-printed`).
 
 ## One finding
 

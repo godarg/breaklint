@@ -20,7 +20,8 @@ import type { DocumentReport, ExitReason, Finding, InfraEvent, Report, TargetEva
 /** The subset of a report this derivation reads. */
 export interface ExitReasonInput {
   inputsFound: number;
-  documents: readonly Pick<DocumentReport, "path" | "verdict" | "exitReason" | "pages" | "coverage" | "infrastructure" | "evidenceCoverage" | "findings">[];
+  documents: readonly (Pick<DocumentReport, "path" | "verdict" | "exitReason" | "pages" | "coverage" | "infrastructure" | "evidenceCoverage" | "findings"> &
+    Partial<Pick<DocumentReport, "notMeasured">>)[];
   failOn: FailOn;
 }
 
@@ -121,6 +122,14 @@ export function computeExitReasons(input: ExitReasonInput): ExitReason[] {
     const coverageReasonsBefore = out.length;
     const unmeasuredBecauseBroken = fatal.length > 0 && document.pages === 0;
     if (!unmeasuredBecauseBroken) {
+      const notPrinted = (Array.isArray(document.notMeasured) ? document.notMeasured : [])
+        .filter((row) => row.scope === "document" && row.reason === "env/content-not-printed");
+      if (fatal.length === 0 && notPrinted.length > 0) {
+        out.push(reason("insufficient-coverage", { code: "coverage/content-not-printed", ruleId: null, document: document.path,
+          count: notPrinted.reduce((sum, row) => sum + row.count, 0),
+          detail: notPrinted[0]!.detail ?? "content of the document printed on no page",
+          hint: "content was left beside or clipped at a page edge; let it break across pages or fit the page width, then rerun" }));
+      }
       const evidence = document.evidenceCoverage;
       if (evidence?.required && evidence.status !== "complete") {
         out.push(reason("insufficient-coverage", { code: "coverage/evidence-incomplete", ruleId: null, document: document.path,

@@ -55,6 +55,19 @@ describe("stated exit reasons (Report 6)", () => {
     assert.deepEqual(reasons.map((reason) => [reason.code, reason.exitCode]), [["infrastructure/pagination-aborted", 3]]);
   });
 
+  it("states content that printed nowhere as its own exit-4 cause, before any coverage floor", () => {
+    const report = demoReport();
+    const document = { ...report.documents[0]!, verdict: "insufficient-coverage" as const, findings: [], exitReason: "env/content-not-printed",
+      coverage: Object.fromEntries(Object.entries(report.documents[0]!.coverage).map(([id, c]) => [id, { ...c, ok: true }])),
+      notMeasured: [{ scope: "document" as const, ruleId: null, reason: "env/content-not-printed" as const, target: null, count: 8,
+        detail: "8 blocks printed on no page: 8 left in the paginator's overflow column (Paged.js could not place them); page 1" }] };
+    const reasons = computeExitReasons({ inputsFound: 1, failOn: "error", documents: [document] });
+    assert.deepEqual(reasons.map((reason) => [reason.code, reason.exitCode, reason.count]), [["coverage/content-not-printed", 4, 8]]);
+    assert.match(reasons[0]!.detail, /^8 blocks printed on no page/u);
+    const stated = { ...report, runVerdict: "insufficient-coverage" as const, exitCode: 4 as const, documents: [document], summary: { ...report.summary, exitReasons: reasons } };
+    assert.match(render(stated, "console"), /why exit 4: 8 blocks printed on no page in examples\/demo\.html/u);
+  });
+
   it("groups 80 000 gating findings in linear time", () => {
     // Measured before: one array copy per finding made this quadratic, 9.6 s for 80 000 findings,
     // on every buildReport and every why-exit line of a stored report.
