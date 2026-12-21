@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.12.0 — TBD-at-tag
+## 0.12.0 — 2026-12-21
 
 A blind panel of three AI models from three vendors (OpenAI, Google, Anthropic) re-read every
 finding breaklint reported on ten printed guides. What they rejected was traced to its cause and
