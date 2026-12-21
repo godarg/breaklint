@@ -320,7 +320,8 @@ function within(inner: Box, outer: Box, tolerance: number): boolean {
  * inside an UNRECORDED inline-level box is taken for an in-flow block, because the outermost
  * RECORD covering the line decides, so its lines end the run; text in an unrecorded float counts as
  * the record's own, and so does text in an unrecorded positioned box on a line with text in the flow
- * (a line of such text alone, `TextLine.outOfFlow`, counts for no record); and a hand-written snapshot that does not follow
+ * (a line of such text alone, `TextLine.outOfFlow`, counts for no record in `containers` mode, and
+ * in `containers: false` mode only where it touches its page box); and a hand-written snapshot that does not follow
  * collection order gets the ownership that order implies.
  *
  * Computed once per call, over the whole snapshot. The function returned answers for a record of
@@ -335,11 +336,27 @@ export function lineOwnership(
   // container does: see `isBlockContainer`.
   const counts = (block: BlockRecord) => !containers || isBlockContainer(snapshot, block);
   const linesByKey = new Map<string, TextLine[]>();
+  // Where each record's page lies, for the lines out of the flow that a text question still asks.
+  const pageOfKey = containers ? null : new Map(snapshot.blocks.map((block) => [block.nodeKey, block.page]));
+  const pageBoxOf = containers ? null : new Map(snapshot.pages.flatMap((page) =>
+    page.pageBox && page.pageBox.width > 0 && page.pageBox.height > 0 ? [[page.pageNumber, page.pageBox] as const] : []));
   for (const line of snapshot.textLines) {
+    if (!line.visible) continue;
     // A line whose every text sits under a positioned element (`TextLine.outOfFlow`: a
-    // visually-hidden label at left: -10000px, wrapped word by word in its 1 px box) lies where
-    // its author put it, outside the record's run of lines: no rule counts or judges it as one.
-    if (!line.visible || line.outOfFlow === true) continue;
+    // visually-hidden label at left: -10000px, wrapped word by word in its 1 px box) lies where its
+    // author put it, outside the record's run of lines: no fragmentation rule (`containers` mode:
+    // widow, orphan) counts it. A question about the TEXT (`containers: false`, the word spacing)
+    // still judges it where it printed — a positioned annotation on the page has gaps of its own,
+    // which 0.11.1 judged (sixth audit round) — but not off the page: a visually-hidden label at
+    // left: -10000px is no text the reader sees. Without a recorded page box, where it lies is
+    // unknown and it is not judged.
+    if (line.outOfFlow === true) {
+      if (containers) continue;
+      const pageBox = pageBoxOf!.get(pageOfKey!.get(line.blockKey) ?? -1);
+      const box = line.box;
+      if (pageBox === undefined || box.x > pageBox.x + pageBox.width || box.x + box.width < pageBox.x ||
+        box.y > pageBox.y + pageBox.height || box.y + box.height < pageBox.y) continue;
+    }
     const list = linesByKey.get(line.blockKey) ?? [];
     list.push(line);
     linesByKey.set(line.blockKey, list);

@@ -18,11 +18,14 @@ const EDGE_TOLERANCE_PX = 1;
 type FlowBlock = { block: BlockRecord; box: Box; fragmentIndex: number };
 const VISIBLE_LINE_KEYS = new WeakMap<object, Set<string>>();
 /**
- * Whether a record paints nothing: no height, no visible line, no ink (an ink element or a
- * decoration of its own box). Such a fragment does not OPEN a page by being renumbered first in its
- * element's printed chain: Paged.js left a figure's copy beside page 18, a 0 px fragment of it on
- * page 19 and the figure on page 20, and page 19 — blank — is a continuation page (measured on a
- * fuzzed document, 2026-12-21; 0.11.1 reported it).
+ * Whether a record paints nothing: no visible line and no ink (an ink element or a decoration of
+ * its own box), whatever its height. Such a fragment does not OPEN a page by being renumbered
+ * first in its element's printed chain: Paged.js left a figure's copy beside page 18, a 0 px
+ * fragment of it on page 19 and the figure on page 20, and page 19 — blank — is a continuation
+ * page (measured on a fuzzed document, 2026-12-21; 0.11.1 reported it). A fragment of 1 px — a
+ * padding or border edge left at the split, nothing painted in it — is as empty (sixth audit
+ * round). Without paint facts (`paint`, absent on Snapshot 5–7) only a fragment of no height is
+ * known to paint nothing.
  */
 function paintsNothing(snapshot: Snapshot, block: BlockRecord): boolean {
   let visible = VISIBLE_LINE_KEYS.get(snapshot.textLines);
@@ -31,7 +34,7 @@ function paintsNothing(snapshot: Snapshot, block: BlockRecord): boolean {
     VISIBLE_LINE_KEYS.set(snapshot.textLines, visible);
   }
   const ink = block.paint !== undefined && (block.paint.inkElements > 0 || block.paint.decoration.length > 0);
-  return block.box.height === 0 && !visible.has(block.nodeKey) && !ink;
+  return !visible.has(block.nodeKey) && !ink && (block.paint !== undefined || block.box.height === 0);
 }
 
 function flowBlocks(snapshot: Snapshot, page: PageRecord): FlowBlock[] {
