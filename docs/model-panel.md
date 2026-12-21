@@ -54,7 +54,8 @@ pages where breaklint reported nothing; it is a hint about recall, not a measure
 
 ## Method
 
-1. **Items.** Each finding becomes one image: the page and, where the defect spans a break, its
+1. **Items.** Every finding is judged, except for `layout/half-empty-page`: a sample of 40 of
+   its 354, picked by hash. Each becomes one image: the page and, where the defect spans a break, its
    neighbour, with the target outlined. Typographic findings are shown at twice the size.
 2. **Blind question.** Each batch asks one plain-language question about one kind of defect. The
    judges never see a rule id, message, severity, threshold or measured value.
@@ -72,12 +73,13 @@ The first round judged findings of 0.11.1 and found three causes of wrong findin
 its root in 0.12.0: content Paged.js left beside the page was measured as if printed, `<script>`
 text counted as running text, and inline badges were read as short last lines. On the corpus the
 three fixes together removed 34 `layout/widow`, 37 `layout/orphan`, 2
-`layout/unbreakable-block-too-tall`, 5 `type/short-last-line` and 3 `type/straight-quotes`
+`layout/unbreakable-block-too-tall` (on copies), 5 `type/short-last-line` and 3 `type/straight-quotes`
 findings; the panel had rejected all but one of these 81 (a short last line it confirmed). They
 also added 3 `type/straight-quotes` findings, 2 of them confirmed. The first round also saw a
 defect no rule reported, an empty piece of a box carried onto a page, now
-`layout/empty-box-fragment`. A second round judged every finding 0.12.0 reports that 0.11.1 did
-not. The table rules and the new rule were confirmed often enough to run by default.
+`layout/empty-box-fragment`. A second round judged the findings 0.12.0 added. Two later
+`layout/unbreakable-block-too-tall` findings, on the printed fragments of those two blocks, were not
+judged. The table rules and the new rule were confirmed often enough to run by default.
 
 ## Limits
 

@@ -21,8 +21,10 @@ context pack 2, comparison 1 and Configuration Contract 1 are unchanged.
 
 Model panel (`MODEL_PANEL` in `src/rules/model-panel.ts`, dated 2026-12-20): a blind panel of three
 models from three vendors — `gpt-6.2-sol` (OpenAI), `gemini-helium-high` (Google) and Claude Opus
-5.5 (Anthropic) — re-read every finding 0.12.0 reported on 920 pages of ten print editions of the
-maintainers' own guides and books (German and English, Paged.js 0.4.3, Chrome 159). Where the three
+5.5 (Anthropic) — re-read the findings 0.12.0 reported on 920 pages of ten print editions of the
+maintainers' own guides and books (German and English, Paged.js 0.4.3, Chrome 159): a sample of 40
+of 354 for `layout/half-empty-page`, all for the other rules except two
+`layout/unbreakable-block-too-tall` findings added after the run. Where the three
 disagreed, `gpt-6.3-astra` and `gemini-4-neon-xhigh` broke the tie. The panel majority answered all
 8 gold items correctly (8/8); on 45 decoys the three judges answered a false yes 2, 3 and 3 times.
 The record says `calibrated: false`, and every rule keeps `calibrated: false`: a second reading by
@@ -32,8 +34,9 @@ cause and fixed; per-rule results print on each rule page, in `breaklint rules` 
 
 Print fixes: content Paged.js left beside the page (overflow residue) is no longer judged as
 printed, and rules number a split by its printed fragments — on the panel corpus this removed 37 of
-38 `layout/orphan`, 34 `layout/widow` and 2 `layout/unbreakable-block-too-tall` findings, all of
-which the panel had rejected. Content that printed on no page ends the run with exit 4
+38 `layout/orphan`, 34 `layout/widow` and 2 `layout/unbreakable-block-too-tall` findings on
+copies, all of which the panel had rejected; the latter two are now judged on the printed
+fragments. Content that printed on no page ends the run with exit 4
 (`env/content-not-printed`, `coverage/content-not-printed` in `summary.exitReasons`); it needs
 the live stamp's placement facts, so a snapshot stored by an earlier version stays silent on it.
 Content its author positioned or clipped
