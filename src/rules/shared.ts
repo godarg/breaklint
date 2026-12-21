@@ -318,8 +318,9 @@ function within(inner: Box, outer: Box, tolerance: number): boolean {
  * and is taken for theirs; a block container the snapshot does not record (a custom element) owns
  * its text, so neither it nor the record around it is judged on those lines; a recorded block
  * inside an UNRECORDED inline-level box is taken for an in-flow block, because the outermost
- * RECORD covering the line decides, so its lines end the run; text in an unrecorded float or
- * positioned box counts as the record's own; and a hand-written snapshot that does not follow
+ * RECORD covering the line decides, so its lines end the run; text in an unrecorded float counts as
+ * the record's own, and so does text in an unrecorded positioned box on a line with text in the flow
+ * (a line of such text alone, `TextLine.outOfFlow`, counts for no record); and a hand-written snapshot that does not follow
  * collection order gets the ownership that order implies.
  *
  * Computed once per call, over the whole snapshot. The function returned answers for a record of
@@ -335,7 +336,10 @@ export function lineOwnership(
   const counts = (block: BlockRecord) => !containers || isBlockContainer(snapshot, block);
   const linesByKey = new Map<string, TextLine[]>();
   for (const line of snapshot.textLines) {
-    if (!line.visible) continue;
+    // A line whose every text sits under a positioned element (`TextLine.outOfFlow`: a
+    // visually-hidden label at left: -10000px, wrapped word by word in its 1 px box) lies where
+    // its author put it, outside the record's run of lines: no rule counts or judges it as one.
+    if (!line.visible || line.outOfFlow === true) continue;
     const list = linesByKey.get(line.blockKey) ?? [];
     list.push(line);
     linesByKey.set(line.blockKey, list);

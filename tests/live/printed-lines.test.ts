@@ -24,6 +24,10 @@
  * only an inline-flex badge, a badge alone on a solid-set line, a badge in justified text, and a
  * box whose first fragment holds a painted bar or a ::before label.
  *
+ * And one of the 0.12.0 review: a footnote marker set position: absolute at the end of a line, and
+ * a visually-hidden label at a paragraph's end, counted as lines of the paragraph by layout/widow
+ * and type/short-last-line (tests/fixtures/positioned-markers.html).
+ *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then the real rules through `runDocument`.
  * The oracle is each fixture's authored structure: which element ids print, which are hidden, which
@@ -48,6 +52,7 @@ import { RULES_BY_ID } from "../../src/rules/index.ts";
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const FIXTURES = ["tests/fixtures/non-rendered-text.html", "tests/fixtures/inline-badges.html", "tests/fixtures/empty-box-fragment.html"];
 const RUNNING = "tests/fixtures/running-text.html";
+const MARKERS = "tests/fixtures/positioned-markers.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -73,6 +78,7 @@ describe("printed text and empty fragments, live", () => {
   let badges: DocumentInput | null = null;
   let boxes: DocumentInput | null = null;
   let running: DocumentInput | null = null;
+  let markers: DocumentInput | null = null;
   let runningUnmapped: DocumentInput | null = null;
   let unmapped: RenderResult | null = null;
 
@@ -82,7 +88,7 @@ describe("printed text and empty fragments, live", () => {
       assert.fail(`this suite cannot run without: ${missing.join(", ")}. Set BREAKLINT_LIVE_OPTIONAL=1 to skip.`);
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-printed-"));
-    result = await renderDocuments([...FIXTURES, RUNNING].map((file) => join(REPO, file)), {
+    result = await renderDocuments([...FIXTURES, RUNNING, MARKERS].map((file) => join(REPO, file)), {
       outDir: join(root, "evidence"),
       // The questions are text, lines and fragments; evidence binding changes none of them.
       evidenceBinding: false,
@@ -94,6 +100,7 @@ describe("printed text and empty fragments, live", () => {
     badges = result.documents[1] ?? null;
     boxes = result.documents[2] ?? null;
     running = result.documents[3] ?? null;
+    markers = result.documents[4] ?? null;
     // Without source ids: only Paged.js's data-ref ties a running element to its margin copies.
     unmapped = await renderDocuments([join(REPO, RUNNING)], {
       outDir: join(root, "evidence-unmapped"), evidenceBinding: false, sourceMapInjection: false,
@@ -106,12 +113,12 @@ describe("printed text and empty fragments, live", () => {
     if (root) rmSync(root, { recursive: true, force: true });
   });
 
-  it("renders the four fixtures through the production chain on Paged.js 0.4.3, one also without source ids", (t) => {
+  it("renders the five fixtures through the production chain on Paged.js 0.4.3, one also without source ids", (t) => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(unmapped?.fatal, null, `render without source ids failed: ${JSON.stringify(unmapped?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
-    for (const document of [text, badges, boxes, running, runningUnmapped]) {
+    for (const document of [text, badges, boxes, running, markers, runningUnmapped]) {
       assert.ok(document?.snapshot,
         `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
@@ -190,6 +197,28 @@ describe("printed text and empty fragments, live", () => {
     const report = judge(badges, ["type/excessive-word-spacing"]);
     assert.deepEqual(report.findings.filter((finding) => finding.target.nodeKey === block.nodeKey), [],
       "the gap across the badge read as one wide space");
+  });
+
+  it("counts a positioned marker and a visually-hidden label as no line of the paragraph", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = markers!.snapshot!;
+    const fragments = (authorId: string) => snapshot.blocks.filter((block) => block.authorId === authorId);
+    const linesOf = (block: Snapshot["blocks"][number]) => snapshot.textLines.filter((line) => line.blockKey === block.nodeKey && line.visible);
+    // Premise, from the authored geometry: each widow case is split 8 + 1, its last line on the
+    // continuation page, and the visually-hidden label wraps into lines of its own beside the page.
+    for (const id of ["widow-mark", "widow-sr"]) {
+      assert.deepEqual(fragments(id).map((block) => linesOf(block).filter((line) => line.outOfFlow !== true).length), [8, 1], id);
+    }
+    assert.ok(linesOf(fragments("widow-sr")[1]!).some((line) => line.outOfFlow === true), "the hidden label lies on the line, not off it");
+    // The marker widens the closing line it ends; it is no line of its own.
+    for (const id of ["widow-mark", "full-mark", "runt-mark"]) {
+      const block = fragments(id).at(-1)!;
+      assert.equal(linesOf(block).some((line) => line.outOfFlow === true), false, `${id}: the marker is a line of its own`);
+    }
+    const report = judge(markers, ["layout/widow", "layout/orphan", "type/short-last-line"]);
+    assert.deepEqual(report.findings.map((finding) => `${finding.ruleId} ${authorIdOf(snapshot, finding.target.nodeKey)}`).sort(), [
+      "layout/widow widow-mark", "layout/widow widow-sr", "type/short-last-line runt-mark",
+    ]);
   });
 
   it("reports the empty stub a decorated box leaves, and not a normal split, an image or the remedy", (t) => {

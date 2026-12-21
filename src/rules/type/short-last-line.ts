@@ -57,8 +57,9 @@ export const shortLastLine = defineRule(
       // The paragraph's own text flow only (`TextLine.ownText`): a block-level descendant's lines
       // are recorded under the paragraph too, and the last of them is that block's closing line,
       // not the paragraph's. Text in an inline-block badge or key cap is part of the line box it
-      // sits on; the collector groups it there instead of making it a line of its own.
-      const lines = linesOfBlock(snapshot, block.nodeKey).filter((line) => line.ownText);
+      // sits on; the collector groups it there instead of making it a line of its own. A line out
+      // of the flow (`TextLine.outOfFlow`: a visually-hidden label) is no line of the paragraph.
+      const lines = linesOfBlock(snapshot, block.nodeKey).filter((line) => line.ownText && line.outOfFlow !== true);
       if (lines.length < 2) continue;
       candidates += 1;
 
