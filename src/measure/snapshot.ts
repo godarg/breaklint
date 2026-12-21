@@ -762,14 +762,18 @@ export const SNAPSHOT_SOURCE = `(() => {
     // its border box, on the line it joined: its inner words sit in their own band and were lost,
     // and the gap across the whole badge read as one wide space in justified text.
     const deferred = [];
-    // A text rectangle joins a line only when it is level with it (top edges within 0.5 px), on the
-    // same side of the flow (in flow, or under a positioned element: TextLine.outOfFlow), and less
+    // A text rectangle joins a line only when it is level with it (top edges within 0.5 px) and less
     // than one overflow-column gap (${OVERFLOW_COLUMN_MIN_GAP_PX} px, src/rules/placement.ts) away
     // from it horizontally. Grouping by the top edge alone merged a printed line with a continuation
     // Paged.js left in the overflow column on the same baseline into one line touching the page, so
-    // a record that did not print whole passed as printed; and a positioned label level with a line
-    // widened that line and lost its outOfFlow mark. No line of a real document has such a gap.
-    const joins = (g, r, inFlow) => Math.abs(g.y - r.y) <= 0.5 && g.inFlow === inFlow
+    // a record that did not print whole passed as printed; and a visually-hidden label at
+    // left: -10000px level with a line widened that line and lost its outOfFlow mark. No line of a
+    // real document has such a gap. Positioned text NEAR a line joins it whichever side of the flow
+    // it is on: a footnote marker set position: absolute at its static place after the last word is
+    // part of that line, and kept apart it became a line of its own level with it, which the line
+    // counts of layout/widow and type/short-last-line took for a second line. A line is out of the
+    // flow (TextLine.outOfFlow) only when every text on it is.
+    const joins = (g, r) => Math.abs(g.y - r.y) <= 0.5
       && r.x - g.right < ${OVERFLOW_COLUMN_MIN_GAP_PX} && g.x - (r.x + r.width) < ${OVERFLOW_COLUMN_MIN_GAP_PX};
     const atomBoxes = new Map();
     const ATOMIC_INLINE = /^inline-(block|flex|grid|table)$/u;
@@ -805,10 +809,11 @@ export const SNAPSHOT_SOURCE = `(() => {
         if (r.width <= 0 || r.height <= 0) continue;
         laidOut = true;
         if (atom) { deferred.push({ r, atom, visible: nodeVisible, own, inFlow }); continue; }
-        const existing = groups.find((g) => joins(g, r, inFlow));
-        const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false, inFlow };
+        const existing = groups.find((g) => joins(g, r));
+        const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false, inFlow: false };
         if (nodeVisible) entry.visible = true;
         if (own) entry.own = true;
+        if (inFlow) entry.inFlow = true;
         entry.x = Math.min(entry.x, r.x); entry.right = Math.max(entry.right, r.x + r.width);
         entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height);
         if (!existing) groups.push(entry);
@@ -847,16 +852,17 @@ export const SNAPSHOT_SOURCE = `(() => {
       const top = atomBox.y, bottom = atomBox.y + atomBox.height;
       let host = null, best = 0;
       for (const g of textGroups) {
-        if (g.inFlow !== item.inFlow || item.r.x - g.right >= ${OVERFLOW_COLUMN_MIN_GAP_PX} || g.x - (item.r.x + item.r.width) >= ${OVERFLOW_COLUMN_MIN_GAP_PX}) continue;
+        if (item.r.x - g.right >= ${OVERFLOW_COLUMN_MIN_GAP_PX} || g.x - (item.r.x + item.r.width) >= ${OVERFLOW_COLUMN_MIN_GAP_PX}) continue;
         const overlap = Math.min(bottom, g.bottom) - Math.max(top, g.y);
         const enough = overlap >= 0.5 * Math.min(atomBox.height, g.bottom - g.y);
         if (overlap > 0 && enough && overlap > best) { best = overlap; host = g; }
       }
       const r = item.r;
-      const existing = host || groups.find((g) => joins(g, r, item.inFlow));
-      const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false, inFlow: item.inFlow };
+      const existing = host || groups.find((g) => joins(g, r));
+      const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false, inFlow: false };
       if (item.visible) entry.visible = true;
       if (item.own) entry.own = true;
+      if (item.inFlow) entry.inFlow = true;
       entry.x = Math.min(entry.x, r.x); entry.right = Math.max(entry.right, r.x + r.width);
       if (!host) { entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height); }
       if (!existing) groups.push(entry);
