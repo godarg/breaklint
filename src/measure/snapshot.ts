@@ -998,6 +998,17 @@ export const SNAPSHOT_SOURCE = `(() => {
   // Whether a word lies within a line's horizontal extent: two lines level with each other (a
   // positioned label, residue in the overflow column) do not share their words.
   const within = (w, line) => w.x >= line.x - 0.5 && w.x + w.width <= line.right + 0.5;
+  // Whether an ancestor of a record, inside its page's content area, is absolutely or fixed
+  // positioned (BlockRecord.outOfFlowAncestor): the record lies where its author put that ancestor
+  // — a visually-hidden block, an off-canvas panel — never in an overflow column on its own.
+  const outOfFlowAncestor = (el) => {
+    const area = P.closest(el, PAGE_AREA_SELECTOR);
+    for (let at = P.parent(el); at && at !== area && P.nodeType(at) === 1; at = P.parent(at)) {
+      const position = P.style(at, null).position;
+      if (position === "absolute" || position === "fixed") return true;
+    }
+    return false;
+  };
   fragments.forEach((item, sourceOrder) => {
     const { page, el, sid, sourceIdentity } = item;
     const s = P.style(el, null);
@@ -1066,6 +1077,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         fontSize, lineHeight, lang: P.attr(el, "lang") || document.documentElement.lang || "" },
       display: s.display || "", marginCopies: sid ? (marginCopiesBySid[sid] || 0) : 0,
       float: s.float || s.cssFloat || "none", position: s.position || "static",
+      ...(outOfFlowAncestor(el) ? { outOfFlowAncestor: true } : {}),
       boundaryHyphen: boundaryHyphenOf(el), paint: paintOf(el, s, measured.groups.some((line) => line.visible)),
       ...(P.painted(el) === null ? {} : { painted: P.painted(el) }),
       lines: measured.groups.map((_, i) => base + i), inertBreak: null,

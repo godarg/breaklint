@@ -258,9 +258,11 @@ describe("targets outside their page", () => {
     assert.deepEqual([tall.candidates, tall.measured, tall.ok], [1, 0, false]);
     assert.ok(report.notMeasured.some((n) => n.ruleId === "layout/unbreakable-block-too-tall" && n.reason === "env/target-outside-page" && n.count === 1));
     assert.equal(report.verdict, "insufficient-coverage");
-    // The figure and the cell printed on no page: the document-level decline decides, before any floor.
+    // The cell printed on no page: the document-level decline decides, before any floor. The figure
+    // records no ink of its own here (no line, no `paint`): it is declined rule by rule, and only
+    // content with ink evidence is claimed lost.
     assert.equal(report.exitReason, "env/content-not-printed");
-    assert.deepEqual(report.notMeasured.filter((n) => n.reason === "env/content-not-printed").map((n) => `${n.scope}:${n.ruleId}:${n.count}`), ["document:null:3"]);
+    assert.deepEqual(report.notMeasured.filter((n) => n.reason === "env/content-not-printed").map((n) => `${n.scope}:${n.ruleId}:${n.count}`), ["document:null:2"]);
   });
 
   it("withdraws a decline a rule had counted on a copy", () => {
@@ -1665,7 +1667,7 @@ describe("the overflow column's side, lost content and clipped columns (seventh 
     // visually-hidden heading to the left, and one hidden at opacity 0 in the overflow column.
     const toast: BlockRecord = { ...prose(block("s-toast", 0, 1, 1, box(PAGE_W + 400, top(1) + 60, 300, 40))), position: "absolute" };
     const menu: BlockRecord = { ...prose(block("s-nav", 0, 1, 1, box(PAGE_W + 20, top(1), 300, 600))), tag: "nav", position: "fixed" };
-    const inMenu = prose(block("s-navp", 0, 1, 1, box(PAGE_W + 30, top(1) + 20, 280, 40)));
+    const inMenu: BlockRecord = { ...prose(block("s-navp", 0, 1, 1, box(PAGE_W + 30, top(1) + 20, 280, 40))), outOfFlowAncestor: true };
     const hidden: BlockRecord = { ...prose(block("s-sr", 0, 1, 1, box(-10000, top(1) + 60, 300, 40))), tag: "h2" };
     const faded: BlockRecord = { ...prose(block("s-fade", 0, 1, 1, box(RESIDUE_X, top(1) + 60, 300, 40))), painted: false };
     const blocks = [paragraph, toast, menu, inMenu, hidden, faded];
@@ -1675,7 +1677,8 @@ describe("the overflow column's side, lost content and clipped columns (seventh 
     assert.deepEqual(report.notMeasured.filter((n) => n.reason === "env/content-not-printed"), []);
     assert.notEqual(report.exitReason, "env/content-not-printed");
     // Control: the paragraph in the menu, out of the menu, lies beside the page in the flow.
-    const loose = snapshot([page(1, { isLast: true })], [paragraph, inMenu], [paragraph, inMenu].map(line));
+    const { outOfFlowAncestor: _ancestor, ...outside } = inMenu;
+    const loose = snapshot([page(1, { isLast: true })], [paragraph, outside], [paragraph, outside].map(line));
     assert.deepEqual(pagePlacement(loose).lost.map((item) => `${item.block.sid}:${item.where}`), ["s-navp:clipped"]);
   });
 
@@ -1742,4 +1745,57 @@ describe("the overflow column's side, lost content and clipped columns (seventh 
     assert.equal(report.verdict, "infrastructure");
     assert.match(report.infrastructure[0]?.detail ?? "", /PageRecord\.direction, TextLine\.outOfFlow/u);
   });
+});
+
+describe("positioned ancestors, ink, row evidence and witness agreement (fifth review round)", () => {
+  const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
+  const judgeWith = (snap: Snapshot, id: string, extra: Partial<Parameters<typeof runDocument>[0]> = {}) =>
+    runDocument({ path: "residue.html", snapshot: snap, infrastructure: [], ...extra },
+      { activeRules: [RULES_BY_ID.get(id)!], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+  const textLine = (of: BlockRecord, index: number, at: Box, over: Partial<TextLine> = {}): TextLine =>
+    ({ blockKey: of.nodeKey, index, box: at, visible: true, ownText: true, width: at.width, wordBoxes: null, ...over });
+  const lostKeys = (snap: Snapshot) => pagePlacement(snap).lost.map((item) => `${item.block.nodeKey}:${item.where}`);
+
+  it("does not let an unrelated positioned panel beside the page excuse a paragraph lost there", () => {
+    // Red before: the paragraph lay geometrically inside an invisible off-canvas panel and was taken
+    // for its content; the run was clean. Only a recorded positioned ancestor excuses a record.
+    const paragraph = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 40)));
+    const lostP = prose(block("s-lost", 0, 1, 1, box(RESIDUE_X, top(1) + 60, 300, 40)));
+    const panel: BlockRecord = { ...block("s-panel", 0, 1, 1, box(RESIDUE_X - 100, top(1), 800, 900)), tag: "aside", display: "block", position: "absolute", painted: false };
+    const snap = snapshot([page(1, { isLast: true })], [paragraph, panel, lostP], [line(paragraph), line(lostP)]);
+    assert.deepEqual(lostKeys(snap), ["bl:s-lost:0:overflow-column"]);
+    assert.equal(run(snap).exitReason, "env/content-not-printed");
+  });
+
+  it("does not claim the child of a positioned panel that touches the page lost when it lies beside it", () => {
+    // Red before: the panel touched the page, so no off-page box contained the child, and an
+    // off-canvas panel's own content ended the run with exit 4.
+    const paragraph = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 40)));
+    const panel: BlockRecord = { ...block("s-panel", 0, 1, 1, box(600, top(1), 2400, 300)), tag: "aside", display: "block", position: "absolute" };
+    const child: BlockRecord = { ...prose(block("s-child", 0, 1, 1, box(RESIDUE_X, top(1) + 20, 300, 40))), outOfFlowAncestor: true };
+    const snap = snapshot([page(1, { isLast: true })], [paragraph, panel, child], [line(paragraph), line(child)]);
+    assert.deepEqual(lostKeys(snap), []);
+    assert.notEqual(run(snap).exitReason, "env/content-not-printed");
+    // Control: the same record without the recorded ancestor is lost.
+    const { outOfFlowAncestor: _ancestor, ...looseChild } = child;
+    const loose = snapshot([page(1, { isLast: true })], [paragraph, panel, looseChild], [line(paragraph), line(child)]);
+    assert.deepEqual(lostKeys(loose), ["bl:s-child:0:overflow-column"]);
+  });
+
+  it("claims only a record with ink lost: an empty spacer the browser calls visible is not content", () => {
+    // Red before: a painted, empty box beside the page ended an otherwise clean run with exit 4.
+    const paragraph = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 40)));
+    const spacer: BlockRecord = { ...block("s-spacer", 0, 1, 1, box(RESIDUE_X, top(1) + 60, 300, 40)), tag: "div", display: "block",
+      painted: true, paint: { decoration: [], inkElements: 0 }, lines: [] };
+    const snap = snapshot([page(1, { isLast: true })], [paragraph, spacer], [line(paragraph)]);
+    assert.equal(pagePlacement(snap).of(spacer), "outside-page", "the spacer itself stays declined rule by rule");
+    assert.deepEqual(lostKeys(snap), []);
+    assert.notEqual(run(snap).exitReason, "env/content-not-printed");
+    // Control: the same box with a decoration of its own, or with an image, is content.
+    for (const paint of [{ decoration: ["background-color" as const], inkElements: 0 }, { decoration: [], inkElements: 1 }]) {
+      const inked = snapshot([page(1, { isLast: true })], [paragraph, { ...spacer, paint }], [line(paragraph)]);
+      assert.deepEqual(lostKeys(inked), ["bl:s-spacer:0:overflow-column"], JSON.stringify(paint));
+    }
+  });
+
 });

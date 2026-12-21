@@ -170,6 +170,13 @@ export interface BlockRecord {
   float: string;
   position: string;
   /**
+   * True when an ancestor of the element inside its page's content area is absolutely or fixed
+   * positioned (Snapshot 8, optional; absent means none or not recorded). Such a record lies where
+   * its author put that ancestor — a visually-hidden block, an off-canvas panel — and is never
+   * listed as content that printed nowhere (src/rules/placement.ts, LOST CONTENT).
+   */
+  outOfFlowAncestor?: boolean;
+  /**
    * Whether Paged.js marked a hyphen at a page split in this block's own inline content (Snapshot
    * 5): the block, or an inline element inside it that is not inside a nested source block,
    * carries `pagedjs_hyphen`. Paged.js marks the parent of the text node it cut, so the class alone

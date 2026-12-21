@@ -86,9 +86,10 @@
  *
  * LOST CONTENT (`PagePlacement.lost`). An `outside-page` record is declined rule by rule, and a
  * coverage floor of 0.5 absorbed eight paragraphs missing from a one-page PDF. So every record that
- * printed nowhere — in the flow (not absolutely or fixed positioned, not inside an off-page record
- * that is), painted or of unknown paint, and either `partlyOff` or entirely beyond its page box's
- * inline-end edge, level with the page — is also listed here, and the engine ends the run with exit
+ * printed nowhere — in the flow (not absolutely or fixed positioned, no such ancestor:
+ * `BlockRecord.outOfFlowAncestor`), with ink (a visible line, an ink element or a decoration: an
+ * empty box is no content), and either `partlyOff` or entirely beyond its page box's inline-end
+ * edge, level with the page — is also listed here, and the engine ends the run with exit
  * 4 (`env/content-not-printed`), whatever the floors say. That covers residue Paged.js stopped on
  * and the columns of a table wider than the page, clipped at its edge. Content moved to the
  * inline-start side, above or below the page was moved there on purpose and is not listed.
@@ -609,26 +610,31 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
     placementByKey.set(block.nodeKey, witnesses > 0 ? "overflow-residue" : "outside-page");
     offPage.push(block);
   }
-  // LOST CONTENT (header): an outside-page record in the flow that paints and did not print whole
-  // or lies beyond its page's inline-end edge. A record positioned out of the flow, or inside an
-  // off-page record that is (an off-canvas menu, a visually-hidden block), lies where its author
-  // put it; one entirely to the inline-start side, above or below the page was moved there on purpose.
+  // LOST CONTENT (header): an outside-page record in the flow that shows ink and did not print
+  // whole or lies beyond its page's inline-end edge. A record positioned out of the flow, or under
+  // an ancestor that is (`outOfFlowAncestor`: an off-canvas panel, a visually-hidden block), lies
+  // where its author put it; one entirely to the inline-start side, above or below the page was
+  // moved there on purpose. Ink is positive evidence only — a visible line, an ink element or a
+  // decoration: the browser's word that an empty box is visible (`painted`) is no content, and an
+  // empty spacer beside the page ended ordinary documents with exit 4. Where the record lies is
+  // told by the gap between the page box's inline-end edge and the nearest part of it beside the
+  // page: one column gap or more is the overflow column, less is clipped at the edge.
   const outOfFlow = (block: BlockRecord) => block.position === "absolute" || block.position === "fixed";
+  const inked = (block: BlockRecord) => visibleLineKeys(snapshot).has(block.nodeKey) ||
+    (block.paint !== undefined && (block.paint.inkElements > 0 || block.paint.decoration.length > 0));
+  const gapPast = (part: Box, pageBox: PageFrame) =>
+    pageBox.direction === "rtl" ? pageBox.x - (part.x + part.width) : part.x - (pageBox.x + pageBox.width);
   const lost: LostContent[] = [];
   for (const block of offPage) {
-    if (placementByKey.get(block.nodeKey) !== "outside-page" || outOfFlow(block) || blockPaint(snapshot, block) === "unpainted") continue;
+    if (placementByKey.get(block.nodeKey) !== "outside-page" || outOfFlow(block) || block.outOfFlowAncestor === true || !inked(block)) continue;
     const pageBox = pageBoxes.get(block.page);
     const at = renderedBox(snapshot, block);
     if (pageBox === undefined || at === null) continue;
-    const insidePositioned = (offPageBoxes(snapshot).get(block.page) ?? []).some((other) => other.nodeKey !== block.nodeKey &&
-      outOfFlow(byKey.get(other.nodeKey)!) && contains(other.box, at));
-    if (insidePositioned) continue;
-    if (partlyOff.has(block.nodeKey)) {
-      lost.push({ block, where: "overflow-column" });
-      continue;
-    }
-    if (!besidePage(at, pageBox)) continue;
-    const gap = pageBox.direction === "rtl" ? pageBox.x - (at.x + at.width) : at.x - (pageBox.x + pageBox.width);
+    const beside = partlyOff.has(block.nodeKey)
+      ? (blockEvidence(snapshot, block).parts ?? []).filter((part) => besidePage(part, pageBox))
+      : besidePage(at, pageBox) ? [at] : [];
+    if (beside.length === 0) continue;
+    const gap = Math.min(...beside.map((part) => gapPast(part, pageBox)));
     lost.push({ block, where: gap >= OVERFLOW_COLUMN_MIN_GAP_PX - 1 ? "overflow-column" : "clipped" });
   }
 

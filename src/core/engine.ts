@@ -553,6 +553,7 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
     // Optional (Snapshot 8) as well: absent is unknown to the print witness; present, it must be a
     // boolean — a writer that records anything else cannot be trusted with the other paint facts.
     if (b.painted !== undefined && typeof b.painted !== "boolean") missing.add("BlockRecord.painted");
+    if (b.outOfFlowAncestor !== undefined && typeof b.outOfFlowAncestor !== "boolean") missing.add("BlockRecord.outOfFlowAncestor");
   }
   for (const line of snapshot.textLines ?? []) {
     const l = line as unknown as Record<string, unknown>;
