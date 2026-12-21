@@ -1,0 +1,27 @@
+<!doctype html>
+<!--
+  Synthetic (re-audit seven, 2026-12-21). A print report with two carousel tracks wider than the
+  page, each shown through a clip-path inset window: the first with a 800 px inset on its right,
+  the second with a 60 % inset and rounded corners. The second card of each track lies beyond
+  the page's right edge, inside the track's box but outside its clip-path window. Every printable
+  word prints.
+
+  WHAT IT MUST KEEP. 0.12.0 at 9156c9b took the whole box of the track for its clip region, so the
+  hidden cards counted as content Paged.js lost and the run ended with exit 4
+  (env/content-not-printed) where 0.11.1 was clean. The collector computes the inset window: the
+  cards are recorded as clipped by their author, never claimed lost, and the run is clean.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>author-clip-inset</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+.track { display: flex; gap: 200px; margin: 1em 0; }
+.track.px { width: 1400px; clip-path: inset(0 800px 0 0); }
+.track.pct { width: 1500px; clip-path: inset(0 60% 0 0 round 12px); }
+.card { flex: 0 0 600px; }
+</style></head><body>
+<h1 id="title">Quarterly overview</h1>
+<p id="p1">The overview shows the selected card of each carousel. The other cards stay in the document for the screen version and are clipped by the track's window in print.</p>
+<div class="track px" id="track"><div class="card" id="shown"><p id="shown-p">The selected card, inside the track's clip-path window.</p></div><div class="card" id="hidden"><p id="hidden-p">The second card, outside the window its author cut with an inset.</p></div></div>
+<div class="track pct" id="track2"><div class="card" id="shown2"><p id="shown2-p">The selected card of the second track, inside a percentage window.</p></div><div class="card" id="hidden2"><p id="hidden2-p">The other card of the second track, outside its rounded window.</p></div></div>
+<p id="p2">A closing paragraph that prints on the page.</p>
+</body></html>

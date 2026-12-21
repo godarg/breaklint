@@ -46,6 +46,15 @@
  *     clips beyond the page's right edge are their author's, never content Paged.js lost.
  *   - tests/fixtures/offscreen-svg-wrapper.html: screen-only charts in 1 px positioned wrappers are
  *     excluded by the SVG's own recorded positioned ancestor.
+ *   - tests/fixtures/author-clip-inset.html: cards outside a clip-path inset() window but inside the
+ *     track's box are clipped by their author; the run is clean (re-audit seven).
+ *   - tests/fixtures/single-axis-clip.html: overflow-y: clip leaves the x axis open, so a paragraph
+ *     beyond the page's right edge is content not printed; overflow-x: clip leaves the lines below
+ *     its box unclipped (re-audit seven).
+ *   - tests/fixtures/clip-escape-positioned.html: an absolute note escapes the overflow of a static
+ *     box and stays declined beside the page; a positioned box clips its note (re-audit seven).
+ *   - tests/fixtures/svg-positioned-end.html: a screen-only chart positioned off the canvas to the
+ *     right is excluded by its recorded positioned ancestor; the run is clean (re-audit seven).
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -89,6 +98,10 @@ const EMPTY_FRAGMENT_FIXTURE = "tests/fixtures/residue-empty-fragment.html";
 const TRAILING_FIXTURE = "tests/fixtures/offscreen-trailing-continuation.html";
 const CLIPPED_FIXTURE = "tests/fixtures/author-clipped.html";
 const SVG_WRAPPER_SR_FIXTURE = "tests/fixtures/offscreen-svg-wrapper.html";
+const INSET_FIXTURE = "tests/fixtures/author-clip-inset.html";
+const AXIS_FIXTURE = "tests/fixtures/single-axis-clip.html";
+const ESCAPE_FIXTURE = "tests/fixtures/clip-escape-positioned.html";
+const SVG_END_FIXTURE = "tests/fixtures/svg-positioned-end.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -126,6 +139,10 @@ describe("targets outside their page, live", () => {
   let trailing: DocumentInput | null = null;
   let clipped: DocumentInput | null = null;
   let svgSr: DocumentInput | null = null;
+  let inset: DocumentInput | null = null;
+  let axis: DocumentInput | null = null;
+  let escape: DocumentInput | null = null;
+  let svgEnd: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -136,7 +153,7 @@ describe("targets outside their page, live", () => {
     result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE, RTL_LOST_FIXTURE,
       RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE, NOTE_END_FIXTURE, BASELINE_FIXTURE, BLOCK_CHILD_FIXTURE,
       STRADDLE_TABLE_FIXTURE, MOVED_SPLIT_FIXTURE, RTL_IR_FIXTURE, POSITIONED_FIXTURE, EMPTY_FRAGMENT_FIXTURE, TRAILING_FIXTURE,
-      CLIPPED_FIXTURE, SVG_WRAPPER_SR_FIXTURE].map((fixture) => join(REPO, fixture)), {
+      CLIPPED_FIXTURE, SVG_WRAPPER_SR_FIXTURE, INSET_FIXTURE, AXIS_FIXTURE, ESCAPE_FIXTURE, SVG_END_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -165,6 +182,10 @@ describe("targets outside their page, live", () => {
     trailing = result.documents[17] ?? null;
     clipped = result.documents[18] ?? null;
     svgSr = result.documents[19] ?? null;
+    inset = result.documents[20] ?? null;
+    axis = result.documents[21] ?? null;
+    escape = result.documents[22] ?? null;
+    svgEnd = result.documents[23] ?? null;
   });
 
   after(() => {
@@ -176,7 +197,7 @@ describe("targets outside their page, live", () => {
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
     for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper, noteEnd, baseline, blockChild,
-      straddleTable, movedSplit, rtlIr, positioned, emptyFragment, trailing, clipped, svgSr]) {
+      straddleTable, movedSplit, rtlIr, positioned, emptyFragment, trailing, clipped, svgSr, inset, axis, escape, svgEnd]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -683,6 +704,106 @@ describe("targets outside their page, live", () => {
     }
     const report = judge(svgSr!);
     assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
+    assert.equal(report.verdict, "clean");
+  });
+
+  it("never claims cards outside a clip-path inset() window lost, though they lie inside the track's box (re-audit seven)", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = inset?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const record = (id: string) => {
+      const found = snapshot.blocks.find((block) => block.authorId === id);
+      assert.ok(found, `no record for #${id}`);
+      return found;
+    };
+    // Premise: each hidden card lies right of the page, in the flow, INSIDE its track's box.
+    for (const [id, trackId] of [["hidden", "track"], ["hidden-p", "track"], ["hidden2", "track2"], ["hidden2-p", "track2"]] as const) {
+      const card = record(id);
+      const track = record(trackId).box;
+      const pageBox = snapshot.pages.find((p) => p.pageNumber === card.page)!.pageBox!;
+      assert.ok(card.box.x > pageBox.x + pageBox.width && card.box.x + card.box.width <= track.x + track.width, `#${id}: ${JSON.stringify([card.box, track])}`);
+      assert.equal(card.position, "static");
+      assert.equal(card.clipped, true, `#${id}: the collector took the track's box for its clip region`);
+    }
+    for (const id of ["title", "p1", "track", "shown", "shown-p", "track2", "shown2", "shown2-p", "p2"]) assert.equal(record(id).clipped, undefined, `#${id}`);
+    assert.deepEqual(pagePlacement(snapshot).lost, []);
+    const report = judge(inset!);
+    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
+    assert.notEqual(report.exitReason, "env/content-not-printed");
+    assert.ok(["clean", "findings"].includes(report.verdict), report.verdict);
+  });
+
+  it("clips one axis for overflow-y: clip or overflow-x: clip, and ends with exit 4 for the paragraph the sheet cut (re-audit seven)", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = axis?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const record = (id: string) => {
+      const found = snapshot.blocks.find((block) => block.authorId === id);
+      assert.ok(found, `no record for #${id}`);
+      return found;
+    };
+    const lost = record("lost-p");
+    const section = record("ysec");
+    const pageBox = snapshot.pages.find((p) => p.pageNumber === lost.page)!.pageBox!;
+    // Premise: the paragraph lies right of the page and of its section's box, level with the section.
+    assert.ok(lost.box.x > pageBox.x + pageBox.width && lost.box.x > section.box.x + section.box.width, JSON.stringify([lost.box, section.box]));
+    assert.ok(lost.box.y >= section.box.y && lost.box.y + lost.box.height <= section.box.y + section.box.height, JSON.stringify([lost.box, section.box]));
+    assert.equal(lost.clipped, undefined, "overflow-y: clip clipped the x axis");
+    assert.ok(pagePlacement(snapshot).lost.some((item) => item.block.nodeKey === lost.nodeKey), JSON.stringify(pagePlacement(snapshot).lost.map((item) => item.block.authorId)));
+    // Premise: #tall runs on below #xsec's box; overflow-x: clip leaves those lines visible.
+    const xsec = record("xsec").box;
+    const tall = snapshot.textLines.filter((line) => line.blockKey === record("tall").nodeKey);
+    assert.ok(tall.some((line) => line.box.y >= xsec.y + xsec.height), JSON.stringify(tall.map((line) => line.box)));
+    assert.deepEqual(tall.map((line) => line.clipped === true), tall.map(() => false), "overflow-x: clip clipped the lines below the section");
+    const report = judge(axis!);
+    assert.equal(report.exitReason, "env/content-not-printed");
+  });
+
+  it("lets an absolute note escape the overflow of a static box: declined beside the page, not excluded as clipped (re-audit seven)", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = escape?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const placement = pagePlacement(snapshot);
+    const record = (id: string) => {
+      const found = snapshot.blocks.find((block) => block.authorId === id);
+      assert.ok(found, `no record for #${id}`);
+      return found;
+    };
+    // Premise: both notes lie right of the page, outside their overflow: hidden box.
+    for (const id of ["escaped", "held"]) {
+      const note = record(id);
+      const pageBox = snapshot.pages.find((p) => p.pageNumber === note.page)!.pageBox!;
+      assert.ok(note.box.x > pageBox.x + pageBox.width, `#${id}: ${JSON.stringify(note.box)}`);
+      assert.equal(note.position, "absolute");
+    }
+    for (const id of ["escaped", "escaped-p"]) {
+      assert.equal(record(id).clipped, undefined, `#${id}: a static box's overflow clipped a note it does not contain`);
+      assert.equal(placement.target("block", record(id).nodeKey)?.positioned, undefined, id);
+    }
+    for (const id of ["held", "held-p"]) {
+      assert.equal(record(id).clipped, true, `#${id}: the positioned box contains and clips it`);
+      assert.equal(placement.target("block", record(id).nodeKey)?.clipped, true, id);
+    }
+    assert.deepEqual(placement.lost, []);
+    const report = judge(escape!);
+    assert.ok(report.notMeasured.some((row) => row.reason === "env/target-outside-page"), "the escaped note was not declined");
+    assert.ok(!report.evaluations.some((row) => row.targetRef.nodeKey === record("escaped-p").nodeKey && row.reason === "rule/target-positioned-off-page"));
+  });
+
+  it("excludes a screen-only chart positioned off the canvas to the right of the page, and the run is clean (re-audit seven)", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = svgEnd?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    // Premise: two charts, one on the page and one entirely right of it under a positioned panel.
+    assert.equal(snapshot.svg.length, 2);
+    const copy = snapshot.svg.find((svg) => svg.outOfFlowAncestor === true);
+    assert.ok(copy, "the collector did not record the copy's positioned ancestor");
+    const pageBox = snapshot.pages.find((p) => p.pageNumber === copy.page)!.pageBox!;
+    assert.ok(copy.viewportScreen.x > pageBox.x + pageBox.width, JSON.stringify(copy.viewportScreen));
+    assert.equal(pagePlacement(snapshot).target("svg-text", copy.nodeKey)?.positioned, true);
+    const report = judge(svgEnd!);
+    assert.deepEqual(report.notMeasured.filter((row) => row.ruleId === "svg/text-overflows-viewport"), []);
+    assert.ok(report.evaluations.some((row) => row.ruleId === "svg/text-overflows-viewport" && row.reason === "rule/target-positioned-off-page"));
     assert.equal(report.verdict, "clean");
   });
 });

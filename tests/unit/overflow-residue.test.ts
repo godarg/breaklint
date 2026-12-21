@@ -2113,7 +2113,8 @@ describe("re-audit six (2026-12-21)", () => {
     const text: BlockRecord = { ...block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 900)), tag: "p", display: "block" };
     const copy = figureStyle(block("s-fig", 0, 3, 1, box(RESIDUE_X, top(1) + 52.91, 704, 961.45)));
     const nothing = { decoration: [], inkElements: 0 };
-    const empty = { ...figureStyle(block("s-fig", 1, 3, 2, box(84.84, top(2) + 52.91 + 16, 664, 1))), paint: nothing };
+    // Measured lines (none), as the collector records them: unmeasured lines prove no emptiness.
+    const empty = { ...figureStyle(block("s-fig", 1, 3, 2, box(84.84, top(2) + 52.91 + 16, 664, 1))), paint: nothing, lines: [] };
     const printed = figureStyle(block("s-fig", 2, 3, 3, box(44.84, top(3) + 52.91, 704, 961.45)));
     const blank = { vertical: 0, topGap: 0, net: 0, area: 0 };
     const pages = [page(1), page(2, { fill: blank }), page(3, { isLast: true })];
@@ -2165,12 +2166,9 @@ describe("re-audit six (2026-12-21)", () => {
     const snap = snapshot([page(1, { isLast: true })], [paragraph(), wrapper], [line(paragraph())], [hidden]);
     assert.equal(pagePlacement(snap).target("svg-text", "svg:sr")?.positioned, true);
     assert.equal(run(snap).verdict, "clean");
-    // Controls: without the fact the 1 px wrapper holds no viewport; beside the page on its
-    // inline-end side the chart stays declined.
+    // Control: without the fact the 1 px wrapper holds no viewport.
     const { outOfFlowAncestor: _, ...unknown } = hidden;
     assert.equal(pagePlacement(snapshot([page(1, { isLast: true })], [paragraph(), wrapper], [line(paragraph())], [unknown])).target("svg-text", "svg:sr")?.positioned, undefined);
-    const beside = { ...chart("svg:sr", 1, RESIDUE_X, "s-sr"), outOfFlowAncestor: true };
-    assert.equal(pagePlacement(snapshot([page(1, { isLast: true })], [paragraph()], [line(paragraph())], [beside])).target("svg-text", "svg:sr")?.positioned, undefined);
   });
 
   it("G4: binds a generated target with a node key of its own to no SVG that shares its source id", () => {
@@ -2209,5 +2207,104 @@ describe("re-audit six (2026-12-21)", () => {
   it("G7: names the schema the refused snapshot carries, not the one this build writes", () => {
     const stored = { ...snapshot([page(1, { isLast: true })], [{ ...paragraph(), display: "" }], [line(paragraph())]), schemaVersion: 7 };
     assert.match(run(stored).infrastructure[0]?.detail ?? "", /^the measurement snapshot is schema 7 but lacks required fields: BlockRecord\.display$/u);
+  });
+});
+
+/**
+ * Re-audit seven (2026-12-21, Codex and Gemini on e9a8a64..9156c9b). Each case was red on 9156c9b;
+ * the collector halves are tests/unit/author-clip.test.ts and live leaves in
+ * tests/live/overflow-residue.test.ts and tests/live/printed-lines.test.ts.
+ */
+describe("re-audit seven (2026-12-21)", () => {
+  const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
+  const paragraph = () => prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 40)));
+  const textLine = (of: BlockRecord, index: number, at: Box): TextLine =>
+    ({ blockKey: of.nodeKey, index, box: at, visible: true, ownText: true, width: at.width, wordBoxes: null });
+
+  it("K2: excludes an SVG its record says is out of the flow, entirely beside the page on its inline-end side", () => {
+    // svg-positioned-end.html, reduced: a printed chart and a screen-only copy positioned off the
+    // canvas to the right. Red before: declined, 1 of 2 measured, below the 1.0 floor.
+    const printed = chart("svg:printed", 1, 60, "s-north");
+    const beside = { ...chart("svg:copy", 1, RESIDUE_X, "s-south"), outOfFlowAncestor: true };
+    const snap = snapshot([page(1, { isLast: true })], [paragraph()], [line(paragraph())], [printed, beside]);
+    assert.deepEqual(pagePlacement(snap).target("svg-text", "svg:copy"), { placement: "outside-page", printed: 0, positioned: true });
+    const report = run(snap);
+    assert.deepEqual(report.notMeasured.filter((n) => n.reason === "env/target-outside-page"), []);
+    assert.ok(report.evaluations.some((e) => e.targetRef.nodeKey === "svg:copy" && e.reason === "rule/target-positioned-off-page"));
+    // The printed chart's own overhang is the only finding, and no floor fails.
+    assert.deepEqual(report.findings.map((f) => f.target.nodeKey), ["svg:printed"]);
+    assert.equal(report.verdict, "findings");
+    // Control: without the fact, the same SVG beside the page stays declined.
+    const { outOfFlowAncestor: _, ...unknown } = beside;
+    const declined = run(snapshot([page(1, { isLast: true })], [paragraph()], [line(paragraph())], [printed, unknown]));
+    assert.ok(declined.notMeasured.some((n) => n.reason === "env/target-outside-page" && n.ruleId === "svg/text-overflows-viewport"));
+  });
+
+  it("K3 and G7: refuses an inventory entry that is no object with a structured report, never a TypeError", () => {
+    const base = () => snapshot([page(1, { isLast: true })], [paragraph()], [line(paragraph())], [chart("svg:printed", 1, 60, "s-label")]);
+    for (const inventory of ["svg", "blocks", "textLines", "pages"] as const) {
+      for (const bad of [null, 7, "x", []]) {
+        const broken = base();
+        (broken as unknown as Record<string, unknown[]>)[inventory] = [...(broken[inventory] as unknown[]), bad];
+        let report: ReturnType<typeof run> | null = null;
+        // With a source identity, as the CLI runs it: the SVG inventory is read before validation.
+        const config = resolveConfig({ file: {}, cli: {} });
+        assert.doesNotThrow(() => {
+          report = runDocument({ path: "residue.html", snapshot: broken, infrastructure: [], sourceIdentity: { bySid: {}, inventory: { complete: true, omittedCount: 0, reason: null } } },
+            { failOn: config.failOn, activeRules: config.activeRules, optionsByRule: config.optionsByRule, coverageFloors: coverageFloorMap(config) }).report;
+        }, `${inventory}: ${JSON.stringify(bad)}`);
+        assert.equal(report!.verdict, "infrastructure", inventory);
+        assert.match(report!.infrastructure.find((e) => e.kind === "checker-crashed")?.detail ?? "", new RegExp(`lacks required fields: Snapshot\\.${inventory}\\[\\]`, "u"));
+      }
+    }
+    // The rule Codex ran it with, on a stored Snapshot 7.
+    const stored = { ...base(), schemaVersion: 7, svg: [null] } as unknown as Snapshot;
+    const report = runDocument({ path: "residue.html", snapshot: stored, infrastructure: [] },
+      { activeRules: [RULES_BY_ID.get("layout/orphaned-continuation-page")!], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+    assert.equal(report.verdict, "infrastructure");
+  });
+
+  it("G4: takes no SVG its author clipped for the print witness of a copy", () => {
+    const copy = chart("svg:copy", 1, RESIDUE_X, "s-lbl");
+    const hidden = { ...chart("svg:hidden", 2, 60, "s-lbl"), clipped: true };
+    const pages = [page(1), page(2, { isLast: true })];
+    assert.equal(pagePlacement(snapshot(pages, [], [], [copy, hidden])).target("svg-text", "svg:copy")?.placement, "outside-page");
+    // Control: unclipped, it witnesses the copy.
+    const { clipped: _, ...shown } = hidden;
+    assert.equal(pagePlacement(snapshot(pages, [], [], [copy, shown])).target("svg-text", "svg:copy")?.placement, "overflow-residue");
+  });
+
+  it("G5: never lets a block that paints nothing beside the page excuse another record's lost line", () => {
+    const wide = prose(block("s-wide", 0, 1, 1, box(44.84, top(1) + 300, 1000, 60)));
+    const lines = [textLine(wide, 0, box(44.84, top(1) + 300, 700, 19)), textLine(wide, 1, box(PAGE_W + 30, top(1) + 330, 130, 19))];
+    const ghost = (over: Partial<BlockRecord>): BlockRecord =>
+      ({ ...block("s-ghost", 0, 1, 1, box(PAGE_W + 10, top(1) + 300, 400, 100)), tag: "div", display: "block", lines: [], ...over });
+    const lostOf = (other: BlockRecord) => pagePlacement(snapshot([page(1, { isLast: true })], [paragraph(), other, wide], [line(paragraph()), ...lines]))
+      .lost.map((item) => item.block.nodeKey);
+    const nothing = { decoration: [], inkElements: 0 };
+    for (const empty of [ghost({ paint: nothing, painted: false }), ghost({ paint: nothing }), ghost({ painted: false }),
+      ghost({ paint: nothing, effectiveStyle: { ...block("s-ghost", 0, 1, 1, box(0, 0, 1, 1)).effectiveStyle, visibility: "hidden" } })]) {
+      assert.deepEqual(lostOf(empty), ["bl:s-wide:0"], JSON.stringify([empty.paint, empty.painted, empty.effectiveStyle.visibility]));
+    }
+    // Control: a decorated box beside the page — a record that paints, lost itself — still
+    // accounts for the line inside it.
+    assert.deepEqual(lostOf(ghost({ paint: { decoration: ["background-color" as const], inkElements: 0 } })), ["bl:s-ghost:0"]);
+  });
+
+  it("G6: takes a fragment whose lines were not measured for no evidence that it paints nothing", () => {
+    const judgeOrphaned = (snap: Snapshot) => runDocument({ path: "residue.html", snapshot: snap, infrastructure: [] },
+      { activeRules: [RULES_BY_ID.get("layout/orphaned-continuation-page")!], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+    const text: BlockRecord = { ...block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 900)), tag: "p", display: "block" };
+    const copy = figureStyle(block("s-fig", 0, 2, 1, box(RESIDUE_X, top(1) + 52.91, 704, 961.45)));
+    const nothing = { decoration: [], inkElements: 0 };
+    const fragment = (lines: number[] | null) => ({ ...figureStyle(block("s-fig", 1, 2, 2, box(84.84, top(2) + 52.91, 664, 120))), paint: nothing, lines });
+    const blank = { vertical: 0.1, topGap: 0, net: 0.1, area: 0.1 };
+    const pages = [page(1), page(2, { fill: blank, isLast: true })];
+    const unmeasured = fragment(null);
+    assert.deepEqual(pagePlacement(snapshot(pages, [text, copy, unmeasured], [line(text)])).chain(unmeasured), { index: 0, count: 1 }, "the premise: the copy renumbers it first");
+    // Red before: an unmeasured 120 px fragment counted as empty, kept index 1 and reported its page.
+    assert.deepEqual(judgeOrphaned(snapshot(pages, [text, copy, fragment(null)], [line(text)])).findings.map((f) => `${f.ruleId}@${f.page}`), []);
+    // Control: measured with no line, it paints nothing and the page is a continuation page.
+    assert.deepEqual(judgeOrphaned(snapshot(pages, [text, copy, fragment([])], [line(text)])).findings.map((f) => `${f.ruleId}@${f.page}`), ["layout/orphaned-continuation-page@2"]);
   });
 });

@@ -1,0 +1,27 @@
+<!doctype html>
+<!--
+  Synthetic (re-audit seven, 2026-12-21). Two overflow: hidden boxes, each holding an absolutely
+  positioned note set beside the page's right edge.
+    - #static-box is position: static, so the note's containing block lies above it and its
+      overflow does not clip the note (CSS 2 §11.1.1): the note is painted where its author put it,
+      beside the page, outside the sheet.
+    - #positioned-box is position: relative, the note's containing block, and clips it.
+
+  WHAT IT MUST KEEP. 0.12.0 at 9156c9b took the overflow of every ancestor for a clip, so the
+  escaped note was recorded as clipped and excluded (rule/target-positioned-off-page) instead of
+  declined like any out-of-flow target beside the page on its inline-end side. The collector
+  follows the containing block: only the note in #positioned-box is clipped.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>clip-escape-positioned</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+.box { overflow: hidden; width: 400px; height: 80px; margin: 1em 0; }
+#positioned-box { position: relative; }
+.note { position: absolute; left: 1000px; top: 200px; width: 300px; }
+</style></head><body>
+<h1 id="title">Notes</h1>
+<p id="p1">A paragraph that prints on the page.</p>
+<div class="box" id="static-box"><p id="in-static">Text inside the static box.</p><aside class="note" id="escaped"><p id="escaped-p">A note whose containing block lies above the box.</p></aside></div>
+<div class="box" id="positioned-box"><p id="in-positioned">Text inside the positioned box.</p><aside class="note" id="held"><p id="held-p">A note the positioned box clips.</p></aside></div>
+<p id="p2">A closing paragraph that prints on the page.</p>
+</body></html>

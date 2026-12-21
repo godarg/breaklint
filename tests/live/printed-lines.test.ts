@@ -54,6 +54,7 @@ const FIXTURES = ["tests/fixtures/non-rendered-text.html", "tests/fixtures/inlin
 const RUNNING = "tests/fixtures/running-text.html";
 const MARKERS = "tests/fixtures/positioned-markers.html";
 const ICON = "tests/fixtures/ir-icon-end.html";
+const ATOM_OVERFLOW = "tests/fixtures/atomic-visible-overflow.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -81,6 +82,7 @@ describe("printed text and empty fragments, live", () => {
   let running: DocumentInput | null = null;
   let markers: DocumentInput | null = null;
   let icon: DocumentInput | null = null;
+  let atomOverflow: DocumentInput | null = null;
   let runningUnmapped: DocumentInput | null = null;
   let unmapped: RenderResult | null = null;
 
@@ -90,7 +92,7 @@ describe("printed text and empty fragments, live", () => {
       assert.fail(`this suite cannot run without: ${missing.join(", ")}. Set BREAKLINT_LIVE_OPTIONAL=1 to skip.`);
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-printed-"));
-    result = await renderDocuments([...FIXTURES, RUNNING, MARKERS, ICON].map((file) => join(REPO, file)), {
+    result = await renderDocuments([...FIXTURES, RUNNING, MARKERS, ICON, ATOM_OVERFLOW].map((file) => join(REPO, file)), {
       outDir: join(root, "evidence"),
       // The questions are text, lines and fragments; evidence binding changes none of them.
       evidenceBinding: false,
@@ -104,6 +106,7 @@ describe("printed text and empty fragments, live", () => {
     running = result.documents[3] ?? null;
     markers = result.documents[4] ?? null;
     icon = result.documents[5] ?? null;
+    atomOverflow = result.documents[6] ?? null;
     // Without source ids: only Paged.js's data-ref ties a running element to its margin copies.
     unmapped = await renderDocuments([join(REPO, RUNNING)], {
       outDir: join(root, "evidence-unmapped"), evidenceBinding: false, sourceMapInjection: false,
@@ -116,12 +119,12 @@ describe("printed text and empty fragments, live", () => {
     if (root) rmSync(root, { recursive: true, force: true });
   });
 
-  it("renders the six fixtures through the production chain on Paged.js 0.4.3, one also without source ids", (t) => {
+  it("renders the seven fixtures through the production chain on Paged.js 0.4.3, one also without source ids", (t) => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(unmapped?.fatal, null, `render without source ids failed: ${JSON.stringify(unmapped?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
-    for (const document of [text, badges, boxes, running, markers, icon, runningUnmapped]) {
+    for (const document of [text, badges, boxes, running, markers, icon, atomOverflow, runningUnmapped]) {
       assert.ok(document?.snapshot,
         `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
@@ -234,6 +237,22 @@ describe("printed text and empty fragments, live", () => {
     assert.equal(lines.length, 1, `the icon's displaced glyphs made a line of their own: ${JSON.stringify(lines.map((line) => line.box))}`);
     assert.ok(lines[0]!.box.width < 1000, `the line took in the displaced glyphs: ${JSON.stringify(lines[0]!.box)}`);
     const report = judge(icon, ["type/short-last-line", "layout/widow", "layout/orphan"]);
+    assert.deepEqual(report.findings.map((finding) => `${finding.ruleId}@${authorIdOf(snapshot, finding.target.nodeKey)}`), []);
+  });
+
+  it("measures the painted text an atomic inline lets overflow, not its narrower box (re-audit seven)", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = atomOverflow!.snapshot!;
+    const block = snapshot.blocks.find((candidate) => candidate.authorId === "p1");
+    assert.ok(block, "no record for #p1");
+    const lines = snapshot.textLines.filter((line) => line.blockKey === block.nodeKey && line.visible);
+    const last = lines[lines.length - 1]!;
+    // Premise: the closing line holds only the 8 px inline-block, its text starting past the box.
+    const ownWords = lines.slice(0, -1).every((line) => line.box.x < last.box.x);
+    assert.ok(lines.length >= 2 && ownWords, JSON.stringify(lines.map((line) => line.box)));
+    assert.ok(last.box.width > 100, `the closing line took the inline-block's box for its text: ${JSON.stringify(last.box)}`);
+    const report = judge(atomOverflow, ["type/short-last-line"]);
+    assert.ok(report.evaluations.some((row) => row.targetRef.nodeKey === block.nodeKey && row.status === "measured"), "#p1 was not measured");
     assert.deepEqual(report.findings.map((finding) => `${finding.ruleId}@${authorIdOf(snapshot, finding.target.nodeKey)}`), []);
   });
 

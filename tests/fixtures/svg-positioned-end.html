@@ -1,0 +1,23 @@
+<!doctype html>
+<!--
+  Synthetic (re-audit seven, 2026-12-21). A report with one printed chart and a screen-only copy
+  of it that its author positioned off the canvas to the RIGHT of the page (position: absolute;
+  left: 900px), the inline-end side in ltr. Both charts have a text label inside their viewports.
+
+  WHAT IT MUST KEEP. 0.12.0 at 9156c9b excluded a positioned SVG off the page only on the
+  inline-start side: the right-hand copy was declined (env/target-outside-page) and
+  svg/text-overflows-viewport measured 1 of 2 candidates, below its 1.0 floor: exit 4 where
+  0.11.1 measured both and was clean. The collector records the SVG's positioned ancestor: the
+  copy is excluded (rule/target-positioned-off-page) and the run is clean.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>svg-positioned-end</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+.offcanvas { position: absolute; left: 900px; top: 120px; width: 320px; }
+</style></head><body>
+<h1 id="title">Regional sales</h1>
+<p id="p1">The chart shows the regional sales of the quarter.</p>
+<svg id="printed" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 220" width="300" height="140" role="img"><rect x="60" y="100" width="50" height="90" fill="#4a6fa5"/><text x="85" y="208" font-size="12" text-anchor="middle">North</text></svg>
+<div class="offcanvas" id="panel"><svg id="screen-copy" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 220" width="300" height="140" role="img"><rect x="60" y="100" width="50" height="90" fill="#4a6fa5"/><text x="85" y="208" font-size="12" text-anchor="middle">South</text></svg></div>
+<p id="p2">A closing paragraph that prints on the page.</p>
+</body></html>
