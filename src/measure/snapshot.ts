@@ -737,42 +737,204 @@ export const SNAPSHOT_SOURCE = `(() => {
     }
     return false;
   };
-  // AUTHOR CLIPPING (TextLine.clipped, BlockRecord.clipped, SvgRecord.clipped). An element clips
-  // its content to its box when its overflow is anything but visible (hidden, clip, auto, scroll),
-  // when it has a clip-path, a clip (positioned) or paint containment. What lies entirely outside
-  // the box of such an element — the element itself or an ancestor inside the page's content area,
-  // never Paged.js's own page boxes around it — is not painted because its author clipped it: a
-  // carousel card beyond the right edge of an overflow: hidden track, a 1 px visually-hidden
-  // wrapper. Paged.js's overflow column is clipped by the sheet, outside the content area, and a
-  // clipping element Paged.js fragmented into that column has a box spanning both columns (the
-  // browser's bounding box of its fragments), so its content there is never taken for clipped.
-  // The clip rectangle of an element is the intersection of the boxes of every clipping element
-  // from it up to the content area (null: nothing clips); an empty intersection clips everything.
-  const clipRects = new Map();
-  const clipsContent = (style) => {
-    const overflowClips = (value) => !!value && value !== "visible";
-    return overflowClips(style.overflowX) || overflowClips(style.overflowY)
-      || effect(style.clipPath)
-      || ((style.position === "absolute" || style.position === "fixed") && !!style.clip && style.clip !== "auto")
-      || /paint|strict|content/u.test(style.contain || "");
+  // AUTHOR CLIPPING (TextLine.clipped, BlockRecord.clipped, SvgRecord.clipped). What lies entirely
+  // outside the clip region of the elements that clip it — inside the page's content area, never
+  // Paged.js's own page boxes around it — is not painted because its author clipped it: a carousel
+  // card beyond the right edge of an overflow: hidden track or outside a clip-path window, a 1 px
+  // visually-hidden wrapper. Paged.js's overflow column is clipped by the sheet, outside the content
+  // area, and a clipping element Paged.js fragmented into that column has a box spanning both
+  // columns (the browser's bounding box of its fragments), so its content there is never taken for
+  // clipped. The clip region of an element, measured (Chrome, re-audit seven):
+  //   - overflow-x / overflow-y other than visible clip THAT AXIS to the padding box; the other
+  //     axis stays unbounded (hidden, auto and scroll compute a visible other axis to auto, so only
+  //     clip leaves one axis open: overflow-y: clip clipped both axes before);
+  //   - clip-path inset() — what xywh() and rect() compute to as well — clips to its window, its
+  //     offsets in px, % of the reference box or calc() of the two, the reference box the border box
+  //     unless the value names padding-box, content-box or margin-box; a rounded corner is ignored;
+  //     a bare box keyword clips to that box; a polygon() whose points form an axis-aligned
+  //     rectangle clips to it. The whole box of a track clipped to a window took a card outside
+  //     the window but inside the box for content Paged.js lost: exit 4 on a clean report;
+  //   - clip: rect() clips to its rectangle, auto edges at the border box;
+  //   - paint containment clips to the padding box.
+  // Any other clip-path (circle(), ellipse(), another polygon(), path(), url()) or a clip-path on a
+  // transformed element cannot be computed here: it clips EVERYTHING under the element. Nothing
+  // painted under it is then taken for lost content (fail toward silence: what it shows cannot be
+  // told).
+  // CONTAINING BLOCKS. clip-path and paint containment clip every descendant. Overflow and clip
+  // clip only what their containing-block chain passes through: an absolutely positioned element
+  // escapes the overflow of every ancestor below its containing block (the nearest ancestor that
+  // is positioned, transformed, filtered or contains layout or paint), a fixed one of every
+  // ancestor below one that is transformed, filtered or contains layout or paint (CSS 2 §11.1.1).
+  // An escaped note beside the page was recorded as clipped and excluded instead of declined.
+  // A property this misses that makes a containing block leaves the element escaped: declined,
+  // the conservative outcome (src/rules/placement.ts, POSITIONED OFF THE PAGE).
+  // The region is a rectangle { x, y, right, bottom }, an unbounded axis at ±Infinity; null when
+  // nothing clips; an empty one clips everything.
+  const NO_REGION = { x: 0, y: 0, right: 0, bottom: 0 };
+  const intersect = (a, b) => a === null ? b : b === null ? a : { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y),
+    right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) };
+  const overflowClips = (value) => !!value && value !== "visible";
+  const containsPaint = (style) => /paint|strict|content/u.test(style.contain || "");
+  // Whether an element clips its content at all (any axis, clip-path, clip or paint containment).
+  const clipsContent = (style) => overflowClips(style.overflowX) || overflowClips(style.overflowY)
+    || effect(style.clipPath)
+    || ((style.position === "absolute" || style.position === "fixed") && !!style.clip && style.clip !== "auto")
+    || containsPaint(style);
+  const containsFixed = (style) => effect(style.transform) || effect(style.translate) || effect(style.rotate)
+    || effect(style.scale) || effect(style.perspective) || effect(style.filter) || effect(style.backdropFilter)
+    || /layout|paint|strict|content/u.test(style.contain || "") || /transform|perspective|filter/u.test(style.willChange || "")
+    || (!!style.containerType && style.containerType !== "normal");
+  const containsAbsolute = (style) => (!!style.position && style.position !== "static") || containsFixed(style);
+  const modeOf = (style) => style.position === "absolute" ? "absolute" : style.position === "fixed" ? "fixed" : "flow";
+  // Splits a CSS value at top-level spaces (or commas), keeping calc(...) whole.
+  const splitTopLevel = (text, comma) => {
+    const out = [];
+    let depth = 0, current = "";
+    for (const ch of text) {
+      if (ch === "(") depth += 1;
+      if (ch === ")") depth -= 1;
+      if (depth === 0 && (ch === " " || (comma && ch === ","))) { if (current) out.push(current); current = ""; continue; }
+      current += ch;
+    }
+    if (current) out.push(current);
+    return out;
   };
-  const clipRectOf = (el) => {
-    if (!el || P.nodeType(el) !== 1) return null;
-    if (clipRects.has(el)) return clipRects.get(el);
-    let rect = null;
-    if (P.closest(el, PAGE_AREA_SELECTOR) !== el && P.closest(el, PAGE_AREA_SELECTOR) !== null) {
-      const outer = clipRectOf(P.parent(el));
-      rect = outer;
-      if (clipsContent(P.style(el, null))) {
-        const b = P.rect(el);
-        const own = { x: b.x, y: b.y, right: b.x + b.width, bottom: b.y + b.height };
-        rect = outer === null ? own : { x: Math.max(outer.x, own.x), y: Math.max(outer.y, own.y),
-          right: Math.min(outer.right, own.right), bottom: Math.min(outer.bottom, own.bottom) };
+  // A computed length: px, a percentage of basis, or calc() of terms that are; null otherwise.
+  const resolveLength = (token, basis) => {
+    const term = (t) => {
+      if (/^-?[0-9.]+(e[-+]?[0-9]+)?px$/u.test(t)) return parseFloat(t);
+      if (/^-?[0-9.]+(e[-+]?[0-9]+)?%$/u.test(t)) return parseFloat(t) / 100 * basis;
+      if (t === "0") return 0;
+      return null;
+    };
+    if (P.startsWith(token, "calc(") && token.endsWith(")")) {
+      const parts = splitTopLevel(token.slice(5, -1), false);
+      let sum = 0, sign = 1;
+      for (let i = 0; i < parts.length; i += 1) {
+        if (i % 2 === 1) { if (parts[i] === "+") sign = 1; else if (parts[i] === "-") sign = -1; else return null; continue; }
+        const value = term(parts[i]);
+        if (value === null) return null;
+        sum += sign * value;
+      }
+      return parts.length % 2 === 1 ? sum : null;
+    }
+    return term(token);
+  };
+  // The reference box of a clip-path: the border box, or the box its keyword names.
+  const referenceBox = (b, style, keyword) => {
+    const side = (name) => number(style[name], 0);
+    const border = { x: b.x, y: b.y, right: b.x + b.width, bottom: b.y + b.height };
+    if (keyword === "" || keyword === "border-box" || keyword === "fill-box" || keyword === "stroke-box" || keyword === "view-box") return border;
+    if (keyword === "margin-box") return { x: border.x - side("marginLeft"), y: border.y - side("marginTop"),
+      right: border.right + side("marginRight"), bottom: border.bottom + side("marginBottom") };
+    const padding = { x: border.x + side("borderLeftWidth"), y: border.y + side("borderTopWidth"),
+      right: border.right - side("borderRightWidth"), bottom: border.bottom - side("borderBottomWidth") };
+    if (keyword === "padding-box") return padding;
+    if (keyword === "content-box") return { x: padding.x + side("paddingLeft"), y: padding.y + side("paddingTop"),
+      right: padding.right - side("paddingRight"), bottom: padding.bottom - side("paddingBottom") };
+    return null;
+  };
+  const BOX_KEYWORDS = ["border-box", "padding-box", "content-box", "margin-box", "fill-box", "stroke-box", "view-box"];
+  // The clip region of a clip-path, or NO_REGION when it cannot be computed (clips everything).
+  const clipPathRegion = (el, style) => {
+    const value = String(style.clipPath).trim();
+    if (effect(style.transform) || effect(style.translate) || effect(style.rotate) || effect(style.scale)) return NO_REGION;
+    const b = P.rect(el);
+    if (BOX_KEYWORDS.includes(value)) return referenceBox(b, style, value) || NO_REGION;
+    const open = value.indexOf("(");
+    if (open < 0) return NO_REGION;
+    const name = value.slice(0, open);
+    let depth = 0, close = -1;
+    for (let i = open; i < value.length; i += 1) {
+      if (value[i] === "(") depth += 1;
+      if (value[i] === ")") { depth -= 1; if (depth === 0) { close = i; break; } }
+    }
+    if (close < 0) return NO_REGION;
+    const keyword = value.slice(close + 1).trim();
+    const ref = referenceBox(b, style, keyword);
+    if (ref === null) return NO_REGION;
+    const width = ref.right - ref.x, height = ref.bottom - ref.y;
+    const inner = value.slice(open + 1, close);
+    if (name === "inset") {
+      const tokens = splitTopLevel(inner, false);
+      const at = tokens.indexOf("round");
+      const offsets = at < 0 ? tokens : tokens.slice(0, at);
+      if (offsets.length < 1 || offsets.length > 4) return NO_REGION;
+      const [t, r = t, bt = t, l = r] = offsets;
+      const top = resolveLength(t, height), right = resolveLength(r, width), bottom = resolveLength(bt, height), left = resolveLength(l, width);
+      if (top === null || right === null || bottom === null || left === null) return NO_REGION;
+      return { x: ref.x + left, y: ref.y + top, right: ref.right - right, bottom: ref.bottom - bottom };
+    }
+    if (name === "polygon") {
+      const points = splitTopLevel(inner, true).map((part) => part.trim()).filter(Boolean);
+      if (points[0] === "nonzero" || points[0] === "evenodd") points.shift();
+      const xy = [];
+      for (let i = 0; i + 1 < points.length; i += 2) {
+        const px = resolveLength(points[i], width), py = resolveLength(points[i + 1], height);
+        if (px === null || py === null) return NO_REGION;
+        xy.push([ref.x + px, ref.y + py]);
+      }
+      if (xy.length * 2 !== points.length || xy.length < 3) return NO_REGION;
+      const xs = [...new Set(xy.map((p) => p[0]))], ys = [...new Set(xy.map((p) => p[1]))];
+      // Only an axis-aligned rectangle is computed: every edge horizontal or vertical, two x and two y.
+      const aligned = xy.every((p, i) => { const q = xy[(i + 1) % xy.length]; return p[0] === q[0] || p[1] === q[1]; });
+      if (xs.length !== 2 || ys.length !== 2 || !aligned) return NO_REGION;
+      return { x: Math.min(...xs), y: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+    }
+    return NO_REGION;
+  };
+  // The region of a clip: rect(top, right, bottom, left) from the border box's top-left corner.
+  const clipPropertyRegion = (el, style) => {
+    const value = String(style.clip).trim();
+    if (!P.startsWith(value, "rect(") || !value.endsWith(")")) return NO_REGION;
+    const parts = splitTopLevel(value.slice(5, -1), true).map((part) => part.trim()).filter(Boolean);
+    const b = P.rect(el);
+    if (parts.length !== 4) return NO_REGION;
+    const at = (token, fallback) => token === "auto" ? fallback : resolveLength(token, 0);
+    const top = at(parts[0], 0), right = at(parts[1], b.width), bottom = at(parts[2], b.height), left = at(parts[3], 0);
+    if (top === null || right === null || bottom === null || left === null) return NO_REGION;
+    return { x: b.x + left, y: b.y + top, right: b.x + right, bottom: b.y + bottom };
+  };
+  // What an element clips of a box that reaches it in the given mode: whether the element contains
+  // that box (the containing-block chain passes through it) decides whether its overflow and clip
+  // apply; its clip-path and paint containment apply either way.
+  const ownClip = (el, style, contained) => {
+    let region = null;
+    if (contained) {
+      const clipX = overflowClips(style.overflowX), clipY = overflowClips(style.overflowY);
+      if (clipX || clipY) {
+        const pad = referenceBox(P.rect(el), style, "padding-box");
+        region = intersect(region, { x: clipX ? pad.x : -Infinity, right: clipX ? pad.right : Infinity,
+          y: clipY ? pad.y : -Infinity, bottom: clipY ? pad.bottom : Infinity });
+      }
+      if ((style.position === "absolute" || style.position === "fixed") && !!style.clip && style.clip !== "auto") {
+        region = intersect(region, clipPropertyRegion(el, style));
       }
     }
-    clipRects.set(el, rect);
-    return rect;
+    if (effect(style.clipPath)) region = intersect(region, clipPathRegion(el, style));
+    if (containsPaint(style)) region = intersect(region, referenceBox(P.rect(el), style, "padding-box"));
+    return region;
   };
+  // The clip region of every clipping element from el up to the content area, for a box that
+  // reaches el in mode "flow" (in el's flow: el contains it), "absolute" or "fixed" (positioned, its
+  // containing block not reached yet).
+  const clipMemo = new Map();
+  const clipAbove = (el, mode) => {
+    if (!el || P.nodeType(el) !== 1) return null;
+    const area = P.closest(el, PAGE_AREA_SELECTOR);
+    if (area === null || area === el) return null;
+    let memo = clipMemo.get(el);
+    if (!memo) { memo = {}; clipMemo.set(el, memo); }
+    if (Object.prototype.hasOwnProperty.call(memo, mode)) return memo[mode];
+    const style = P.style(el, null);
+    const contained = mode === "flow" || (mode === "absolute" ? containsAbsolute(style) : containsFixed(style));
+    const region = intersect(ownClip(el, style, contained), clipAbove(P.parent(el), contained ? modeOf(style) : mode));
+    memo[mode] = region;
+    return region;
+  };
+  // The clip region of a text node (in its parent's flow) and of an element's own box.
+  const clipOfText = (node) => clipAbove(P.parent(node), "flow");
+  const clipOfBox = (el) => clipAbove(P.parent(el), modeOf(P.style(el, null)));
   // Whether a rectangle lies entirely outside a clip rectangle (touching counts as outside: no
   // area of it is painted). An empty clip rectangle clips everything.
   const outsideClip = (r, clip) => clip !== null && (clip.right <= clip.x || clip.bottom <= clip.y
@@ -860,6 +1022,14 @@ export const SNAPSHOT_SOURCE = `(() => {
       }
       return atom;
     };
+    // Whether the atomic inline, or an element between it and the text node, clips that text.
+    const atomClips = (node, atom) => {
+      for (let at = P.parent(node); at && P.nodeType(at) === 1; at = P.parent(at)) {
+        if (clipsContent(P.style(at, null))) return true;
+        if (at === atom) break;
+      }
+      return false;
+    };
     for (const node of textNodes(el)) {
       const value = P.text(node) || "";
       const own = containerOf(node) === el;
@@ -883,8 +1053,8 @@ export const SNAPSHOT_SOURCE = `(() => {
       for (const r of P.range(node)) {
         if (r.width <= 0 || r.height <= 0) continue;
         laidOut = true;
-        const clipped = outsideClip(r, clipRectOf(P.parent(node)));
-        if (atom) { deferred.push({ r, atom, visible: nodeVisible, own, inFlow, clipped }); continue; }
+        const clipped = outsideClip(r, clipOfText(node));
+        if (atom) { deferred.push({ r, atom, atomClips: atomClips(node, atom), visible: nodeVisible, own, inFlow, clipped }); continue; }
         if (!inFlow) { positioned.push({ r, visible: nodeVisible, own, clipped }); continue; }
         place(r, nodeVisible, own, true, clipped);
       }
@@ -914,38 +1084,52 @@ export const SNAPSHOT_SOURCE = `(() => {
         }
       }
     }
-    for (const item of positioned) place(item.r, item.visible, item.own, false, item.clipped);
-    const textGroups = groups.slice();
+    // Atomic inlines find their line among the lines formed by text (hosts), never among the
+    // lines other atomic inlines formed. Those in flow do so BEFORE positioned text is placed, and
+    // only among lines in flow: a positioned line on their baseline bridged an inline-block left in
+    // the overflow column to the page, and the lost tail became one in-flow line touching it
+    // (re-audit seven). Atomic inlines out of the flow follow the positioned text, as it does.
+    const atomLines = new Set();
     const lineOfAtom = new Map();
-    for (const item of deferred) {
-      if (!atomBoxes.has(item.atom)) atomBoxes.set(item.atom, P.rect(item.atom));
-      const atomBox = atomBoxes.get(item.atom);
-      const top = atomBox.y, bottom = atomBox.y + atomBox.height;
-      // Where the atomic inline sits on its line is its own layout box. Its text can lie far from
-      // it — an image-replacement icon (direction: rtl; text-indent: -9999px; overflow: hidden)
-      // draws its glyphs ten thousand pixels to the side — and measured from those glyphs it found
-      // no host line and became a phantom line of its own (sixth audit round). An atomic inline
-      // whose box itself lies in the overflow column is still more than one gap from the lines on
-      // the page and joins none of them.
-      const r = item.r.x < atomBox.x + atomBox.width && item.r.x + item.r.width > atomBox.x
-        ? item.r : { x: atomBox.x, y: item.r.y, width: atomBox.width, height: item.r.height };
-      let host = null, best = 0;
-      for (const g of textGroups) {
-        if (atomBox.x - g.fright >= ${OVERFLOW_COLUMN_MIN_GAP_PX} || g.fx - (atomBox.x + atomBox.width) >= ${OVERFLOW_COLUMN_MIN_GAP_PX}) continue;
-        const overlap = Math.min(bottom, g.bottom) - Math.max(top, g.y);
-        const enough = overlap >= 0.5 * Math.min(atomBox.height, g.bottom - g.y);
-        if (overlap > 0 && enough && overlap > best) { best = overlap; host = g; }
+    const settleAtoms = (items) => {
+      const hosts = groups.filter((g) => !atomLines.has(g));
+      for (const item of items) {
+        if (!atomBoxes.has(item.atom)) atomBoxes.set(item.atom, P.rect(item.atom));
+        const atomBox = atomBoxes.get(item.atom);
+        const top = atomBox.y, bottom = atomBox.y + atomBox.height;
+        // Where the atomic inline sits on its line is its own layout box, and its host line is
+        // chosen by that box. Its text can lie far from it — an image-replacement icon
+        // (direction: rtl; text-indent: -9999px; overflow: hidden) draws its glyphs ten thousand
+        // pixels to the side — and measured from those glyphs it found no host line and became a
+        // phantom line of its own (sixth audit round). The box stands in for the text's geometry
+        // only where the inline-block (or an element inside it) clips that text: glyphs it lets
+        // overflow are painted, and an 8 px inline-block whose visible text ran 120 px past it made
+        // a full closing line an 8 px runt (re-audit seven). An atomic inline whose box itself lies
+        // in the overflow column is still more than one gap from the lines on the page and joins
+        // none of them.
+        const outside = !(item.r.x < atomBox.x + atomBox.width && item.r.x + item.r.width > atomBox.x);
+        const r = outside && item.atomClips ? { x: atomBox.x, y: item.r.y, width: atomBox.width, height: item.r.height } : item.r;
+        let host = null, best = 0;
+        for (const g of hosts) {
+          if (atomBox.x - g.fright >= ${OVERFLOW_COLUMN_MIN_GAP_PX} || g.fx - (atomBox.x + atomBox.width) >= ${OVERFLOW_COLUMN_MIN_GAP_PX}) continue;
+          const overlap = Math.min(bottom, g.bottom) - Math.max(top, g.y);
+          const enough = overlap >= 0.5 * Math.min(atomBox.height, g.bottom - g.y);
+          if (overlap > 0 && enough && overlap > best) { best = overlap; host = g; }
+        }
+        const existing = host || groups.find((g) => joins(g, r));
+        const entry = existing || newLine(r);
+        if (item.visible) entry.visible = true;
+        if (item.own) entry.own = true;
+        if (!item.clipped) entry.clipped = false;
+        widen(entry, r, item.inFlow);
+        if (!host) { entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height); }
+        if (!existing) { groups.push(entry); atomLines.add(entry); }
+        if (!lineOfAtom.has(item.atom)) lineOfAtom.set(item.atom, entry);
       }
-      const existing = host || groups.find((g) => joins(g, r));
-      const entry = existing || newLine(r);
-      if (item.visible) entry.visible = true;
-      if (item.own) entry.own = true;
-      if (!item.clipped) entry.clipped = false;
-      widen(entry, r, item.inFlow);
-      if (!host) { entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height); }
-      if (!existing) groups.push(entry);
-      if (!lineOfAtom.has(item.atom)) lineOfAtom.set(item.atom, entry);
-    }
+    };
+    settleAtoms(deferred.filter((item) => item.inFlow));
+    for (const item of positioned) place(item.r, item.visible, item.own, false, item.clipped);
+    settleAtoms(deferred.filter((item) => !item.inFlow));
     if (justify) {
       for (const [atom, line] of lineOfAtom) {
         const b = atomBoxes.get(atom);
@@ -1097,7 +1281,7 @@ export const SNAPSHOT_SOURCE = `(() => {
   // its box or, without one of positive size (display: contents), every line of it clipped.
   const clippedRecord = (el, groups) => {
     const b = P.rect(el);
-    if (b.width > 0 && b.height > 0) return outsideClip(b, clipRectOf(P.parent(el)));
+    if (b.width > 0 && b.height > 0) return outsideClip(b, clipOfBox(el));
     return groups.length > 0 && groups.every((line) => line.clipped);
   };
   fragments.forEach((item, sourceOrder) => {
@@ -1496,7 +1680,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       unreadableTargets, unsupportedTargets, notRenderedTargets,
       viewportScreen: box(el), overflow: svgStyle.overflow || "hidden",
       ...(svgOutOfFlow(el) ? { outOfFlowAncestor: true } : {}),
-      ...(P.rect(el).width > 0 && P.rect(el).height > 0 && outsideClip(P.rect(el), clipRectOf(P.parent(el))) ? { clipped: true } : {}),
+      ...(P.rect(el).width > 0 && P.rect(el).height > 0 && outsideClip(P.rect(el), clipOfBox(el)) ? { clipped: true } : {}),
       textTargetCount, textTargetsCapped: capped, texts, shapes: [], paths: [],
       inkPasses: { E: { count: 0, maskHash: "" }, S: { count: 0, maskHash: "" }, F: { count: 0, maskHash: "" } },
       inkCollected: false, inkStable: false });

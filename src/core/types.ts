@@ -115,10 +115,10 @@ export interface TextLine {
    */
   outOfFlow?: boolean;
   /**
-   * True when every text on this line lies entirely outside the box of an element that clips it
-   * (Snapshot 8, optional; absent means not clipped or not recorded): overflow other than visible,
-   * a clip-path, a clip or paint containment on its element or an ancestor inside the page's
-   * content area. Its author clipped it — a carousel card beyond an overflow: hidden track — so the
+   * True when every text on this line lies entirely outside the clip region of an element that
+   * clips it (Snapshot 8, optional; absent means not clipped or not recorded): overflow other than
+   * visible (per axis), a clip-path, a clip or paint containment on its element or an ancestor
+   * inside the page's content area (AUTHOR CLIPPING, src/measure/snapshot.ts). Its author clipped it — a carousel card beyond an overflow: hidden track — so the
    * print witness does not judge it as a part of the record (src/rules/placement.ts).
    */
   clipped?: boolean;
@@ -185,8 +185,9 @@ export interface BlockRecord {
    */
   outOfFlowAncestor?: boolean;
   /**
-   * True when the element's box (without one, every line of it) lies entirely outside the box of an
-   * ancestor inside its page's content area that clips its content: overflow other than visible, a
+   * True when the element's box (without one, every line of it) lies entirely outside the clip
+   * region of an ancestor inside its page's content area that clips it: overflow other than visible
+   * (per axis, and only for an element whose containing-block chain passes through the ancestor), a
    * clip-path, a clip or paint containment (Snapshot 8, optional; absent means not clipped or not
    * recorded). Its author clipped it — a carousel card beyond the right edge of an overflow: hidden
    * track — and it is never listed as content that printed nowhere (src/rules/placement.ts).
@@ -355,8 +356,8 @@ export interface SvgRecord {
    */
   outOfFlowAncestor?: boolean;
   /**
-   * True when the SVG's viewport lies entirely outside the box of an ancestor inside its page's
-   * content area that clips its content (Snapshot 8, optional; `BlockRecord.clipped`).
+   * True when the SVG's viewport lies entirely outside the clip region of an ancestor inside its
+   * page's content area that clips it (Snapshot 8, optional; `BlockRecord.clipped`).
    */
   clipped?: boolean;
   textTargetCount: number;
