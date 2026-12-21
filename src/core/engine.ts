@@ -146,8 +146,9 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   }
 
   const snapshot = input.snapshot;
-  if (input.sourceIdentity && (!snapshot.source.complete || snapshot.svg.some(svg => svg.textTargetsCapped))) {
-    input.sourceIdentity = { bySid: {}, inventory: { complete: false, omittedCount: snapshot.svg.reduce((n, svg) => n + (svg.textTargetsCapped ? Math.max(1, svg.textTargetCount - svg.texts.length) : 0), 0), reason: "identity/target-enumeration-incomplete" } };
+  const svgs = Array.isArray(snapshot.svg) ? snapshot.svg : [];
+  if (input.sourceIdentity && (!snapshot.source.complete || svgs.some(svg => svg.textTargetsCapped))) {
+    input.sourceIdentity = { bySid: {}, inventory: { complete: false, omittedCount: svgs.reduce((n, svg) => n + (svg.textTargetsCapped ? Math.max(1, svg.textTargetCount - svg.texts.length) : 0), 0), reason: "identity/target-enumeration-incomplete" } };
   }
 
   // The rules read fields the snapshot stamp names (Snapshot 5: `BlockRecord.display`,
@@ -170,7 +171,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   if (missingFields.length > 0) {
     infrastructure.push({
       kind: "checker-crashed",
-      detail: `the measurement snapshot is schema ${SNAPSHOT_SCHEMA_VERSION} but lacks required fields: ${missingFields.join(", ")}`,
+      detail: `the measurement snapshot is schema ${String(snapshot.schemaVersion)} but lacks required fields: ${missingFields.join(", ")}`,
       measured: { stage: "snapshot-schema", schemaVersion: snapshot.schemaVersion ?? null, expected: SNAPSHOT_SCHEMA_VERSION },
     });
   }
@@ -185,7 +186,24 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
     const options = config.optionsByRule[rule.id] ?? rule.defaultOptions;
     return options.locale === LOCALE_AUTO ? { ...options, locale: documentLocale.resolved } : options;
   };
-  for (const rule of stampMatches && missingFields.length === 0 ? config.activeRules : []) {
+  // Placement is computed once, before any rule, and only over a snapshot that passed validation.
+  // Every rule's result is settled against it and several rules read it, so a failure in it is
+  // one failure of the checker (exit 3, one event, a structured report): no rule is run, none
+  // crashes on it again, and none is judged unsettled.
+  const valid = stampMatches && missingFields.length === 0;
+  let placement: PagePlacement | null = null;
+  if (valid) {
+    try {
+      placement = pagePlacement(snapshot);
+    } catch (error) {
+      infrastructure.push({
+        kind: "checker-crashed",
+        detail: `placing the snapshot's records on their pages: ${error instanceof Error ? error.message : String(error)}`,
+        measured: { stage: "placement" },
+      });
+    }
+  }
+  for (const rule of placement !== null ? config.activeRules : []) {
     let result;
     try {
       result = rule.run(snapshot, {
@@ -253,20 +271,6 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   // Content that printed nowhere is a fact about the document, not about one rule: its records are
   // declined rule by rule (`env/target-outside-page`), and a coverage floor of 0.5 absorbed eight
   // paragraphs missing from a one-page PDF. It ends the run with exit 4 on its own.
-  // Placement is computed only over a snapshot that passed validation, and a failure in it is the
-  // checker's (exit 3, a structured report), never an exception out of the engine.
-  let placement: PagePlacement | null = null;
-  if (stampMatches && missingFields.length === 0) {
-    try {
-      placement = pagePlacement(snapshot);
-    } catch (error) {
-      infrastructure.push({
-        kind: "checker-crashed",
-        detail: `placing the snapshot's records on their pages: ${error instanceof Error ? error.message : String(error)}`,
-        measured: { stage: "placement" },
-      });
-    }
-  }
   const lost = placement?.lost ?? [];
   if (lost.length > 0) documentNotMeasured.push(contentNotPrinted(lost));
 
@@ -285,7 +289,9 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   // findings they produced. A page finding binds to its page. A block finding additionally needs
   // its exact SID in the conformance set, so one good mark cannot lend evidence to another block.
   const boundSids = new Set(input.boundSids ?? []);
-  const blockByKey = new Map(snapshot.blocks.map(b => [b.nodeKey, b]));
+  // Indexed only over a snapshot that passed validation: a malformed one (no `blocks` at all) has
+  // no evaluations to bind and must still come back as a structured report.
+  const blockByKey = new Map(valid ? snapshot.blocks.map(b => [b.nodeKey, b]) : []);
   for (const evaluation of evaluations) {
     const sid = evaluation.targetRef.sid;
     evaluation.stableIdentity = sid ? input.sourceIdentity?.bySid[sid] ?? { status: "unavailable", value: null, candidates: [] } : { status: "unavailable", value: null, candidates: [] };
@@ -305,7 +311,9 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
     // page. Only a target whose node key names no SVG falls back to the id, and then never to an SVG
     // beside its page (overflow residue or outside the page): nothing printed there.
     const namedSvg = evaluation.targetRef.keyType === "svg-text" ? snapshot.svg.find(s => s.nodeKey === evaluation.targetRef.nodeKey) : undefined;
-    const svg = evaluation.targetRef.keyType === "block" ? undefined : namedSvg ?? snapshot.svg.find(s =>
+    // A generated target with a node key of its own names no SVG either.
+    const ownKey = evaluation.targetRef.keyType === "block" || (evaluation.targetRef.keyType === "generated" && !!evaluation.targetRef.nodeKey);
+    const svg = ownKey ? undefined : namedSvg ?? snapshot.svg.find(s =>
       placement?.target("svg-text", s.nodeKey)?.placement === "page" && s.texts.some(t => t.sourceAddressKey === sid));
     const page = namedSvg?.page ?? block?.page ?? svg?.page;
     evaluation.evidenceBound = sid !== null && boundSids.has(sid) && page !== undefined &&
@@ -395,7 +403,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
       verdict,
       exitReason: lost.length > 0 && verdict === "insufficient-coverage" ? "env/content-not-printed"
         : exitReasonFor(verdict, infrastructure, coverage, measuredRuleIds.length, evidenceCoverage),
-      pages: snapshot.pages.length,
+      pages: Array.isArray(snapshot.pages) ? snapshot.pages.length : 0,
       coverage,
       findings,
       notMeasured: aggregateNotMeasured(documentNotMeasured),
@@ -549,6 +557,11 @@ export function exitCodeFor(verdict: RunVerdict): 0 | 1 | 2 | 3 | 4 {
  */
 export function missingSnapshotFields(snapshot: Snapshot): string[] {
   const missing = new Set<string>();
+  // The inventories every rule and the placement walk: a snapshot without one is not judged.
+  for (const inventory of ["pages", "blocks", "textLines", "svg"] as const) {
+    if (!Array.isArray((snapshot as unknown as Record<string, unknown>)[inventory])) missing.add(`Snapshot.${inventory}`);
+  }
+  if (missing.size > 0) return [...missing];
   for (const block of snapshot.blocks ?? []) {
     const b = block as unknown as Record<string, unknown>;
     if (typeof b.display !== "string" || b.display === "") missing.add("BlockRecord.display");
@@ -569,12 +582,20 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
     // boolean — a writer that records anything else cannot be trusted with the other paint facts.
     if (b.painted !== undefined && typeof b.painted !== "boolean") missing.add("BlockRecord.painted");
     if (b.outOfFlowAncestor !== undefined && typeof b.outOfFlowAncestor !== "boolean") missing.add("BlockRecord.outOfFlowAncestor");
+    if (b.clipped !== undefined && typeof b.clipped !== "boolean") missing.add("BlockRecord.clipped");
   }
   for (const line of snapshot.textLines ?? []) {
     const l = line as unknown as Record<string, unknown>;
     if (typeof l.ownText !== "boolean") missing.add("TextLine.ownText");
     // Optional (Snapshot 8): absent is in flow; present, a boolean.
     if (l.outOfFlow !== undefined && typeof l.outOfFlow !== "boolean") missing.add("TextLine.outOfFlow");
+    if (l.clipped !== undefined && typeof l.clipped !== "boolean") missing.add("TextLine.clipped");
+  }
+  // Optional (Snapshot 8): absent is none; present, a boolean.
+  for (const svg of Array.isArray(snapshot.svg) ? snapshot.svg : []) {
+    const v = svg as unknown as Record<string, unknown>;
+    if (v.outOfFlowAncestor !== undefined && typeof v.outOfFlowAncestor !== "boolean") missing.add("SvgRecord.outOfFlowAncestor");
+    if (v.clipped !== undefined && typeof v.clipped !== "boolean") missing.add("SvgRecord.clipped");
   }
   // Optional (Snapshot 8): absent is ltr, what every earlier build assumed; present, one of the two.
   for (const page of snapshot.pages ?? []) {
