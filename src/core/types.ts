@@ -114,6 +114,14 @@ export interface TextLine {
    * (src/rules/placement.ts, PRINTED WHOLE).
    */
   outOfFlow?: boolean;
+  /**
+   * True when every text on this line lies entirely outside the box of an element that clips it
+   * (Snapshot 8, optional; absent means not clipped or not recorded): overflow other than visible,
+   * a clip-path, a clip or paint containment on its element or an ancestor inside the page's
+   * content area. Its author clipped it — a carousel card beyond an overflow: hidden track — so the
+   * print witness does not judge it as a part of the record (src/rules/placement.ts).
+   */
+  clipped?: boolean;
 }
 
 export interface TextRun {
@@ -176,6 +184,14 @@ export interface BlockRecord {
    * listed as content that printed nowhere (src/rules/placement.ts, LOST CONTENT).
    */
   outOfFlowAncestor?: boolean;
+  /**
+   * True when the element's box (without one, every line of it) lies entirely outside the box of an
+   * ancestor inside its page's content area that clips its content: overflow other than visible, a
+   * clip-path, a clip or paint containment (Snapshot 8, optional; absent means not clipped or not
+   * recorded). Its author clipped it — a carousel card beyond the right edge of an overflow: hidden
+   * track — and it is never listed as content that printed nowhere (src/rules/placement.ts).
+   */
+  clipped?: boolean;
   /**
    * Whether Paged.js marked a hyphen at a page split in this block's own inline content (Snapshot
    * 5): the block, or an inline element inside it that is not inside a nested source block,
@@ -332,6 +348,17 @@ export interface SvgRecord {
   viewportScreen: Box;
   /** Overflow on the SVG element itself; `visible` means the text is shown after all. */
   overflow: string;
+  /**
+   * True when the SVG root or an element around it inside its page's content area is absolutely or
+   * fixed positioned (Snapshot 8, optional; absent means none or not recorded): a screen-only chart
+   * in a visually-hidden wrapper lies where its author put it (src/rules/placement.ts).
+   */
+  outOfFlowAncestor?: boolean;
+  /**
+   * True when the SVG's viewport lies entirely outside the box of an ancestor inside its page's
+   * content area that clips its content (Snapshot 8, optional; `BlockRecord.clipped`).
+   */
+  clipped?: boolean;
   textTargetCount: number;
   textTargetsCapped: boolean;
   /**

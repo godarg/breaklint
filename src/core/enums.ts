@@ -379,7 +379,9 @@ export const NON_RENDERED_TEXT_TAGS: ReadonlySet<string> = new Set([
  * `PageRecord.direction` (absent: `ltr`), `TextLine.outOfFlow` (absent: in flow) and
  * `BlockRecord.outOfFlowAncestor` (absent: none), which tell the print witness on which side of a
  * page its overflow column lies and which text and records are positioned where their author put
- * them. 8 also changes what `TextRun.excluded` covers: a run the page
+ * them; and the optional `TextLine.clipped`, `BlockRecord.clipped`, `SvgRecord.outOfFlowAncestor`
+ * and `SvgRecord.clipped` (absent: none), which say what the author placed out of the flow or clipped
+ * with an ancestor's overflow or clip-path. 8 also changes what `TextRun.excluded` covers: a run the page
  * did not print (inside a tag of NON_RENDERED_TEXT_TAGS, `excludeReason` `not-rendered:<tag>`, or
  * placed on hidden text, `not-rendered:not-printed`) is excluded; a 5–7 marks neither, and the text
  * rules apply the tag test to its `ancestorTags` themselves. Readers retain 5: absent figure data stays unknown and
