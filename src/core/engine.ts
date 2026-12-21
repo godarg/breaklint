@@ -33,7 +33,7 @@ import { LOCALE_AUTO, resolveDocumentLocale } from "./locale.ts";
 import type { Rule, RuleOptions } from "./rule.ts";
 import { aggregateNotMeasured } from "./rule.ts";
 import { pagePlacement, settlePlacement } from "../rules/placement.ts";
-import type { LostContent } from "../rules/placement.ts";
+import type { LostContent, PagePlacement } from "../rules/placement.ts";
 import type {
   DocumentReport,
   DocumentRenderArtifact,
@@ -253,7 +253,21 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   // Content that printed nowhere is a fact about the document, not about one rule: its records are
   // declined rule by rule (`env/target-outside-page`), and a coverage floor of 0.5 absorbed eight
   // paragraphs missing from a one-page PDF. It ends the run with exit 4 on its own.
-  const lost = stampMatches && missingFields.length === 0 ? pagePlacement(snapshot).lost : [];
+  // Placement is computed only over a snapshot that passed validation, and a failure in it is the
+  // checker's (exit 3, a structured report), never an exception out of the engine.
+  let placement: PagePlacement | null = null;
+  if (stampMatches && missingFields.length === 0) {
+    try {
+      placement = pagePlacement(snapshot);
+    } catch (error) {
+      infrastructure.push({
+        kind: "checker-crashed",
+        detail: `placing the snapshot's records on their pages: ${error instanceof Error ? error.message : String(error)}`,
+        measured: { stage: "placement" },
+      });
+    }
+  }
+  const lost = placement?.lost ?? [];
   if (lost.length > 0) documentNotMeasured.push(contentNotPrinted(lost));
 
   const verdict = documentVerdict({
@@ -272,7 +286,6 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   // its exact SID in the conformance set, so one good mark cannot lend evidence to another block.
   const boundSids = new Set(input.boundSids ?? []);
   const blockByKey = new Map(snapshot.blocks.map(b => [b.nodeKey, b]));
-  const placement = pagePlacement(snapshot);
   for (const evaluation of evaluations) {
     const sid = evaluation.targetRef.sid;
     evaluation.stableIdentity = sid ? input.sourceIdentity?.bySid[sid] ?? { status: "unavailable", value: null, candidates: [] } : { status: "unavailable", value: null, candidates: [] };
@@ -291,7 +304,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
     // beside its page (overflow residue or outside the page): nothing printed there.
     const namedSvg = evaluation.targetRef.keyType === "svg-text" ? snapshot.svg.find(s => s.nodeKey === evaluation.targetRef.nodeKey) : undefined;
     const svg = evaluation.targetRef.keyType === "block" ? undefined : namedSvg ?? snapshot.svg.find(s =>
-      placement.target("svg-text", s.nodeKey)?.placement === "page" && s.texts.some(t => t.sourceAddressKey === sid));
+      placement?.target("svg-text", s.nodeKey)?.placement === "page" && s.texts.some(t => t.sourceAddressKey === sid));
     const page = namedSvg?.page ?? block?.page ?? svg?.page;
     evaluation.evidenceBound = sid !== null && boundSids.has(sid) && page !== undefined &&
       (input.evidence ?? []).some(e => e.page === page && e.bindsFinding);

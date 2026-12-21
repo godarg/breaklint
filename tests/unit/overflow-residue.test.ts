@@ -1883,4 +1883,15 @@ describe("positioned ancestors, ink, row evidence and witness agreement (fifth r
     assert.equal(pagePlacement(alone).of(section), "outside-page");
   });
 
+  it("refuses a malformed table inventory with a structured report, never an exception", () => {
+    // Red before: validation named TableIndex.fragment, and evidence binding then placed the
+    // snapshot anyway and threw a TypeError out of runDocument.
+    const tableRecord: BlockRecord = { ...block("s-t", 0, 1, 1, box(44.84, top(1) + 200, 180, 24)), tag: "table", display: "table" };
+    const snap = snapshot([page(1, { isLast: true })], [prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 40))), tableRecord]);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: [], rows: [], fragments: [{ page: 1, flowReason: null, visible: true, box: box(44.84, top(1) + 200, 180, 24), rows: null as never }] }] };
+    const report = run(snap);
+    assert.equal(report.verdict, "infrastructure");
+    assert.ok(report.infrastructure.some((event) => event.kind === "checker-crashed" && /TableIndex\.fragment/u.test(event.detail)), JSON.stringify(report.infrastructure));
+  });
+
 });
