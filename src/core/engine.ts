@@ -292,9 +292,11 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
     // A block target binds on the page of the record it names. Its (sid, fragmentIndex) can name
     // another record of the same element: a table fragment without a record is addressed by its
     // position, which may equal the index of a record on another page. Such a target names no
-    // record and binds nowhere. Other targets keep the (sid, fragmentIndex) lookup.
+    // record and binds nowhere; nor does a generated target with a node key of its own (a table's
+    // column edge), whose sid and implicit index 0 would take the page of the table's first record,
+    // a copy beside the page included. Other targets keep the (sid, fragmentIndex) lookup.
     const named = evaluation.targetRef.nodeKey ? blockByKey.get(evaluation.targetRef.nodeKey) : undefined;
-    const block = named ?? (evaluation.targetRef.keyType === "block" && evaluation.targetRef.nodeKey
+    const block = named ?? ((evaluation.targetRef.keyType === "block" || evaluation.targetRef.keyType === "generated") && evaluation.targetRef.nodeKey
       ? undefined
       : snapshot.blocks.find(b => b.sid === sid && b.fragmentIndex === evaluation.targetRef.fragmentIndex));
     // An SVG binds only an SVG target: a block target that names no record binds nowhere. An

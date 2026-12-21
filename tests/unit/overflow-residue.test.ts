@@ -25,6 +25,7 @@ import type { BlockRecord, Box, PageRecord, Snapshot, SvgRecord, TextLine, TextR
 import { RULES_BY_ID } from "../../src/rules/index.ts";
 import { judgePrint, judgeTableFragment, pagePlacement, printedFigureBodyFragments, printedTableFragments, settlePlacement } from "../../src/rules/placement.ts";
 import { declined, targetEvaluation } from "../../src/rules/shared.ts";
+import { defineRule } from "../../src/core/rule.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
 
 const PAGE_W = 793.69;
@@ -1881,6 +1882,25 @@ describe("positioned ancestors, ink, row evidence and witness agreement (fifth r
     // Control: without the printed twin the chart beside the page is no copy, and its label is a part.
     const alone = snapshot([page(1), page(2, { isLast: true })], [section], [heading, label], [copy]);
     assert.equal(pagePlacement(alone).of(section), "outside-page");
+  });
+
+  it("binds a generated target with a node key of its own to no record, not to its table's first record", () => {
+    // Red before: the (sid, fragmentIndex 0) fallback bound a table's column-edge target on the page
+    // of the table's first record — here a copy beside page 1 — and reported its evidence bound.
+    const id = "layout/generated-probe";
+    const probe = defineRule(
+      { id, severity: "warn", proofSource: null, calibrated: false, experimental: false, unit: "px", defaultOptions: {}, summary: "generated target", declines: ["env/table-structure-unsupported"] },
+      () => ({ findings: [], candidates: 1, measured: 0,
+        notMeasured: [declined({ scope: "block", ruleId: id, reason: "env/table-structure-unsupported", target: { keyType: "generated", nodeKey: "table-column-edge:s-t:left", sid: "s-t" } })],
+        evaluations: [targetEvaluation({ ruleId: id, keyType: "generated", nodeKey: "table-column-edge:s-t:left", sid: "s-t", status: "not-measured", reason: "env/table-structure-unsupported" })] }),
+    );
+    const copy: BlockRecord = { ...block("s-t", 0, 2, 1, box(RESIDUE_X, top(1) + 600, 180, 24)), tag: "table", display: "table" };
+    const snap = snapshot([page(1), page(2, { isLast: true })], [copy], []);
+    const evidence = [{ key: "page#1", page: 1, path: "evidence/page-001.png", origin: "pdf-raster" as const, pdfConformance: "verified" as const,
+      conformance: null, overlayCheck: { styleViolations: 0, rasterDiffPx: 0, removed: false }, bindsFinding: true }];
+    const report = runDocument({ path: "residue.html", snapshot: snap, infrastructure: [], evidence, boundSids: ["s-t"] },
+      { activeRules: [probe], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+    assert.deepEqual(report.evaluations.filter((e) => e.ruleId === id).map((e) => `${e.targetRef.nodeKey}:${e.evidenceBound}`), ["table-column-edge:s-t:left:false"]);
   });
 
   it("refuses a malformed table inventory with a structured report, never an exception", () => {
