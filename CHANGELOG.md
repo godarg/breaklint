@@ -75,7 +75,8 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   elements and running headers no longer reaches `type/straight-quotes`, `type/spaced-hyphen`,
   `type/short-last-line` or `type/excessive-word-spacing`; text runs are placed by position.
 - **Inline badges** (key caps, inline-block and inline-flex labels) stay in their line, so
-  `type/short-last-line`, `layout/widow` and `layout/orphan` no longer see phantom lines.
+  `type/short-last-line`, `layout/widow` and `layout/orphan` no longer see phantom lines; nor
+  does an absolutely positioned footnote marker or visually-hidden label count as a paragraph line.
 - **Stable evidence.** The same document no longer flips between exit 1 and exit 4
   (`coverage/evidence-incomplete`): pages are rasterised with pdf.js's `print` intent, and pixels
   the unmarked PDF also produces are no longer blamed on the evidence overlay. Each evidence
