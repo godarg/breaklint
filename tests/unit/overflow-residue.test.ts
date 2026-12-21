@@ -1581,6 +1581,8 @@ describe("only a part in the overflow column is lost beside the page (sixth audi
  *     right. The side is the fragmentainer's inline end (`PageRecord.direction`).
  *   - P2: content that printed nowhere was declined rule by rule and absorbed by the 0.5 coverage
  *     floors: eight paragraphs missing from a one-page PDF came back clean.
+ *   - P4: a wide table whose right-hand columns are clipped at the page edge printed every row; a
+ *     clipped cell made the whole table declined and its true continuation findings vanished.
  */
 describe("the overflow column's side, lost content and clipped columns (seventh audit round)", () => {
   const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
@@ -1673,6 +1675,38 @@ describe("the overflow column's side, lost content and clipped columns (seventh 
     // Control: the paragraph in the menu, out of the menu, lies beside the page in the flow.
     const loose = snapshot([page(1, { isLast: true })], [paragraph, inMenu], [paragraph, inMenu].map(line));
     assert.deepEqual(pagePlacement(loose).lost.map((item) => `${item.block.sid}:${item.where}`), ["s-navp:clipped"]);
+  });
+
+  it("measures a table whose right-hand column is clipped at the page edge, and reports the clipping on its own", () => {
+    // widetable-bare-w.html, reduced: two rows of two cells over two pages; the second cell of every row lies past the page edge.
+    const cell = (sid: string, x: number, y: number, tag = "td") => ({ sid, tag, text: sid, colSpan: 1, rowSpan: 1, box: box(x, y, 300, 24), visible: true });
+    const clippedX = PAGE_W + 100;
+    const y1 = top(1) + 900, y2 = top(2) + 52.91;
+    const fragments = [
+      { page: 1, flowReason: null, visible: true, box: box(44.84, y1, clippedX + 300 - 44.84, 48),
+        rows: [{ sid: "h", cells: [cell("h-a", 44.84, y1, "th"), cell("h-b", clippedX, y1, "th")] }, { sid: "r1", cells: [cell("r1-a", 44.84, y1 + 24), cell("r1-b", clippedX, y1 + 24)] }] },
+      { page: 2, flowReason: null, visible: true, box: box(44.84, y2, clippedX + 300 - 44.84, 24),
+        rows: [{ sid: "r2", cells: [cell("r2-a", 44.84, y2), cell("r2-b", clippedX, y2)] }] },
+    ];
+    const tableRecords: BlockRecord[] = fragments.map((f, i) => ({ ...block("s-t", i, 2, f.page, f.box), tag: "table", display: "table", lines: null }));
+    const cellRecords = fragments.flatMap((f) => f.rows.flatMap((row) => row.cells.map((c) => block(c.sid, 0, 1, f.page, c.box))));
+    const snap = snapshot([page(1), page(2, { isLast: true })], [prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 800))), ...tableRecords, ...cellRecords]);
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: ["h"],
+      rows: [{ sid: "h", cells: [{ sid: "h-a", tag: "th", text: "h-a", colSpan: 1, rowSpan: 1 }, { sid: "h-b", tag: "th", text: "h-b", colSpan: 1, rowSpan: 1 }] },
+        ...["r1", "r2"].map((sid) => ({ sid, cells: [{ sid: `${sid}-a`, tag: "td", text: `${sid}-a`, colSpan: 1, rowSpan: 1 }, { sid: `${sid}-b`, tag: "td", text: `${sid}-b`, colSpan: 1, rowSpan: 1 }] }))],
+      fragments }] };
+    for (const fragment of fragments) assert.equal(judgeTableFragment(snap, fragment).partlyOff, false, `page ${fragment.page}`);
+    const report = runDocument({ path: "wide.html", snapshot: snap, infrastructure: [] },
+      { activeRules: [RULES_BY_ID.get("layout/table-header-not-repeated")!], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+    // Red before: the table was declined (env/table-structure-unsupported) and the true finding vanished.
+    assert.deepEqual(report.findings.map((f) => `${f.ruleId}@${f.page}`), ["layout/table-header-not-repeated@2"]);
+    // The three clipped cells printed nowhere: a document-level decline, exit 4.
+    const row = report.notMeasured.find((n) => n.reason === "env/content-not-printed");
+    assert.deepEqual([row?.count, report.verdict], [3, "insufficient-coverage"]);
+    assert.match(row?.detail ?? "", /3 beyond the page's inline-end edge, clipped/u);
+    // Control: a whole row beside the page, in the overflow column, still declines the fragment.
+    const residue = { ...fragments[1]!, rows: [{ sid: "r2", cells: [cell("r2-a", RESIDUE_X, y2), cell("r2-b", RESIDUE_X + 300, y2)] }, { sid: "r1", cells: [cell("r1-a", 44.84, y2 + 24)] }] };
+    assert.equal(judgeTableFragment(snap, residue).partlyOff, true);
   });
 
   it("refuses a snapshot whose direction or out-of-flow flag is malformed", () => {

@@ -18,6 +18,8 @@
  *     placed, printed nowhere: the run ends with exit 4, env/content-not-printed.
  *   - tests/fixtures/rtl-offscreen-text.html: the same off-screen text in rtl lies to the RIGHT, on the
  *     inline-start side; the run is clean.
+ *   - tests/fixtures/wide-table-clipped.html: a table wider than the page prints every row with its
+ *     right-hand columns clipped; the table rules keep their findings and the clipping is reported.
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -38,7 +40,7 @@ import { resolveBrowser, resolvePackageRoot } from "../../src/acquire/browser.ts
 import { coverageFloorMap, resolveConfig } from "../../src/config/resolve.ts";
 import type { DocumentInput } from "../../src/core/engine.ts";
 import { runDocument } from "../../src/core/engine.ts";
-import { blockEvidence, pagePlacement, tableFragmentEvidence } from "../../src/rules/placement.ts";
+import { blockEvidence, judgeTableFragment, pagePlacement, tableFragmentEvidence } from "../../src/rules/placement.ts";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const RESIDUE_FIXTURE = "tests/fixtures/overflow-residue.html";
@@ -48,6 +50,7 @@ const OFFSCREEN_FIXTURE = "tests/fixtures/offscreen-text.html";
 const RTL_STRADDLE_FIXTURE = "tests/fixtures/rtl-overflow-straddle.html";
 const RTL_LOST_FIXTURE = "tests/fixtures/rtl-overflow-lost.html";
 const RTL_OFFSCREEN_FIXTURE = "tests/fixtures/rtl-offscreen-text.html";
+const WIDE_TABLE_FIXTURE = "tests/fixtures/wide-table-clipped.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -72,6 +75,7 @@ describe("targets outside their page, live", () => {
   let rtlStraddle: DocumentInput | null = null;
   let rtlLost: DocumentInput | null = null;
   let rtlOffscreen: DocumentInput | null = null;
+  let wideTable: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -80,7 +84,7 @@ describe("targets outside their page, live", () => {
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
     result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE, RTL_LOST_FIXTURE,
-      RTL_OFFSCREEN_FIXTURE].map((fixture) => join(REPO, fixture)), {
+      RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -96,6 +100,7 @@ describe("targets outside their page, live", () => {
     rtlStraddle = result.documents[4] ?? null;
     rtlLost = result.documents[5] ?? null;
     rtlOffscreen = result.documents[6] ?? null;
+    wideTable = result.documents[7] ?? null;
   });
 
   after(() => {
@@ -106,7 +111,7 @@ describe("targets outside their page, live", () => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
-    for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen]) {
+    for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -287,5 +292,30 @@ describe("targets outside their page, live", () => {
     const report = judge(rtlOffscreen!);
     assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
     assert.equal(report.verdict, "clean");
+  });
+
+  it("measures a table whose right-hand columns are clipped at the page edge, and reports the clipping on its own", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = wideTable?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const table = snapshot.tableIndex?.tables.find((item) => item.fragments.length === 3);
+    assert.ok(table, `no table over three pages: ${JSON.stringify(snapshot.tableIndex?.tables.map((item) => item.fragments.length))}`);
+    // Premise: every fragment has a painted cell beyond the page box's right edge.
+    for (const fragment of table.fragments) {
+      const pageBox = snapshot.pages.find((p) => p.pageNumber === fragment.page)!.pageBox!;
+      assert.ok(fragment.rows.some((row) => row.cells.some((cell) => cell.visible && cell.box.x > pageBox.x + pageBox.width)),
+        `page ${fragment.page}: no clipped cell — the table now fits the page`);
+      assert.equal(judgeTableFragment(snapshot, fragment).partlyOff, false, `page ${fragment.page}`);
+    }
+    const report = judge(wideTable!);
+    const tableFindings = report.findings.filter((finding) => finding.ruleId.startsWith("layout/table-")).map((finding) => `${finding.ruleId}@${finding.page}`).sort();
+    assert.deepEqual(tableFindings, [
+      "layout/table-column-drift@2", "layout/table-column-drift@3",
+      "layout/table-header-not-repeated@2", "layout/table-header-not-repeated@3",
+    ]);
+    const placement = pagePlacement(snapshot);
+    assert.ok(placement.lost.length > 0 && placement.lost.every((entry) => entry.where === "clipped"), JSON.stringify(placement.lost.map((entry) => entry.where)));
+    assert.equal(report.verdict, "insufficient-coverage");
+    assert.equal(report.exitReason, "env/content-not-printed");
   });
 });

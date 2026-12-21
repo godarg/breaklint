@@ -67,7 +67,7 @@
  * stop INSIDE an element on the last page and leave the rest in the overflow column: one record
  * (or one table fragment) whose box spans the page and the column beside it. So the parts a record
  * or fragment painted are judged one by one (`PrintEvidence.parts`: a block record's visible
- * lines, a table fragment's painted cells). One of them beside the page where Paged.js leaves
+ * lines, a table fragment's painted ROWS). One of them beside the page where Paged.js leaves
  * residue — entirely beyond the page box's inline-end edge, level with the page (`besidePage`) —
  * makes it `partlyOff`: no witness, and never measured as printed — a block record is placed
  * `outside-page`, a table with such a fragment is declined by the table rules
@@ -75,7 +75,8 @@
  * entirely beside the same page belongs to that record (a copy or lost content nested in a
  * wrapper), which is placed and judged on its own; it does not make the wrapper partly off. Nor
  * does a line whose text sits under a positioned element (`TextLine.outOfFlow`).
- * A table fragment's cells are not excused that way: the table rules measure every row of it.
+ * A table fragment's rows are not excused that way: the table rules measure every row of it; a row
+ * whose right-hand cells are clipped at the page edge has its other cells on the page and printed.
  * A part outside the page box in any other direction (an image-replacement heading's line at
  * -9999 px, a visually-hidden label at left: -10000px, which in `rtl` lie to the right) or of zero
  * size is not one: Paged.js puts nothing there, and taking it for lost content declined ordinary
@@ -330,7 +331,13 @@ function paintedRows(fragment: TableFragment): Box[][] {
  * of its cells is. A `nonRendered` fragment (display: none) has no position and paints nothing. A
  * zero box at the origin is never a position: it touches the page box of page 1 and of no later
  * page, and judging it decided the same table differently on page 1 and on page 2.
-
+ *
+ * Its parts are its ROWS — the union of each row's painted cells — not its cells. Paged.js leaves
+ * residue as whole rows in the overflow column; a row of a table wider than the page whose right
+ * (inline-end) columns are clipped at the page edge has its other cells on the page. That row
+ * printed, and so did the table's other rows: taking a clipped cell for a lost part declined every
+ * table rule on a wide data table whose header was really not repeated (seventh audit round). The clipping
+ * is reported on its own, by the clipped cells' records (`PagePlacement.lost`).
  */
 export function tableFragmentEvidence(fragment: TableFragment): PrintEvidence {
   if (fragment.nonRendered === true) return { page: fragment.page, geometry: null, paint: "unpainted" };
@@ -339,7 +346,7 @@ export function tableFragmentEvidence(fragment: TableFragment): PrintEvidence {
     page: fragment.page,
     geometry: hasLayoutBox(fragment.box) ? fragment.box : cells,
     paint: fragment.visible || cells !== null ? "painted" : "unpainted",
-    parts: paintedCells(fragment),
+    parts: paintedRows(fragment).map((row) => union(row)!),
   };
 }
 
