@@ -47,7 +47,12 @@ describe("the collector joins positioned text near a line to that line", () => {
       // overflow column on that baseline: within one gap of the note, not of the line's text in flow.
       `<p data-bl-sid="bridge" data-test-box="20 140 300 20"><span style="display: inline" data-test-box="20 140 300 20">printed head</span>` +
       `<span style="display: inline; position: absolute" data-test-box="900 140 60 20">note</span>` +
-      `<span style="display: inline" data-test-box="1700 140 100 20">lost tail</span></p>`,
+      `<span style="display: inline" data-test-box="1700 140 100 20">lost tail</span></p>` +
+      // The same with the tail inside an inline-block: an atomic inline finds its host line in a
+      // pass of its own, which must measure the distance from the line's text in flow as well.
+      `<p data-bl-sid="bridge-atom" data-test-box="20 180 300 20"><span style="display: inline" data-test-box="20 180 300 20">printed head</span>` +
+      `<span style="display: inline; position: absolute" data-test-box="900 180 60 20">note</span>` +
+      `<span style="display: inline-block" data-test-box="1700 180 100 20">lost tail</span></p>`,
   })]));
   const linesOf = (sid: string) => {
     const block = raw.blocks.find((item) => item.sid === sid)!;
@@ -66,6 +71,13 @@ describe("the collector joins positioned text near a line to that line", () => {
     assert.deepEqual(linesOf("bridge"), [
       { x: 20, y: 140, width: 940, outOfFlow: false },
       { x: 1700, y: 140, width: 100, outOfFlow: false },
+    ]);
+  });
+
+  it("never lets it bridge a line to an atomic inline in the overflow column either", () => {
+    assert.deepEqual(linesOf("bridge-atom"), [
+      { x: 20, y: 180, width: 940, outOfFlow: false },
+      { x: 1700, y: 180, width: 100, outOfFlow: false },
     ]);
   });
 
