@@ -377,7 +377,7 @@ export const NON_RENDERED_TEXT_TAGS: ReadonlySet<string> = new Set([
  * checkVisibility, opacity included); absent, a record's paint is unknown to the print witness
  * (src/rules/placement.ts), which then makes no copy of its element. 8 also adds the optional
  * `PageRecord.direction` (absent: `ltr`), `TextLine.outOfFlow` (absent: in flow) and
- * `BlockRecord.outOfFlowAncestor` (absent: none), which tell the print witness on which side of a
+ * `BlockRecord.outOfFlowAncestor` (absent: none) with `BlockRecord.inFlowAnchor` (absent: unknown), which tell the print witness on which side of a
  * page its overflow column lies and which text and records are positioned where their author put
  * them; and the optional `TextLine.clipped`, `BlockRecord.clipped`, `SvgRecord.outOfFlowAncestor`
  * and `SvgRecord.clipped` (absent: none), which say what the author placed out of the flow or clipped

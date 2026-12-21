@@ -52,9 +52,16 @@
  *     beyond the page's right edge is content not printed; overflow-x: clip leaves the lines below
  *     its box unclipped (re-audit seven).
  *   - tests/fixtures/clip-escape-positioned.html: an absolute note escapes the overflow of a static
- *     box and stays declined beside the page; a positioned box clips its note (re-audit seven).
+ *     box and is excluded as positioned beside its printed box, not as clipped; a positioned box
+ *     clips its note (re-audit seven, hunt nine).
  *   - tests/fixtures/svg-positioned-end.html: a screen-only chart positioned off the canvas to the
  *     right is excluded by its recorded positioned ancestor; the run is clean (re-audit seven).
+ *   - tests/fixtures/cv-popover.html: content-visibility: auto makes a card the containing block
+ *     of its popover and clips it; the run is clean (hunt nine).
+ *   - tests/fixtures/escaped-popover-avoid.html: break-inside: avoid popovers beside the page whose
+ *     cards printed whole are excluded by their recorded in-flow anchor; the run is clean (hunt nine).
+ *   - tests/fixtures/screen-copy-offcanvas.html: screen-only chart containers off the canvas to the
+ *     right, split over a page break, hang from the content area and are excluded (hunt nine).
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -102,6 +109,9 @@ const INSET_FIXTURE = "tests/fixtures/author-clip-inset.html";
 const AXIS_FIXTURE = "tests/fixtures/single-axis-clip.html";
 const ESCAPE_FIXTURE = "tests/fixtures/clip-escape-positioned.html";
 const SVG_END_FIXTURE = "tests/fixtures/svg-positioned-end.html";
+const CV_POPOVER_FIXTURE = "tests/fixtures/cv-popover.html";
+const POPOVER_FIXTURE = "tests/fixtures/escaped-popover-avoid.html";
+const SCREEN_COPY_FIXTURE = "tests/fixtures/screen-copy-offcanvas.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -143,6 +153,9 @@ describe("targets outside their page, live", () => {
   let axis: DocumentInput | null = null;
   let escape: DocumentInput | null = null;
   let svgEnd: DocumentInput | null = null;
+  let cvPopover: DocumentInput | null = null;
+  let popover: DocumentInput | null = null;
+  let screenCopy: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -153,7 +166,8 @@ describe("targets outside their page, live", () => {
     result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE, RTL_LOST_FIXTURE,
       RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE, NOTE_END_FIXTURE, BASELINE_FIXTURE, BLOCK_CHILD_FIXTURE,
       STRADDLE_TABLE_FIXTURE, MOVED_SPLIT_FIXTURE, RTL_IR_FIXTURE, POSITIONED_FIXTURE, EMPTY_FRAGMENT_FIXTURE, TRAILING_FIXTURE,
-      CLIPPED_FIXTURE, SVG_WRAPPER_SR_FIXTURE, INSET_FIXTURE, AXIS_FIXTURE, ESCAPE_FIXTURE, SVG_END_FIXTURE].map((fixture) => join(REPO, fixture)), {
+      CLIPPED_FIXTURE, SVG_WRAPPER_SR_FIXTURE, INSET_FIXTURE, AXIS_FIXTURE, ESCAPE_FIXTURE, SVG_END_FIXTURE,
+      CV_POPOVER_FIXTURE, POPOVER_FIXTURE, SCREEN_COPY_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -186,6 +200,9 @@ describe("targets outside their page, live", () => {
     axis = result.documents[21] ?? null;
     escape = result.documents[22] ?? null;
     svgEnd = result.documents[23] ?? null;
+    cvPopover = result.documents[24] ?? null;
+    popover = result.documents[25] ?? null;
+    screenCopy = result.documents[26] ?? null;
   });
 
   after(() => {
@@ -197,7 +214,8 @@ describe("targets outside their page, live", () => {
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
     for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper, noteEnd, baseline, blockChild,
-      straddleTable, movedSplit, rtlIr, positioned, emptyFragment, trailing, clipped, svgSr, inset, axis, escape, svgEnd]) {
+      straddleTable, movedSplit, rtlIr, positioned, emptyFragment, trailing, clipped, svgSr, inset, axis, escape, svgEnd,
+      cvPopover, popover, screenCopy]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -759,7 +777,7 @@ describe("targets outside their page, live", () => {
     assert.equal(report.exitReason, "env/content-not-printed");
   });
 
-  it("lets an absolute note escape the overflow of a static box: declined beside the page, not excluded as clipped (re-audit seven)", (t) => {
+  it("lets an absolute note escape the overflow of a static box: excluded as positioned beside its printed box, not as clipped (re-audit seven, hunt nine)", (t) => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     const snapshot = escape?.snapshot;
     assert.ok(snapshot, "no snapshot; the first case reports why");
@@ -776,18 +794,22 @@ describe("targets outside their page, live", () => {
       assert.ok(note.box.x > pageBox.x + pageBox.width, `#${id}: ${JSON.stringify(note.box)}`);
       assert.equal(note.position, "absolute");
     }
+    assert.equal(placement.of(record("static-box")), "page", "the premise: the static box printed whole");
     for (const id of ["escaped", "escaped-p"]) {
       assert.equal(record(id).clipped, undefined, `#${id}: a static box's overflow clipped a note it does not contain`);
-      assert.equal(placement.target("block", record(id).nodeKey)?.positioned, undefined, id);
+      assert.equal(record(id).inFlowAnchor, record("static-box").nodeKey, `#${id}: the collector did not record the box it hangs from`);
+      const target = placement.target("block", record(id).nodeKey);
+      assert.deepEqual([target?.positioned, target?.clipped], [true, undefined], id);
     }
     for (const id of ["held", "held-p"]) {
       assert.equal(record(id).clipped, true, `#${id}: the positioned box contains and clips it`);
       assert.equal(placement.target("block", record(id).nodeKey)?.clipped, true, id);
     }
     assert.deepEqual(placement.lost, []);
+    for (const id of ["title", "p1", "static-box", "in-static", "positioned-box", "in-positioned", "p2"]) assert.equal(record(id).inFlowAnchor, undefined, `#${id}`);
     const report = judge(escape!);
-    assert.ok(report.notMeasured.some((row) => row.reason === "env/target-outside-page"), "the escaped note was not declined");
-    assert.ok(!report.evaluations.some((row) => row.targetRef.nodeKey === record("escaped-p").nodeKey && row.reason === "rule/target-positioned-off-page"));
+    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
+    assert.ok(report.evaluations.some((row) => row.targetRef.nodeKey === record("escaped-p").nodeKey && row.reason === "rule/target-positioned-off-page"));
   });
 
   it("excludes a screen-only chart positioned off the canvas to the right of the page, and the run is clean (re-audit seven)", (t) => {
@@ -804,6 +826,87 @@ describe("targets outside their page, live", () => {
     const report = judge(svgEnd!);
     assert.deepEqual(report.notMeasured.filter((row) => row.ruleId === "svg/text-overflows-viewport"), []);
     assert.ok(report.evaluations.some((row) => row.ruleId === "svg/text-overflows-viewport" && row.reason === "rule/target-positioned-off-page"));
+    assert.equal(report.verdict, "clean");
+  });
+
+  it("takes content-visibility: auto for the containing block and clip of a popover, and the run is clean (hunt nine)", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = cvPopover?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const placement = pagePlacement(snapshot);
+    const record = (id: string) => {
+      const found = snapshot.blocks.find((block) => block.authorId === id);
+      assert.ok(found, `no record for #${id}`);
+      return found;
+    };
+    // Premise: both popovers lie right of the page, absolutely positioned, avoid blocks.
+    for (const id of ["pop-clip", "pop-only"]) {
+      const pop = record(id);
+      const pageBox = snapshot.pages.find((p) => p.pageNumber === pop.page)!.pageBox!;
+      assert.ok(pop.box.x > pageBox.x + pageBox.width, `#${id}: ${JSON.stringify(pop.box)}`);
+      assert.equal(pop.position, "absolute");
+      assert.equal(pop.effectiveStyle.breakInside, "avoid");
+      // Red before: no ancestor contained the popover, so neither card's clip applied.
+      assert.equal(pop.clipped, true, `#${id}: content-visibility: auto did not contain and clip the popover`);
+      assert.equal(placement.target("block", pop.nodeKey)?.clipped, true, id);
+    }
+    for (const id of ["title", "p1", "cv-clip", "in-clip", "cv-only", "in-only", "p2"]) assert.equal(record(id).clipped, undefined, `#${id}`);
+    assert.deepEqual(placement.lost, []);
+    const report = judge(cvPopover!);
+    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
+    assert.ok(report.evaluations.some((row) => row.ruleId === "layout/unbreakable-block-too-tall" && row.reason === "rule/target-positioned-off-page"));
+    assert.equal(report.verdict, "clean");
+  });
+
+  it("excludes break-inside: avoid popovers beside the page whose cards printed whole, and the run is clean (hunt nine)", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = popover?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const placement = pagePlacement(snapshot);
+    const record = (id: string) => {
+      const found = snapshot.blocks.find((block) => block.authorId === id);
+      assert.ok(found, `no record for #${id}`);
+      return found;
+    };
+    // Premise: each popover lies right of the page, unclipped, and its card printed whole.
+    for (const [id, cardId] of [["pop-clip", "static-clip"], ["pop-plain", "plain"]] as const) {
+      const pop = record(id);
+      const pageBox = snapshot.pages.find((p) => p.pageNumber === pop.page)!.pageBox!;
+      assert.ok(pop.box.x > pageBox.x + pageBox.width, `#${id}: ${JSON.stringify(pop.box)}`);
+      assert.equal(pop.position, "absolute");
+      assert.equal(pop.clipped, undefined, `#${id}`);
+      assert.equal(placement.of(record(cardId)), "page", `#${cardId} did not print whole`);
+      assert.equal(pop.inFlowAnchor, record(cardId).nodeKey, `#${id}: the collector did not record the card it hangs from`);
+      assert.deepEqual(placement.target("block", pop.nodeKey), { placement: "outside-page", printed: 0, positioned: true }, id);
+    }
+    assert.deepEqual(placement.lost, []);
+    const report = judge(popover!);
+    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
+    assert.ok(report.evaluations.some((row) => row.ruleId === "layout/unbreakable-block-too-tall" && row.reason === "rule/target-positioned-off-page"));
+    assert.equal(report.verdict, "clean");
+  });
+
+  it("excludes screen-only chart containers off the canvas to the right, split over a page break, and the run is clean (hunt nine)", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = screenCopy?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const placement = pagePlacement(snapshot);
+    const right = snapshot.blocks.filter((block) => block.classList.includes("screen-copy") && block.classList.includes("right"));
+    // Premise: the right-hand containers lie beside their pages on the inline-end side, one of them
+    // split over a page break, and hang from the content area itself.
+    assert.ok(right.length >= 3, JSON.stringify(right.map((block) => block.nodeKey)));
+    assert.ok(right.some((block) => block.fragmentCount > 1), "no container split over a page break");
+    for (const block of right) {
+      const pageBox = snapshot.pages.find((p) => p.pageNumber === block.page)!.pageBox!;
+      assert.ok(block.box.x > pageBox.x + pageBox.width, `${block.nodeKey}: ${JSON.stringify(block.box)}`);
+      assert.equal(block.position, "absolute");
+      assert.equal(block.inFlowAnchor, null, block.nodeKey);
+      assert.equal(placement.target("block", block.nodeKey)?.positioned, true, block.nodeKey);
+    }
+    assert.deepEqual(placement.lost, []);
+    const report = judge(screenCopy!);
+    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
+    assert.ok(report.evaluations.some((row) => row.ruleId === "layout/widow" && row.reason === "rule/target-positioned-off-page"));
     assert.equal(report.verdict, "clean");
   });
 });

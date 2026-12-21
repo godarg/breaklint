@@ -590,6 +590,7 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
     // boolean — a writer that records anything else cannot be trusted with the other paint facts.
     if (b.painted !== undefined && typeof b.painted !== "boolean") missing.add("BlockRecord.painted");
     if (b.outOfFlowAncestor !== undefined && typeof b.outOfFlowAncestor !== "boolean") missing.add("BlockRecord.outOfFlowAncestor");
+    if (b.inFlowAnchor !== undefined && b.inFlowAnchor !== null && typeof b.inFlowAnchor !== "string") missing.add("BlockRecord.inFlowAnchor");
     if (b.clipped !== undefined && typeof b.clipped !== "boolean") missing.add("BlockRecord.clipped");
   }
   for (const line of snapshot.textLines ?? []) {

@@ -2307,4 +2307,50 @@ describe("re-audit seven (2026-12-21)", () => {
     // Control: measured with no line, it paints nothing and the page is a continuation page.
     assert.deepEqual(judgeOrphaned(snapshot(pages, [text, copy, fragment([])], [line(text)])).findings.map((f) => `${f.ruleId}@${f.page}`), ["layout/orphaned-continuation-page@2"]);
   });
+
+  it("V2 and V3: excludes an out-of-flow block beside the page whose in-flow anchor printed whole, and declines it otherwise", () => {
+    // n16/n07 (hunt nine), reduced: a printed card holds a break-inside: avoid popover its author
+    // set beside the page (`left: 100%` plus 300 px); a screen-only chart container at body level
+    // hangs from the content area itself. Red before: both declined env/target-outside-page, the
+    // avoid rule fell below its 1.0 floor and the run ended with exit 4 where 0.11.1 was clean.
+    const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
+    const card: BlockRecord = { ...block("s-card", 0, 1, 1, box(44.84, top(1) + 120, 704, 160)), tag: "div", display: "block", lines: null };
+    const inCard = prose(block("s-in", 0, 1, 1, box(52.84, top(1) + 128, 688, 60)));
+    const popover = (anchor: string | null | undefined, x = RESIDUE_X): BlockRecord => ({
+      ...figureStyle(block("s-pop", 0, 1, 1, box(x, top(1) + 200, 260, 80))), tag: "aside", position: "absolute",
+      lines: [0], ...(anchor === undefined ? {} : { inFlowAnchor: anchor }),
+    });
+    const popLine = (of: BlockRecord): TextLine => ({ ...line(of), blockKey: "bl:s-pop:0" });
+    const run1 = (blocks: BlockRecord[]) => run(snapshot([page(1, { isLast: true })], blocks, [line(inCard), popLine(blocks.find((b) => b.sid === "s-pop")!)]));
+    for (const [what, report] of [["anchored to the printed card", run1([card, inCard, popover(card.nodeKey)])],
+      ["hanging from the content area", run1([card, inCard, popover(null)])]] as const) {
+      assert.deepEqual(report.notMeasured.filter((n) => n.reason === "env/target-outside-page"), [], what);
+      assert.ok(report.evaluations.some((e) => e.targetRef.nodeKey === "bl:s-pop:0" && e.reason === "rule/target-positioned-off-page"), what);
+      assert.equal(report.verdict, "clean", what);
+    }
+    assert.deepEqual(pagePlacement(snapshot([page(1, { isLast: true })], [card, inCard, popover(card.nodeKey)], [line(inCard)])).target("block", "bl:s-pop:0"),
+      { placement: "outside-page", printed: 0, positioned: true });
+    // Controls: an anchor not recorded, missing, on another page, or itself beside the page proves
+    // nothing about who put the popover there: it stays declined and the run is not clean.
+    const cardOff: BlockRecord = { ...card, box: box(RESIDUE_X, top(1) + 120, 704, 160) };
+    const pageTwo = [page(1), page(2, { isLast: true })];
+    const cardOnTwo: BlockRecord = { ...card, page: 2, box: box(44.84, top(2) + 120, 704, 160) };
+    for (const [what, report] of [["no anchor recorded", run1([card, inCard, popover(undefined)])],
+      ["an anchor with no record", run1([card, inCard, popover("bl:s-none:0")])],
+      ["an anchor beside the page", run1([cardOff, inCard, popover(card.nodeKey)])],
+      ["an anchor on another page", run(snapshot(pageTwo, [cardOnTwo, inCard, popover(card.nodeKey)], [line(inCard), popLine(popover(null))]))]] as const) {
+      assert.ok(report.evaluations.some((e) => e.targetRef.nodeKey === "bl:s-pop:0" && e.status === "not-measured" && e.reason === "env/target-outside-page"), what);
+      assert.notEqual(report.verdict, "clean", what);
+    }
+    // A record in the flow is never anchored, whatever it carries: beside the page it is lost.
+    const inFlow = { ...prose(block("s-pop", 0, 1, 1, box(RESIDUE_X, top(1) + 200, 260, 80))), inFlowAnchor: null };
+    assert.equal(run1([card, inCard, inFlow]).exitReason, "env/content-not-printed");
+  });
+
+  it("refuses a snapshot whose in-flow anchor is neither a node key nor null", () => {
+    const paragraph: BlockRecord = { ...block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 40)), tag: "p", display: "block", inFlowAnchor: 7 as never };
+    const report = run(snapshot([page(1, { isLast: true })], [paragraph], [line(paragraph)]));
+    assert.equal(report.verdict, "infrastructure");
+    assert.match(report.infrastructure[0]?.detail ?? "", /BlockRecord\.inFlowAnchor/u);
+  });
 });

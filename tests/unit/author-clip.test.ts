@@ -10,7 +10,9 @@
  *   - G3: an absolutely or fixed positioned element escapes the overflow of the ancestors below its
  *     containing block;
  *   - K4: an atomic inline's box stands in for its text only where the inline-block clips it;
- *   - G2: an inline-block in flow never joins a positioned line.
+ *   - G2: an inline-block in flow never joins a positioned line;
+ *   - V1 (hunt nine, red on 9a6341f): content-visibility: auto or hidden contains and clips;
+ *   - V2 (hunt nine, red on 9a6341f): an out-of-flow record names the in-flow record it hangs from.
  */
 
 import assert from "node:assert/strict";
@@ -111,6 +113,40 @@ describe("author clipping in the collector (re-audit seven)", () => {
     const pathClip = collect(`<div style="clip-path: inset(0px 0px 0px 0px)" data-test-box="20 20 400 80">` +
       `<aside data-bl-sid="note" style="position: absolute" data-test-box="900 200 200 40">note</aside></div>`);
     assert.equal(clippedOf(pathClip, "note"), true);
+  });
+
+  it("V1 (hunt nine): takes content-visibility: auto or hidden for layout and paint containment", () => {
+    // Red on 9a6341f: a card with content-visibility: auto was no containing block, so its popover
+    // escaped it, was declined beside the page and ended an ordinary document with exit 4.
+    const card = (style: string, position: string) => collect(`<div style="${style}" data-test-box="20 20 400 80">` +
+      `<p data-bl-sid="inside" data-test-box="20 20 300 20">inside</p>` +
+      `<aside data-bl-sid="pop" style="position: ${position}" data-test-box="900 200 200 40"><p data-bl-sid="pop-p" data-test-box="900 200 200 20">popover</p></aside></div>`);
+    for (const style of ["content-visibility: auto; overflow-x: hidden; overflow-y: hidden", "content-visibility: auto", "content-visibility: hidden"]) {
+      for (const position of ["absolute", "fixed"]) {
+        const raw = card(style, position);
+        assert.deepEqual([clippedOf(raw, "pop"), clippedOf(raw, "pop-p"), clippedOf(raw, "inside")], [true, true, undefined], `${style}, ${position}`);
+      }
+    }
+    // Control: content-visibility: visible contains nothing and clips nothing.
+    const visible = card("content-visibility: visible", "absolute");
+    assert.deepEqual([clippedOf(visible, "pop"), clippedOf(visible, "pop-p")], [undefined, undefined]);
+  });
+
+  it("V2 (hunt nine): records the in-flow record an out-of-flow record hangs from", () => {
+    // Red on 9a6341f: the collector recorded no anchor, so a popover beside the page whose card
+    // printed whole could not be told from content Paged.js left in its overflow column.
+    const raw = collect(`<div data-bl-sid="card" data-test-box="20 20 400 80"><p data-bl-sid="inside" data-test-box="20 20 300 20">inside</p>` +
+      `<aside data-bl-sid="pop" style="position: absolute" data-test-box="900 200 200 40"><p data-bl-sid="pop-p" data-test-box="900 200 200 20">popover</p>` +
+      `<div style="position: absolute" data-test-box="900 260 200 40"><p data-bl-sid="deep" data-test-box="900 260 200 20">deeper</p></div></aside></div>` +
+      `<section data-bl-sid="copy" style="position: absolute" data-test-box="900 400 200 40"><p data-bl-sid="copy-p" data-test-box="900 400 200 20">copy</p></section>`);
+    const anchorOf = (sid: string) => raw.blocks.find((block) => block.sid === sid)!.inFlowAnchor;
+    const keyOf = (sid: string) => raw.blocks.find((block) => block.sid === sid)!.nodeKey;
+    // Under the card, through every positioned level, the anchor is the card.
+    assert.deepEqual(["pop", "pop-p", "deep"].map(anchorOf), [keyOf("card"), keyOf("card"), keyOf("card")]);
+    // At body level, it hangs from the content area itself.
+    assert.deepEqual(["copy", "copy-p"].map(anchorOf), [null, null]);
+    // A record in the flow has none.
+    assert.deepEqual(["card", "inside"].map(anchorOf), [undefined, undefined]);
   });
 
   it("K4: keeps the painted text of an atomic inline that lets it overflow, and stands its box in only where it clips", () => {

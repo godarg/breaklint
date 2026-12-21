@@ -8,9 +8,10 @@
     - #positioned-box is position: relative, the note's containing block, and clips it.
 
   WHAT IT MUST KEEP. 0.12.0 at 9156c9b took the overflow of every ancestor for a clip, so the
-  escaped note was recorded as clipped and excluded (rule/target-positioned-off-page) instead of
-  declined like any out-of-flow target beside the page on its inline-end side. The collector
-  follows the containing block: only the note in #positioned-box is clipped.
+  escaped note was recorded as clipped. The collector follows the containing block: only the note
+  in #positioned-box is clipped. The escaped note hangs from #static-box, which printed whole
+  (BlockRecord.inFlowAnchor), so it is excluded as positioned by its author, not as clipped
+  (hunt nine: declined, such notes ended ordinary documents with exit 4).
 -->
 <html lang="en"><head><meta charset="utf-8"><title>clip-escape-positioned</title><style>
 @page { size: A4; margin: 20mm; }

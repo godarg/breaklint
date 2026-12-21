@@ -185,6 +185,16 @@ export interface BlockRecord {
    */
   outOfFlowAncestor?: boolean;
   /**
+   * For a record out of the flow (absolutely or fixed positioned, or under such an ancestor): the
+   * node key of the record it hangs from in the flow — the nearest record above its outermost
+   * positioned ancestor-or-self, on the same page — or null when it hangs from the page's content
+   * area itself (Snapshot 8, optional; absent means in the flow or not recorded). When that anchor
+   * printed whole on the page, a record beside the page on its inline-end side lies where its author
+   * put it: Paged.js leaves positioned content in its overflow column only with the in-flow content
+   * it hangs from (src/rules/placement.ts, POSITIONED OFF THE PAGE).
+   */
+  inFlowAnchor?: string | null;
+  /**
    * True when the element's box (without one, every line of it) lies entirely outside the clip
    * region of an ancestor inside its page's content area that clips it: overflow other than visible
    * (per axis, and only for an element whose containing-block chain passes through the ancestor), a

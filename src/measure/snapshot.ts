@@ -763,18 +763,25 @@ export const SNAPSHOT_SOURCE = `(() => {
   // CONTAINING BLOCKS. clip-path and paint containment clip every descendant. Overflow and clip
   // clip only what their containing-block chain passes through: an absolutely positioned element
   // escapes the overflow of every ancestor below its containing block (the nearest ancestor that
-  // is positioned, transformed, filtered or contains layout or paint), a fixed one of every
-  // ancestor below one that is transformed, filtered or contains layout or paint (CSS 2 §11.1.1).
+  // is positioned, transformed, filtered or contains layout or paint, content-visibility: auto or
+  // hidden included), a fixed one of every ancestor below one that is transformed, filtered or
+  // contains layout or paint (CSS 2 §11.1.1).
   // An escaped note beside the page was recorded as clipped and excluded instead of declined.
-  // A property this misses that makes a containing block leaves the element escaped: declined,
-  // the conservative outcome (src/rules/placement.ts, POSITIONED OFF THE PAGE).
+  // A property this misses that makes a containing block leaves the element escaped: excluded as
+  // positioned when its in-flow anchor printed whole, declined otherwise, never claimed lost
+  // (src/rules/placement.ts, POSITIONED OFF THE PAGE).
   // The region is a rectangle { x, y, right, bottom }, an unbounded axis at ±Infinity; null when
   // nothing clips; an empty one clips everything.
   const NO_REGION = { x: 0, y: 0, right: 0, bottom: 0 };
   const intersect = (a, b) => a === null ? b : b === null ? a : { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y),
     right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) };
   const overflowClips = (value) => !!value && value !== "visible";
-  const containsPaint = (style) => /paint|strict|content/u.test(style.contain || "");
+  // content-visibility: auto or hidden gives the element layout and paint containment (CSS
+  // Containment 2 §4) without showing in its computed contain: a card with content-visibility: auto
+  // contains and clips the popover its author set beside it; missed, the escaped popover was
+  // declined and an ordinary document ended with exit 4 (hunt nine).
+  const containsByVisibility = (style) => /^(auto|hidden)$/u.test(style.contentVisibility || "");
+  const containsPaint = (style) => /paint|strict|content/u.test(style.contain || "") || containsByVisibility(style);
   // Whether an element clips its content at all (any axis, clip-path, clip or paint containment).
   const clipsContent = (style) => overflowClips(style.overflowX) || overflowClips(style.overflowY)
     || effect(style.clipPath)
@@ -782,7 +789,8 @@ export const SNAPSHOT_SOURCE = `(() => {
     || containsPaint(style);
   const containsFixed = (style) => effect(style.transform) || effect(style.translate) || effect(style.rotate)
     || effect(style.scale) || effect(style.perspective) || effect(style.filter) || effect(style.backdropFilter)
-    || /layout|paint|strict|content/u.test(style.contain || "") || /transform|perspective|filter/u.test(style.willChange || "")
+    || /layout|paint|strict|content/u.test(style.contain || "") || containsByVisibility(style)
+    || /transform|perspective|filter/u.test(style.willChange || "")
     || (!!style.containerType && style.containerType !== "normal");
   const containsAbsolute = (style) => (!!style.position && style.position !== "static") || containsFixed(style);
   const modeOf = (style) => style.position === "absolute" ? "absolute" : style.position === "fixed" ? "fixed" : "flow";
@@ -1277,6 +1285,25 @@ export const SNAPSHOT_SOURCE = `(() => {
     }
     return false;
   };
+  // The record an out-of-flow record hangs from in the flow (BlockRecord.inFlowAnchor): the nearest
+  // record above its outermost absolutely or fixed positioned ancestor-or-self inside the page's
+  // content area, by node key; null when none (it hangs from the content area itself); undefined
+  // for a record in the flow, and when the nearest source block above is no record of this page.
+  const keyByElement = new Map();
+  const anchored = [];
+  const inFlowAnchorOf = (el) => {
+    const area = P.closest(el, PAGE_AREA_SELECTOR);
+    let root = null;
+    for (let at = el; at && at !== area && P.nodeType(at) === 1; at = P.parent(at)) {
+      const position = P.style(at, null).position;
+      if (position === "absolute" || position === "fixed") root = at;
+    }
+    if (root === null) return undefined;
+    for (let at = P.parent(root); at && at !== area && P.nodeType(at) === 1; at = P.parent(at)) {
+      if (P.closest(at, SOURCE_BLOCK_SELECTOR) === at) return keyByElement.get(at);
+    }
+    return null;
+  };
   // Whether a record lies entirely outside the clip rectangle of its ancestors (BlockRecord.clipped):
   // its box or, without one of positive size (display: contents), every line of it clipped.
   const clippedRecord = (el, groups) => {
@@ -1317,6 +1344,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       }
     }
     const nodeKey = "bl:" + sourceIdentity + ":" + String(seenBySid[sourceIdentity] || 0);
+    keyByElement.set(el, nodeKey);
     const base = lineBaseBySid[sourceIdentity] || 0;
     measured.groups.forEach((line, local) => {
       let lineWords = null;
@@ -1358,8 +1386,14 @@ export const SNAPSHOT_SOURCE = `(() => {
       ...(P.painted(el) === null ? {} : { painted: P.painted(el) }),
       lines: measured.groups.map((_, i) => base + i), inertBreak: null,
     });
+    anchored.push([blocks[blocks.length - 1], el]);
     seenBySid[sourceIdentity] = (seenBySid[sourceIdentity] || 0) + 1;
   });
+  // After every record has its key: an anchor is an ancestor, keyed before its descendants anyway.
+  for (const [block, el] of anchored) {
+    const anchor = inFlowAnchorOf(el);
+    if (anchor !== undefined) block.inFlowAnchor = anchor;
+  }
   for (const block of blocks) {
     const facts = block.spaceFacts;
     delete block.spaceFacts;

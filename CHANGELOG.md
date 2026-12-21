@@ -62,10 +62,12 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   its author positioned off the page, out of the flow and away from the overflow column (a
   screen-reader table or a screen-only chart at `left: -10000px`, or an SVG under a positioned
   ancestor on either side), is excluded (`rule/target-positioned-off-page`), not declined, and so
-  is one outside an ancestor that clips it (a carousel card beyond an `overflow: hidden` track or
-  outside a `clip-path: inset()` window). Overflow clips per axis and only what its containing
-  block chain passes through; a `clip-path` other than `inset()` or a rectangle clips everything
-  under it. `layout/orphaned-continuation-page` still
+  is an out-of-flow block beside the page whose in-flow parent printed whole (a popover beside its
+  card, a screen-only chart container at body level), and one outside an ancestor that clips it (a
+  carousel card beyond an `overflow: hidden` track or outside a `clip-path: inset()` window).
+  Overflow clips per axis and only what its containing block chain passes through
+  (`content-visibility: auto` or `hidden` contains and clips); a `clip-path` other than `inset()`
+  or a rectangle clips everything under it. `layout/orphaned-continuation-page` still
   reports a blank page that holds only a fragment that paints nothing after a copy, or only the
   continuation of an element positioned off the page.
 - **Content that printed nowhere ends the run with exit 4** (`env/content-not-printed`, a

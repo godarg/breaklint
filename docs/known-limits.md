@@ -24,7 +24,7 @@ not establish. Exit 3 means the checker could not finish; exit 4 that too little
 - **Images.** A failed image decode is tolerated only when the HTML declares a positive `width` and
   `height` and the rendered box matches both; anything else stops the run.
 - **Time and memory.** One document may take 600000 ms by default (`--document-timeout-ms`,
-  30000–1800000); reaching it ends with exit 3. Expect roughly 16 MiB memory per page.
+  30000–1800000); reaching it ends with exit 3. Expect roughly 16 MiB per page.
 
 ## Untrusted HTML
 
@@ -48,16 +48,16 @@ saved as `.html` ends with exit 3.
   measured.
 - **Multi-column bodies and `display: contents` headings.** A print `column-count` or
   `column-width` on `body`, or a non-empty heading with `display: contents`, ends with exit 3:
-  Paged.js can silently lose content in both cases.
+  Paged.js can silently lose content there.
 - **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
   excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older
   stored snapshot's textless copy too); in-flow text or ink printed nowhere or cut at the page
   edge: exit 4 (`env/content-not-printed`). A legacy Snapshot 5–7 never ends with
-  `env/content-not-printed`: it records no positioned ancestors or clipping. Lost middles and
-  wrapper parts pass for copies; an image or text-less SVG left beside its printed wrapper goes
+  `env/content-not-printed`: it records no author placement. Lost middles and
+  wrapper parts pass for copies; an image or text-less SVG beside its printed wrapper goes
   undetected. Table rows there: exit 3; copied responsive figures: declined. `rtl` pages bind no
-  evidence. Content positioned off the page elsewhere, an SVG under a positioned ancestor on any
-  side, or content outside an ancestor that clips it is excluded
+  evidence. Content positioned off the page elsewhere or beside a printed in-flow parent, an SVG
+  under a positioned ancestor on any side, or content its clipping ancestor cuts off is excluded
   (`rule/target-positioned-off-page`), never claimed lost. A `clip-path` other than `inset()` or a
   rectangle clips everything under it.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a

@@ -140,10 +140,14 @@
  * too. So, on any side, was a target its author clipped (`clipped`, AUTHOR CLIPPING), and an SVG
  * whose own record says its root or an ancestor is out of the flow (`SvgRecord.outOfFlowAncestor`):
  * a screen-only chart copy off the canvas to the right declined the SVG rule below its 1.0 floor
- * (re-audit seven). Nothing printable is missing, so `settlePlacement` excludes it
- * (`rule/target-positioned-off-page`, outside coverage) instead of declining it: declined, five such
- * tables put a gating rule below its coverage floor and a clean document ended with exit 4. Any
- * other out-of-flow target beside the page on its inline-end side stays declined.
+ * (re-audit seven). So, on any side, was an out-of-flow block whose in-flow anchor
+ * (`BlockRecord.inFlowAnchor`: the record it hangs from, or the page's content area) printed whole
+ * on its page: Paged.js leaves positioned content in its overflow column only with the in-flow
+ * content it hangs from (a popover beside a printed card, hunt nine). Nothing printable is missing,
+ * so `settlePlacement` excludes it (`rule/target-positioned-off-page`, outside coverage) instead of
+ * declining it: declined, five such tables put a gating rule below its coverage floor and a clean
+ * document ended with exit 4. Any other out-of-flow target beside the page on its inline-end side
+ * stays declined.
  *
  * Unknown is never a witness. Where the evidence is missing or ambiguous — paint unknown, no
  * geometry, no page box, or two sources about one element that disagree (a table's block records
@@ -809,17 +813,32 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
   // (`SvgRecord.outOfFlowAncestor`) was placed by its author on either side of the page: a
   // screen-only chart copy off the canvas to the right declined the SVG rule below its 1.0 floor
   // (re-audit seven). Content Paged.js moved and lost with such an SVG is still reported by its
-  // in-flow records (LOST CONTENT); a block out of the flow beside the page stays declined.
+  // in-flow records (LOST CONTENT); a block out of the flow beside the page stays declined unless
+  // its in-flow anchor printed whole (`anchoredInPrint`).
   const placedOff = (page: number, at: Box | null, outOfFlowHere: boolean, clippedHere: boolean, anySide = false): AuthorPlaced => {
     const pageBox = pageBoxes.get(page);
     if (pageBox === undefined || at === null || !disjoint(at, pageBox)) return null;
     if (clippedHere) return { clipped: true };
     return outOfFlowHere && (anySide || !besidePage(at, pageBox)) ? { clipped: false } : null;
   };
+  // `anySide` for a block: an out-of-flow record whose in-flow anchor (`BlockRecord.inFlowAnchor`)
+  // printed whole on its page — or that hangs from the page's content area itself (null) — lies
+  // where its author put it on either side. Paged.js leaves positioned content in its overflow
+  // column only with the in-flow content it hangs from, which is then outside the page or partly
+  // off it, and that content is reported (LOST CONTENT). Declined, a popover beside the page whose
+  // card printed and screen-only chart containers off the canvas to the right put floor-gated rules
+  // below their floors and ended ordinary documents with exit 4 (hunt nine). An anchor not recorded,
+  // on another page or not printed whole proves nothing: the record stays declined.
+  const anchoredInPrint = (block: BlockRecord): boolean => {
+    if (!outOfFlowRecord(block) || block.inFlowAnchor === undefined) return false;
+    if (block.inFlowAnchor === null) return true;
+    const anchor = byKey.get(block.inFlowAnchor);
+    return anchor !== undefined && anchor.page === block.page && placementByKey.get(anchor.nodeKey) === "page";
+  };
   const positionedBlocks = new Map<string, { clipped: boolean }>();
   for (const block of snapshot.blocks) {
     if (placementByKey.get(block.nodeKey) !== "outside-page" || partlyOff.has(block.nodeKey)) continue;
-    const placed = placedOff(block.page, renderedBox(snapshot, block), outOfFlowRecord(block), block.clipped === true);
+    const placed = placedOff(block.page, renderedBox(snapshot, block), outOfFlowRecord(block), block.clipped === true, anchoredInPrint(block));
     if (placed !== null) positionedBlocks.set(block.nodeKey, placed);
   }
   // An SVG whose root or an ancestor of it is out of the flow (`SvgRecord.outOfFlowAncestor`) or
@@ -835,7 +854,7 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
       positioned = svg === undefined ? null
         : placedOff(svg.page, svg.viewportScreen, svg.outOfFlowAncestor === true, svg.clipped === true, svg.outOfFlowAncestor === true) ??
           (snapshot.blocks.some((block) => block.page === svg.page && hasLayoutBox(block.box) &&
-            contains(block.box, svg.viewportScreen) && placedOff(block.page, svg.viewportScreen, outOfFlowRecord(block), false) !== null)
+            contains(block.box, svg.viewportScreen) && placedOff(block.page, svg.viewportScreen, outOfFlowRecord(block), false, anchoredInPrint(block)) !== null)
             ? { clipped: false } : null);
       positionedSvgs.set(nodeKey, positioned);
     }
