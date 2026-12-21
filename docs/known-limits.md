@@ -1,6 +1,6 @@
 # Known limits
 
-What breaklint 0.12 does not measure, where it stops instead of guessing, and what its results do
+What breaklint 0.12 does not measure, where it stops instead of guessing, and what results do
 not establish. Exit 3 means the checker could not finish; exit 4 that too little was measured.
 
 ## Results
@@ -10,7 +10,7 @@ not establish. Exit 3 means the checker could not finish; exit 4 that too little
 - **Only two rules fail a build by default**, the two whose boundary is not a chosen number:
   `layout/unbreakable-block-too-tall` and `svg/text-overflows-viewport`.
 - **Remediation advice is untested.** No test shows a suggested change removing its finding; re-run
-  after any repair.
+  after repairing.
 - **Typography: one language per document,** German or English from `<html lang>` (others
   unchecked), `de-DE` without one, or `--locale`. Nested text in another `lang` is skipped, not
   checked in it.
@@ -60,8 +60,8 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
   text-less SVG left beside its printed wrapper goes undetected. Table rows there: exit 3; copied
   responsive figures: declined. `rtl` pages bind no evidence.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a
-  block split into three or more pieces; one split in two is reported only if its first piece alone
-  exceeds the page.
+  block split into three or more pieces, or into two after Paged.js moved it; otherwise one split
+  in two is reported only if its first piece alone exceeds the page.
 - **SVG text.** Text with complex paint — `<use>` references, filters, masks, or a stroke "halo"
   that touches the viewport edge — and SVG roots with borders, padding, rounded clipping or
   rotating transforms are declined, not guessed. The viewport rule needs full coverage: one declined

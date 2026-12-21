@@ -12,7 +12,8 @@
   breaklint 0.11.1 (evidence binding off): 85 findings and exit 1 — `layout/orphan` on 42 cells of
   the copy and a `layout/unbreakable-block-too-tall` ERROR on it, at a page-relative x of 1869 to
   3930 px on a 794 px page, and `layout/widow` on the 42 printed cells, judged as continuations of
-  their copies. The printed pages carry none of it.
+  their copies. The printed pages carry none of it except the figure's own error: it IS taller than
+  the page, and is reported on its first printed fragment with its printed height (0.12.0).
 
   The counts are load-bearing: 8 paragraphs place the heading low enough, 8 rows make the figure
   taller than the page, 11 trailing paragraphs keep the paginator going. Changing them can remove

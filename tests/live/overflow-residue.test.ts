@@ -32,6 +32,9 @@
  *     off-canvas panel, beside an ltr page, are not claimed lost.
  *   - tests/fixtures/wide-table-straddle.html: right-aligned amounts clipped past the page edge in
  *     cells that straddle it keep the table measured; the cells report the clipping.
+ *   - tests/fixtures/avoid-box-moved-split.html: a break-inside: avoid box taller than the page, moved
+ *     whole with a copy left beside the page, breaks again over two printed pages: the error stays,
+ *     on the printed fragment, with the printed height.
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -68,6 +71,7 @@ const NOTE_END_FIXTURE = "tests/fixtures/offscreen-note-end.html";
 const BASELINE_FIXTURE = "tests/fixtures/rtl-overflow-baseline.html";
 const BLOCK_CHILD_FIXTURE = "tests/fixtures/offscreen-block-child.html";
 const STRADDLE_TABLE_FIXTURE = "tests/fixtures/wide-table-straddle.html";
+const MOVED_SPLIT_FIXTURE = "tests/fixtures/avoid-box-moved-split.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -98,6 +102,7 @@ describe("targets outside their page, live", () => {
   let baseline: DocumentInput | null = null;
   let blockChild: DocumentInput | null = null;
   let straddleTable: DocumentInput | null = null;
+  let movedSplit: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -107,7 +112,7 @@ describe("targets outside their page, live", () => {
     root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
     result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE, RTL_LOST_FIXTURE,
       RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE, NOTE_END_FIXTURE, BASELINE_FIXTURE, BLOCK_CHILD_FIXTURE,
-      STRADDLE_TABLE_FIXTURE].map((fixture) => join(REPO, fixture)), {
+      STRADDLE_TABLE_FIXTURE, MOVED_SPLIT_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -129,6 +134,7 @@ describe("targets outside their page, live", () => {
     baseline = result.documents[10] ?? null;
     blockChild = result.documents[11] ?? null;
     straddleTable = result.documents[12] ?? null;
+    movedSplit = result.documents[13] ?? null;
   });
 
   after(() => {
@@ -140,7 +146,7 @@ describe("targets outside their page, live", () => {
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
     for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper, noteEnd, baseline, blockChild,
-      straddleTable]) {
+      straddleTable, movedSplit]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -160,22 +166,29 @@ describe("targets outside their page, live", () => {
     const offPage = report.findings.filter((finding) => finding.target.renderBox !== undefined &&
       (finding.target.renderBox.x > finding.target.renderBox.pageWidth || finding.target.renderBox.x + finding.target.renderBox.width < 0));
     assert.deepEqual(offPage.map((finding) => `${finding.ruleId}@${finding.target.nodeKey}`), []);
-    // On the elements that left copies, the only findings are the table checks on the table's
-    // printed continuation: its header is not repeated there and its column tracks moved. Both are
-    // true of the printed pages. Judged with the copy, the table's rows counted twice and the whole
-    // table was declined, so the two findings went missing.
+    // On the elements that left copies, the findings are the figure's own error, on its first
+    // PRINTED fragment (it is taller than the page: it printed over two pages after Paged.js moved
+    // it), and the table checks on the table's printed continuation: its header is not repeated
+    // there and its column tracks moved. All three are true of the printed pages. Judged with the
+    // copy, the table's rows counted twice and the whole table was declined, so the two table
+    // findings went missing; judged on its first printed fragment alone, the figure's error did.
     const copiedSids = new Set(copies.map((block) => block.sid));
     const table = copies.find((block) => block.tag === "table");
     assert.ok(table, "the table left no copy");
     const printedTable = snapshot.blocks.filter((block) => block.sid === table.sid && placement.of(block) === "page");
     const continuation = printedTable.at(-1)!;
     assert.ok(printedTable.length === 2 && continuation.page === printedTable[0]!.page + 1, "the table no longer prints over two pages");
+    const figureCopy = copies.find((block) => block.tag === "figure");
+    assert.ok(figureCopy, "the figure left no copy");
+    const printedFigure = snapshot.blocks.filter((block) => block.sid === figureCopy.sid && placement.of(block) === "page")
+      .sort((a, b) => a.fragmentIndex - b.fragmentIndex);
+    assert.equal(printedFigure.length, 2, "the figure no longer prints in two fragments");
     assert.deepEqual(report.findings.filter((finding) => copiedSids.has(finding.target.sid)).map((finding) => `${finding.ruleId}@${finding.target.nodeKey}`), [
+      `layout/unbreakable-block-too-tall@${printedFigure[0]!.nodeKey}`,
       `layout/table-header-not-repeated@${continuation.nodeKey}`,
       `layout/table-column-drift@${continuation.nodeKey}`,
     ]);
-    // Warnings: the default gate stays clean.
-    assert.equal(report.verdict, "clean");
+    assert.equal(report.verdict, "findings");
 
     const copyKeys = new Set(copies.map((block) => block.nodeKey));
     const rows = report.evaluations.filter((row) => copyKeys.has(row.targetRef.nodeKey));
@@ -487,5 +500,27 @@ describe("targets outside their page, live", () => {
     assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
     assert.notEqual(report.exitReason, "env/content-not-printed");
     assert.equal(report.verdict, "clean");
+  });
+  it("keeps the error of a too-tall avoid box that Paged.js moved, left a copy of, and split over two printed pages", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = movedSplit?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const records = snapshot.blocks.filter((block) => block.authorId === "box");
+    const placement = pagePlacement(snapshot);
+    // Premise: a copy beside an earlier page and exactly two printed fragments after it, whose sum
+    // exceeds the content box while the first alone does not.
+    const copies = records.filter((block) => placement.of(block) === "overflow-residue");
+    const printed = records.filter((block) => placement.of(block) === "page").sort((a, b) => a.page - b.page);
+    assert.equal(copies.length, 1, `copies: ${JSON.stringify(records.map((block) => [block.page, placement.of(block)]))}`);
+    assert.equal(printed.length, 2, "the box no longer prints in two fragments after its copy");
+    assert.ok(copies[0]!.page < printed[0]!.page, "the copy no longer lies beside an earlier page");
+    const content = snapshot.pages.find((p) => p.pageNumber === printed[0]!.page)!.contentBox.height;
+    const sum = printed[0]!.box.height + printed[1]!.box.height;
+    assert.ok(printed[0]!.box.height <= content && sum > content, `${printed[0]!.box.height} / ${sum} against ${content}`);
+    const report = judge(movedSplit!);
+    const tall = report.findings.filter((finding) => finding.ruleId === "layout/unbreakable-block-too-tall");
+    assert.deepEqual(tall.map((finding) => `${finding.target.nodeKey}@${finding.page}`), [`${printed[0]!.nodeKey}@${printed[0]!.page}`]);
+    assert.ok(Math.abs((tall[0]!.measurement.value as number) - sum) < 0.01, `reported ${tall[0]!.measurement.value}, printed ${sum}`);
+    assert.equal(report.verdict, "findings");
   });
 });

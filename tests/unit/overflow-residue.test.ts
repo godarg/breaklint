@@ -179,11 +179,15 @@ describe("targets outside their page", () => {
     assert.deepEqual(placement.chain(snap.blocks[2]!), { index: 0, count: 2 });
   });
 
-  it("reports no finding on a copy beside the page and none on its printed twin", () => {
+  it("reports no finding on a copy beside the page; the figure's true error moves to its printed fragment", () => {
+    // The figure printed 685.86 + 352.7 = 1038.56 px against a 994.02 px content box after Paged.js
+    // moved it: 0.11.1 reported it (on the copy, with the copy's height summed in). The error stays,
+    // on the printed fragment and with the printed height. The copied cells report nothing.
     const report = run(residueDocument());
-    assert.deepEqual(report.findings.map((f) => `${f.ruleId}@${f.target.nodeKey}`), []);
+    assert.deepEqual(report.findings.map((f) => `${f.ruleId}@${f.target.nodeKey}`), ["layout/unbreakable-block-too-tall@bl:s-fig:1"]);
     assert.equal(report.findings.filter(offPage).length, 0);
-    assert.equal(report.verdict, "clean");
+    assert.equal(report.findings[0]!.page, 2);
+    assert.notEqual(report.verdict, "clean");
   });
 
   it("excludes every copy from every rule with rule/overflow-residue, outside coverage", () => {
@@ -219,8 +223,9 @@ describe("targets outside their page", () => {
       "bl:s-fig:1:measured:null",
       "bl:s-fig:2:not-applicable:rule/non-initial-fragment",
     ]);
-    // Two printed fragments: the first one's box, as for any two-fragment block — not 2000.01 px.
-    assert.equal(judged[1]!.measurements[0]!.value, 685.86);
+    // Two printed fragments after a copy: their sum — not the first one's box alone (685.86 px, a
+    // true error lost), and not 2000.01 px with the copy counted in.
+    assert.ok(Math.abs((judged[1]!.measurements[0]!.value as number) - 1038.56) < 1e-6, String(judged[1]!.measurements[0]!.value));
     // The printed cells open their element: no widow candidate, no orphan candidate.
     for (const ruleId of ["layout/widow", "layout/orphan"]) {
       const printed = report.evaluations.filter((e) => e.ruleId === ruleId && /^bl:s-c\d:1$/u.test(e.targetRef.nodeKey));
@@ -241,7 +246,8 @@ describe("targets outside their page", () => {
     const report = run(snap);
     assert.deepEqual(report.findings.map((f) => `${f.ruleId}@${f.target.nodeKey}`), []);
     const judged = report.evaluations.find((e) => e.ruleId === "layout/unbreakable-block-too-tall" && e.status === "measured");
-    assert.deepEqual([judged?.targetRef.nodeKey, judged?.measurements[0]?.value], ["bl:s-mid:0", 600]);
+    // The two printed fragments are summed (600 + 300), the copy is not.
+    assert.deepEqual([judged?.targetRef.nodeKey, judged?.measurements[0]?.value], ["bl:s-mid:0", 900]);
   });
 
   it("declines a target nothing of which printed, counted against coverage — never a clean run", () => {
@@ -284,16 +290,17 @@ describe("targets outside their page", () => {
     const printedChart = chart("svg:printed", 2, 44.84, "s-label");
     // Control: the printed chart's overhang is a finding, so the rule is live on this geometry.
     const control = run(snapshot(base.pages, base.blocks, base.textLines, [printedChart]));
-    assert.deepEqual(control.findings.map((f) => `${f.ruleId}@${f.target.nodeKey}`), ["svg/text-overflows-viewport@svg:printed"]);
+    const tall = "layout/unbreakable-block-too-tall@bl:s-fig:1";
+    assert.deepEqual(control.findings.map((f) => `${f.ruleId}@${f.target.nodeKey}`), [tall, "svg/text-overflows-viewport@svg:printed"]);
 
     const withCopy = run(snapshot(base.pages, base.blocks, base.textLines, [chart("svg:copy", 1, RESIDUE_X, "s-label"), printedChart]));
-    assert.deepEqual(withCopy.findings.map((f) => `${f.ruleId}@${f.target.nodeKey}`), ["svg/text-overflows-viewport@svg:printed"]);
+    assert.deepEqual(withCopy.findings.map((f) => `${f.ruleId}@${f.target.nodeKey}`), [tall, "svg/text-overflows-viewport@svg:printed"]);
     const copyRows = withCopy.evaluations.filter((e) => e.targetRef.nodeKey === "svg:copy");
     assert.deepEqual(copyRows.map((e) => `${e.status}:${e.reason}`), ["excluded:rule/overflow-residue"]);
     assert.deepEqual(withCopy.coverage["svg/text-overflows-viewport"]!.candidates, 1);
 
     const lost = run(snapshot(base.pages, base.blocks, base.textLines, [chart("svg:lost", 1, RESIDUE_X, "s-only")]));
-    assert.deepEqual(lost.findings.map((f) => f.ruleId), []);
+    assert.deepEqual(lost.findings.map((f) => f.ruleId), ["layout/unbreakable-block-too-tall"]);
     assert.deepEqual(lost.notMeasured.filter((n) => n.reason === "env/target-outside-page").map((n) => [n.ruleId, n.scope, n.count]),
       [["svg/text-overflows-viewport", "svgText", 1]]);
     assert.equal(lost.verdict, "insufficient-coverage");

@@ -40,8 +40,10 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
 ### Fixed
 
 - **Content Paged.js left beside the page** (overflow residue) is no longer judged as printed: on
-  the panel's corpus this removed 37 of 38 `layout/orphan`, 34 `layout/widow` and 2
-  `layout/unbreakable-block-too-tall` findings, all of which the panel had rejected. Rules number a
+  the panel's corpus this removed 37 of 38 `layout/orphan` and 34 `layout/widow` findings, all of
+  which the panel had rejected; the 2 rejected `layout/unbreakable-block-too-tall` findings on a
+  copy move to the block's printed fragment, measured on its printed height (a block Paged.js moved
+  and that still split over two pages is judged on both printed fragments). Rules number a
   split by its printed fragments, judge text, references, captions and tables on the record that
   printed (typography evidence binds there too, a table-backed or responsive figure keeps its
   caption check, two table fragments beside one page are declined instead of exit 3), and

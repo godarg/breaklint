@@ -64,6 +64,16 @@ import { pagePlacement } from "../placement.ts";
  * two-fragment case is therefore a KNOWN gap, not a silent one: a block that really is too tall
  * and happens to split into exactly two pieces is not reported. `docs/known-limits.md` says so.
  *
+ * TWO PRINTED FRAGMENTS AFTER A COPY. A copy Paged.js left beside a page (`overflow-residue`) is no
+ * fragment, but it shows how the block printed: Paged.js moved it, and it broke again where it
+ * printed. 0.11.1 counted the copy as a third fragment and reported such blocks; leaving the copy
+ * out made them two-fragment blocks judged on their first piece, and a German guide whose three
+ * callout boxes printed 1421, 1512 and 1491 px tall against a 971 px content box came back clean
+ * (measured 2026-12-21). So a two-fragment block with a copy is judged on the sum of its PRINTED
+ * fragments, never the copy's height: the error stays where it was in 0.11.1, now at the printed
+ * fragment. Repeated decoration can still add a split edge's border to that sum; 0.11.1 judged a
+ * larger sum, so nothing is reported that 0.11.1 did not.
+ *
  * Fragments are correlated by `sid`, the authoring-source identity. A split block whose fragments
  * carry no `sid` — a `--no-source-map` run, or an element a script created — cannot be correlated,
  * and neither can one whose sid does not account for exactly the fragments the snapshot counted.
@@ -84,7 +94,7 @@ export const unbreakableBlockTooTall = defineRule(
     declines: ["env/multicolumn", "env/vertical-writing", "env/invalid-measurement", "env/target-outside-page"],
     remediation: {
       advice:
-        "A block with 'break-inside: avoid' is taller than the content box of the page it was laid out on, so the paginator could not keep it whole there. Where it had already been split into three or more fragments, the reported height is the sum of those fragments, which is the height its content needed. Make the block shorter — split it into smaller sections deliberately, or reduce container padding, font size or contained rows. Removing 'break-inside: avoid' also clears the finding, but only because the rule then has no candidate: the block is exactly as tall as before, and it will still be broken, just without having asked not to be.",
+        "A block with 'break-inside: avoid' is taller than the content box of the page it was laid out on, so the paginator could not keep it whole there. Where it had already been split into three or more fragments, or into two after the paginator had moved it to a later page, the reported height is the sum of those fragments, which is the height its content needed. Make the block shorter — split it into smaller sections deliberately, or reduce container padding, font size or contained rows. Removing 'break-inside: avoid' also clears the finding, but only because the rule then has no candidate: the block is exactly as tall as before, and it will still be broken, just without having asked not to be.",
       // No trigger/remedied pair ships with this package and no gate re-runs one, so this
       // advice is untested in the sense the field defines.
       tested: false,
@@ -118,7 +128,10 @@ export const unbreakableBlockTooTall = defineRule(
     // beside. The engine excludes the copy itself (`rule/overflow-residue`).
     const placement = pagePlacement(snapshot);
     const flowBySid = new Map<string, { height: number; fragments: number }>();
+    // The elements Paged.js left a copy of beside a page (TWO PRINTED FRAGMENTS AFTER A COPY, header).
+    const residueSids = new Set<string>();
     for (const fragment of snapshot.blocks) {
+      if (fragment.sid !== null && placement.of(fragment) === "overflow-residue") residueSids.add(fragment.sid);
       if (fragment.sid === null || placement.of(fragment) === "overflow-residue") continue;
       const entry = flowBySid.get(fragment.sid) ?? { height: 0, fragments: 0 };
       entry.height += fragment.box.height;
@@ -286,7 +299,9 @@ export const unbreakableBlockTooTall = defineRule(
       // third fragment on. At one or two fragments the recorded value is the first fragment's box,
       // exactly as in 0.5.0: the sum is not recorded there either, because a two-fragment sum is
       // the one this rule cannot tell apart from repeated decoration (see the header).
-      const summable = fragmentCount >= 3;
+      // Two printed fragments are summed too when Paged.js left a copy of the element beside a page
+      // (TWO PRINTED FRAGMENTS AFTER A COPY, header).
+      const summable = fragmentCount >= 3 || (fragmentCount === 2 && block.sid !== null && residueSids.has(block.sid));
       const blockHeight = summable ? flow!.height : block.box.height;
       evaluations.push(targetEvaluation({ ruleId: "layout/unbreakable-block-too-tall", keyType: "block", nodeKey: block.nodeKey, sid: block.sid, fragmentIndex: block.fragmentIndex, boxScreen: block.box, status: "measured", measurements: [{ name: "block-height", value: blockHeight, unit: "px", operator: ">", threshold: limit }], violated: blockHeight > limit }));
       if (blockHeight <= limit) continue;
