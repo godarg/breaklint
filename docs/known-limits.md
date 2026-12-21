@@ -55,10 +55,10 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
   Paged.js can silently lose content in both cases.
 - **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
   excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older
-  stored snapshot's textless copy too); in-flow content printed nowhere or clipped: exit 4
-  (`env/content-not-printed`), possibly also for off-page text in a positioned element without its
-  own record (a fixed block `<span>` holding paragraphs). Lost middles and wrapper parts pass for
-  copies. Table rows there: exit 3; copied responsive figures: declined. `rtl` pages bind no evidence.
+  stored snapshot's textless copy too); in-flow text or ink printed nowhere or clipped: exit 4
+  (`env/content-not-printed`). Lost middles and wrapper parts pass for copies; an image or
+  text-less SVG left beside its printed wrapper goes undetected. Table rows there: exit 3; copied
+  responsive figures: declined. `rtl` pages bind no evidence.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a
   block split into three or more pieces; one split in two is reported only if its first piece alone
   exceeds the page.

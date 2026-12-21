@@ -56,13 +56,14 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   absolutely positioned element) does not count, and neither does the copy of content that has no
   record of its own (an inline SVG chart, a custom element) when its element printed on a later
   page. A table row whose right-hand cells are clipped at the page edge printed: the table rules
-  keep measuring the table.
+  keep measuring the table, also when a straddling cell's right-aligned text is cut off.
 - **Content that printed nowhere ends the run with exit 4** (`env/content-not-printed`, a
   document-level decline; `summary.exitReasons` code `coverage/content-not-printed`), whatever the
   per-rule coverage floors absorb: a record in the flow left in the overflow column, or clipped
   past the page's inline-end edge (a table wider than the page). Before, a one-page `rtl` document
-  missing eight of its paragraphs came back clean. Positioned and hidden off-page decoration does
-  not count.
+  missing eight of its paragraphs came back clean. Content under a positioned ancestor, hidden
+  decoration and empty boxes do not count; a tail left on a printed line's baseline does, and is
+  stated beside any exit-3 cause.
 - **Only printed text is judged.** Text inside `<script>`, `<style>`, hidden or fully transparent
   elements and running headers no longer reaches `type/straight-quotes`, `type/spaced-hyphen`,
   `type/short-last-line` or `type/excessive-word-spacing`; text runs are placed by position.

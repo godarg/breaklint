@@ -1914,4 +1914,13 @@ describe("positioned ancestors, ink, row evidence and witness agreement (fifth r
     assert.ok(report.infrastructure.some((event) => event.kind === "checker-crashed" && /TableIndex\.fragment/u.test(event.detail)), JSON.stringify(report.infrastructure));
   });
 
+  it("documents its known limit: image-only content beside its printed wrapper is not claimed lost", () => {
+    // Known limit (docs/known-limits.md): a shape-only SVG left beside the page while its wrapper's
+    // text printed — the wrapper has ink but no part beside the page, and the SVG has no text target.
+    const wrapper: BlockRecord = { ...block("s-fig", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)), tag: "figure", display: "block",
+      paint: { decoration: [], inkElements: 1 } };
+    const shapes = { ...chart("svg:shape", 1, RESIDUE_X, "s-none"), texts: [], textTargetCount: 0 };
+    const snap = snapshot([page(1, { isLast: true })], [wrapper], [textLine(wrapper, 0, box(44.84, top(1) + 60, 300, 20))], [shapes]);
+    assert.deepEqual(lostKeys(snap), []);
+  });
 });
