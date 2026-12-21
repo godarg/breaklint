@@ -19,16 +19,15 @@ not establish. Exit 3 means the checker could not finish; exit 4 that too little
 
 - **Paged.js exactly 0.4.3.** The break cause is read from attributes Paged.js writes and does not
   guarantee as an interface. Any other resolved version ends with exit 3; no flag overrides it.
-- **macOS and Linux.** Live runs rely on POSIX process groups. On Windows, `--demo` and the rule and
-  reporter chain work, but a run over your own HTML does not; there is deliberately no `os` field
-  that would block the install.
-- **Fonts must load.** A missing font changes line and page breaks and can produce phantom
-  findings, so a declared font that fails to load stops the run. Rendering varies across machines;
+- **macOS and Linux.** Live runs rely on POSIX process groups. On Windows only `--demo` and the rule
+  and reporter chain work; no `os` field blocks the install.
+- **Fonts must load.** A missing font changes breaks and can produce phantom findings, so a
+  declared font that fails to load stops the run. Rendering varies across machines;
   page images are evidence, not a baseline.
 - **Images.** A failed image decode is tolerated only when the HTML declares a positive `width` and
   `height` and the rendered box matches both; anything else stops the run.
 - **Time and memory.** One document may take 600000 ms by default (`--document-timeout-ms`,
-  30000–1800000); reaching it ends with exit 3. Expect roughly 16 MiB of memory per page.
+  30000–1800000); reaching it ends with exit 3. Expect roughly 16 MiB memory per page.
 
 ## Untrusted HTML
 
@@ -58,7 +57,9 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
   stored snapshot's textless copy too); in-flow text or ink printed nowhere or clipped: exit 4
   (`env/content-not-printed`). Lost middles and wrapper parts pass for copies; an image or
   text-less SVG left beside its printed wrapper goes undetected. Table rows there: exit 3; copied
-  responsive figures: declined. `rtl` pages bind no evidence.
+  responsive figures: declined. `rtl` pages bind no evidence. Positioned content off the page
+  elsewhere: excluded (`rule/target-positioned-off-page`). Lines outside their element's box are
+  never claimed lost.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a
   block split into three or more pieces, or into two after Paged.js moved it; otherwise one split
   in two is reported only if its first piece alone exceeds the page.
