@@ -54,8 +54,8 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   beside the page, in the overflow column on the page's inline-end side (to the right in `ltr`, to
   the LEFT in `rtl`), did not print whole: it is declined, never measured, and proves no copy. Text
   moved off the screen on purpose (a visually-hidden label at `left: -10000px`, or `right:
-  -10000px` in `rtl`; an image-replacement heading at `text-indent: -9999px`; text inside an
-  absolutely positioned element) does not count, and neither does the copy of content that has no
+  -10000px` in `rtl`; an image-replacement heading at `text-indent: -9999px`, also in an `rtl`
+  section of an `ltr` page; text inside an absolutely positioned element) does not count, and neither does the copy of content that has no
   record of its own (an inline SVG chart, a custom element) when its element printed on a later
   page. A table row whose right-hand cells are clipped at the page edge printed: the table rules
   keep measuring the table, also when a straddling cell's right-aligned text is cut off.

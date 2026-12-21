@@ -85,7 +85,10 @@
  * A part outside the page box in any other direction (an image-replacement heading's line at
  * -9999 px, a visually-hidden label at left: -10000px, which in `rtl` lie to the right) or of zero
  * size is not one: Paged.js puts nothing there, and taking it for lost content declined ordinary
- * documents.
+ * documents. Nor is a line entirely to one side of its own record's box (`overlapsColumns`): a
+ * record Paged.js fragmented into the overflow column has a box spanning that column, while an
+ * `rtl` element's image-replacement line on an `ltr` page lies past the element's inline-start
+ * edge, on the overflow column's side, far outside its box (precision hunt, 2026-12-21).
  *
  * LOST CONTENT (`PagePlacement.lost`). An `outside-page` record is declined rule by rule, and a
  * coverage floor of 0.5 absorbed eight paragraphs missing from a one-page PDF. So every record that
@@ -187,6 +190,19 @@ export interface PagePlacement {
 function contains(outer: Box, inner: Box): boolean {
   return inner.x >= outer.x && inner.y >= outer.y &&
     inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
+}
+
+/**
+ * Whether `part` shares any of the horizontal extent of `outer` (1 px tolerance). A record Paged.js
+ * fragmented between the page and its overflow column has a box spanning both — the browser's
+ * bounding box of all its column fragments — so a line of it left beside the page lies within it
+ * (measured on Paged.js 0.4.3: every residue line of every live fixture). A line entirely to one
+ * side of its own record's box was moved there by the author (`text-indent: -9999px` in an `rtl`
+ * element pushes it past the inline-START edge of the element, which on an `ltr` page is the side
+ * where the overflow column lies).
+ */
+function overlapsColumns(outer: Box, part: Box): boolean {
+  return part.x <= outer.x + outer.width + 1 && part.x + part.width >= outer.x - 1;
 }
 
 /** Whether two boxes share no point. Touching counts as on the page: only clear separation is off. */
@@ -488,8 +504,10 @@ function ownBlockEvidence(snapshot: Snapshot, block: BlockRecord): PrintEvidence
     if (svg.page === block.page && svgPlacement.get(svg.nodeKey)?.placement === "overflow-residue") beside.push(svg.viewportScreen);
   }
   const rows = CELL_TAGS.has(block.tag) ? [] : onPageRows(snapshot).get(block.page) ?? [];
+  const own = hasLayoutBox(block.box) ? block.box : null;
   const parts = linesOfBlock(snapshot, block.nodeKey).filter((line) => line.outOfFlow !== true).map((line) => line.box)
-    .filter((part) => !beside.some((other) => !disjoint(part, other)) && !rows.some((row) => contains(row, part)));
+    .filter((part) => !beside.some((other) => !disjoint(part, other)) && !rows.some((row) => contains(row, part)) &&
+      (own === null || overlapsColumns(own, part)));
   return { page: block.page, geometry: renderedBox(snapshot, block), paint: blockPaint(snapshot, block), parts };
 }
 

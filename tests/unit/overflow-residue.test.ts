@@ -1567,10 +1567,12 @@ describe("only a part in the overflow column is lost beside the page (sixth audi
     const report = run(snap);
     assert.deepEqual(report.evaluations.filter((e) => e.reason === "env/target-outside-page").map((e) => `${e.ruleId}@${e.targetRef.nodeKey}`), []);
     assert.equal(report.verdict, "clean");
-    // Control: the paragraph's second line in the overflow column beside page 1 is lost content.
-    const lost = snapshot([page(1, { isLast: true })], [heading, paragraph, plain],
+    // Control: the paragraph's second line in the overflow column beside page 1 is lost content. Its
+    // box spans the page and the column, as the browser reports a record fragmented between them.
+    const spanning = { ...paragraph, box: box(75.59, top(1) + 52.91, RESIDUE_X + 600 - 75.59, 127.09) };
+    const lost = snapshot([page(1, { isLast: true })], [heading, spanning, plain],
       lines.map((l) => l.index === 1 ? { ...l, box: box(RESIDUE_X, top(1) + 52.91, 600, 20) } : l));
-    assert.equal(pagePlacement(lost).of(paragraph), "outside-page");
+    assert.equal(pagePlacement(lost).of(spanning), "outside-page");
   });
 
   it("keeps a table fragment with a cell moved off to the left, and declines one whose row lies in the overflow column", () => {
@@ -1624,7 +1626,8 @@ describe("the overflow column's side, lost content and clipped columns (seventh 
   it("places a list item whose tail lies left of its rtl page outside the page, and the run is not clean", () => {
     // The measured repro (rtl-straddle2.html): one page, the li's head on it, its tail beside it to the left.
     const paragraphs = Array.from({ length: 3 }, (_, i) => prose(block(`s-p${i}`, 0, 1, 1, box(RTL_X + 75.59, top(1) + 75.59 + i * 60, 642.5, 40))));
-    const item: BlockRecord = { ...prose(block("s-li", 0, 1, 1, box(RTL_RESIDUE_X, top(1) + 75.59, RTL_X + 718 - RTL_RESIDUE_X, 900), { lines: [0, 1, 2] })), tag: "li", display: "list-item" };
+    // The li's box spans its head on the page and its tail beside it, as measured: x -3313 to 876.
+    const item: BlockRecord = { ...prose(block("s-li", 0, 1, 1, box(-3313, top(1) + 75.59, 876 + 3313, 900), { lines: [0, 1, 2] })), tag: "li", display: "list-item" };
     const lines = [
       ...paragraphs.map((p) => textLine(p, 0, box(p.box.x, p.box.y, 600, 20))),
       textLine(item, 0, box(RTL_X + 223, top(1) + 900, 614, 20)),
@@ -1644,7 +1647,9 @@ describe("the overflow column's side, lost content and clipped columns (seventh 
 
   it("does not take a line whose text is positioned out of the flow for a part lost beside the page", () => {
     // The WebAIM visually-hidden label wraps into 1 px lines; positioned absolutely, it never lies in an overflow column alone.
-    const paragraph = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 140, 704, 40), { lines: [0, 1] }));
+    // The box spans the line beside the page, so the record's own extent does not excuse it: only
+    // `outOfFlow` does.
+    const paragraph = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 140, RESIDUE_X + 48 - 44.84, 40), { lines: [0, 1] }));
     const lines = [textLine(paragraph, 0, box(50, top(1) + 140, 600, 20)), textLine(paragraph, 1, box(RESIDUE_X, top(1) + 140, 48, 20), { outOfFlow: true })];
     assert.equal(pagePlacement(snapshot([page(1, { isLast: true })], [paragraph], lines)).of(paragraph), "page");
     const inFlow = lines.map(({ outOfFlow: _, ...l }) => l);
@@ -1727,7 +1732,8 @@ describe("the overflow column's side, lost content and clipped columns (seventh 
     // Paged.js left beside page 1; the chart printed on page 2, in the section's next fragment.
     const section = (i: number, pageNumber: number, at: Box): BlockRecord =>
       ({ ...block("s-sec", i, 2, pageNumber, at, { lines: [0, 1] }), tag: "section", display: "block" });
-    const first = section(0, 1, box(44.84, top(1) + 52.91, 704, 900));
+    // Its box spans the copy beside the page, as measured on svg-residue-wrapper.html (x 84 to 4313).
+    const first = section(0, 1, box(44.84, top(1) + 52.91, RESIDUE_X + 704 - 44.84, 900));
     const second = section(1, 2, box(44.84, top(2) + 52.91, 704, 900));
     const heading: BlockRecord = { ...prose(block("s-h2", 0, 1, 1, box(44.84, top(1) + 900, 704, 30))), tag: "h2" };
     const lines = [
@@ -1878,7 +1884,8 @@ describe("positioned ancestors, ink, row evidence and witness agreement (fifth r
     // A section that ends on page 1 holds an inline chart whose copy lies beside page 1; the chart
     // printed on page 2 (shared label source id). Red before: the copy's label made the printed
     // section partly off its page and the run ended with exit 4.
-    const section: BlockRecord = { ...block("s-sec", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 400)), tag: "section", display: "block" };
+    // The section's box spans the copy beside the page, as the browser reports it.
+    const section: BlockRecord = { ...block("s-sec", 0, 1, 1, box(44.84, top(1) + 52.91, RESIDUE_X + 704 - 44.84, 400)), tag: "section", display: "block" };
     const copy = chart("svg:copy", 1, RESIDUE_X, "s-label");
     const printed = chart("svg:printed", 2, 60, "s-label");
     const heading = textLine(section, 0, box(44.84, top(1) + 60, 300, 20));
@@ -1929,5 +1936,39 @@ describe("positioned ancestors, ink, row evidence and witness agreement (fifth r
     const shapes = { ...chart("svg:shape", 1, RESIDUE_X, "s-none"), texts: [], textTargetCount: 0 };
     const snap = snapshot([page(1, { isLast: true })], [wrapper], [textLine(wrapper, 0, box(44.84, top(1) + 60, 300, 20))], [shapes]);
     assert.deepEqual(lostKeys(snap), []);
+  });
+});
+
+/**
+ * Precision hunt (2026-12-21), each reproduced with live Paged.js 0.4.3 (the live leaves are in
+ * tests/live/overflow-residue.test.ts):
+ *   - P2: an `rtl` section's image-replacement heading (`text-indent: -9999px`) on an `ltr` page
+ *     pushes its line past the heading's RIGHT edge, on the side where the overflow column lies.
+ */
+describe("precision hunt (2026-12-21)", () => {
+  const textLine = (of: BlockRecord, index: number, at: Box): TextLine =>
+    ({ blockKey: of.nodeKey, index, box: at, visible: true, ownText: true, width: at.width, wordBoxes: null });
+
+  it("does not take a line entirely beside its own record's box for a part lost beside the page", () => {
+    // Measured on ltr-rtl-section-ir.html: the h2's box at x 526..726, its line at 10615..10725.
+    const intro: BlockRecord = { ...block("s-p", 0, 1, 1, box(75.59, top(1) + 75.59, 642.5, 60)), tag: "p", display: "block" };
+    const heading: BlockRecord = { ...block("s-h2", 0, 1, 1, box(526, top(1) + 150, 200, 40)), tag: "h2", display: "block" };
+    const section: BlockRecord = { ...block("s-sec", 0, 1, 1, box(75.59, top(1) + 150, 642.5, 200), { lines: null }), tag: "section", display: "block" };
+    const ir = box(10615, top(1) + 155, 110, 20);
+    const lines = [textLine(intro, 0, box(75.59, top(1) + 75.59, 600, 20)), textLine(heading, 0, ir)];
+    const snap = snapshot([page(1, { isLast: true })], [intro, section, heading], lines);
+    const placement = pagePlacement(snap);
+    assert.deepEqual(snap.blocks.map((b) => `${b.nodeKey}=${placement.of(b)}`), ["bl:s-p:0=page", "bl:s-sec:0=page", "bl:s-h2:0=page"]);
+    assert.deepEqual(placement.lost, []);
+    const report = run(snap);
+    assert.notEqual(report.exitReason, "env/content-not-printed");
+    assert.deepEqual(report.notMeasured.filter((n) => n.reason === "env/target-outside-page" || n.reason === "env/content-not-printed"), []);
+    // Control: a heading whose box spans the line — what the browser reports for a record Paged.js
+    // fragmented between the page and its overflow column — did not print whole.
+    const spanning = { ...heading, box: box(526, top(1) + 150, 10725 - 526, 40) };
+    const lost = snapshot([page(1, { isLast: true })], [intro, section, spanning], lines);
+    assert.equal(pagePlacement(lost).of(spanning), "outside-page");
+    assert.deepEqual(pagePlacement(lost).lost.map((item) => item.block.nodeKey), ["bl:s-h2:0"]);
+    assert.equal(run(lost).exitReason, "env/content-not-printed");
   });
 });

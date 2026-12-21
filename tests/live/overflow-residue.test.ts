@@ -35,6 +35,8 @@
  *   - tests/fixtures/avoid-box-moved-split.html: a break-inside: avoid box taller than the page, moved
  *     whole with a copy left beside the page, breaks again over two printed pages: the error stays,
  *     on the printed fragment, with the printed height.
+ *   - tests/fixtures/ltr-rtl-section-ir.html: an rtl section's image-replacement heading on an ltr page
+ *     records a line beside the page on the inline-end side, outside its own box; the run is clean.
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -72,6 +74,7 @@ const BASELINE_FIXTURE = "tests/fixtures/rtl-overflow-baseline.html";
 const BLOCK_CHILD_FIXTURE = "tests/fixtures/offscreen-block-child.html";
 const STRADDLE_TABLE_FIXTURE = "tests/fixtures/wide-table-straddle.html";
 const MOVED_SPLIT_FIXTURE = "tests/fixtures/avoid-box-moved-split.html";
+const RTL_IR_FIXTURE = "tests/fixtures/ltr-rtl-section-ir.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -103,6 +106,7 @@ describe("targets outside their page, live", () => {
   let blockChild: DocumentInput | null = null;
   let straddleTable: DocumentInput | null = null;
   let movedSplit: DocumentInput | null = null;
+  let rtlIr: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -112,7 +116,7 @@ describe("targets outside their page, live", () => {
     root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
     result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE, RTL_LOST_FIXTURE,
       RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE, NOTE_END_FIXTURE, BASELINE_FIXTURE, BLOCK_CHILD_FIXTURE,
-      STRADDLE_TABLE_FIXTURE, MOVED_SPLIT_FIXTURE].map((fixture) => join(REPO, fixture)), {
+      STRADDLE_TABLE_FIXTURE, MOVED_SPLIT_FIXTURE, RTL_IR_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -135,6 +139,7 @@ describe("targets outside their page, live", () => {
     blockChild = result.documents[11] ?? null;
     straddleTable = result.documents[12] ?? null;
     movedSplit = result.documents[13] ?? null;
+    rtlIr = result.documents[14] ?? null;
   });
 
   after(() => {
@@ -146,7 +151,7 @@ describe("targets outside their page, live", () => {
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
     for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper, noteEnd, baseline, blockChild,
-      straddleTable, movedSplit]) {
+      straddleTable, movedSplit, rtlIr]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -522,5 +527,25 @@ describe("targets outside their page, live", () => {
     assert.deepEqual(tall.map((finding) => `${finding.target.nodeKey}@${finding.page}`), [`${printed[0]!.nodeKey}@${printed[0]!.page}`]);
     assert.ok(Math.abs((tall[0]!.measurement.value as number) - sum) < 0.01, `reported ${tall[0]!.measurement.value}, printed ${sum}`);
     assert.equal(report.verdict, "findings");
+  });
+  it("does not take an rtl image-replacement heading's line beside an ltr page, outside its own box, for lost content", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = rtlIr?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    assert.deepEqual(snapshot.pages.map((p) => p.direction ?? "ltr"), ["ltr"]);
+    const pageBox = snapshot.pages[0]!.pageBox!;
+    const logo = snapshot.blocks.filter((block) => block.authorId === "logo");
+    assert.equal(logo.length, 1, `#logo: ${logo.length} records`);
+    // Premise: the heading's line lies entirely right of the page box (the overflow column's side in
+    // ltr), in flow, and entirely right of the heading's own box.
+    const lines = snapshot.textLines.filter((line) => line.blockKey === logo[0]!.nodeKey && line.visible);
+    assert.ok(lines.some((line) => line.outOfFlow !== true && line.box.x > pageBox.x + pageBox.width && line.box.x > logo[0]!.box.x + logo[0]!.box.width),
+      `the heading's line no longer lies beside the page outside its box: ${JSON.stringify(lines.map((line) => line.box))} / ${JSON.stringify(logo[0]!.box)}`);
+    const placement = pagePlacement(snapshot);
+    for (const block of snapshot.blocks) assert.equal(placement.of(block), "page", `${block.tag}#${block.authorId ?? block.nodeKey}`);
+    assert.deepEqual(placement.lost, []);
+    const report = judge(rtlIr!);
+    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
+    assert.equal(report.verdict, "clean");
   });
 });

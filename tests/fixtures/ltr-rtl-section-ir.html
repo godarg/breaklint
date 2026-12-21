@@ -1,0 +1,26 @@
+<!doctype html>
+<!--
+  Synthetic (precision hunt, 2026-12-21). An ordinary English page with an Arabic section
+  (`dir="rtl"`) whose heading uses image replacement: `text-indent: -9999px`. In an rtl element a
+  negative indent pushes the line about 10000 px past the element's RIGHT edge, its inline start —
+  which on an ltr page is the side where Paged.js's overflow column lies.
+
+  WHAT IT MUST KEEP. Every word prints. The heading's line lies entirely to one side of the heading's
+  own box, where no line Paged.js left beside the page lies: a record it fragmented into the overflow
+  column has a box spanning that column. Taking the line for a part lost beside the page placed the
+  heading and its section outside the page, and the run ended with exit 4 (env/content-not-printed)
+  where 0.11.1 was clean.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>ltr-rtl-section-ir</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 11pt/1.5 Georgia, serif; }
+.ir { text-indent: -9999px; overflow: hidden; height: 40px; width: 200px; background: #4a6fa5; }
+</style></head><body>
+<h1 id="title">Bilingual annual report</h1>
+<p id="intro">In the second half of the year, the regional teams introduced a shared scheduling tool. Readers should note that the figures for the final month are provisional and may be revised.</p>
+<section dir="rtl" lang="ar" id="section"><h2 class="ir" id="logo">شعار الشركة</h2>
+<p id="ar1">تقدم هذه الوثيقة نظرة عامة على نتائج الربع الأخير من العام. وقد ساهمت أداة الجدولة المشتركة في تقليل وقت الانتظار في المستودعات. يرجى ملاحظة أن أرقام الشهر الأخير مؤقتة وقد تتم مراجعتها لاحقا.</p>
+<p id="ar2">ارتفعت التكاليف التشغيلية بوتيرة أسرع من الإيرادات في معظم المناطق. تختلف النتائج بين المواقع الصغيرة والكبيرة اختلافا واضحا.</p>
+</section>
+<p id="outro">The methodology section explains how seasonal effects were separated from structural ones, and the appendix lists every site.</p>
+</body></html>
