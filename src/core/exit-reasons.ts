@@ -124,7 +124,9 @@ export function computeExitReasons(input: ExitReasonInput): ExitReason[] {
     if (!unmeasuredBecauseBroken) {
       const notPrinted = (Array.isArray(document.notMeasured) ? document.notMeasured : [])
         .filter((row) => row.scope === "document" && row.reason === "env/content-not-printed");
-      if (fatal.length === 0 && notPrinted.length > 0) {
+      // Stated beside an infrastructure reason too: content that printed nowhere is established
+      // whatever else failed, and precedence decides the exit code.
+      if (notPrinted.length > 0) {
         out.push(reason("insufficient-coverage", { code: "coverage/content-not-printed", ruleId: null, document: document.path,
           count: notPrinted.reduce((sum, row) => sum + row.count, 0),
           detail: notPrinted[0]!.detail ?? "content of the document printed on no page",

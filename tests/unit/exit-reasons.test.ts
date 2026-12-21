@@ -68,6 +68,19 @@ describe("stated exit reasons (Report 6)", () => {
     assert.match(render(stated, "console"), /why exit 4: 8 blocks printed on no page in examples\/demo\.html/u);
   });
 
+  it("keeps stating content that printed nowhere beside an infrastructure reason; precedence decides the exit", () => {
+    // Red before: a fatal infrastructure event dropped the established content-not-printed reason.
+    const report = demoReport();
+    const document = { ...report.documents[0]!, verdict: "infrastructure" as const, findings: [], exitReason: "checker-crashed",
+      infrastructure: [{ kind: "checker-crashed" as const, detail: "layout/widow: boom", measured: { ruleId: "layout/widow" } }],
+      coverage: Object.fromEntries(Object.entries(report.documents[0]!.coverage).map(([id, c]) => [id, { ...c, ok: true }])),
+      notMeasured: [{ scope: "document" as const, ruleId: null, reason: "env/content-not-printed" as const, target: null, count: 2,
+        detail: "2 blocks printed on no page: 2 left in the paginator's overflow column (Paged.js could not place them); page 1" }] };
+    const reasons = computeExitReasons({ inputsFound: 1, failOn: "error", documents: [document] });
+    assert.deepEqual(reasons.map((reason) => [reason.code, reason.exitCode]),
+      [["infrastructure/checker-crashed", 3], ["coverage/content-not-printed", 4]]);
+  });
+
   it("groups 80 000 gating findings in linear time", () => {
     // Measured before: one array copy per finding made this quadratic, 9.6 s for 80 000 findings,
     // on every buildReport and every why-exit line of a stored report.
