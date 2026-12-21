@@ -18,6 +18,9 @@
  *     placed, printed nowhere: the run ends with exit 4, env/content-not-printed.
  *   - tests/fixtures/rtl-offscreen-text.html: the same off-screen text in rtl lies to the RIGHT, on the
  *     inline-start side; the run is clean.
+ *   - tests/fixtures/offscreen-note-end.html: in ltr a margin note positioned past the paragraph's right
+ *     edge records a visible line beside the page on the inline-END side, where the overflow column
+ *     lies; the collector marks it out of flow and the run is clean.
  *   - tests/fixtures/wide-table-clipped.html: a table wider than the page prints every row with its
  *     right-hand columns clipped; the table rules keep their findings and the clipping is reported.
  *   - tests/fixtures/svg-residue-wrapper.html: an inline SVG chart's copy beside the page does not make
@@ -54,6 +57,7 @@ const RTL_LOST_FIXTURE = "tests/fixtures/rtl-overflow-lost.html";
 const RTL_OFFSCREEN_FIXTURE = "tests/fixtures/rtl-offscreen-text.html";
 const WIDE_TABLE_FIXTURE = "tests/fixtures/wide-table-clipped.html";
 const SVG_WRAPPER_FIXTURE = "tests/fixtures/svg-residue-wrapper.html";
+const NOTE_END_FIXTURE = "tests/fixtures/offscreen-note-end.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -80,6 +84,7 @@ describe("targets outside their page, live", () => {
   let rtlOffscreen: DocumentInput | null = null;
   let wideTable: DocumentInput | null = null;
   let svgWrapper: DocumentInput | null = null;
+  let noteEnd: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -88,7 +93,7 @@ describe("targets outside their page, live", () => {
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
     result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE, RTL_LOST_FIXTURE,
-      RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE].map((fixture) => join(REPO, fixture)), {
+      RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE, NOTE_END_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -106,6 +111,7 @@ describe("targets outside their page, live", () => {
     rtlOffscreen = result.documents[6] ?? null;
     wideTable = result.documents[7] ?? null;
     svgWrapper = result.documents[8] ?? null;
+    noteEnd = result.documents[9] ?? null;
   });
 
   after(() => {
@@ -116,7 +122,7 @@ describe("targets outside their page, live", () => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
-    for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper]) {
+    for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper, noteEnd]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -346,6 +352,33 @@ describe("targets outside their page, live", () => {
       const coverage = report.coverage[id]!;
       assert.equal(coverage.measured, coverage.candidates, id);
     }
+    assert.equal(report.verdict, "clean");
+  });
+
+  it("does not take a margin note positioned beside an ltr page, on the inline-end side, for a part lost there", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = noteEnd?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    assert.equal(snapshot.pages.length, 1);
+    assert.deepEqual(snapshot.pages.map((p) => p.direction ?? "ltr"), ["ltr"]);
+    const pageBox = snapshot.pages[0]?.pageBox;
+    assert.ok(pageBox, "page 1 recorded no page box");
+    const noted = snapshot.blocks.filter((block) => block.authorId === "noted");
+    assert.equal(noted.length, 1, `#noted: ${noted.length} records`);
+    // Premise: the paragraph records a visible line entirely RIGHT of the page box, where the overflow
+    // column lies in ltr, and the collector marks exactly that line out of flow.
+    const lines = snapshot.textLines.filter((line) => line.blockKey === noted[0]!.nodeKey && line.visible);
+    const beside = lines.filter((line) => line.box.x > pageBox.x + pageBox.width);
+    assert.ok(beside.length > 0,
+      `no visible line right of the page box — the fixture no longer moves the note beside the page: ${JSON.stringify(lines.map((line) => line.box))}`);
+    assert.ok(beside.every((line) => line.outOfFlow === true), "the collector did not mark the margin note's line out of flow");
+    assert.ok(lines.some((line) => line.outOfFlow !== true && line.box.x < pageBox.x + pageBox.width), "the paragraph's own lines are gone");
+    const placement = pagePlacement(snapshot);
+    for (const block of snapshot.blocks) assert.equal(placement.of(block), "page", `${block.tag}#${block.authorId ?? block.nodeKey}`);
+    assert.deepEqual(placement.lost, []);
+    const report = judge(noteEnd!);
+    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
+    assert.notEqual(report.exitReason, "env/content-not-printed");
     assert.equal(report.verdict, "clean");
   });
 });

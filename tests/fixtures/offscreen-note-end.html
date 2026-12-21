@@ -1,0 +1,21 @@
+<!doctype html>
+<!--
+  Synthetic. A one-page left-to-right letter whose second paragraph holds a margin note: an inline
+  positioned absolutely past the paragraph's right edge (`left: 130%`), outside the page box on
+  the inline-END side, where Paged.js puts its overflow column. Everything a reader should see
+  printed on page 1.
+
+  WHAT IT MUST KEEP CLEAN. The paragraph records a visible line beside the page to the right, and
+  its element prints on no later page, so no copy excuse applies. Only the collector's
+  `TextLine.outOfFlow` (the line's text all sits under a positioned element) keeps that line from
+  being taken for a part lost beside the page; without it the run ends with exit 4,
+  env/content-not-printed.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>Margin note</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+</style></head><body>
+<p id="p1">The first paragraph of a short letter sets out the matter at hand in plain words, so that a reader knows from the start what the letter is about and what it asks of them.</p>
+<p id="noted" style="position:relative">The second paragraph carries text <span style="position:absolute;left:130%;top:7px">margin note</span> and more text after the note, enough to fill the line and wrap onto a second one in the printed page.</p>
+<p id="p3">The third paragraph closes the letter with a thanks for the reader's time and a word on when a reply would be welcome, and then the letter ends.</p>
+</body></html>
