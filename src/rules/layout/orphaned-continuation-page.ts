@@ -16,6 +16,24 @@ const EDGE_TOLERANCE_PX = 1;
  * (`pagePlacement`). Each carries its index in the element's printed chain.
  */
 type FlowBlock = { block: BlockRecord; box: Box; fragmentIndex: number };
+const VISIBLE_LINE_KEYS = new WeakMap<object, Set<string>>();
+/**
+ * Whether a record paints nothing: no height, no visible line, no ink (an ink element or a
+ * decoration of its own box). Such a fragment does not OPEN a page by being renumbered first in its
+ * element's printed chain: Paged.js left a figure's copy beside page 18, a 0 px fragment of it on
+ * page 19 and the figure on page 20, and page 19 — blank — is a continuation page (measured on a
+ * fuzzed document, 2026-12-21; 0.11.1 reported it).
+ */
+function paintsNothing(snapshot: Snapshot, block: BlockRecord): boolean {
+  let visible = VISIBLE_LINE_KEYS.get(snapshot.textLines);
+  if (visible === undefined) {
+    visible = new Set(snapshot.textLines.filter((line) => line.visible).map((line) => line.blockKey));
+    VISIBLE_LINE_KEYS.set(snapshot.textLines, visible);
+  }
+  const ink = block.paint !== undefined && (block.paint.inkElements > 0 || block.paint.decoration.length > 0);
+  return block.box.height === 0 && !visible.has(block.nodeKey) && !ink;
+}
+
 function flowBlocks(snapshot: Snapshot, page: PageRecord): FlowBlock[] {
   const top = page.contentBox.y;
   const bottom = page.contentBox.y + page.contentBox.height;
@@ -25,12 +43,34 @@ function flowBlocks(snapshot: Snapshot, page: PageRecord): FlowBlock[] {
     if (block.page !== page.pageNumber) continue;
     // A copy Paged.js left beside the page (overflow residue) lies in the content box's band but
     // did not print, and the record that printed is numbered in the element's PRINTED chain: an
-    // element moved whole opens the page it printed on, whatever its copy's recorded index.
+    // element moved whole opens the page it printed on, whatever its copy's recorded index. A
+    // fragment that paints nothing keeps its own index (`paintsNothing`).
     if (placement.of(block) !== "page") continue;
     const box = renderedBox(snapshot, block);
-    if (box !== null && box.y < bottom && box.y + box.height > top) flow.push({ block, box, fragmentIndex: placement.chain(block).index });
+    const index = placement.chain(block).index;
+    const fragmentIndex = index === 0 && block.fragmentIndex > 0 && paintsNothing(snapshot, block) ? block.fragmentIndex : index;
+    if (box !== null && box.y < bottom && box.y + box.height > top) flow.push({ block, box, fragmentIndex });
   }
   return flow;
+}
+
+/**
+ * The records of a page with no block of its flow on it (`flowBlocks` empty): every record laid
+ * out there that touches the content box's band, wherever it lies horizontally, at its own
+ * collector index. A trailing page Paged.js made only for the continuation of an element positioned
+ * off the page prints blank; judged from these records it is the continuation page it is, as 0.11.1
+ * judged it, instead of an empty page that carries no continuation.
+ */
+function offFlowRecords(snapshot: Snapshot, page: PageRecord): FlowBlock[] {
+  const top = page.contentBox.y;
+  const bottom = page.contentBox.y + page.contentBox.height;
+  const records: FlowBlock[] = [];
+  for (const block of snapshot.blocks) {
+    if (block.page !== page.pageNumber) continue;
+    const box = renderedBox(snapshot, block);
+    if (box !== null && box.y < bottom && box.y + box.height > top) records.push({ block, box, fragmentIndex: block.fragmentIndex });
+  }
+  return records;
 }
 
 /** Whether the centre of a line's box lies inside a block's box (within the tolerance). */
@@ -201,7 +241,8 @@ export const orphanedContinuationPage = defineRule(
       measured += 1;
 
       // Collection order: within a page, document order (see the invariant above).
-      const onPage = flowBlocks(snapshot, page);
+      const flow = flowBlocks(snapshot, page);
+      const onPage = flow.length > 0 ? flow : offFlowRecords(snapshot, page);
       const continuationOnly = onPage.length > 0 && onPage.every((f) => f.fragmentIndex > 0);
       const endsOnPage = onPage.length > 0 && !nextPageOpensWithRunningText(snapshot, page, linesByBlock);
       const violated = continuationOnly && endsOnPage && page.fill.net < maxNetFill;

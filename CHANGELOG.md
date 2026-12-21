@@ -61,7 +61,9 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   keep measuring the table, also when a straddling cell's right-aligned text is cut off. A target
   its author positioned off the page, out of the flow and away from the overflow column (a
   screen-reader table or a screen-only chart at `left: -10000px`), is excluded
-  (`rule/target-positioned-off-page`), not declined.
+  (`rule/target-positioned-off-page`), not declined. `layout/orphaned-continuation-page` still
+  reports a blank page that holds only a 0 px fragment after a copy, or only the continuation of
+  an element positioned off the page.
 - **Content that printed nowhere ends the run with exit 4** (`env/content-not-printed`, a
   document-level decline; `summary.exitReasons` code `coverage/content-not-printed`), whatever the
   per-rule coverage floors absorb: a record in the flow left in the overflow column, or clipped

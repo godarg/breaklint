@@ -1,0 +1,23 @@
+<!doctype html>
+<!--
+  Synthetic (precision hunt, 2026-12-21). A one-page report that ends with a screen-only chart copy
+  (`position: absolute; left: -10000px`, `top: auto`, so it sits at its static position at the foot
+  of page 1). Paged.js breaks the positioned copy at the page edge and makes page 2 for its
+  continuation: page 2 prints blank.
+
+  WHAT IT MUST KEEP. Page 2 holds only the continuation of an element positioned off the page; no
+  record of it lies in the page's flow. layout/orphaned-continuation-page reports the blank page, as
+  0.11.1 did. Red before: off-page records left the flow empty, and an empty page carries no
+  continuation.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>offscreen-trailing-continuation</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 11pt/1.5 Georgia, serif; }
+.spacer { height: 800px; background: #eef; }
+.screen-only { position: absolute; left: -10000px; }
+</style></head><body>
+<h1 id="title">Quarterly summary</h1>
+<p id="intro">The committee reviewed the quarterly figures and found that operating costs had risen faster than revenue.</p>
+<div class="spacer" id="spacer"></div>
+<div class="screen-only" id="screen"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 220" width="300" height="137" role="img"><line x1="40" y1="190" x2="470" y2="190" stroke="#333"/><rect x="60" y="150" width="50" height="40" fill="#4a6fa5"/><text x="85" y="208" font-size="12" text-anchor="middle">North</text><rect x="190" y="70" width="50" height="120" fill="#4a6fa5"/><text x="215" y="208" font-size="12" text-anchor="middle">South</text><rect x="320" y="110" width="50" height="80" fill="#4a6fa5"/><text x="345" y="208" font-size="12" text-anchor="middle">East</text></svg></div>
+</body></html>

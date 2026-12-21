@@ -39,6 +39,9 @@
  *     records a line beside the page on the inline-end side, outside its own box; the run is clean.
  *   - tests/fixtures/offscreen-positioned-targets.html: screen-reader data tables and a screen-only
  *     chart copy at left: -10000px are excluded (rule/target-positioned-off-page); the run is clean.
+ *   - tests/fixtures/residue-empty-fragment.html and offscreen-trailing-continuation.html: a blank page
+ *     holding only a 0 px fragment after a copy, or only the continuation of an element positioned
+ *     off the page, is reported by layout/orphaned-continuation-page.
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -78,6 +81,8 @@ const STRADDLE_TABLE_FIXTURE = "tests/fixtures/wide-table-straddle.html";
 const MOVED_SPLIT_FIXTURE = "tests/fixtures/avoid-box-moved-split.html";
 const RTL_IR_FIXTURE = "tests/fixtures/ltr-rtl-section-ir.html";
 const POSITIONED_FIXTURE = "tests/fixtures/offscreen-positioned-targets.html";
+const EMPTY_FRAGMENT_FIXTURE = "tests/fixtures/residue-empty-fragment.html";
+const TRAILING_FIXTURE = "tests/fixtures/offscreen-trailing-continuation.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -111,6 +116,8 @@ describe("targets outside their page, live", () => {
   let movedSplit: DocumentInput | null = null;
   let rtlIr: DocumentInput | null = null;
   let positioned: DocumentInput | null = null;
+  let emptyFragment: DocumentInput | null = null;
+  let trailing: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -120,7 +127,7 @@ describe("targets outside their page, live", () => {
     root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
     result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE, RTL_LOST_FIXTURE,
       RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE, NOTE_END_FIXTURE, BASELINE_FIXTURE, BLOCK_CHILD_FIXTURE,
-      STRADDLE_TABLE_FIXTURE, MOVED_SPLIT_FIXTURE, RTL_IR_FIXTURE, POSITIONED_FIXTURE].map((fixture) => join(REPO, fixture)), {
+      STRADDLE_TABLE_FIXTURE, MOVED_SPLIT_FIXTURE, RTL_IR_FIXTURE, POSITIONED_FIXTURE, EMPTY_FRAGMENT_FIXTURE, TRAILING_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -145,6 +152,8 @@ describe("targets outside their page, live", () => {
     movedSplit = result.documents[13] ?? null;
     rtlIr = result.documents[14] ?? null;
     positioned = result.documents[15] ?? null;
+    emptyFragment = result.documents[16] ?? null;
+    trailing = result.documents[17] ?? null;
   });
 
   after(() => {
@@ -156,7 +165,7 @@ describe("targets outside their page, live", () => {
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
     for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper, noteEnd, baseline, blockChild,
-      straddleTable, movedSplit, rtlIr, positioned]) {
+      straddleTable, movedSplit, rtlIr, positioned, emptyFragment, trailing]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -580,5 +589,40 @@ describe("targets outside their page, live", () => {
       [...new Set(excluded.map((row) => row.ruleId))].join(", "));
     assert.ok(excluded.every((row) => row.status === "excluded" && row.countsTowardCoverage === false));
     assert.equal(report.verdict, "clean");
+  });
+  it("reports a blank page that holds only a 0 px fragment renumbered first after its element's copy", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = emptyFragment?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const placement = pagePlacement(snapshot);
+    const records = snapshot.blocks.filter((block) => block.authorId === "fig");
+    // Premise: a copy beside an earlier page, then a 0 px printed fragment alone on its page, which
+    // the printed chain numbers first.
+    const copy = records.find((block) => placement.of(block) === "overflow-residue");
+    const empty = records.find((block) => placement.of(block) === "page" && block.box.height === 0);
+    assert.ok(copy && empty && copy.page < empty.page, `the figure no longer leaves a copy and a 0 px fragment: ${JSON.stringify(records.map((block) => [block.page, placement.of(block), block.box.height]))}`);
+    assert.equal(placement.chain(empty).index, 0);
+    assert.ok(empty.fragmentIndex > 0);
+    const page = snapshot.pages.find((p) => p.pageNumber === empty.page)!;
+    assert.ok(page.fill.net < 0.5, `page ${page.pageNumber} is not blank: net fill ${page.fill.net}`);
+    const report = judge(emptyFragment!);
+    assert.ok(report.findings.some((finding) => finding.ruleId === "layout/orphaned-continuation-page" && finding.page === empty.page),
+      report.findings.map((finding) => `${finding.ruleId}@${finding.page}`).join(", "));
+  });
+
+  it("reports a blank trailing page that holds only the continuation of an element positioned off the page", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = trailing?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const placement = pagePlacement(snapshot);
+    const last = snapshot.pages.at(-1)!;
+    // Premise: the last page holds records of the positioned element only, off the page, none of
+    // them its first fragment.
+    const here = snapshot.blocks.filter((block) => block.page === last.pageNumber);
+    assert.ok(here.length > 0 && here.every((block) => placement.of(block) !== "page" && block.fragmentIndex > 0),
+      `page ${last.pageNumber}: ${JSON.stringify(here.map((block) => [block.tag, block.authorId, placement.of(block), block.fragmentIndex]))}`);
+    assert.ok(last.fill.net < 0.5, `page ${last.pageNumber} is not blank: net fill ${last.fill.net}`);
+    const report = judge(trailing!);
+    assert.deepEqual(report.findings.filter((finding) => finding.ruleId === "layout/orphaned-continuation-page").map((finding) => finding.page), [last.pageNumber]);
   });
 });

@@ -1946,6 +1946,9 @@ describe("positioned ancestors, ink, row evidence and witness agreement (fifth r
  *     pushes its line past the heading's RIGHT edge, on the side where the overflow column lies.
  *   - P3: a screen-reader data table and a screen-only chart copy at `left: -10000px` were declined
  *     as env/target-outside-page and pulled gating rules below their floors (exit 4).
+ *   - P4: two blank continuation pages 0.11.1 reported went unreported: one held only a 0 px fragment
+ *     renumbered first in its printed chain, one only the continuation of an element positioned off
+ *     the page.
  */
 describe("precision hunt (2026-12-21)", () => {
   const textLine = (of: BlockRecord, index: number, at: Box): TextLine =>
@@ -2009,5 +2012,43 @@ describe("precision hunt (2026-12-21)", () => {
       assert.ok(declinedRules.has("layout/unbreakable-block-too-tall") && declinedRules.has("svg/text-overflows-viewport"), JSON.stringify([...declinedRules]));
       assert.notEqual(control.verdict, "clean");
     }
+  });
+  it("reports a blank page holding only a 0 px fragment that its element's copy made first in the printed chain", () => {
+    // fz1-01.html, page 19: the figure's copy beside page 18, a 0 px fragment of it on page 19, the
+    // figure on page 20. Red before: the fragment was renumbered 0, opened page 19, and the blank
+    // page was measured clean.
+    const judgeOrphaned = (snap: Snapshot) => runDocument({ path: "residue.html", snapshot: snap, infrastructure: [] },
+      { activeRules: [RULES_BY_ID.get("layout/orphaned-continuation-page")!], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+    const prose: BlockRecord = { ...block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 900)), tag: "p", display: "block" };
+    const copy = figureStyle(block("s-fig", 0, 3, 1, box(RESIDUE_X, top(1) + 52.91, 704, 961.45)));
+    // Measured there: 16 px below the content box's top (the figure's margin), 0 px tall, no ink.
+    const empty = figureStyle(block("s-fig", 1, 3, 2, box(84.84, top(2) + 52.91 + 16, 664, 0)));
+    const printed = figureStyle(block("s-fig", 2, 3, 3, box(44.84, top(3) + 52.91, 704, 961.45)));
+    const blank = { vertical: 0, topGap: 0, net: 0, area: 0 };
+    const pages = [page(1), page(2, { fill: blank }), page(3, { isLast: true })];
+    const snap = snapshot(pages, [prose, copy, empty, printed], [line(prose)]);
+    assert.equal(pagePlacement(snap).of(copy), "overflow-residue");
+    assert.deepEqual(pagePlacement(snap).chain(empty), { index: 0, count: 2 });
+    assert.deepEqual(judgeOrphaned(snap).findings.map((f) => `${f.ruleId}@${f.page}`), ["layout/orphaned-continuation-page@2"]);
+    // Control: a fragment that paints (a visible line) opens the page it is on.
+    const painted = snapshot(pages, [prose, copy, empty, printed], [line(prose), { ...line(empty), box: box(90, top(2) + 52.91 + 16, 600, 20) }]);
+    assert.deepEqual(judgeOrphaned(painted).findings.map((f) => `${f.ruleId}@${f.page}`), []);
+  });
+
+  it("reports a blank trailing page that holds only the continuation of an element positioned off the page", () => {
+    // offscreen-svg-nb.html, page 5. Red before: off-page records left the page's flow empty, and a
+    // page with no flow carries no continuation.
+    const judgeOrphaned = (snap: Snapshot) => runDocument({ path: "offscreen.html", snapshot: snap, infrastructure: [] },
+      { activeRules: [RULES_BY_ID.get("layout/orphaned-continuation-page")!], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+    const prose: BlockRecord = { ...block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 900)), tag: "p", display: "block" };
+    const offscreen = (index: number, pageNumber: number, y: number): BlockRecord =>
+      ({ ...block("s-div", index, 2, pageNumber, box(-10000, top(pageNumber) + y, 704, 300)), tag: "div", display: "block", position: "absolute", lines: null });
+    const blank = { vertical: 0, topGap: 0, net: 0, area: 0 };
+    const pages = [page(1), page(2, { fill: blank, isLast: true })];
+    const snap = snapshot(pages, [prose, offscreen(0, 1, 800), offscreen(1, 2, 52.91)], [line(prose)]);
+    assert.deepEqual(judgeOrphaned(snap).findings.map((f) => `${f.ruleId}@${f.page}`), ["layout/orphaned-continuation-page@2"]);
+    // Control: the element starting on that page is no continuation.
+    const fresh = snapshot(pages, [prose, { ...offscreen(0, 2, 52.91), fragmentCount: 1 }], [line(prose)]);
+    assert.deepEqual(judgeOrphaned(fresh).findings.map((f) => `${f.ruleId}@${f.page}`), []);
   });
 });
