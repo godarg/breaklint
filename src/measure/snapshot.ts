@@ -772,9 +772,22 @@ export const SNAPSHOT_SOURCE = `(() => {
     // it is on: a footnote marker set position: absolute at its static place after the last word is
     // part of that line, and kept apart it became a line of its own level with it, which the line
     // counts of layout/widow and type/short-last-line took for a second line. A line is out of the
-    // flow (TextLine.outOfFlow) only when every text on it is.
+    // flow (TextLine.outOfFlow) only when every text on it is. The distance is taken from the
+    // line's text in flow (fx..fright; all its text while it has none), so positioned text it took
+    // in never bridges it to a tail in the overflow column: a margin note set beside the page level
+    // with a printed line would otherwise reach within one gap of a tail on that baseline.
     const joins = (g, r) => Math.abs(g.y - r.y) <= 0.5
-      && r.x - g.right < ${OVERFLOW_COLUMN_MIN_GAP_PX} && g.x - (r.x + r.width) < ${OVERFLOW_COLUMN_MIN_GAP_PX};
+      && r.x - g.fright < ${OVERFLOW_COLUMN_MIN_GAP_PX} && g.fx - (r.x + r.width) < ${OVERFLOW_COLUMN_MIN_GAP_PX};
+    const newLine = (r) => ({ x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, fx: r.x, fright: r.x + r.width,
+      words: [], visible: false, own: false, inFlow: false });
+    // Widens a line by a rectangle; its flow extent by a rectangle in flow, which replaces the
+    // extent of positioned text the line held alone until then.
+    const widen = (entry, r, inFlow) => {
+      entry.x = Math.min(entry.x, r.x); entry.right = Math.max(entry.right, r.x + r.width);
+      if (inFlow && !entry.inFlow) { entry.fx = r.x; entry.fright = r.x + r.width; }
+      else if (inFlow || !entry.inFlow) { entry.fx = Math.min(entry.fx, r.x); entry.fright = Math.max(entry.fright, r.x + r.width); }
+      if (inFlow) entry.inFlow = true;
+    };
     const atomBoxes = new Map();
     const ATOMIC_INLINE = /^inline-(block|flex|grid|table)$/u;
     const atomOf = (node) => {
@@ -810,11 +823,10 @@ export const SNAPSHOT_SOURCE = `(() => {
         laidOut = true;
         if (atom) { deferred.push({ r, atom, visible: nodeVisible, own, inFlow }); continue; }
         const existing = groups.find((g) => joins(g, r));
-        const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false, inFlow: false };
+        const entry = existing || newLine(r);
         if (nodeVisible) entry.visible = true;
         if (own) entry.own = true;
-        if (inFlow) entry.inFlow = true;
-        entry.x = Math.min(entry.x, r.x); entry.right = Math.max(entry.right, r.x + r.width);
+        widen(entry, r, inFlow);
         entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height);
         if (!existing) groups.push(entry);
       }
@@ -852,18 +864,17 @@ export const SNAPSHOT_SOURCE = `(() => {
       const top = atomBox.y, bottom = atomBox.y + atomBox.height;
       let host = null, best = 0;
       for (const g of textGroups) {
-        if (item.r.x - g.right >= ${OVERFLOW_COLUMN_MIN_GAP_PX} || g.x - (item.r.x + item.r.width) >= ${OVERFLOW_COLUMN_MIN_GAP_PX}) continue;
+        if (item.r.x - g.fright >= ${OVERFLOW_COLUMN_MIN_GAP_PX} || g.fx - (item.r.x + item.r.width) >= ${OVERFLOW_COLUMN_MIN_GAP_PX}) continue;
         const overlap = Math.min(bottom, g.bottom) - Math.max(top, g.y);
         const enough = overlap >= 0.5 * Math.min(atomBox.height, g.bottom - g.y);
         if (overlap > 0 && enough && overlap > best) { best = overlap; host = g; }
       }
       const r = item.r;
       const existing = host || groups.find((g) => joins(g, r));
-      const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false, inFlow: false };
+      const entry = existing || newLine(r);
       if (item.visible) entry.visible = true;
       if (item.own) entry.own = true;
-      if (item.inFlow) entry.inFlow = true;
-      entry.x = Math.min(entry.x, r.x); entry.right = Math.max(entry.right, r.x + r.width);
+      widen(entry, r, item.inFlow);
       if (!host) { entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height); }
       if (!existing) groups.push(entry);
       if (!lineOfAtom.has(item.atom)) lineOfAtom.set(item.atom, entry);

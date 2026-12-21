@@ -42,7 +42,12 @@ describe("the collector joins positioned text near a line to that line", () => {
       // A visually-hidden label level with the closing line, ten thousand pixels to its left.
       `<p data-bl-sid="sr" data-test-box="20 80 300 40"><span style="display: inline" data-test-box="20 80 300 20">the first line of it</span>` +
       `<span style="display: inline" data-test-box="20 100 120 20">closing line</span>` +
-      `<span style="display: inline; position: absolute" data-test-box="-9980 100 1 20">hidden</span></p>`,
+      `<span style="display: inline; position: absolute" data-test-box="-9980 100 1 20">hidden</span></p>` +
+      // A margin note set beside the page level with a printed line, and a tail Paged.js left in the
+      // overflow column on that baseline: within one gap of the note, not of the line's text in flow.
+      `<p data-bl-sid="bridge" data-test-box="20 140 300 20"><span style="display: inline" data-test-box="20 140 300 20">printed head</span>` +
+      `<span style="display: inline; position: absolute" data-test-box="900 140 60 20">note</span>` +
+      `<span style="display: inline" data-test-box="1700 140 100 20">lost tail</span></p>`,
   })]));
   const linesOf = (sid: string) => {
     const block = raw.blocks.find((item) => item.sid === sid)!;
@@ -54,6 +59,13 @@ describe("the collector joins positioned text near a line to that line", () => {
     assert.deepEqual(linesOf("mark"), [
       { x: 20, y: 20, width: 300, outOfFlow: false },
       { x: 20, y: 40, width: 129, outOfFlow: false },
+    ]);
+  });
+
+  it("never lets positioned text it took in bridge a line to a tail in the overflow column", () => {
+    assert.deepEqual(linesOf("bridge"), [
+      { x: 20, y: 140, width: 940, outOfFlow: false },
+      { x: 1700, y: 140, width: 100, outOfFlow: false },
     ]);
   });
 
