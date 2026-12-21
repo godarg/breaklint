@@ -724,6 +724,18 @@ export const SNAPSHOT_SOURCE = `(() => {
     }
     return pending;
   };
+  // Whether a text node sits under an absolutely or fixed positioned element inside the record
+  // (TextLine.outOfFlow): such text lies where the author put it, not in the record's run of lines,
+  // so Paged.js never lays it into an overflow column on its own — a visually-hidden label at
+  // left: -10000px, an off-canvas toast. The record itself being positioned does not count: its
+  // lines are its own flow.
+  const outOfFlowWithin = (node, el) => {
+    for (let at = P.parent(node); at && at !== el && P.nodeType(at) === 1; at = P.parent(at)) {
+      const position = P.style(at, null).position;
+      if (position === "absolute" || position === "fixed") return true;
+    }
+    return false;
+  };
   // Whitespace that collapses to one space where the text node's white-space collapses it.
   const COLLAPSING_WHITE_SPACE = { normal: true, nowrap: true };
   const linesFor = (el, justify, blockWordSpacing, blockFacts) => {
@@ -763,6 +775,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       const value = P.text(node) || "";
       const own = containerOf(node) === el;
       const atom = atomOf(node);
+      const inFlow = !outOfFlowWithin(node, el);
       // Text set with a word-spacing of its own — an inline element's, not the block's — was
       // widened by the author on purpose. Its gaps are not judged: each of its line pieces is one
       // unit in the word boxes, so no gap falls inside it (the block-level rule already leaves a
@@ -781,11 +794,12 @@ export const SNAPSHOT_SOURCE = `(() => {
       for (const r of P.range(node)) {
         if (r.width <= 0 || r.height <= 0) continue;
         laidOut = true;
-        if (atom) { deferred.push({ r, atom, visible: nodeVisible, own }); continue; }
+        if (atom) { deferred.push({ r, atom, visible: nodeVisible, own, inFlow }); continue; }
         const existing = groups.find((g) => Math.abs(g.y - r.y) <= 0.5);
-        const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false };
+        const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false, inFlow: false };
         if (nodeVisible) entry.visible = true;
         if (own) entry.own = true;
+        if (inFlow) entry.inFlow = true;
         entry.x = Math.min(entry.x, r.x); entry.right = Math.max(entry.right, r.x + r.width);
         entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height);
         if (!existing) groups.push(entry);
@@ -830,9 +844,10 @@ export const SNAPSHOT_SOURCE = `(() => {
       }
       const r = item.r;
       const existing = host || groups.find((g) => Math.abs(g.y - r.y) <= 0.5);
-      const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false };
+      const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false, inFlow: false };
       if (item.visible) entry.visible = true;
       if (item.own) entry.own = true;
+      if (item.inFlow) entry.inFlow = true;
       entry.x = Math.min(entry.x, r.x); entry.right = Math.max(entry.right, r.x + r.width);
       if (!host) { entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height); }
       if (!existing) groups.push(entry);
@@ -1019,7 +1034,8 @@ export const SNAPSHOT_SOURCE = `(() => {
       }
       textLines.push({ blockKey: nodeKey, index: base + local,
         box: { x: round(line.x), y: round(line.y), width: round(line.right - line.x), height: round(line.bottom - line.y) },
-        visible: line.visible, ownText: line.own, width: round(line.right - line.x), wordBoxes: lineWords });
+        visible: line.visible, ownText: line.own, width: round(line.right - line.x), wordBoxes: lineWords,
+        ...(line.inFlow ? {} : { outOfFlow: true }) });
     });
     lineBaseBySid[sourceIdentity] = base + measured.groups.length;
     fonts.add(s.fontFamily);
@@ -1106,6 +1122,9 @@ export const SNAPSHOT_SOURCE = `(() => {
     return { pageNumber: index + 1, nodeKey: "page:" + (index + 1), epoch: 0,
       blank: measuredRects.length === 0 && pageBlocks.length === 0,
       isLast: index === pagesEls.length - 1, contentBox: cb, pageBox: box(page),
+      // The inline direction of the page's fragmentainer: its overflow column lies on the
+      // inline-end side, to the right in ltr and to the LEFT in rtl (PageRecord.direction).
+      direction: P.style(content, null).direction === "rtl" ? "rtl" : "ltr",
       marginBoxes: P.all(page, '[class*="pagedjs_margin"]').map(box),
       fill: { vertical: cb.height > 0 && last ? round((last[1] - cb.y) / cb.height) : 0,
         topGap: cb.height > 0 && first ? round((first[0] - cb.y) / cb.height) : 0,

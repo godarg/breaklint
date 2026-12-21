@@ -49,9 +49,11 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   that the element printed (on a page, painted, opacity included) on a later page makes another
   record a copy: content that printed nowhere, or only on or before its page, stays in the coverage
   base. A record or table fragment that touches its page while a line or painted cell of it lies
-  beside the page, in the overflow column to its right, did not print whole: it is declined, never
-  measured, and proves no copy. Text moved off the screen on purpose (a visually-hidden label at
-  `left: -10000px`, an image-replacement heading at `text-indent: -9999px`) does not count.
+  beside the page, in the overflow column on the page's inline-end side (to the right in `ltr`, to
+  the LEFT in `rtl`), did not print whole: it is declined, never measured, and proves no copy. Text
+  moved off the screen on purpose (a visually-hidden label at `left: -10000px`, or `right:
+  -10000px` in `rtl`; an image-replacement heading at `text-indent: -9999px`; text inside an
+  absolutely positioned element) does not count.
 - **Only printed text is judged.** Text inside `<script>`, `<style>`, hidden or fully transparent
   elements and running headers no longer reaches `type/straight-quotes`, `type/spaced-hyphen`,
   `type/short-last-line` or `type/excessive-word-spacing`; text runs are placed by position.

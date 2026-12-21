@@ -1,0 +1,29 @@
+<!doctype html>
+<!--
+  Synthetic. A right-to-left document whose list item Paged.js 0.4.3 stops inside on the only page:
+  its head prints, the tall unbreakable block and the tail after it are left in the overflow column,
+  which in rtl lies to the LEFT of the page (measured: lines at x = -3308 and -2750 px beside a page
+  box at x = 198). The PDF has "list item starts" and not "continues here after the tall block".
+
+  WHAT IT MUST MAKE RED. Only the right side was checked, so the item counted as printed whole and
+  the run was clean, exit 0 (breaklint 0.12.0 before the fix, 553a784, 0330d84). The item is placed
+  outside the page and the run ends with exit 4, env/content-not-printed.
+-->
+<html lang="en" dir="rtl"><head><meta charset="utf-8"><title>straddle</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+.tall { display:block; height: 1200px; background:#eee; break-inside: avoid; }
+</style></head><body>
+<p>Paragraph 1 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 2 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 3 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 4 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 5 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 6 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 7 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 8 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<ul><li id="item">The list item starts here with its own text that prints on the page.
+<span class="tall"></span>
+And continues here after the tall block, text that the paginator never prints anywhere at all.</li></ul>
+
+</body></html>

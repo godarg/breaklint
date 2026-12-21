@@ -13,6 +13,10 @@
  *   - tests/fixtures/offscreen-text.html: text moved off the screen on purpose (an image-replacement
  *     heading, a visually-hidden label far to the left) records a visible line outside the page
  *     box, to its left. Paged.js puts nothing there; the records printed whole and the run is clean.
+ *   - tests/fixtures/rtl-overflow-straddle.html: in rtl the overflow column lies to the LEFT of the
+ *     page. A list item Paged.js stopped in printed nowhere: it is declined, never measured.
+ *   - tests/fixtures/rtl-offscreen-text.html: the same off-screen text in rtl lies to the RIGHT, on the
+ *     inline-start side; the run is clean.
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -40,6 +44,8 @@ const RESIDUE_FIXTURE = "tests/fixtures/overflow-residue.html";
 const LOST_FIXTURE = "tests/fixtures/overflow-lost.html";
 const PAINT_FIXTURE = "tests/fixtures/paint-witness.html";
 const OFFSCREEN_FIXTURE = "tests/fixtures/offscreen-text.html";
+const RTL_STRADDLE_FIXTURE = "tests/fixtures/rtl-overflow-straddle.html";
+const RTL_OFFSCREEN_FIXTURE = "tests/fixtures/rtl-offscreen-text.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -61,6 +67,8 @@ describe("targets outside their page, live", () => {
   let lost: DocumentInput | null = null;
   let paint: DocumentInput | null = null;
   let offscreen: DocumentInput | null = null;
+  let rtlStraddle: DocumentInput | null = null;
+  let rtlOffscreen: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -68,7 +76,8 @@ describe("targets outside their page, live", () => {
       assert.fail(`this suite cannot run without: ${missing.join(", ")}. Set BREAKLINT_LIVE_OPTIONAL=1 to skip.`);
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
-    result = await renderDocuments([join(REPO, RESIDUE_FIXTURE), join(REPO, LOST_FIXTURE), join(REPO, PAINT_FIXTURE), join(REPO, OFFSCREEN_FIXTURE)], {
+    result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE,
+      RTL_OFFSCREEN_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -81,6 +90,8 @@ describe("targets outside their page, live", () => {
     lost = result.documents[1] ?? null;
     paint = result.documents[2] ?? null;
     offscreen = result.documents[3] ?? null;
+    rtlStraddle = result.documents[4] ?? null;
+    rtlOffscreen = result.documents[5] ?? null;
   });
 
   after(() => {
@@ -91,7 +102,7 @@ describe("targets outside their page, live", () => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
-    for (const document of [residue, lost, paint, offscreen]) {
+    for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlOffscreen]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -208,6 +219,49 @@ describe("targets outside their page, live", () => {
     const report = judge(offscreen!);
     assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page"), []);
     assert.deepEqual(report.findings.map((finding) => `${finding.ruleId}@${finding.target.nodeKey}`), []);
+    assert.equal(report.verdict, "clean");
+  });
+  it("finds the overflow column to the left of an rtl page: a list item Paged.js stopped in printed nowhere", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = rtlStraddle?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    assert.deepEqual(snapshot.pages.map((p) => p.direction), ["rtl"], "the collector no longer records the page's direction");
+    const pageBox = snapshot.pages[0]!.pageBox!;
+    const item = snapshot.blocks.find((block) => block.authorId === "item");
+    assert.ok(item, "no record of the list item");
+    // Premise: the item has a visible line on its page and one entirely LEFT of the page box.
+    const lines = snapshot.textLines.filter((line) => line.blockKey === item.nodeKey && line.visible);
+    assert.ok(lines.some((line) => line.box.x + line.box.width < pageBox.x) && lines.some((line) => line.box.x > pageBox.x),
+      `the fixture no longer straddles its page to the left: ${JSON.stringify(lines.map((line) => line.box))}`);
+    const placement = pagePlacement(snapshot);
+    assert.equal(placement.of(item), "outside-page");
+    const rows = judge(rtlStraddle!).evaluations.filter((row) => row.targetRef.nodeKey === item.nodeKey);
+    assert.ok(rows.length > 0 && rows.every((row) => row.status !== "measured"), rows.map((row) => `${row.ruleId}:${row.status}:${row.reason}`).join(", "));
+    assert.ok(rows.some((row) => row.reason === "env/target-outside-page"));
+  });
+
+  it("does not take text moved off the screen to the right of an rtl page for a part lost beside it", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = rtlOffscreen?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const pageBox = snapshot.pages[0]?.pageBox;
+    assert.ok(pageBox, "page 1 recorded no page box");
+    assert.equal(snapshot.pages.length, 1);
+    const record = (id: string) => {
+      const found = snapshot.blocks.filter((block) => block.authorId === id);
+      assert.equal(found.length, 1, `#${id}: ${found.length} records`);
+      return found[0]!;
+    };
+    // Premise: the logo and the paragraph each record a visible line entirely RIGHT of the page box.
+    for (const id of ["logo", "p2"]) {
+      const lines = snapshot.textLines.filter((line) => line.blockKey === record(id).nodeKey && line.visible);
+      assert.ok(lines.some((line) => line.box.x > pageBox.x + pageBox.width),
+        `#${id}: no visible line right of the page box — the fixture no longer moves text off the screen: ${JSON.stringify(lines.map((line) => line.box))}`);
+    }
+    const placement = pagePlacement(snapshot);
+    for (const id of ["logo", "p1", "p2", "p3"]) assert.equal(placement.of(record(id)), "page", `#${id}`);
+    const report = judge(rtlOffscreen!);
+    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page"), []);
     assert.equal(report.verdict, "clean");
   });
 });

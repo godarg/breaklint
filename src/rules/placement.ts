@@ -4,7 +4,8 @@
  * THE MECHANISM, MEASURED. Paged.js lays a page out as a multi-column fragmentainer and moves what
  * lands past the first column onto the next page (`src/measure/fragmentainer.ts`). When it fails to
  * REMOVE what it moved, the element stays in the overflow column as well: a second copy, one column
- * pitch (more than 1000 px) to the right of the page, invisible because the sheet is
+ * pitch (more than 1000 px) past the page on its inline-end side — to the right in `ltr`, to the
+ * LEFT in `rtl` (`PageRecord.direction`) — invisible because the sheet is
  * `overflow: hidden`, and inside the page area, so the collector records it as a fragment of the
  * page it sits on. Measured on breaklint 0.11.1 over 579 findings of ten shipped print documents:
  * 39 findings pointed at such copies — 37 `layout/orphan` and 2 `layout/unbreakable-block-too-tall`
@@ -67,16 +68,18 @@
  * (or one table fragment) whose box spans the page and the column beside it. So the parts a record
  * or fragment painted are judged one by one (`PrintEvidence.parts`: a block record's visible
  * lines, a table fragment's painted cells). One of them beside the page where Paged.js leaves
- * residue — entirely beyond the page box's right edge, level with the page (`besidePage`) — makes it
- * `partlyOff`: no witness, and never measured as printed — a block record is placed
+ * residue — entirely beyond the page box's inline-end edge, level with the page (`besidePage`) —
+ * makes it `partlyOff`: no witness, and never measured as printed — a block record is placed
  * `outside-page`, a table with such a fragment is declined by the table rules
  * (`env/table-structure-unsupported`). A line of a block record that lies inside another record
  * entirely beside the same page belongs to that record (a copy or lost content nested in a
- * wrapper), which is placed and judged on its own; it does not make the wrapper partly off. A
- * table fragment's cells are not excused that way: the table rules measure every row of it. A part
- * outside the page box in any other direction (an image-replacement heading's line at -9999 px, a
- * visually-hidden label at left: -10000px) or of zero size is not one: Paged.js puts nothing there,
- * and taking it for lost content declined ordinary documents.
+ * wrapper), which is placed and judged on its own; it does not make the wrapper partly off. Nor
+ * does a line whose text sits under a positioned element (`TextLine.outOfFlow`).
+ * A table fragment's cells are not excused that way: the table rules measure every row of it.
+ * A part outside the page box in any other direction (an image-replacement heading's line at
+ * -9999 px, a visually-hidden label at left: -10000px, which in `rtl` lie to the right) or of zero
+ * size is not one: Paged.js puts nothing there, and taking it for lost content declined ordinary
+ * documents.
  *
  * Unknown is never a witness. Where the evidence is missing or ambiguous — paint unknown, no
  * geometry, no page box, or two sources about one element that disagree (a table's block records
@@ -101,6 +104,7 @@ import type { BlockRecord, Box, FigureBodyFragment, NotMeasured, Snapshot, Table
 import { hasLayoutBox, linesOfBlock, renderedBox } from "./shared.ts";
 
 export type Placement = "page" | "overflow-residue" | "outside-page";
+
 
 export interface PagePlacement {
   /** The placement of a block record of this snapshot; `page` for one it has not seen. */
@@ -144,17 +148,27 @@ function disjoint(box: Box, page: Box): boolean {
 }
 
 /**
- * Whether a part a record or fragment painted lies where Paged.js leaves what it did not print: in
- * the overflow column, which starts one column pitch to the right of the page (1000 px and more
- * past the page box's right edge, `src/measure/fragmentainer.ts`) and spans the page's own rows. So
- * only a part of positive size, entirely beyond the page box's right (inline-end) edge and level
- * with the page box, is lost beside the page. Text an author moved off the screen on purpose — an
- * image-replacement heading (`text-indent: -9999px`), a visually-hidden label at `left: -10000px`
- * or `top: -9999px`, a line of zero size — lies to the left of, above or below the page, never in
- * the overflow column: it says nothing about whether the record printed whole.
+ * A recorded page box with the inline direction of its fragmentainer (`PageRecord.direction`). A
+ * plain `Box` (a snapshot written before the field, a hand-built map) is read as `ltr`.
  */
-function besidePage(part: Box, page: Box): boolean {
-  return part.width > 0 && part.height > 0 && part.x > page.x + page.width &&
+export type PageFrame = Box & { direction?: "ltr" | "rtl" };
+
+/**
+ * Whether a part a record or fragment painted lies where Paged.js leaves what it did not print: in
+ * the overflow column, which starts one column pitch past the page on the fragmentainer's
+ * INLINE-END side (1000 px and more past the page box's edge, `src/measure/fragmentainer.ts`) and
+ * spans the page's own rows. Measured on Paged.js 0.4.3: to the right of the page in `ltr`, to the
+ * LEFT of it in `rtl` (lost records at x = -1520, -3313 and -5107 px beside a page box at x = 198).
+ * So only a part of positive size, entirely beyond the page box's inline-end edge and level with
+ * the page box, is lost beside the page. Text an author moved off the screen on purpose — an
+ * image-replacement heading (`text-indent: -9999px`), a visually-hidden label at `left: -10000px`
+ * (in `rtl`, as RTLCSS flips it, `right: -10000px`) or `top: -9999px`, a line of zero size — lies
+ * on the inline-START side, above or below the page, never in the overflow column: it says nothing
+ * about whether the record printed whole.
+ */
+function besidePage(part: Box, page: PageFrame): boolean {
+  const beyondEnd = page.direction === "rtl" ? part.x + part.width < page.x : part.x > page.x + page.width;
+  return part.width > 0 && part.height > 0 && beyondEnd &&
     part.y <= page.y + page.height && part.y + part.height >= page.y;
 }
 
@@ -168,11 +182,21 @@ function elementOf(block: Pick<BlockRecord, "sid" | "nodeKey">): string | null {
   return identity === undefined ? null : `key\u0000${identity}`;
 }
 
-/** Recorded page boxes by page number; a page without one (or with an empty one) is absent. */
-function pageBoxesOf(snapshot: Pick<Snapshot, "pages">): Map<number, Box> {
-  const pageBoxes = new Map<number, Box>();
-  for (const page of snapshot.pages) {
-    if (page.pageBox && page.pageBox.width > 0 && page.pageBox.height > 0) pageBoxes.set(page.pageNumber, page.pageBox);
+/**
+ * Recorded page boxes by page number, each with its fragmentainer's direction; a page without one
+ * (or with an empty one) is absent.
+ */
+const PAGE_BOXES = new WeakMap<object, Map<number, PageFrame>>();
+function pageBoxesOf(snapshot: Pick<Snapshot, "pages">): Map<number, PageFrame> {
+  let pageBoxes = PAGE_BOXES.get(snapshot.pages);
+  if (pageBoxes === undefined) {
+    pageBoxes = new Map<number, PageFrame>();
+    for (const page of snapshot.pages) {
+      if (page.pageBox && page.pageBox.width > 0 && page.pageBox.height > 0) {
+        pageBoxes.set(page.pageNumber, { ...page.pageBox, direction: page.direction === "rtl" ? "rtl" : "ltr" });
+      }
+    }
+    PAGE_BOXES.set(snapshot.pages, pageBoxes);
   }
   return pageBoxes;
 }
@@ -207,7 +231,7 @@ export interface PrintJudgement {
  * THE print-witness predicate (see the header). Without geometry nothing is decided: neither off
  * nor a witness. Without a page box nothing is off and nothing is a witness.
  */
-export function judgePrint(pageBoxes: ReadonlyMap<number, Box>, evidence: PrintEvidence): PrintJudgement {
+export function judgePrint(pageBoxes: ReadonlyMap<number, PageFrame>, evidence: PrintEvidence): PrintJudgement {
   const pageBox = pageBoxes.get(evidence.page);
   if (evidence.geometry === null || pageBox === undefined) return { off: false, partlyOff: false, witness: false };
   const off = disjoint(evidence.geometry, pageBox);
@@ -248,9 +272,15 @@ export function paintedCellsBox(fragment: TableFragment): Box | null {
 
 /** The boxes of a table fragment's painted cells; none for a `nonRendered` fragment. */
 function paintedCells(fragment: TableFragment): Box[] {
+  return paintedRows(fragment).flat();
+}
+
+/** A table fragment's painted cell boxes, row by row (rows without one left out); none for a `nonRendered` fragment. */
+function paintedRows(fragment: TableFragment): Box[][] {
   if (fragment.nonRendered === true) return [];
-  return fragment.rows.flatMap((row) => row.cells)
-    .filter((cell) => cell.visible && cell.box.width > 0 && cell.box.height > 0).map((cell) => cell.box);
+  return fragment.rows.map((row) => row.cells
+    .filter((cell) => cell.visible && cell.box.width > 0 && cell.box.height > 0).map((cell) => cell.box))
+    .filter((cells) => cells.length > 0);
 }
 
 /**
@@ -259,6 +289,7 @@ function paintedCells(fragment: TableFragment): Box[] {
  * of its cells is. A `nonRendered` fragment (display: none) has no position and paints nothing. A
  * zero box at the origin is never a position: it touches the page box of page 1 and of no later
  * page, and judging it decided the same table differently on page 1 and on page 2.
+
  */
 export function tableFragmentEvidence(fragment: TableFragment): PrintEvidence {
   if (fragment.nonRendered === true) return { page: fragment.page, geometry: null, paint: "unpainted" };
@@ -333,12 +364,14 @@ function offPageBoxes(snapshot: Snapshot): Map<number, { nodeKey: string; box: B
 /**
  * A block record's evidence: its printed box (`renderedBox`: its own box or the union of its visible
  * lines; null for a record nothing printed from and for one without either), its paint, and its
- * visible lines as its parts — less those inside another record entirely beside the same page,
- * which that record accounts for (PRINTED WHOLE, header).
+ * visible lines as its parts (PRINTED WHOLE, header), less:
+ *   - a line whose text all sits under an absolutely or fixed positioned element inside the record
+ *     (`TextLine.outOfFlow`): it lies where its author put it, never in an overflow column alone;
+ *   - a line inside another record entirely beside the same page, which that record accounts for.
  */
 export function blockEvidence(snapshot: Snapshot, block: BlockRecord): PrintEvidence {
   const beside = (offPageBoxes(snapshot).get(block.page) ?? []).filter((other) => other.nodeKey !== block.nodeKey);
-  const parts = linesOfBlock(snapshot, block.nodeKey).map((line) => line.box)
+  const parts = linesOfBlock(snapshot, block.nodeKey).filter((line) => line.outOfFlow !== true).map((line) => line.box)
     .filter((part) => !beside.some((other) => !disjoint(part, other.box)));
   return { page: block.page, geometry: renderedBox(snapshot, block), paint: blockPaint(snapshot, block), parts };
 }
@@ -348,7 +381,7 @@ export function blockEvidence(snapshot: Snapshot, block: BlockRecord): PrintEvid
  * and, when the snapshot has block records of it, a witness among those too. A table both sources
  * do not witness has no copy: every fragment and record of it stays a candidate.
  */
-function tableWitnessed(snapshot: Snapshot, pageBoxes: ReadonlyMap<number, Box>, sid: string, fragments: readonly TableFragment[]): boolean {
+function tableWitnessed(snapshot: Snapshot, pageBoxes: ReadonlyMap<number, PageFrame>, sid: string, fragments: readonly TableFragment[]): boolean {
   if (!fragments.some((fragment) => judgePrint(pageBoxes, tableFragmentEvidence(fragment)).witness)) return false;
   const records = snapshot.blocks.filter((block) => block.sid === sid);
   return records.length === 0 || records.some((block) => judgePrint(pageBoxes, blockEvidence(snapshot, block)).witness);

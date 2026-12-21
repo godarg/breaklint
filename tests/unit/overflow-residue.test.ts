@@ -1570,3 +1570,71 @@ describe("only a part in the overflow column is lost beside the page (sixth audi
     assert.equal(judgeTableFragment(snap, fragment(RESIDUE_X)).partlyOff, true);
   });
 });
+
+/**
+ * Seventh audit round, reproduced with live Paged.js 0.4.3 (the live leaves are in
+ * tests/live/overflow-residue.test.ts):
+ *   - P1/P3: in `dir=rtl` the overflow column lies to the LEFT of the page (lost records at x =
+ *     -1520 px beside a page box at x = 198), and text an author moves off the screen lies to the
+ *     right. The side is the fragmentainer's inline end (`PageRecord.direction`).
+ */
+describe("the overflow column's side, lost content and clipped columns (seventh audit round)", () => {
+  const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
+  const textLine = (of: BlockRecord, index: number, at: Box, over: Partial<TextLine> = {}): TextLine =>
+    ({ blockKey: of.nodeKey, index, box: at, visible: true, ownText: true, width: at.width, wordBoxes: null, ...over });
+  /** The measured rtl page box: offset 198 px into the viewport. */
+  const RTL_X = 198.31;
+  const rtlPage = (n: number, over: Partial<PageRecord> = {}) =>
+    page(n, { pageBox: box(RTL_X, top(n), PAGE_W, PAGE_H), contentBox: box(RTL_X + 75.59, top(n) + 75.59, 642.5, 971.33), direction: "rtl", ...over });
+  /** Where Paged.js 0.4.3 left the measured rtl residue: one column pitch to the left of the content box. */
+  const RTL_RESIDUE_X = -1520;
+
+  it("takes a part left of an rtl page for lost, a part right of it for text moved off the screen", () => {
+    const rtl = new Map([[1, { ...box(RTL_X, top(1), PAGE_W, PAGE_H), direction: "rtl" as const }]]);
+    const onPage = box(RTL_X + 75.59, top(1) + 300, 642.5, 60);
+    const judge = (part: Box) => judgePrint(rtl, { page: 1, geometry: onPage, paint: "painted", parts: [box(RTL_X + 80, top(1) + 300, 600, 20), part] });
+    // Red before: only the right side was checked, so the lost rtl tail witnessed.
+    assert.deepEqual(judge(box(RTL_RESIDUE_X, top(1) + 52.91, 614, 20)), { off: false, partlyOff: true, witness: false });
+    // Red at HEAD before: a heading at text-indent: -9999px and RTLCSS's right: -10000px land right of an rtl page.
+    assert.deepEqual(judge(box(RTL_X + 10566, top(1) + 80, 151, 30)), { off: false, partlyOff: false, witness: true });
+    // An ltr page keeps its side.
+    const ltr = new Map([[1, box(0, top(1), PAGE_W, PAGE_H)]]);
+    assert.equal(judgePrint(ltr, { page: 1, geometry: onPage, paint: "painted", parts: [box(RTL_RESIDUE_X, top(1) + 52.91, 614, 20)] }).partlyOff, false);
+    assert.equal(judgePrint(ltr, { page: 1, geometry: box(50, top(1) + 300, 600, 60), paint: "painted", parts: [box(RESIDUE_X, top(1) + 52.91, 614, 20)] }).partlyOff, true);
+  });
+
+  it("places a list item whose tail lies left of its rtl page outside the page", () => {
+    // The measured repro (rtl-straddle2.html): one page, the li's head on it, its tail beside it to the left.
+    const paragraphs = Array.from({ length: 3 }, (_, i) => prose(block(`s-p${i}`, 0, 1, 1, box(RTL_X + 75.59, top(1) + 75.59 + i * 60, 642.5, 40))));
+    const item: BlockRecord = { ...prose(block("s-li", 0, 1, 1, box(RTL_RESIDUE_X, top(1) + 75.59, RTL_X + 718 - RTL_RESIDUE_X, 900), { lines: [0, 1, 2] })), tag: "li", display: "list-item" };
+    const lines = [
+      ...paragraphs.map((p) => textLine(p, 0, box(p.box.x, p.box.y, 600, 20))),
+      textLine(item, 0, box(RTL_X + 223, top(1) + 900, 614, 20)),
+      textLine(item, 1, box(-3308, top(1) + 75.59, 314, 20)),
+      textLine(item, 2, box(-2750, top(1) + 95.59, 338, 20)),
+    ];
+    const snap = snapshot([rtlPage(1, { isLast: true })], [...paragraphs, item], lines);
+    assert.equal(pagePlacement(snap).of(item), "outside-page");
+    // Control: the same page read as ltr (a snapshot without the direction) never looks left.
+    const { direction: _, ...ltrPage } = rtlPage(1, { isLast: true });
+    const legacy = snapshot([ltrPage], [...paragraphs, item], lines);
+    assert.equal(pagePlacement(legacy).of(item), "page");
+  });
+
+  it("does not take a line whose text is positioned out of the flow for a part lost beside the page", () => {
+    // The WebAIM visually-hidden label wraps into 1 px lines; positioned absolutely, it never lies in an overflow column alone.
+    const paragraph = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 140, 704, 40), { lines: [0, 1] }));
+    const lines = [textLine(paragraph, 0, box(50, top(1) + 140, 600, 20)), textLine(paragraph, 1, box(RESIDUE_X, top(1) + 140, 48, 20), { outOfFlow: true })];
+    assert.equal(pagePlacement(snapshot([page(1, { isLast: true })], [paragraph], lines)).of(paragraph), "page");
+    const inFlow = lines.map(({ outOfFlow: _, ...l }) => l);
+    assert.equal(pagePlacement(snapshot([page(1, { isLast: true })], [paragraph], inFlow)).of(paragraph), "outside-page");
+  });
+
+  it("refuses a snapshot whose direction or out-of-flow flag is malformed", () => {
+    const paragraph = prose(block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 40)));
+    const bad = snapshot([page(1, { isLast: true, direction: "up" as never })], [paragraph], [{ ...line(paragraph), outOfFlow: "yes" as never }]);
+    const report = run(bad);
+    assert.equal(report.verdict, "infrastructure");
+    assert.match(report.infrastructure[0]?.detail ?? "", /PageRecord\.direction, TextLine\.outOfFlow/u);
+  });
+});

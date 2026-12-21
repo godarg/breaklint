@@ -106,6 +106,14 @@ export interface TextLine {
   width: number;
   /** Always populated for justified blocks; measured at 4 221 bytes per page, so affordable. */
   wordBoxes: WordBox[] | null;
+  /**
+   * True when every text on this line sits under an absolutely or fixed positioned element inside
+   * the record (Snapshot 8, optional; absent means in flow or not recorded). Such text lies where
+   * its author put it — a visually-hidden label, an off-canvas toast — and never in an overflow
+   * column on its own, so the print witness does not judge it as a part of the record
+   * (src/rules/placement.ts, PRINTED WHOLE).
+   */
+  outOfFlow?: boolean;
 }
 
 export interface TextRun {
@@ -223,6 +231,13 @@ export interface PageFill {
 export interface PageRecord {
   /** Actual outer page rectangle in CSS screen coordinates, absent on legacy snapshots. */
   pageBox?: Box;
+  /**
+   * The computed inline direction of the page's fragmentainer (`.pagedjs_page_content`, Snapshot 8,
+   * optional). Paged.js lays its overflow column on the inline-end side: to the right of the page
+   * in `ltr`, to the LEFT in `rtl` (src/rules/placement.ts). Absent on snapshots written before the
+   * field: read as `ltr`, which is what every earlier build assumed.
+   */
+  direction?: "ltr" | "rtl";
   pageNumber: number;
   nodeKey: string;
   epoch: number;

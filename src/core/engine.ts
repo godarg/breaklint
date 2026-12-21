@@ -528,7 +528,15 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
     if (b.painted !== undefined && typeof b.painted !== "boolean") missing.add("BlockRecord.painted");
   }
   for (const line of snapshot.textLines ?? []) {
-    if (typeof (line as unknown as Record<string, unknown>).ownText !== "boolean") missing.add("TextLine.ownText");
+    const l = line as unknown as Record<string, unknown>;
+    if (typeof l.ownText !== "boolean") missing.add("TextLine.ownText");
+    // Optional (Snapshot 8): absent is in flow; present, a boolean.
+    if (l.outOfFlow !== undefined && typeof l.outOfFlow !== "boolean") missing.add("TextLine.outOfFlow");
+  }
+  // Optional (Snapshot 8): absent is ltr, what every earlier build assumed; present, one of the two.
+  for (const page of snapshot.pages ?? []) {
+    const direction = (page as unknown as Record<string, unknown>).direction;
+    if (direction !== undefined && direction !== "ltr" && direction !== "rtl") missing.add("PageRecord.direction");
   }
   // Optional in Snapshot 6 so old inventories remain honest. Present data must nevertheless
   // satisfy its numeric/identity contract; malformed ID counts must not look like healthy links.
