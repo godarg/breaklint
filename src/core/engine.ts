@@ -146,7 +146,8 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   }
 
   const snapshot = input.snapshot;
-  const svgs = Array.isArray(snapshot.svg) ? snapshot.svg : [];
+  // Read before validation: a malformed entry is refused below, never dereferenced here.
+  const svgs = Array.isArray(snapshot.svg) ? snapshot.svg.filter((svg) => !!svg && typeof svg === "object") : [];
   if (input.sourceIdentity && (!snapshot.source.complete || svgs.some(svg => svg.textTargetsCapped))) {
     input.sourceIdentity = { bySid: {}, inventory: { complete: false, omittedCount: svgs.reduce((n, svg) => n + (svg.textTargetsCapped ? Math.max(1, svg.textTargetCount - svg.texts.length) : 0), 0), reason: "identity/target-enumeration-incomplete" } };
   }
@@ -180,7 +181,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   const documentLocale = resolveDocumentLocale({
     setting: config.locale ?? LOCALE_AUTO,
     htmlLang: input.htmlLang,
-    runLanguages: Array.isArray(snapshot.textRuns) ? snapshot.textRuns.map((run) => run.lang ?? "") : [],
+    runLanguages: Array.isArray(snapshot.textRuns) ? snapshot.textRuns.map((run) => run?.lang ?? "") : [],
   });
   const optionsFor = (rule: Rule): RuleOptions => {
     const options = config.optionsByRule[rule.id] ?? rule.defaultOptions;
@@ -560,6 +561,13 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
   // The inventories every rule and the placement walk: a snapshot without one is not judged.
   for (const inventory of ["pages", "blocks", "textLines", "svg"] as const) {
     if (!Array.isArray((snapshot as unknown as Record<string, unknown>)[inventory])) missing.add(`Snapshot.${inventory}`);
+  }
+  if (missing.size > 0) return [...missing];
+  // Every entry of an inventory is an object: `[null]` passed the array check and threw outside
+  // the rules' try/catch, an uncaught TypeError where a structured report belongs (re-audit seven).
+  const entry = (value: unknown): boolean => !!value && typeof value === "object" && !Array.isArray(value);
+  for (const inventory of ["pages", "blocks", "textLines", "svg"] as const) {
+    if (!(snapshot[inventory] as unknown[]).every(entry)) missing.add(`Snapshot.${inventory}[]`);
   }
   if (missing.size > 0) return [...missing];
   for (const block of snapshot.blocks ?? []) {

@@ -74,9 +74,10 @@
  * (`env/table-structure-unsupported`). A line of a block record that lies inside another record
  * entirely beside the same page belongs to that record (a copy or lost content nested in a
  * wrapper), which is placed and judged on its own; it does not make the wrapper partly off. Only a
- * record in the flow and unclipped accounts for lines that way on a Snapshot 8: a positioned or
- * clipped record's own text is marked in the lines around it, and a foreign off-canvas panel
- * beside the page excused the lost line of a paragraph straddling the edge under it. Nor
+ * record in the flow, unclipped and not known to paint nothing accounts for lines that way on a
+ * Snapshot 8: a positioned or clipped record's own text is marked in the lines around it, a foreign
+ * off-canvas panel beside the page excused the lost line of a paragraph straddling the edge under
+ * it, and so did an empty or hidden box that holds no line (re-audit seven). Nor
  * does a line inside an SVG copy beside the page (an inline chart whose twin printed later), nor —
  * for any record but a table cell — a line inside a table row that touches the page: a table and
  * the records around it are judged by rows, and text clipped at the page edge is its cell's loss.
@@ -113,10 +114,18 @@
  * records are still declined rule by rule; the document-level gate stays silent on it.
  *
  * AUTHOR CLIPPING. An element whose overflow is anything but visible, or that has a clip-path, a
- * clip or paint containment, clips its content to its box. What lies entirely outside the box of
- * such an element inside the page's content area — a carousel card beyond the right edge of an
- * `overflow: hidden` track — is not painted because its author clipped it, wherever it lies; the
- * collector records it (`TextLine.clipped`, `BlockRecord.clipped`, `SvgRecord.clipped`, Snapshot 8).
+ * clip or paint containment, clips its content to its clip region. What lies entirely outside the
+ * clip region of such an element inside the page's content area — a carousel card beyond the right
+ * edge of an `overflow: hidden` track, or outside a `clip-path: inset()` window — is not painted
+ * because its author clipped it, wherever it lies; the collector records it (`TextLine.clipped`,
+ * `BlockRecord.clipped`, `SvgRecord.clipped`, Snapshot 8). The region is measured, not the box
+ * (src/measure/snapshot.ts, re-audit seven): overflow clips each axis on its own (overflow-y: clip
+ * leaves a paragraph beyond the page's right edge lost, not clipped); inset(), a box keyword, a
+ * rectangular polygon() and clip: rect() clip to their window (the track's whole box took a card
+ * outside the window for lost content); overflow and clip spare an absolutely or fixed positioned
+ * element whose containing block lies above the clipping element (an escaped note beside the page
+ * stays declined, not excluded). A clip-path the collector cannot compute (circle(), another
+ * polygon(), url(), a transformed element) clips everything under it: nothing there is claimed lost.
  * Paged.js's overflow column is clipped by the sheet, outside the content area, and a clipping
  * element Paged.js fragmented into the column has a box spanning both columns (measured on Paged.js
  * 0.4.3: no residue record of the live fixtures is marked), so residue is never taken for clipped.
@@ -128,11 +137,13 @@
  * fact, inside such a record that holds its viewport — and not beside the page on its inline-end
  * side, where Paged.js leaves what it did not print, was moved there by its author: a screen-reader
  * data table or a screen-only chart copy at `left: -10000px`, in a 1 px visually-hidden wrapper
- * too. So, on any side, was a target its author clipped (`clipped`, AUTHOR CLIPPING). Nothing
- * printable is missing, so `settlePlacement` excludes it (`rule/target-positioned-off-page`,
- * outside coverage) instead of declining it: declined, five such tables put a gating rule below its
- * coverage floor and a clean document ended with exit 4. An out-of-flow target beside the page on
- * its inline-end side stays declined.
+ * too. So, on any side, was a target its author clipped (`clipped`, AUTHOR CLIPPING), and an SVG
+ * whose own record says its root or an ancestor is out of the flow (`SvgRecord.outOfFlowAncestor`):
+ * a screen-only chart copy off the canvas to the right declined the SVG rule below its 1.0 floor
+ * (re-audit seven). Nothing printable is missing, so `settlePlacement` excludes it
+ * (`rule/target-positioned-off-page`, outside coverage) instead of declining it: declined, five such
+ * tables put a gating rule below its coverage floor and a clean document ended with exit 4. Any
+ * other out-of-flow target beside the page on its inline-end side stays declined.
  *
  * Unknown is never a witness. Where the evidence is missing or ambiguous — paint unknown, no
  * geometry, no page box, or two sources about one element that disagree (a table's block records
@@ -459,6 +470,15 @@ export function recordsAuthorPlacement(snapshot: Pick<Snapshot, "schemaVersion">
   return snapshot.schemaVersion >= 8;
 }
 
+/**
+ * Whether a record shows ink: a visible line, an ink element or a decoration of its own box. The
+ * browser's word that an empty box is visible (`painted`) is no ink.
+ */
+function inked(snapshot: Pick<Snapshot, "textLines">, block: BlockRecord): boolean {
+  return visibleLineKeys(snapshot).has(block.nodeKey) ||
+    (block.paint !== undefined && (block.paint.inkElements > 0 || block.paint.decoration.length > 0));
+}
+
 /** Whether a record is absolutely or fixed positioned, or under an ancestor that is. */
 function outOfFlowRecord(block: BlockRecord): boolean {
   return block.position === "absolute" || block.position === "fixed" || block.outOfFlowAncestor === true;
@@ -482,6 +502,10 @@ function offPageBoxes(snapshot: Snapshot): Map<number, { nodeKey: string; box: B
     const authorPlacement = recordsAuthorPlacement(snapshot);
     for (const block of snapshot.blocks) {
       if (authorPlacement && (outOfFlowRecord(block) || block.clipped === true)) continue;
+      // A record known to paint nothing — unpainted, or with paint facts and no ink — holds no
+      // line: an empty or visibility: hidden block beside the page excused the lost line of a
+      // paragraph it did not hold, and neither was claimed lost (re-audit seven).
+      if (authorPlacement && (blockPaint(snapshot, block) === "unpainted" || (block.paint !== undefined && !inked(snapshot, block)))) continue;
       const pageBox = pageBoxes.get(block.page);
       const at = renderedBox(snapshot, block);
       if (pageBox === undefined || at === null || !disjoint(at, pageBox)) continue;
@@ -518,8 +542,9 @@ function svgPlacements(snapshot: Snapshot): Map<string, { placement: Placement; 
       }
       const sids = new Set(svgTextSids(svg));
       // A witness is positioned on a page that recorded a page box: a 0 x 0 viewport or a page
-      // without a box says nothing about where the SVG printed (sixth audit round).
-      const printed = snapshot.svg.filter((other) => !offSvg.has(other.nodeKey) && hasLayoutBox(other.viewportScreen) &&
+      // without a box says nothing about where the SVG printed (sixth audit round). An SVG its
+      // author clipped (`clipped`) printed nothing and witnesses nothing (re-audit seven).
+      const printed = snapshot.svg.filter((other) => !offSvg.has(other.nodeKey) && other.clipped !== true && hasLayoutBox(other.viewportScreen) &&
         pageBoxes.has(other.page) && copyWitnessed(svg.page, [other.page]) &&
         svgTextSids(other).some((sid) => sids.has(sid))).length;
       byKey.set(svg.nodeKey, { placement: printed > 0 ? "overflow-residue" : "outside-page", printed });
@@ -603,7 +628,7 @@ function ownWitnessPages(snapshot: Snapshot): Map<string, number[]> {
  *     (`TextLine.outOfFlow`): it lies where its author put it, never in an overflow column alone;
  *   - a line outside an element that clips it (`TextLine.clipped`): its author clipped it;
  *   - a line inside another record entirely beside the same page, which that record accounts for
- *     (`offPageBoxes`: in the flow and unclipped);
+ *     (`offPageBoxes`: in the flow, unclipped, and painting something);
  *   - when the record's element has a witness on a STRICTLY LATER page, every line outside the page
  *     box. Paged.js left a copy of something the record holds beside the page it moved it from, and
  *     printed it on the later page (THE ORDER): an inline SVG chart, a custom element, a
@@ -780,11 +805,16 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
   // beside it, or clipped by its author (`clipped`: outside the box of an ancestor that clips it),
   // wherever it lies. `clipped` names the second case, which no paginator causes.
   type AuthorPlaced = { clipped: boolean } | null;
-  const placedOff = (page: number, at: Box | null, outOfFlowHere: boolean, clippedHere: boolean): AuthorPlaced => {
+  // `anySide`: an SVG whose own record says that it or an ancestor is out of the flow
+  // (`SvgRecord.outOfFlowAncestor`) was placed by its author on either side of the page: a
+  // screen-only chart copy off the canvas to the right declined the SVG rule below its 1.0 floor
+  // (re-audit seven). Content Paged.js moved and lost with such an SVG is still reported by its
+  // in-flow records (LOST CONTENT); a block out of the flow beside the page stays declined.
+  const placedOff = (page: number, at: Box | null, outOfFlowHere: boolean, clippedHere: boolean, anySide = false): AuthorPlaced => {
     const pageBox = pageBoxes.get(page);
     if (pageBox === undefined || at === null || !disjoint(at, pageBox)) return null;
     if (clippedHere) return { clipped: true };
-    return outOfFlowHere && !besidePage(at, pageBox) ? { clipped: false } : null;
+    return outOfFlowHere && (anySide || !besidePage(at, pageBox)) ? { clipped: false } : null;
   };
   const positionedBlocks = new Map<string, { clipped: boolean }>();
   for (const block of snapshot.blocks) {
@@ -803,7 +833,7 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
     if (positioned === undefined) {
       const svg = snapshot.svg.find((item) => item.nodeKey === nodeKey);
       positioned = svg === undefined ? null
-        : placedOff(svg.page, svg.viewportScreen, svg.outOfFlowAncestor === true, svg.clipped === true) ??
+        : placedOff(svg.page, svg.viewportScreen, svg.outOfFlowAncestor === true, svg.clipped === true, svg.outOfFlowAncestor === true) ??
           (snapshot.blocks.some((block) => block.page === svg.page && hasLayoutBox(block.box) &&
             contains(block.box, svg.viewportScreen) && placedOff(block.page, svg.viewportScreen, outOfFlowRecord(block), false) !== null)
             ? { clipped: false } : null);
@@ -811,8 +841,6 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
     }
     return positioned;
   };
-  const inked = (block: BlockRecord) => visibleLineKeys(snapshot).has(block.nodeKey) ||
-    (block.paint !== undefined && (block.paint.inkElements > 0 || block.paint.decoration.length > 0));
   const gapPast = (part: Box, pageBox: PageFrame) =>
     pageBox.direction === "rtl" ? pageBox.x - (part.x + part.width) : part.x - (pageBox.x + pageBox.width);
   // A snapshot written before the facts of author placement (`recordsAuthorPlacement`: a stored
@@ -821,7 +849,7 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
   // records are declined rule by rule as before (docs/known-limits.md).
   const lost: LostContent[] = [];
   for (const block of recordsAuthorPlacement(snapshot) ? offPage : []) {
-    if (placementByKey.get(block.nodeKey) !== "outside-page" || outOfFlowRecord(block) || block.clipped === true || !inked(block)) continue;
+    if (placementByKey.get(block.nodeKey) !== "outside-page" || outOfFlowRecord(block) || block.clipped === true || !inked(snapshot, block)) continue;
     const pageBox = pageBoxes.get(block.page);
     const at = renderedBox(snapshot, block);
     if (pageBox === undefined || at === null) continue;
