@@ -37,6 +37,8 @@
  *     on the printed fragment, with the printed height.
  *   - tests/fixtures/ltr-rtl-section-ir.html: an rtl section's image-replacement heading on an ltr page
  *     records a line beside the page on the inline-end side, outside its own box; the run is clean.
+ *   - tests/fixtures/offscreen-positioned-targets.html: screen-reader data tables and a screen-only
+ *     chart copy at left: -10000px are excluded (rule/target-positioned-off-page); the run is clean.
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -75,6 +77,7 @@ const BLOCK_CHILD_FIXTURE = "tests/fixtures/offscreen-block-child.html";
 const STRADDLE_TABLE_FIXTURE = "tests/fixtures/wide-table-straddle.html";
 const MOVED_SPLIT_FIXTURE = "tests/fixtures/avoid-box-moved-split.html";
 const RTL_IR_FIXTURE = "tests/fixtures/ltr-rtl-section-ir.html";
+const POSITIONED_FIXTURE = "tests/fixtures/offscreen-positioned-targets.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -107,6 +110,7 @@ describe("targets outside their page, live", () => {
   let straddleTable: DocumentInput | null = null;
   let movedSplit: DocumentInput | null = null;
   let rtlIr: DocumentInput | null = null;
+  let positioned: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -116,7 +120,7 @@ describe("targets outside their page, live", () => {
     root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
     result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE, RTL_LOST_FIXTURE,
       RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE, NOTE_END_FIXTURE, BASELINE_FIXTURE, BLOCK_CHILD_FIXTURE,
-      STRADDLE_TABLE_FIXTURE, MOVED_SPLIT_FIXTURE, RTL_IR_FIXTURE].map((fixture) => join(REPO, fixture)), {
+      STRADDLE_TABLE_FIXTURE, MOVED_SPLIT_FIXTURE, RTL_IR_FIXTURE, POSITIONED_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -140,6 +144,7 @@ describe("targets outside their page, live", () => {
     straddleTable = result.documents[12] ?? null;
     movedSplit = result.documents[13] ?? null;
     rtlIr = result.documents[14] ?? null;
+    positioned = result.documents[15] ?? null;
   });
 
   after(() => {
@@ -151,7 +156,7 @@ describe("targets outside their page, live", () => {
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
     for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper, noteEnd, baseline, blockChild,
-      straddleTable, movedSplit, rtlIr]) {
+      straddleTable, movedSplit, rtlIr, positioned]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -546,6 +551,34 @@ describe("targets outside their page, live", () => {
     assert.deepEqual(placement.lost, []);
     const report = judge(rtlIr!);
     assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
+    assert.equal(report.verdict, "clean");
+  });
+  it("excludes screen-reader tables and a screen-only chart its author positioned off the page, and the run is clean", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = positioned?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const placement = pagePlacement(snapshot);
+    // Premise: the tables lie entirely left of the page box, positioned out of the flow, and an SVG
+    // viewport lies there too.
+    const tables = snapshot.blocks.filter((block) => block.tag === "table");
+    assert.ok(tables.length >= 2, `${tables.length} tables`);
+    for (const table of tables) {
+      const pageBox = snapshot.pages.find((p) => p.pageNumber === table.page)!.pageBox!;
+      assert.equal(table.position, "absolute");
+      assert.ok(table.box.x + table.box.width < pageBox.x, `table ${table.nodeKey} no longer lies left of its page: ${JSON.stringify(table.box)}`);
+      assert.equal(placement.of(table), "outside-page");
+      assert.equal(placement.target("block", table.nodeKey)?.positioned, true, table.nodeKey);
+    }
+    const offSvg = snapshot.svg.filter((svg) => placement.target("svg-text", svg.nodeKey)?.placement === "outside-page");
+    assert.ok(offSvg.length >= 1, "the screen-only chart no longer lies off the page");
+    for (const svg of offSvg) assert.equal(placement.target("svg-text", svg.nodeKey)?.positioned, true, svg.nodeKey);
+    assert.deepEqual(placement.lost, []);
+    const report = judge(positioned!);
+    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
+    const excluded = report.evaluations.filter((row) => row.reason === "rule/target-positioned-off-page");
+    assert.ok(excluded.some((row) => row.ruleId === "layout/unbreakable-block-too-tall") && excluded.some((row) => row.ruleId === "svg/text-overflows-viewport"),
+      [...new Set(excluded.map((row) => row.ruleId))].join(", "));
+    assert.ok(excluded.every((row) => row.status === "excluded" && row.countsTowardCoverage === false));
     assert.equal(report.verdict, "clean");
   });
 });

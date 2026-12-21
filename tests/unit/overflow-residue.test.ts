@@ -1944,6 +1944,8 @@ describe("positioned ancestors, ink, row evidence and witness agreement (fifth r
  * tests/live/overflow-residue.test.ts):
  *   - P2: an `rtl` section's image-replacement heading (`text-indent: -9999px`) on an `ltr` page
  *     pushes its line past the heading's RIGHT edge, on the side where the overflow column lies.
+ *   - P3: a screen-reader data table and a screen-only chart copy at `left: -10000px` were declined
+ *     as env/target-outside-page and pulled gating rules below their floors (exit 4).
  */
 describe("precision hunt (2026-12-21)", () => {
   const textLine = (of: BlockRecord, index: number, at: Box): TextLine =>
@@ -1970,5 +1972,42 @@ describe("precision hunt (2026-12-21)", () => {
     assert.equal(pagePlacement(lost).of(spanning), "outside-page");
     assert.deepEqual(pagePlacement(lost).lost.map((item) => item.block.nodeKey), ["bl:s-h2:0"]);
     assert.equal(run(lost).exitReason, "env/content-not-printed");
+  });
+  it("excludes a target its author positioned off the page on the inline-start side, and declines one beside the page", () => {
+    // offscreen-positioned-targets.html, reduced: a WebAIM-hidden table (position: absolute;
+    // left: -10000px) with break-inside: avoid, its row under it, and an SVG chart copy in a
+    // positioned container off the page.
+    const prose: BlockRecord = { ...block("s-p", 0, 1, 1, box(75.59, top(1) + 75.59, 642.5, 60)), tag: "p", display: "block" };
+    const hidden = (x: number): BlockRecord[] => [
+      { ...block("s-t", 0, 1, 1, box(x, top(1) + 300, 92, 140)), tag: "table", display: "table", position: "absolute", lines: null,
+        effectiveStyle: { ...block("s-t", 0, 1, 1, box(0, 0, 1, 1)).effectiveStyle, breakInside: "avoid" } },
+      { ...block("s-td", 0, 1, 1, box(x, top(1) + 300, 45, 28)), outOfFlowAncestor: true },
+    ];
+    const container = (x: number): BlockRecord =>
+      ({ ...block("s-div", 0, 1, 1, box(x, top(1) + 50, 642.5, 300)), tag: "div", display: "block", position: "absolute", lines: null });
+    const svgAt = (x: number) => chart("svg:screen", 1, x, "s-label");
+    const judgeAt = (x: number, inFlow = false) => {
+      const blocks = [prose, ...hidden(x), container(x)].map((b): BlockRecord => {
+        if (!inFlow) return b;
+        const { outOfFlowAncestor: _, ...rest } = b;
+        return { ...rest, position: "static" };
+      });
+      return run(snapshot([page(1, { isLast: true })], blocks, blocks.filter((b) => b.tag === "td" || b.tag === "p").map(line), [svgAt(x + 10)]));
+    };
+    const left = judgeAt(-10000);
+    const rows = left.evaluations.filter((e) => ["bl:s-t:0", "bl:s-td:0", "svg:screen"].includes(e.targetRef.nodeKey));
+    assert.ok(rows.some((e) => e.ruleId === "layout/unbreakable-block-too-tall") && rows.some((e) => e.ruleId === "svg/text-overflows-viewport"),
+      rows.map((e) => `${e.ruleId}@${e.targetRef.nodeKey}`).join(", "));
+    assert.deepEqual([...new Set(rows.map((e) => `${e.status}:${e.reason}:${e.countsTowardCoverage}`))], ["excluded:rule/target-positioned-off-page:false"]);
+    assert.deepEqual(left.notMeasured.filter((n) => n.reason === "env/target-outside-page"), []);
+    assert.deepEqual(left.findings.map((f) => f.ruleId), []);
+    assert.equal(left.verdict, "clean");
+    // Controls: positioned beside the page on its inline-end side (where Paged.js leaves what it did
+    // not print), or in the flow, the same targets stay declined and counted.
+    for (const control of [judgeAt(RESIDUE_X), judgeAt(-10000, true)]) {
+      const declinedRules = new Set(control.notMeasured.filter((n) => n.reason === "env/target-outside-page").map((n) => n.ruleId));
+      assert.ok(declinedRules.has("layout/unbreakable-block-too-tall") && declinedRules.has("svg/text-overflows-viewport"), JSON.stringify([...declinedRules]));
+      assert.notEqual(control.verdict, "clean");
+    }
   });
 });

@@ -100,6 +100,15 @@
  * and the columns of a table wider than the page, clipped at its edge. Content moved to the
  * inline-start side, above or below the page was moved there on purpose and is not listed.
  *
+ * POSITIONED OFF THE PAGE. An `outside-page` target that lies entirely outside its page box, out of
+ * the flow — absolutely or fixed positioned, or under such an ancestor (`outOfFlowAncestor`); an
+ * SVG inside such a record — and not beside the page on its inline-end side, where Paged.js leaves
+ * what it did not print, was moved there by its author: a screen-reader data table or a screen-only
+ * chart copy at `left: -10000px`. Nothing printable is missing, so `settlePlacement` excludes it
+ * (`rule/target-positioned-off-page`, outside coverage) instead of declining it: declined, five such
+ * tables put a gating rule below its coverage floor and a clean document ended with exit 4. An
+ * out-of-flow target beside the page on its inline-end side stays declined.
+ *
  * Unknown is never a witness. Where the evidence is missing or ambiguous — paint unknown, no
  * geometry, no page box, or two sources about one element that disagree (a table's block records
  * and its table fragments: when both exist, both must show a witness on the same page) — nothing is a copy: every
@@ -181,9 +190,10 @@ export interface PagePlacement {
    * The placement of an evaluation or finding target, and how many printed records its element has:
    * a block record by its node key, an SVG by the node key its `svg-text` targets carry. An SVG
    * beside the page is a copy when one of its text source ids is in an SVG on a page. Null for any
-   * other target (a page, a resource, generated content).
+   * other target (a page, a resource, generated content). `positioned` marks an `outside-page`
+   * target its author moved off the page (POSITIONED OFF THE PAGE, header).
    */
-  target(keyType: string, nodeKey: string): { placement: Placement; printed: number } | null;
+  target(keyType: string, nodeKey: string): { placement: Placement; printed: number; positioned?: true } | null;
 }
 
 /** Whether `inner` lies within `outer` (edges included). */
@@ -711,6 +721,26 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
   // told by the gap between the page box's inline-end edge and the nearest part of it beside the
   // page: one column gap or more is the overflow column, less is clipped at the edge.
   const outOfFlow = (block: BlockRecord) => block.position === "absolute" || block.position === "fixed";
+  // POSITIONED OFF THE PAGE (header): out of the flow, entirely off the page, not beside it.
+  const positionedOff = (block: BlockRecord, at: Box | null): boolean => {
+    const pageBox = pageBoxes.get(block.page);
+    return (outOfFlow(block) || block.outOfFlowAncestor === true) && pageBox !== undefined && at !== null &&
+      disjoint(at, pageBox) && !besidePage(at, pageBox);
+  };
+  const positionedBlocks = new Set(snapshot.blocks.filter((block) => placementByKey.get(block.nodeKey) === "outside-page" &&
+    !partlyOff.has(block.nodeKey) && positionedOff(block, renderedBox(snapshot, block))).map((block) => block.nodeKey));
+  // An SVG inside an out-of-flow record that holds its viewport, by the same test.
+  const positionedSvgs = new Map<string, boolean>();
+  const positionedSvg = (nodeKey: string): boolean => {
+    let positioned = positionedSvgs.get(nodeKey);
+    if (positioned === undefined) {
+      const svg = snapshot.svg.find((item) => item.nodeKey === nodeKey);
+      positioned = svg !== undefined && snapshot.blocks.some((block) => block.page === svg.page && hasLayoutBox(block.box) &&
+        contains(block.box, svg.viewportScreen) && positionedOff(block, svg.viewportScreen));
+      positionedSvgs.set(nodeKey, positioned);
+    }
+    return positioned;
+  };
   const inked = (block: BlockRecord) => visibleLineKeys(snapshot).has(block.nodeKey) ||
     (block.paint !== undefined && (block.paint.inkElements > 0 || block.paint.decoration.length > 0));
   const gapPast = (part: Box, pageBox: PageFrame) =>
@@ -776,7 +806,11 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
     offPage,
     lost,
     target(keyType, nodeKey) {
-      if (keyType === "svg-text") return svgByKey.get(nodeKey) ?? null;
+      if (keyType === "svg-text") {
+        const svg = svgByKey.get(nodeKey);
+        if (svg === undefined) return null;
+        return svg.placement === "outside-page" && positionedSvg(nodeKey) ? { ...svg, positioned: true } : svg;
+      }
       if (keyType !== "block") return null;
       const placement = placementByKey.get(nodeKey);
       if (placement === undefined) return null;
@@ -784,7 +818,8 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
       // outside the page, however many hidden records of its element are on one. A record partly
       // off its page counts its element's other printed records.
       const witnesses = placement === "page" || partlyOff.has(nodeKey) ? null : copyWitnessesOf(byKey.get(nodeKey)!);
-      return { placement, printed: witnesses === null ? result.printedFragments(nodeKey) : witnesses.length };
+      const printed = witnesses === null ? result.printedFragments(nodeKey) : witnesses.length;
+      return positionedBlocks.has(nodeKey) ? { placement, printed, positioned: true } : { placement, printed };
     },
   };
   CACHE.set(snapshot, result);
@@ -798,7 +833,9 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
  *   - A target that is `overflow-residue` leaves the candidate set: every evaluation on it becomes
  *     `excluded` (`rule/overflow-residue`, outside coverage), whatever the rule decided, and any
  *     finding on it is withdrawn. A decline it had counted is withdrawn with it.
- *   - A target that is `outside-page` is not judged: a measured evaluation becomes `not-measured`
+ *   - A target its author positioned off the page (`positioned`, POSITIONED OFF THE PAGE in the
+ *     header) is excluded the same way, with `rule/target-positioned-off-page`.
+ *   - Any other target that is `outside-page` is not judged: a measured evaluation becomes `not-measured`
  *     (`env/target-outside-page`); counted, it moves from `measured` to the declines and stays in the
  *     coverage base. Any finding on it is withdrawn. Evaluations that already declined or excluded
  *     it keep their own reason.
@@ -829,15 +866,18 @@ export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: Rul
       { name: "target-on-page", value: false, unit: null, operator: "=", threshold: true },
       { name: "printed-fragments-of-element", value: located.printed, unit: "fragments", operator: ">", threshold: 0 },
     ];
-    if (where === "overflow-residue") {
+    if (where === "overflow-residue" || located.positioned === true) {
       if (counted) {
         candidates -= count;
         if (row.status === "measured") measured -= count;
         else if (row.reason !== null) withdrawn.push({ reason: row.reason, target: `${row.targetRef.keyType}\u0000${row.targetRef.nodeKey}`, count });
       }
       return {
-        ...row, status: "excluded", countsTowardCoverage: false, reason: "rule/overflow-residue",
-        measurements, predicate: { connective: "all", violated: null },
+        ...row, status: "excluded", countsTowardCoverage: false,
+        reason: where === "overflow-residue" ? "rule/overflow-residue" : "rule/target-positioned-off-page",
+        measurements: where === "overflow-residue" ? measurements
+          : [...measurements, { name: "target-positioned-out-of-flow", value: true, unit: null, operator: "=", threshold: true }],
+        predicate: { connective: "all", violated: null },
       };
     }
     if (row.status !== "measured") return row;

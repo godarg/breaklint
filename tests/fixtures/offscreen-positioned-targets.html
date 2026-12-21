@@ -1,0 +1,31 @@
+<!doctype html>
+<!--
+  Synthetic (precision hunt, 2026-12-21). A market report whose figures carry a screen-reader data
+  table hidden with the WebAIM pattern (position: absolute; left: -10000px; 1 x 1 px, overflow:
+  hidden) under print CSS `figure, table { break-inside: avoid }`, and a screen-only chart copy in
+  `position: absolute; left: -10000px`. Every printable word prints.
+
+  WHAT IT MUST KEEP. The tables, their rows and the chart copy lie entirely off the page, out of the
+  flow and on the inline-START side: their author put them there. Declined as env/target-outside-page
+  they pulled layout/unbreakable-block-too-tall and svg/text-overflows-viewport below their coverage
+  floors and the run ended with exit 4 where 0.11.1 was clean. They are excluded instead
+  (rule/target-positioned-off-page).
+-->
+<html lang="en"><head><meta charset="utf-8"><title>offscreen-positioned-targets</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 11pt/1.5 Georgia, serif; }
+figure, table { break-inside: avoid; }
+table { border-collapse: collapse; width: 100%; }
+td, th { border-bottom: 1px solid #aaa; padding: 3px; }
+.offscreen { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+.screen-only { position: absolute; left: -10000px; }
+</style></head><body>
+<h1 id="title">Market report</h1>
+<p>In the second half of the year, the regional teams introduced a shared scheduling tool. Readers should note that the figures for the final month are provisional and may be revised.</p>
+<figure id="fig1"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 220" width="100%" role="img"><line x1="40" y1="190" x2="470" y2="190" stroke="#333"/><rect x="60" y="150" width="50" height="40" fill="#4a6fa5"/><text x="85" y="208" font-size="12" text-anchor="middle">North</text><rect x="190" y="70" width="50" height="120" fill="#4a6fa5"/><text x="215" y="208" font-size="12" text-anchor="middle">South</text><rect x="320" y="110" width="50" height="80" fill="#4a6fa5"/><text x="345" y="208" font-size="12" text-anchor="middle">East</text></svg><figcaption>Figure 1. Share by region.</figcaption><table class="offscreen" id="data1"><caption>Data for figure 1</caption><tr><th>Region</th><th>Share</th></tr><tr><td>North</td><td>11%</td></tr><tr><td>South</td><td>12%</td></tr><tr><td>East</td><td>13%</td></tr></table></figure>
+<p>The committee reviewed the quarterly figures and found that operating costs had risen faster than revenue. Most of the increase came from logistics, where fuel surcharges and longer delivery routes added up.</p>
+<figure id="fig2"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 220" width="100%" role="img"><line x1="40" y1="190" x2="470" y2="190" stroke="#333"/><rect x="60" y="150" width="50" height="40" fill="#4a6fa5"/><text x="85" y="208" font-size="12" text-anchor="middle">North</text><rect x="190" y="70" width="50" height="120" fill="#4a6fa5"/><text x="215" y="208" font-size="12" text-anchor="middle">South</text><rect x="320" y="110" width="50" height="80" fill="#4a6fa5"/><text x="345" y="208" font-size="12" text-anchor="middle">East</text></svg><figcaption>Figure 2. Share by region.</figcaption><table class="offscreen" id="data2"><caption>Data for figure 2</caption><tr><th>Region</th><th>Share</th></tr><tr><td>North</td><td>12%</td></tr><tr><td>South</td><td>13%</td></tr><tr><td>East</td><td>14%</td></tr></table></figure>
+<p>The committee reviewed the quarterly figures and found that operating costs had risen faster than revenue. Most of the increase came from logistics, where fuel surcharges and longer delivery routes added up.</p>
+<div class="screen-only" id="screen"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 220" width="100%" role="img"><line x1="40" y1="190" x2="470" y2="190" stroke="#333"/><rect x="60" y="150" width="50" height="40" fill="#4a6fa5"/><text x="85" y="208" font-size="12" text-anchor="middle">North</text><rect x="190" y="70" width="50" height="120" fill="#4a6fa5"/><text x="215" y="208" font-size="12" text-anchor="middle">South</text><rect x="320" y="110" width="50" height="80" fill="#4a6fa5"/><text x="345" y="208" font-size="12" text-anchor="middle">East</text></svg></div>
+<p>The methodology section explains how seasonal effects were separated from structural ones.</p>
+</body></html>

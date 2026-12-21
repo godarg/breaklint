@@ -58,7 +58,10 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   section of an `ltr` page; text inside an absolutely positioned element) does not count, and neither does the copy of content that has no
   record of its own (an inline SVG chart, a custom element) when its element printed on a later
   page. A table row whose right-hand cells are clipped at the page edge printed: the table rules
-  keep measuring the table, also when a straddling cell's right-aligned text is cut off.
+  keep measuring the table, also when a straddling cell's right-aligned text is cut off. A target
+  its author positioned off the page, out of the flow and away from the overflow column (a
+  screen-reader table or a screen-only chart at `left: -10000px`), is excluded
+  (`rule/target-positioned-off-page`), not declined.
 - **Content that printed nowhere ends the run with exit 4** (`env/content-not-printed`, a
   document-level decline; `summary.exitReasons` code `coverage/content-not-printed`), whatever the
   per-rule coverage floors absorb: a record in the flow left in the overflow column, or clipped
