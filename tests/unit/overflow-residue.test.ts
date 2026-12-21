@@ -1583,6 +1583,8 @@ describe("only a part in the overflow column is lost beside the page (sixth audi
  *     floors: eight paragraphs missing from a one-page PDF came back clean.
  *   - P4: a wide table whose right-hand columns are clipped at the page edge printed every row; a
  *     clipped cell made the whole table declined and its true continuation findings vanished.
+ *   - P5: a copy of content the collector keeps no record of (an inline SVG chart, a custom element)
+ *     placed the wrapper that holds it outside the page, though the wrapper printed its heading.
  */
 describe("the overflow column's side, lost content and clipped columns (seventh audit round)", () => {
   const prose = (b: BlockRecord): BlockRecord => ({ ...b, tag: "p", display: "block" });
@@ -1707,6 +1709,30 @@ describe("the overflow column's side, lost content and clipped columns (seventh 
     // Control: a whole row beside the page, in the overflow column, still declines the fragment.
     const residue = { ...fragments[1]!, rows: [{ sid: "r2", cells: [cell("r2-a", RESIDUE_X, y2), cell("r2-b", RESIDUE_X + 300, y2)] }, { sid: "r1", cells: [cell("r1-a", 44.84, y2 + 24)] }] };
     assert.equal(judgeTableFragment(snap, residue).partlyOff, true);
+  });
+
+  it("excuses a wrapper's line beside the page when its element printed on a later page: a copy of content with no record", () => {
+    // svg2-20.html, reduced: a section on page 1 holds its h2 and an inline SVG chart whose copy
+    // Paged.js left beside page 1; the chart printed on page 2, in the section's next fragment.
+    const section = (i: number, pageNumber: number, at: Box): BlockRecord =>
+      ({ ...block("s-sec", i, 2, pageNumber, at, { lines: [0, 1] }), tag: "section", display: "block" });
+    const first = section(0, 1, box(44.84, top(1) + 52.91, 704, 900));
+    const second = section(1, 2, box(44.84, top(2) + 52.91, 704, 900));
+    const heading: BlockRecord = { ...prose(block("s-h2", 0, 1, 1, box(44.84, top(1) + 900, 704, 30))), tag: "h2" };
+    const lines = [
+      textLine(first, 0, box(50, top(1) + 900, 300, 30), { ownText: false }),
+      textLine(first, 1, box(RESIDUE_X + 20, top(1) + 60, 180, 16)), // a chart label of the copy
+      textLine(second, 0, box(64, top(2) + 60, 180, 16)), // the same label, printed
+      line(heading),
+    ];
+    const snap = snapshot([page(1), page(2, { isLast: true })], [first, heading, second], lines);
+    // Red before: the first fragment was placed outside the page, and its h2's widow and orphan went unmeasured with it.
+    assert.equal(pagePlacement(snap).of(first), "page");
+    assert.deepEqual(pagePlacement(snap).lost, []);
+    // Control: without a later fragment (the tail Paged.js stopped in on the last page) the line is lost.
+    const last = snapshot([page(1, { isLast: true })], [{ ...first, fragmentCount: 1 }, heading], lines.slice(0, 2).concat(line(heading)));
+    assert.equal(pagePlacement(last).of(last.blocks[0]!), "outside-page");
+    assert.equal(pagePlacement(last).lost.length, 1);
   });
 
   it("refuses a snapshot whose direction or out-of-flow flag is malformed", () => {

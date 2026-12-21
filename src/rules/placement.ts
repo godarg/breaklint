@@ -74,7 +74,9 @@
  * (`env/table-structure-unsupported`). A line of a block record that lies inside another record
  * entirely beside the same page belongs to that record (a copy or lost content nested in a
  * wrapper), which is placed and judged on its own; it does not make the wrapper partly off. Nor
- * does a line whose text sits under a positioned element (`TextLine.outOfFlow`).
+ * does a line whose text sits under a positioned element (`TextLine.outOfFlow`), nor — when the
+ * record's element has a witness on a strictly later page — any line outside the page box: the
+ * copy of content without a record of its own (an inline SVG, a custom element), THE ORDER again.
  * A table fragment's rows are not excused that way: the table rules measure every row of it; a row
  * whose right-hand cells are clipped at the page edge has its other cells on the page and printed.
  * A part outside the page box in any other direction (an image-replacement heading's line at
@@ -410,18 +412,57 @@ function offPageBoxes(snapshot: Snapshot): Map<number, { nodeKey: string; box: B
 }
 
 /**
+ * A block record's evidence before the later-witness excuse: its printed box, its paint, and its
+ * visible in-flow lines as its parts, less those inside another record entirely beside the page.
+ */
+function ownBlockEvidence(snapshot: Snapshot, block: BlockRecord): PrintEvidence {
+  const beside = (offPageBoxes(snapshot).get(block.page) ?? []).filter((other) => other.nodeKey !== block.nodeKey);
+  const parts = linesOfBlock(snapshot, block.nodeKey).filter((line) => line.outOfFlow !== true).map((line) => line.box)
+    .filter((part) => !beside.some((other) => !disjoint(part, other.box)));
+  return { page: block.page, geometry: renderedBox(snapshot, block), paint: blockPaint(snapshot, block), parts };
+}
+
+const OWN_WITNESS_PAGES = new WeakMap<Snapshot, Map<string, number[]>>();
+/**
+ * The pages on which each element has a witness judged on ALL its parts (`ownBlockEvidence`, no
+ * later-witness excuse); indexed once per snapshot.
+ */
+function ownWitnessPages(snapshot: Snapshot): Map<string, number[]> {
+  let byElement = OWN_WITNESS_PAGES.get(snapshot);
+  if (byElement === undefined) {
+    byElement = new Map();
+    const pageBoxes = pageBoxesOf(snapshot);
+    for (const block of snapshot.blocks) {
+      const element = elementOf(block);
+      if (element === null || !judgePrint(pageBoxes, ownBlockEvidence(snapshot, block)).witness) continue;
+      byElement.set(element, [...(byElement.get(element) ?? []), block.page]);
+    }
+    OWN_WITNESS_PAGES.set(snapshot, byElement);
+  }
+  return byElement;
+}
+
+/**
  * A block record's evidence: its printed box (`renderedBox`: its own box or the union of its visible
  * lines; null for a record nothing printed from and for one without either), its paint, and its
  * visible lines as its parts (PRINTED WHOLE, header), less:
  *   - a line whose text all sits under an absolutely or fixed positioned element inside the record
  *     (`TextLine.outOfFlow`): it lies where its author put it, never in an overflow column alone;
- *   - a line inside another record entirely beside the same page, which that record accounts for.
+ *   - a line inside another record entirely beside the same page, which that record accounts for;
+ *   - when the record's element has a witness on a STRICTLY LATER page, every line outside the page
+ *     box. Paged.js left a copy of something the record holds beside the page it moved it from, and
+ *     printed it on the later page (THE ORDER): an inline SVG chart, a custom element, a
+ *     `<span style="display: block">` — content the collector keeps no record of, whose copy no
+ *     record accounts for. Taking its lines for a lost part placed a wrapper that printed its own
+ *     heading outside the page (seventh audit round). A record whose element prints on no later page — the
+ *     tail Paged.js stopped in on the last page — keeps every such line as a part.
  */
 export function blockEvidence(snapshot: Snapshot, block: BlockRecord): PrintEvidence {
-  const beside = (offPageBoxes(snapshot).get(block.page) ?? []).filter((other) => other.nodeKey !== block.nodeKey);
-  const parts = linesOfBlock(snapshot, block.nodeKey).filter((line) => line.outOfFlow !== true).map((line) => line.box)
-    .filter((part) => !beside.some((other) => !disjoint(part, other.box)));
-  return { page: block.page, geometry: renderedBox(snapshot, block), paint: blockPaint(snapshot, block), parts };
+  const own = ownBlockEvidence(snapshot, block);
+  const element = elementOf(block);
+  const pageBox = pageBoxesOf(snapshot).get(block.page);
+  if (element === null || pageBox === undefined || !copyWitnessed(block.page, ownWitnessPages(snapshot).get(element) ?? [])) return own;
+  return { ...own, parts: (own.parts ?? []).filter((part) => !disjoint(part, pageBox)) };
 }
 
 /**

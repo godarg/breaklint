@@ -56,7 +56,7 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
 - **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
   excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older
   stored snapshot's textless copy too); in-flow content printed nowhere or clipped: exit 4
-  (`env/content-not-printed`). Lost middles pass for copies. Table rows there: exit 3; copied
+  (`env/content-not-printed`). Lost middles and lost wrapper parts pass for copies. Table rows there: exit 3; copied
   responsive figures: declined. `rtl` pages bind no evidence.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a
   block split into three or more pieces. A block split into exactly two pieces is reported only if

@@ -20,6 +20,8 @@
  *     inline-start side; the run is clean.
  *   - tests/fixtures/wide-table-clipped.html: a table wider than the page prints every row with its
  *     right-hand columns clipped; the table rules keep their findings and the clipping is reported.
+ *   - tests/fixtures/svg-residue-wrapper.html: an inline SVG chart's copy beside the page does not make
+ *     the section that holds it, and printed its heading, partly off its page.
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -51,6 +53,7 @@ const RTL_STRADDLE_FIXTURE = "tests/fixtures/rtl-overflow-straddle.html";
 const RTL_LOST_FIXTURE = "tests/fixtures/rtl-overflow-lost.html";
 const RTL_OFFSCREEN_FIXTURE = "tests/fixtures/rtl-offscreen-text.html";
 const WIDE_TABLE_FIXTURE = "tests/fixtures/wide-table-clipped.html";
+const SVG_WRAPPER_FIXTURE = "tests/fixtures/svg-residue-wrapper.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -76,6 +79,7 @@ describe("targets outside their page, live", () => {
   let rtlLost: DocumentInput | null = null;
   let rtlOffscreen: DocumentInput | null = null;
   let wideTable: DocumentInput | null = null;
+  let svgWrapper: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -84,7 +88,7 @@ describe("targets outside their page, live", () => {
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
     result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE, RTL_LOST_FIXTURE,
-      RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE].map((fixture) => join(REPO, fixture)), {
+      RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -101,6 +105,7 @@ describe("targets outside their page, live", () => {
     rtlLost = result.documents[5] ?? null;
     rtlOffscreen = result.documents[6] ?? null;
     wideTable = result.documents[7] ?? null;
+    svgWrapper = result.documents[8] ?? null;
   });
 
   after(() => {
@@ -111,7 +116,7 @@ describe("targets outside their page, live", () => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
-    for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable]) {
+    for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -317,5 +322,30 @@ describe("targets outside their page, live", () => {
     assert.ok(placement.lost.length > 0 && placement.lost.every((entry) => entry.where === "clipped"), JSON.stringify(placement.lost.map((entry) => entry.where)));
     assert.equal(report.verdict, "insufficient-coverage");
     assert.equal(report.exitReason, "env/content-not-printed");
+  });
+
+  it("does not place a wrapper outside its page for the copy of an inline SVG chart it holds", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = svgWrapper?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const placement = pagePlacement(snapshot);
+    // Premise: Paged.js left SVG copies beside the page, and a section record has a visible line in one.
+    const offSvg = snapshot.svg.filter((svg) => placement.target("svg-text", svg.nodeKey)?.placement === "overflow-residue");
+    assert.ok(offSvg.length >= 1, "no SVG copy beside a page: the fixture no longer leaves residue");
+    const sections = snapshot.blocks.filter((block) => block.tag === "section");
+    const besideLine = sections.some((section) => {
+      const pageBox = snapshot.pages.find((p) => p.pageNumber === section.page)!.pageBox!;
+      return snapshot.textLines.some((line) => line.blockKey === section.nodeKey && line.visible && line.box.x > pageBox.x + pageBox.width);
+    });
+    assert.ok(besideLine, "no section line lies beside its page: no record of the copy's text left to excuse");
+    assert.deepEqual(sections.map((section) => placement.of(section)).filter((where) => where !== "page"), []);
+    assert.deepEqual(placement.lost, []);
+    const report = judge(svgWrapper!);
+    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
+    for (const id of ["layout/widow", "layout/orphan", "layout/hyphen-across-page"]) {
+      const coverage = report.coverage[id]!;
+      assert.equal(coverage.measured, coverage.candidates, id);
+    }
+    assert.equal(report.verdict, "clean");
   });
 });
