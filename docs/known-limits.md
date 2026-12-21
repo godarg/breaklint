@@ -9,8 +9,8 @@ not establish. Exit 3 means the checker could not finish; exit 4 that too little
   show that what it says is right for your document. Every finding carries `calibrated: false`.
 - **Only two rules fail a build by default**, the two whose boundary is not a chosen number:
   `layout/unbreakable-block-too-tall` and `svg/text-overflows-viewport`.
-- **Remediation advice is untested.** No test shows a suggested change removing its finding. Re-run
-  breaklint after any repair.
+- **Remediation advice is untested.** No test shows a suggested change removing its finding; re-run
+  after any repair.
 - **Typography: one language per document,** German or English from `<html lang>` (others
   unchecked), `de-DE` without one, or `--locale`. Nested text in another `lang` is skipped, not
   checked in it.
@@ -56,11 +56,12 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
 - **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
   excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older
   stored snapshot's textless copy too); in-flow content printed nowhere or clipped: exit 4
-  (`env/content-not-printed`). Lost middles and lost wrapper parts pass for copies. Table rows there: exit 3; copied
-  responsive figures: declined. `rtl` pages bind no evidence.
+  (`env/content-not-printed`), possibly also for off-page text in a positioned element without its
+  own record (a fixed block `<span>` holding paragraphs). Lost middles and wrapper parts pass for
+  copies. Table rows there: exit 3; copied responsive figures: declined. `rtl` pages bind no evidence.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a
-  block split into three or more pieces. A block split into exactly two pieces is reported only if
-  the first piece alone exceeds the page.
+  block split into three or more pieces; one split in two is reported only if its first piece alone
+  exceeds the page.
 - **SVG text.** Text with complex paint — `<use>` references, filters, masks, or a stroke "halo"
   that touches the viewport edge — and SVG roots with borders, padding, rounded clipping or
   rotating transforms are declined, not guessed. The viewport rule needs full coverage: one declined
@@ -68,15 +69,14 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
 - **Figures and tables** are checked conservatively and only when enabled. Anything the checks
   cannot match exactly between source and pages — several bodies or captions, split images,
   missing source addresses, irregular `colspan`, `rowspan` in a table header, documents whose
-  scripts change the DOM — is declined with its reason rather than judged.
+  scripts change the DOM — is declined with its reason, not judged.
 
 ### The break cause of a page boundary
 
-Widow, orphan and continuation-page checks need to know whether a break was forced;
-breaklint reads Paged.js' own break decision. A break the
-paginator forced (`break-before`, `break-after`, a change of named page) is the author's choice,
-so the fragments next to it are declined as `env/forced-break` and counted against coverage. The
-reason behind a forced break stays unknown. An element hidden with `display: none` that carries
+Widow, orphan and continuation-page checks read Paged.js' own break decision. A break it forced
+(`break-before`, `break-after`, a change of named page) is the author's choice: the fragments next
+to it are declined as `env/forced-break` and counted against coverage. Why
+it was forced stays unknown. An element hidden with `display: none` that carries
 `page:` still forces a break.
 
 ## Screen checks (Playwright)
