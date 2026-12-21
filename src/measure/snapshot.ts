@@ -38,6 +38,7 @@ import type { BreakCauseCascadeHint } from "../core/enums.ts";
 import type { InjectionResult } from "../source/inject.ts";
 import { coordinateAtUtf8Byte } from "../source/bytes.ts";
 import { isNotRendered } from "../rules/shared.ts";
+import { OVERFLOW_COLUMN_MIN_GAP_PX } from "../rules/placement.ts";
 import { buildFigureIndexDetail, figureBodyIdentity, isExecutableScript } from "../source/figure-index.ts";
 import { buildTableIndex, measuredTableBodyFragments } from "../source/table-index.ts";
 
@@ -761,6 +762,15 @@ export const SNAPSHOT_SOURCE = `(() => {
     // its border box, on the line it joined: its inner words sit in their own band and were lost,
     // and the gap across the whole badge read as one wide space in justified text.
     const deferred = [];
+    // A text rectangle joins a line only when it is level with it (top edges within 0.5 px), on the
+    // same side of the flow (in flow, or under a positioned element: TextLine.outOfFlow), and less
+    // than one overflow-column gap (${OVERFLOW_COLUMN_MIN_GAP_PX} px, src/rules/placement.ts) away
+    // from it horizontally. Grouping by the top edge alone merged a printed line with a continuation
+    // Paged.js left in the overflow column on the same baseline into one line touching the page, so
+    // a record that did not print whole passed as printed; and a positioned label level with a line
+    // widened that line and lost its outOfFlow mark. No line of a real document has such a gap.
+    const joins = (g, r, inFlow) => Math.abs(g.y - r.y) <= 0.5 && g.inFlow === inFlow
+      && r.x - g.right < ${OVERFLOW_COLUMN_MIN_GAP_PX} && g.x - (r.x + r.width) < ${OVERFLOW_COLUMN_MIN_GAP_PX};
     const atomBoxes = new Map();
     const ATOMIC_INLINE = /^inline-(block|flex|grid|table)$/u;
     const atomOf = (node) => {
@@ -795,11 +805,10 @@ export const SNAPSHOT_SOURCE = `(() => {
         if (r.width <= 0 || r.height <= 0) continue;
         laidOut = true;
         if (atom) { deferred.push({ r, atom, visible: nodeVisible, own, inFlow }); continue; }
-        const existing = groups.find((g) => Math.abs(g.y - r.y) <= 0.5);
-        const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false, inFlow: false };
+        const existing = groups.find((g) => joins(g, r, inFlow));
+        const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false, inFlow };
         if (nodeVisible) entry.visible = true;
         if (own) entry.own = true;
-        if (inFlow) entry.inFlow = true;
         entry.x = Math.min(entry.x, r.x); entry.right = Math.max(entry.right, r.x + r.width);
         entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height);
         if (!existing) groups.push(entry);
@@ -838,16 +847,16 @@ export const SNAPSHOT_SOURCE = `(() => {
       const top = atomBox.y, bottom = atomBox.y + atomBox.height;
       let host = null, best = 0;
       for (const g of textGroups) {
+        if (g.inFlow !== item.inFlow || item.r.x - g.right >= ${OVERFLOW_COLUMN_MIN_GAP_PX} || g.x - (item.r.x + item.r.width) >= ${OVERFLOW_COLUMN_MIN_GAP_PX}) continue;
         const overlap = Math.min(bottom, g.bottom) - Math.max(top, g.y);
         const enough = overlap >= 0.5 * Math.min(atomBox.height, g.bottom - g.y);
         if (overlap > 0 && enough && overlap > best) { best = overlap; host = g; }
       }
       const r = item.r;
-      const existing = host || groups.find((g) => Math.abs(g.y - r.y) <= 0.5);
-      const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false, inFlow: false };
+      const existing = host || groups.find((g) => joins(g, r, item.inFlow));
+      const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false, inFlow: item.inFlow };
       if (item.visible) entry.visible = true;
       if (item.own) entry.own = true;
-      if (item.inFlow) entry.inFlow = true;
       entry.x = Math.min(entry.x, r.x); entry.right = Math.max(entry.right, r.x + r.width);
       if (!host) { entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height); }
       if (!existing) groups.push(entry);
@@ -986,6 +995,9 @@ export const SNAPSHOT_SOURCE = `(() => {
     visit(el);
     return segments;
   };
+  // Whether a word lies within a line's horizontal extent: two lines level with each other (a
+  // positioned label, residue in the overflow column) do not share their words.
+  const within = (w, line) => w.x >= line.x - 0.5 && w.x + w.width <= line.right + 0.5;
   fragments.forEach((item, sourceOrder) => {
     const { page, el, sid, sourceIdentity } = item;
     const s = P.style(el, null);
@@ -1007,7 +1019,8 @@ export const SNAPSHOT_SOURCE = `(() => {
         && !/justify/u.test(container.textAlignLast || "auto") && P.all(el, SOURCE_BLOCK_SELECTOR).length === 0
         && measured.groups.length > 0) {
       const last = measured.groups[measured.groups.length - 1];
-      const onLast = measured.sampleWords.filter((w) => Math.abs(w.y - last.y) <= 0.5).sort((a, b) => a.x - b.x);
+      const onLast = measured.sampleWords.filter((w) => Math.abs(w.y - last.y) <= 0.5 && within({ x: w.x, width: w.right - w.x }, last))
+        .sort((a, b) => a.x - b.x);
       for (let i = 1; i < onLast.length; i += 1) {
         // sepOk is false for the first word of a text node, so in left-to-right text no gap across
         // two nodes is sampled. Words are paired in visual order, so in right-to-left text one can
@@ -1024,7 +1037,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       if (measured.words !== null) {
         // Text words in document order, as before; an atomic inline's one box goes before the first
         // word to its right, so that its gaps are measured to its edges and not across it.
-        lineWords = measured.words.filter((w) => !w.line && Math.abs(w.y - line.y) <= 0.5);
+        lineWords = measured.words.filter((w) => !w.line && Math.abs(w.y - line.y) <= 0.5 && within(w, line));
         for (const w of measured.words) {
           if (w.line !== line) continue;
           const word = { text: w.text, x: w.x, y: w.y, width: w.width, height: w.height };

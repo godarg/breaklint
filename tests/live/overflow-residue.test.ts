@@ -25,6 +25,8 @@
  *     right-hand columns clipped; the table rules keep their findings and the clipping is reported.
  *   - tests/fixtures/svg-residue-wrapper.html: an inline SVG chart's copy beside the page does not make
  *     the section that holds it, and printed its heading, partly off its page.
+ *   - tests/fixtures/rtl-overflow-baseline.html: a tail Paged.js left beside the page on the same
+ *     baseline as the printed head stays a line of its own; the run ends with exit 4.
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -58,6 +60,7 @@ const RTL_OFFSCREEN_FIXTURE = "tests/fixtures/rtl-offscreen-text.html";
 const WIDE_TABLE_FIXTURE = "tests/fixtures/wide-table-clipped.html";
 const SVG_WRAPPER_FIXTURE = "tests/fixtures/svg-residue-wrapper.html";
 const NOTE_END_FIXTURE = "tests/fixtures/offscreen-note-end.html";
+const BASELINE_FIXTURE = "tests/fixtures/rtl-overflow-baseline.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -85,6 +88,7 @@ describe("targets outside their page, live", () => {
   let wideTable: DocumentInput | null = null;
   let svgWrapper: DocumentInput | null = null;
   let noteEnd: DocumentInput | null = null;
+  let baseline: DocumentInput | null = null;
 
   before(async () => {
     if (missing.length > 0) {
@@ -93,7 +97,7 @@ describe("targets outside their page, live", () => {
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-residue-"));
     result = await renderDocuments([RESIDUE_FIXTURE, LOST_FIXTURE, PAINT_FIXTURE, OFFSCREEN_FIXTURE, RTL_STRADDLE_FIXTURE, RTL_LOST_FIXTURE,
-      RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE, NOTE_END_FIXTURE].map((fixture) => join(REPO, fixture)), {
+      RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE, NOTE_END_FIXTURE, BASELINE_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -112,6 +116,7 @@ describe("targets outside their page, live", () => {
     wideTable = result.documents[7] ?? null;
     svgWrapper = result.documents[8] ?? null;
     noteEnd = result.documents[9] ?? null;
+    baseline = result.documents[10] ?? null;
   });
 
   after(() => {
@@ -122,7 +127,7 @@ describe("targets outside their page, live", () => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
-    for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper, noteEnd]) {
+    for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper, noteEnd, baseline]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -353,6 +358,28 @@ describe("targets outside their page, live", () => {
       assert.equal(coverage.measured, coverage.candidates, id);
     }
     assert.equal(report.verdict, "clean");
+  });
+
+  it("keeps a tail left beside the page on the printed head's baseline a line of its own, and ends with exit 4", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = baseline?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    assert.equal(snapshot.pages.length, 1, "Paged.js now paginates the fixture; it no longer loses the tail");
+    const pageBox = snapshot.pages[0]!.pageBox!;
+    const item = snapshot.blocks.find((block) => block.authorId === "item");
+    assert.ok(item, "no record of the list item");
+    // Premise: a visible line on the page and one entirely left of it, level with each other.
+    const lines = snapshot.textLines.filter((line) => line.blockKey === item.nodeKey && line.visible);
+    const head = lines.find((line) => line.box.x > pageBox.x);
+    const tail = lines.find((line) => line.box.x + line.box.width < pageBox.x);
+    assert.ok(head && tail, `head and tail are not separate lines: ${JSON.stringify(lines.map((line) => line.box))}`);
+    assert.ok(Math.abs(head.box.y - tail.box.y) <= 0.5, `the tail no longer shares the head's baseline: ${head.box.y} / ${tail.box.y}`);
+    const placement = pagePlacement(snapshot);
+    assert.equal(placement.of(item), "outside-page");
+    assert.ok(placement.lost.some((entry) => entry.block.nodeKey === item.nodeKey && entry.where === "overflow-column"));
+    const report = judge(baseline!);
+    assert.equal(report.verdict, "insufficient-coverage");
+    assert.equal(report.exitReason, "env/content-not-printed");
   });
 
   it("does not take a margin note positioned beside an ltr page, on the inline-end side, for a part lost there", (t) => {
