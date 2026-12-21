@@ -62,6 +62,8 @@
  *     cards printed whole are excluded by their recorded in-flow anchor; the run is clean (hunt nine).
  *   - tests/fixtures/screen-copy-offcanvas.html: screen-only chart containers off the canvas to the
  *     right, split over a page break, hang from the content area and are excluded (hunt nine).
+ *   - tests/fixtures/residue-anchor-popover.html: a popover beside a tall figure Paged.js moved to
+ *     the next page hangs, on the page before, from the figure's copy; both are excluded.
  *
  * The chain is the production one: `renderDocuments` with the real source injector, loopback
  * server, primitives, Paged.js bundle and collector, then every default rule through `runDocument`.
@@ -112,6 +114,7 @@ const SVG_END_FIXTURE = "tests/fixtures/svg-positioned-end.html";
 const CV_POPOVER_FIXTURE = "tests/fixtures/cv-popover.html";
 const POPOVER_FIXTURE = "tests/fixtures/escaped-popover-avoid.html";
 const SCREEN_COPY_FIXTURE = "tests/fixtures/screen-copy-offcanvas.html";
+const RESIDUE_ANCHOR_FIXTURE = "tests/fixtures/residue-anchor-popover.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -155,6 +158,7 @@ describe("targets outside their page, live", () => {
   let svgEnd: DocumentInput | null = null;
   let cvPopover: DocumentInput | null = null;
   let popover: DocumentInput | null = null;
+  let residueAnchor: DocumentInput | null = null;
   let screenCopy: DocumentInput | null = null;
 
   before(async () => {
@@ -167,7 +171,7 @@ describe("targets outside their page, live", () => {
       RTL_OFFSCREEN_FIXTURE, WIDE_TABLE_FIXTURE, SVG_WRAPPER_FIXTURE, NOTE_END_FIXTURE, BASELINE_FIXTURE, BLOCK_CHILD_FIXTURE,
       STRADDLE_TABLE_FIXTURE, MOVED_SPLIT_FIXTURE, RTL_IR_FIXTURE, POSITIONED_FIXTURE, EMPTY_FRAGMENT_FIXTURE, TRAILING_FIXTURE,
       CLIPPED_FIXTURE, SVG_WRAPPER_SR_FIXTURE, INSET_FIXTURE, AXIS_FIXTURE, ESCAPE_FIXTURE, SVG_END_FIXTURE,
-      CV_POPOVER_FIXTURE, POPOVER_FIXTURE, SCREEN_COPY_FIXTURE].map((fixture) => join(REPO, fixture)), {
+      CV_POPOVER_FIXTURE, POPOVER_FIXTURE, SCREEN_COPY_FIXTURE, RESIDUE_ANCHOR_FIXTURE].map((fixture) => join(REPO, fixture)), {
       outDir: join(root, "evidence"),
       // The question is which recorded targets the rules judge. Evidence marks for the copies are
       // refused on their own (`env/evidence-fragment-outside-page`) and would decide the verdict first.
@@ -203,6 +207,7 @@ describe("targets outside their page, live", () => {
     cvPopover = result.documents[24] ?? null;
     popover = result.documents[25] ?? null;
     screenCopy = result.documents[26] ?? null;
+    residueAnchor = result.documents[27] ?? null;
   });
 
   after(() => {
@@ -215,7 +220,7 @@ describe("targets outside their page, live", () => {
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
     for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper, noteEnd, baseline, blockChild,
       straddleTable, movedSplit, rtlIr, positioned, emptyFragment, trailing, clipped, svgSr, inset, axis, escape, svgEnd,
-      cvPopover, popover, screenCopy]) {
+      cvPopover, popover, screenCopy, residueAnchor]) {
       assert.ok(document?.snapshot, `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
   });
@@ -907,6 +912,24 @@ describe("targets outside their page, live", () => {
     const report = judge(screenCopy!);
     assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
     assert.ok(report.evaluations.some((row) => row.ruleId === "layout/widow" && row.reason === "rule/target-positioned-off-page"));
+    assert.equal(report.verdict, "clean");
+  });
+
+  it("excludes a popover whose figure is the copy Paged.js left of one printed on a later page, and the run is clean", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = residueAnchor?.snapshot;
+    assert.ok(snapshot, "no snapshot; the first case reports why");
+    const placement = pagePlacement(snapshot);
+    const byKey = new Map(snapshot.blocks.map((block) => [block.nodeKey, block]));
+    const onCopy = snapshot.blocks.filter((block) => block.classList.includes("pop") &&
+      placement.of(byKey.get(block.inFlowAnchor ?? "") ?? block) === "overflow-residue");
+    // Premise: at least one popover hangs from a figure's copy beside the page.
+    assert.ok(onCopy.length > 0, "no popover hangs from an overflow-column copy");
+    // Red before: declined, layout/unbreakable-block-too-tall below its floor, exit 4 (0.11.1: clean).
+    for (const pop of onCopy) assert.equal(placement.target("block", pop.nodeKey)?.positioned, true, pop.nodeKey);
+    assert.deepEqual(placement.lost, []);
+    const report = judge(residueAnchor!);
+    assert.deepEqual(report.notMeasured.filter((row) => row.reason === "env/target-outside-page" || row.reason === "env/content-not-printed"), []);
     assert.equal(report.verdict, "clean");
   });
 });

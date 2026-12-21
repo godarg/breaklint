@@ -2347,6 +2347,28 @@ describe("re-audit seven (2026-12-21)", () => {
     assert.equal(run1([card, inCard, inFlow]).exitReason, "env/content-not-printed");
   });
 
+  it("excludes an out-of-flow block whose in-flow anchor is the copy of a figure printed on a later page", () => {
+    // Paged.js moved a figure to page 2 and left its copy beside page 1; the popover its author set
+    // beside the figure (`left: calc(100% + 300px)`) is off the page in both. Red before: the
+    // copy's popover was declined, the avoid rule fell below its 1.0 floor, exit 4 (0.11.1 clean).
+    const prose: BlockRecord = { ...block("s-in", 0, 1, 1, box(52.84, top(1) + 128, 688, 60)), tag: "p", display: "block" };
+    const figure = (page: number, x: number): BlockRecord =>
+      ({ ...figureStyle(block("s-fig", page - 1, 2, page, box(x, top(page) + 60, 704, 700))), paint: { decoration: [], inkElements: 1 } });
+    const pop = (page: number, x: number, anchor: BlockRecord): BlockRecord =>
+      ({ ...figureStyle(block("s-pop", page - 1, 2, page, box(x, top(page) + 60, 200, 60))), tag: "aside", position: "absolute", lines: [0], inFlowAnchor: anchor.nodeKey });
+    const copy = figure(1, RESIDUE_X), printed = figure(2, 44.84);
+    const pops = [pop(1, RESIDUE_X + 1004, copy), pop(2, 44.84 + 1004, printed)];
+    const input = snapshot([page(1), page(2, { isLast: true })], [prose, copy, pops[0]!, printed, pops[1]!], [line(prose), line(pops[0]!), line(pops[1]!)]);
+    const placement = pagePlacement(input);
+    assert.equal(placement.target("block", copy.nodeKey)?.placement, "overflow-residue", "the anchor is a copy");
+    for (const each of pops) {
+      assert.deepEqual([placement.target("block", each.nodeKey)?.placement, placement.target("block", each.nodeKey)?.positioned], ["outside-page", true], each.nodeKey);
+    }
+    const report = run(input);
+    assert.deepEqual(report.notMeasured.filter((n) => n.reason === "env/target-outside-page"), []);
+    assert.equal(report.verdict, "clean");
+  });
+
   it("refuses a snapshot whose in-flow anchor is neither a node key nor null", () => {
     const paragraph: BlockRecord = { ...block("s-p", 0, 1, 1, box(44.84, top(1) + 52.91, 704, 40)), tag: "p", display: "block", inFlowAnchor: 7 as never };
     const report = run(snapshot([page(1, { isLast: true })], [paragraph], [line(paragraph)]));

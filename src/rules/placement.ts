@@ -827,13 +827,17 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
   // column only with the in-flow content it hangs from, which is then outside the page or partly
   // off it, and that content is reported (LOST CONTENT). Declined, a popover beside the page whose
   // card printed and screen-only chart containers off the canvas to the right put floor-gated rules
-  // below their floors and ended ordinary documents with exit 4 (hunt nine). An anchor not recorded,
-  // on another page or not printed whole proves nothing: the record stays declined.
+  // below their floors and ended ordinary documents with exit 4 (hunt nine). An anchor that is itself
+  // the copy Paged.js left of a box it printed on a later page (`overflow-residue`) proves the same:
+  // the printed box carries its own popover. An anchor not recorded, on another page or not printed
+  // whole proves nothing: the record stays declined.
   const anchoredInPrint = (block: BlockRecord): boolean => {
     if (!outOfFlowRecord(block) || block.inFlowAnchor === undefined) return false;
     if (block.inFlowAnchor === null) return true;
     const anchor = byKey.get(block.inFlowAnchor);
-    return anchor !== undefined && anchor.page === block.page && placementByKey.get(anchor.nodeKey) === "page";
+    if (anchor === undefined || anchor.page !== block.page) return false;
+    const placement = placementByKey.get(anchor.nodeKey);
+    return placement === "page" || placement === "overflow-residue";
   };
   const positionedBlocks = new Map<string, { clipped: boolean }>();
   for (const block of snapshot.blocks) {
