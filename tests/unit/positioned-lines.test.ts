@@ -13,8 +13,9 @@
  *
  * THE FIX, in two halves under test here: the collector joins positioned text NEAR a line to that
  * line (level, and less than one overflow-column gap away), a line being out of the flow only when
- * every text on it is; and the rules that count or judge a paragraph's lines (`lineOwnership`, so
- * widow, orphan and excessive-word-spacing, and short-last-line) pass over a line out of the flow.
+ * every text on it is; and the rules that count a paragraph's lines (`lineOwnership` in containers
+ * mode, so widow and orphan, and short-last-line) pass over a line out of the flow.
+ * type/excessive-word-spacing judges one where it printed on the page (re-audit six).
  * The live half is tests/fixtures/positioned-markers.html in tests/live/printed-lines.test.ts.
  */
 
@@ -29,6 +30,7 @@ import { orphan } from "../../src/rules/layout/orphan.ts";
 import { widow } from "../../src/rules/layout/widow.ts";
 import { lineOwnership } from "../../src/rules/shared.ts";
 import { shortLastLine } from "../../src/rules/type/short-last-line.ts";
+import { excessiveWordSpacing } from "../../src/rules/type/excessive-word-spacing.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
 import { evaluatePayload, pagedDocument, pagedPage } from "../fixtures/paged-dom.ts";
 
@@ -52,7 +54,12 @@ describe("the collector joins positioned text near a line to that line", () => {
       // pass of its own, which must measure the distance from the line's text in flow as well.
       `<p data-bl-sid="bridge-atom" data-test-box="20 180 300 20"><span style="display: inline" data-test-box="20 180 300 20">printed head</span>` +
       `<span style="display: inline; position: absolute" data-test-box="900 180 60 20">note</span>` +
-      `<span style="display: inline-block" data-test-box="1700 180 100 20">lost tail</span></p>`,
+      `<span style="display: inline-block" data-test-box="1700 180 100 20">lost tail</span></p>` +
+      // Two positioned rectangles AHEAD of the text in flow in document order, then a tail Paged.js
+      // left in the overflow column on that baseline, 889 px past the second (sixth audit round).
+      `<p data-bl-sid="ahead" data-test-box="20 220 300 20"><span style="display: inline; position: absolute" data-test-box="100 220 20 20">a</span>` +
+      `<span style="display: inline; position: absolute" data-test-box="900 220 50 20">note</span>` +
+      `<span style="display: inline" data-test-box="1839 220 100 20">lost tail</span></p>`,
   })]));
   const linesOf = (sid: string) => {
     const block = raw.blocks.find((item) => item.sid === sid)!;
@@ -78,6 +85,15 @@ describe("the collector joins positioned text near a line to that line", () => {
     assert.deepEqual(linesOf("bridge-atom"), [
       { x: 20, y: 180, width: 940, outOfFlow: false },
       { x: 1700, y: 180, width: 100, outOfFlow: false },
+    ]);
+  });
+
+  it("forms the lines in flow first: positioned text ahead of a tail never bridges it to the page", () => {
+    // Red before: the two positioned rectangles formed a line 100..950 in document order, the tail
+    // 889 px further joined it, and one line 100..1939 touching the page hid the lost tail.
+    assert.deepEqual(linesOf("ahead"), [
+      { x: 100, y: 220, width: 850, outOfFlow: true },
+      { x: 1839, y: 220, width: 100, outOfFlow: false },
     ]);
   });
 
@@ -191,5 +207,38 @@ describe("a line out of the flow is no line of the paragraph", () => {
     const report = runDocument({ path: "doc.html", snapshot, infrastructure: [] },
       { failOn: "never", activeRules: [shortLastLine], optionsByRule: {}, coverageFloors: {} }).report;
     assert.equal(report.coverage["type/short-last-line"]?.candidates, 0);
+  });
+});
+
+describe("word spacing judges a positioned line where it printed (sixth audit round)", () => {
+  // A justified paragraph with a natural space of 4 px; a line of a positioned annotation, alone on
+  // its line, with a 20 px gap (factor 5). 0.11.1 judged it; the out-of-flow filter that keeps such
+  // a line out of a paragraph's line COUNT dropped it from the word spacing too.
+  const paragraph = (annotationX: number) => {
+    const snapshot = base();
+    // The page boxes Snapshot 8 records: 500 x 800 px, stacked as the lines' slots are.
+    snapshot.pages = snapshot.pages.map((page) => ({ ...page, pageBox: { x: 0, y: (page.pageNumber - 1) * 800, width: 500, height: 800 } }));
+    const block = record(snapshot, "p", { page: 1, spaceWidth: 4, effectiveStyle: { textAlign: "justify" } as BlockRecord["effectiveStyle"] });
+    const words = (x: number, gap: number) => [{ text: "one", x, y: 0, width: 30, height: 14 }, { text: "two", x: x + 30 + gap, y: 0, width: 30, height: 14 }];
+    lineOf(snapshot, block, 1, 0, 300).wordBoxes = words(48, 4);
+    const annotation = lineOf(snapshot, block, 1, 1, 80, true);
+    annotation.box = { ...annotation.box, x: annotationX };
+    annotation.wordBoxes = words(annotationX, 20);
+    return snapshot;
+  };
+  const spacing = (snapshot: Snapshot) => runDocument({ path: "doc.html", snapshot, infrastructure: [] },
+    { failOn: "never", activeRules: [excessiveWordSpacing], optionsByRule: {}, coverageFloors: {} }).report.findings.map((f) => f.ruleId);
+
+  it("reports the gap of a positioned annotation printed on the page", () => {
+    const snapshot = paragraph(120);
+    assert.ok(snapshot.pages[0]?.pageBox, "the premise: the page box is recorded");
+    assert.deepEqual(spacing(snapshot), ["type/excessive-word-spacing"]);
+    // The fragmentation rules still count no such line.
+    assert.equal(lineOwnership(snapshot, { containers: true })(snapshot.blocks[0]!).lines.length, 1);
+    assert.equal(lineOwnership(snapshot, { containers: false })(snapshot.blocks[0]!).lines.length, 2);
+  });
+
+  it("judges no positioned line off the page, such as a visually-hidden label at left: -10000px", () => {
+    assert.deepEqual(spacing(paragraph(-9952)), []);
   });
 });

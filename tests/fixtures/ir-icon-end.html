@@ -1,0 +1,20 @@
+<!doctype html>
+<!--
+  Synthetic (re-audit six, 2026-12-21). A one-line paragraph that ends with an image-replacement
+  icon: an inline-block with `direction: rtl; text-indent: -9999px; overflow: hidden`, whose label
+  is drawn ten thousand pixels to the side and clipped.
+
+  WHAT IT MUST KEEP. The icon's box sits at the end of the paragraph's line. 0.12.0 at e9a8a64
+  measured the icon's host line from its displaced glyphs, found none, and made them a phantom line
+  of their own: type/short-last-line reported the paragraph, 0.11.1 nothing. The host line is found
+  from the icon's own layout box; the paragraph has one line and no finding.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>ir-icon-end</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+.icon { display: inline-block; width: 16px; height: 16px; direction: rtl; text-indent: -9999px; overflow: hidden; background: #333; vertical-align: middle; }
+</style></head><body>
+<h1 id="title">Downloads</h1>
+<p id="p1">The annual report is available as a file you can save and print <span class="icon">PDF</span></p>
+<p id="p2">A second ordinary paragraph that prints on the page.</p>
+</body></html>

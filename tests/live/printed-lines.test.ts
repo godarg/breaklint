@@ -53,6 +53,7 @@ const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const FIXTURES = ["tests/fixtures/non-rendered-text.html", "tests/fixtures/inline-badges.html", "tests/fixtures/empty-box-fragment.html"];
 const RUNNING = "tests/fixtures/running-text.html";
 const MARKERS = "tests/fixtures/positioned-markers.html";
+const ICON = "tests/fixtures/ir-icon-end.html";
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missing = [
   resolveBrowser().path ? null : "a browser",
@@ -79,6 +80,7 @@ describe("printed text and empty fragments, live", () => {
   let boxes: DocumentInput | null = null;
   let running: DocumentInput | null = null;
   let markers: DocumentInput | null = null;
+  let icon: DocumentInput | null = null;
   let runningUnmapped: DocumentInput | null = null;
   let unmapped: RenderResult | null = null;
 
@@ -88,7 +90,7 @@ describe("printed text and empty fragments, live", () => {
       assert.fail(`this suite cannot run without: ${missing.join(", ")}. Set BREAKLINT_LIVE_OPTIONAL=1 to skip.`);
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-printed-"));
-    result = await renderDocuments([...FIXTURES, RUNNING, MARKERS].map((file) => join(REPO, file)), {
+    result = await renderDocuments([...FIXTURES, RUNNING, MARKERS, ICON].map((file) => join(REPO, file)), {
       outDir: join(root, "evidence"),
       // The questions are text, lines and fragments; evidence binding changes none of them.
       evidenceBinding: false,
@@ -101,6 +103,7 @@ describe("printed text and empty fragments, live", () => {
     boxes = result.documents[2] ?? null;
     running = result.documents[3] ?? null;
     markers = result.documents[4] ?? null;
+    icon = result.documents[5] ?? null;
     // Without source ids: only Paged.js's data-ref ties a running element to its margin copies.
     unmapped = await renderDocuments([join(REPO, RUNNING)], {
       outDir: join(root, "evidence-unmapped"), evidenceBinding: false, sourceMapInjection: false,
@@ -113,12 +116,12 @@ describe("printed text and empty fragments, live", () => {
     if (root) rmSync(root, { recursive: true, force: true });
   });
 
-  it("renders the five fixtures through the production chain on Paged.js 0.4.3, one also without source ids", (t) => {
+  it("renders the six fixtures through the production chain on Paged.js 0.4.3, one also without source ids", (t) => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(unmapped?.fatal, null, `render without source ids failed: ${JSON.stringify(unmapped?.fatal)}`);
     assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
-    for (const document of [text, badges, boxes, running, markers, runningUnmapped]) {
+    for (const document of [text, badges, boxes, running, markers, icon, runningUnmapped]) {
       assert.ok(document?.snapshot,
         `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);
     }
@@ -219,6 +222,19 @@ describe("printed text and empty fragments, live", () => {
     assert.deepEqual(report.findings.map((finding) => `${finding.ruleId} ${authorIdOf(snapshot, finding.target.nodeKey)}`).sort(), [
       "layout/widow widow-mark", "layout/widow widow-sr", "type/short-last-line runt-mark",
     ]);
+  });
+
+  it("keeps an image-replacement icon at a paragraph's end on its line, by the icon's own box (re-audit six)", (t) => {
+    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
+    const snapshot = icon!.snapshot!;
+    const block = snapshot.blocks.find((candidate) => candidate.authorId === "p1");
+    assert.ok(block, "no record for #p1");
+    const lines = snapshot.textLines.filter((line) => line.blockKey === block.nodeKey && line.visible);
+    // Premise: the icon's glyphs lie ten thousand pixels from its box (the run's text is "PDF").
+    assert.equal(lines.length, 1, `the icon's displaced glyphs made a line of their own: ${JSON.stringify(lines.map((line) => line.box))}`);
+    assert.ok(lines[0]!.box.width < 1000, `the line took in the displaced glyphs: ${JSON.stringify(lines[0]!.box)}`);
+    const report = judge(icon, ["type/short-last-line", "layout/widow", "layout/orphan"]);
+    assert.deepEqual(report.findings.map((finding) => `${finding.ruleId}@${authorIdOf(snapshot, finding.target.nodeKey)}`), []);
   });
 
   it("reports the empty stub a decorated box leaves, and not a normal split, an image or the remedy", (t) => {

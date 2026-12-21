@@ -1,0 +1,25 @@
+<!doctype html>
+<!--
+  Synthetic (re-audit six, 2026-12-21). Screen-only inline charts inside a 1 px visually-hidden
+  wrapper: the standard `.sr-only` pattern (position: absolute; left: -10000px; 1 x 1 px;
+  overflow: hidden), and a positioned 1 px wrapper the chart overflows visibly. Every printable
+  word prints.
+
+  WHAT IT MUST KEEP. The charts' viewports (300 x 150 px) are not inside their 1 px wrappers' boxes,
+  so 0.12.0 at e9a8a64 found no out-of-flow record holding them, declined svg/text-overflows-viewport
+  (env/target-outside-page, floor 1.0) and ended with exit 4 where 0.11.1 was clean. The collector
+  records the positioned ancestor of an SVG (SvgRecord.outOfFlowAncestor): both charts are
+  excluded (rule/target-positioned-off-page).
+-->
+<html lang="en"><head><meta charset="utf-8"><title>offscreen-svg-wrapper</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 11pt/1.5 Georgia, serif; }
+.sr-only { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+.narrow { position: absolute; left: -10000px; width: 1px; }
+</style></head><body>
+<h1 id="title">Market report</h1>
+<p id="p1">In the second half of the year, the regional teams introduced a shared scheduling tool.</p>
+<div class="sr-only" id="sr"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 220" width="300" height="150" role="img"><rect x="60" y="150" width="50" height="40" fill="#4a6fa5"/><text x="85" y="208" font-size="12" text-anchor="middle">North</text></svg></div>
+<div class="narrow" id="narrow"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 220" width="300" height="150" role="img"><rect x="60" y="150" width="50" height="40" fill="#4a6fa5"/><text x="85" y="208" font-size="12" text-anchor="middle">South</text></svg></div>
+<p id="p2">The methodology section explains how seasonal effects were separated from structural ones.</p>
+</body></html>
