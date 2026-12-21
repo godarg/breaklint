@@ -48,6 +48,16 @@ describe("--format agent", () => {
     assert.match(text, /^omitted: \d+ findings/mu, "premise: the budget cut the listing");
   });
 
+  it("prints a file name with a line break on one line, so it cannot start a workflow command", () => {
+    const report = bookSizedReport();
+    for (const finding of report.findings) {
+      if (finding.source) finding.source = { ...finding.source, file: "a\n::error::injected\nb.html" };
+    }
+    const lines = render(report, "agent").split("\n");
+    assert.ok(lines.some((line) => line.includes("a ::error::injected b.html")), "the file name is still named");
+    assert.deepEqual(lines.filter((line) => line.startsWith("::")), []);
+  });
+
   it("is a real --format on the CLI", () => {
     const run = cli(["--demo", "--format", "agent"]);
     assert.equal(run.code, 1);

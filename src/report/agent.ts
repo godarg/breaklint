@@ -157,5 +157,7 @@ export function renderAgent(report: Report): string {
   section("other findings", other, 0);
   if (omittedGroups > 0) body.push(`omitted: ${omittedFindings} findings in ${omittedGroups} lines over the ${AGENT_MAX_BYTES}-byte budget; the JSON report has every finding`);
   if (report.findings.length === 0) body.push(emptyStateSentence(report));
-  return [...head, ...body, ...tail].join("\n") + "\n";
+  // One entry is one line: a file name may hold a line break, and a line starting with `::` is a
+  // workflow command on a GitHub runner.
+  return [...head, ...body, ...tail].map((line) => line.replace(/[\u0000-\u001F\u007F]+/gu, " ")).join("\n") + "\n";
 }

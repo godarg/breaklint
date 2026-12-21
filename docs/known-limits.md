@@ -60,9 +60,9 @@ saved as `.html` ends with exit 3.
   under a positioned ancestor on any side, or content its clipping ancestor cuts off is excluded
   (`rule/target-positioned-off-page`), never claimed lost. A `clip-path` other than `inset()` or a
   rectangle clips everything under it.
-- **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a
-  block split into three or more pieces, or into two after Paged.js moved it; otherwise one split
-  in two is reported only if its first piece alone exceeds the page.
+- **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums a block split
+  into three or more pieces, or into two after Paged.js left a copy beside an earlier page;
+  otherwise a two-piece split is reported only if its first piece exceeds the page.
 - **SVG text.** Text with complex paint — `<use>` references, filters, masks, or a stroke "halo"
   that touches the viewport edge — and SVG roots with borders, padding, rounded clipping or
   rotating transforms are declined, not guessed. The viewport rule needs full coverage: one declined
