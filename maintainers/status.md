@@ -13,8 +13,10 @@ Version 0.12.0 registers 18 print rules, 15 of them enabled by default; `layout/
 is Report 6 (readers accept Report 4, 5 and 6): `summary.exitReasons` is new,
 `summary.gateTriggeredBy` is always set and the root `Report.evaluations` copy is removed. The live
 measurement stamp is Snapshot 8 (readers accept Snapshot 5, 6, 7 and 8), which adds per-fragment
-paint facts (`BlockRecord.paint`); a stored snapshot without them declines
-`layout/empty-box-fragment` as `env/block-paint-unavailable`, outside the coverage base. Screen 2,
+paint facts (`BlockRecord.paint`) and, as optional additive fields, who placed a record where it
+lies (positioned ancestors, author clipping, the in-flow anchor of a positioned block, the page's
+direction); a stored snapshot without paint facts declines `layout/empty-box-fragment` as
+`env/block-paint-unavailable`, outside the coverage base. Screen 2,
 context pack 2, comparison 1 and Configuration Contract 1 are unchanged.
 
 Model panel (`MODEL_PANEL` in `src/rules/model-panel.ts`, dated 2026-12-20): a blind panel of three
@@ -31,7 +33,11 @@ cause and fixed; per-rule results print on each rule page, in `breaklint rules` 
 Print fixes: content Paged.js left beside the page (overflow residue) is no longer judged as
 printed, and rules number a split by its printed fragments — on the panel corpus this removed 37 of
 38 `layout/orphan`, 34 `layout/widow` and 2 `layout/unbreakable-block-too-tall` findings, all of
-which the panel had rejected. Only printed text is judged: text inside `<script>`, `<style>`,
+which the panel had rejected. Content that printed on no page ends the run with exit 4
+(`env/content-not-printed`, `coverage/content-not-printed` in `summary.exitReasons`); it needs
+the live stamp's placement facts, so a snapshot stored by an earlier version stays silent on it.
+Content its author positioned or clipped
+off the page is excluded instead (`rule/target-positioned-off-page`). Only printed text is judged: text inside `<script>`, `<style>`,
 hidden or fully transparent elements and running headers no longer reaches the `type/*` rules, and
 text runs are placed by position. Inline badges (key caps, inline-block and inline-flex labels)
 stay in their line. Evidence is stable: pages are rasterised with pdf.js's `print` intent, and
@@ -784,7 +790,7 @@ exit 1 and `no measurement report was written`; with it, exit 0 with no promoted
 the machine-checked figures marker below; every scalar and every empty object or array counts as
 one leaf, and no path appears in one run and not the other.
 
-<!-- breaklint-status-figures-v1 unitTests=1038 aggregateTests=1221 liveTests=161 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
+<!-- breaklint-status-figures-v1 unitTests=1178 aggregateTests=1364 liveTests=190 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
 
 The number of leaves that DIFFER between two runs is not a constant of this tool, and saying "one"
 flatly was wrong. It is one when nothing outside the run changes: a wall-clock time (90 ms against

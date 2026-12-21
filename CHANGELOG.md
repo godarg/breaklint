@@ -62,8 +62,9 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   its author positioned off the page, out of the flow and away from the overflow column (a
   screen-reader table or a screen-only chart at `left: -10000px`, or an SVG under a positioned
   ancestor on either side), is excluded (`rule/target-positioned-off-page`), not declined, and so
-  is an out-of-flow block beside the page whose in-flow parent printed whole (a popover beside its
-  card, a screen-only chart container at body level), and one outside an ancestor that clips it (a
+  is an out-of-flow block beside the page whose in-flow parent printed whole there or, as the copy
+  Paged.js left behind, on a later page (a popover beside its card, a screen-only chart container
+  at body level), and one outside an ancestor that clips it (a
   carousel card beyond an `overflow: hidden` track or outside a `clip-path: inset()` window).
   Overflow clips per axis and only what its containing block chain passes through
   (`content-visibility: auto` or `hidden` contains and clips); a `clip-path` other than `inset()`
