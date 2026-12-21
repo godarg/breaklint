@@ -1,3 +1,4 @@
+import { asStoredReport4 } from "../fixtures/legacy-reports.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
@@ -68,15 +69,12 @@ it("the real host producer + renderer + Git revisions confirm a preserved target
     // The accepted set is READABLE_REPORT_SCHEMA_VERSIONS, so the message names it. A schema-4
     // report must still be accepted here: this rejection is about schema 1 and the screen profile,
     // not about narrowing the reader.
-    await assert.rejects(compareReports({ schemaVersion: 1, profileKind: "screen" } as unknown as Report, before), /requires a document Report of schema 4 or 5/u);
+    await assert.rejects(compareReports({ schemaVersion: 1, profileKind: "screen" } as unknown as Report, before), /requires a document Report of schema 4 or 5 or 6/u);
     // A stored schema-4 artefact is a schema-5 one without `remediation`; strip it rather than
     // only restamping the version, or the assertion says nothing about the older shape. The
     // comparison must produce the SAME rows as the schema-5 original: accepting the old shape is
     // the claim, not merely not throwing on it.
-    const storedSchema4 = structuredClone(before);
-    storedSchema4.schemaVersion = 4;
-    for (const document of storedSchema4.documents) for (const finding of document.findings) delete (finding as { remediation?: unknown }).remediation;
-    for (const finding of storedSchema4.findings) delete (finding as { remediation?: unknown }).remediation;
+    const storedSchema4 = asStoredReport4(before);
     assert.ok(before.findings.some(finding => finding.remediation), "the schema-5 fixture must carry remediation, or the schema-4 control is vacuous");
     assert.ok(storedSchema4.findings.every(finding => !("remediation" in finding)), "the schema-4 control still carries a schema-5 property");
     assert.deepEqual(
@@ -85,8 +83,23 @@ it("the real host producer + renderer + Git revisions confirm a preserved target
       "a stored schema-4 report must compare exactly like the schema-5 report it was written from",
     );
     writeFileSync(source, body(100)); writeFileSync(css, cssBody("navy")); const after = await check();
-    assert.equal(after.findings.length, 0); assert.ok(after.evaluations.some(e => e.stableIdentity?.status === "unique" && e.predicate.violated === false));
+    assert.equal(after.findings.length, 0); assert.ok(after.documents.flatMap((document) => document.evaluations).some(e => e.stableIdentity?.status === "unique" && e.predicate.violated === false));
     const repaired = await compareReports(before, after); assert.equal(repaired.results[0]!.status, "resolved", JSON.stringify({ repaired, fontBefore: before.documents[0]!.fontIdentity, fontAfter: after.documents[0]!.fontIdentity, resources: after.documents[0]!.inputIdentity, infra: after.documents[0]!.infrastructure, notMeasured: after.documents[0]!.notMeasured, coverage: after.documents[0]!.coverage }));
+    // Locale `auto` can judge the same document in another language once its <html lang> changes.
+    // When both reports record the resolved locale per document, it must agree — in either direction.
+    assert.ok(before.documents[0]!.locale && after.documents[0]!.locale, "both reports must carry documents[].locale, or the locale cases are vacuous");
+    assert.equal(before.documents[0]!.locale!.resolved, after.documents[0]!.locale!.resolved);
+    for (const side of ["before", "after"] as const) {
+      const pair = { before: structuredClone(before), after: structuredClone(after) };
+      pair[side].documents[0]!.locale!.resolved = pair[side].documents[0]!.locale!.resolved === "en" ? "de" : "en";
+      const row = (await compareReports(pair.before, pair.after)).results[0]!;
+      assert.equal(row.status, "not-sufficiently-measured", `a different resolved locale in ${side} must not confirm a repair: ${JSON.stringify(row)}`);
+      assert.ok(row.reasons.includes("environment-incompatible-or-unknown"), JSON.stringify(row));
+      const recorded = structuredClone(pair[side]); delete recorded.documents[0]!.locale;
+      const other = side === "before" ? after : before;
+      const oneSided = side === "before" ? await compareReports(recorded, other) : await compareReports(other, recorded);
+      assert.equal(oneSided.results[0]!.status, "resolved", `a report without documents[].locale (<= 0.11) is not judged on it (${side})`);
+    }
     const missingScenarioBefore = structuredClone(before), missingScenarioAfter = structuredClone(after);
     delete (missingScenarioBefore.documents[0]!.comparisonScope as { scenario?: unknown }).scenario;
     delete (missingScenarioAfter.documents[0]!.comparisonScope as { scenario?: unknown }).scenario;

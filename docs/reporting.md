@@ -2,8 +2,7 @@
 
 A breaklint run produces one canonical record, the JSON report. Every other format is a
 projection of it for a particular reader: a person in a terminal, a reviewer opening a file, a CI
-system or a coding agent. This page says what each format contains, how to produce it, and what it
-leaves out.
+system or a coding agent.
 
 ## Choosing a format
 
@@ -11,19 +10,38 @@ leaves out.
 
 | Format | For | Contains |
 |---|---|---|
-| `json` | scripts, archives, agents | the complete record: verdict, every finding, coverage per rule, declined candidates, events, configuration |
-| `console` (default) | a terminal | verdict, counts, findings with measured value and threshold, up to three next checks |
+| `json` | scripts, archives, agents | the complete record: verdict, stated exit reasons, every finding, coverage per rule, declined candidates, events, configuration |
+| `console` (default) | a terminal | verdict, why the exit code, counts, findings with measured value and threshold, up to three next checks, one fix hint per rule |
 | `html` | a reviewer, a build artifact, A4 print | the same facts as a self-contained offline page (see below) |
-| `markdown` | pull-request comments, job summaries | counts per rule, each finding's message and the rule's remediation advice with its tested status |
+| `markdown` | pull-request comments, job summaries | counts per rule, each finding's message, one remediation per rule with its tested status; at most 60 000 characters, uncut with `formatReport`'s `{ uncapped: true }` |
+| `agent` | a coding agent's context | plain text: header, why the exit code, gating findings first, one line per finding or per group sharing rule and source location, fix hints, a `next:` line; about 10 KB at most |
+| `github` | GitHub Actions | `::error` / `::warning` annotations per finding at its source location, after a `::notice` with the totals |
 | `sarif` | code-scanning dashboards | findings as SARIF results; `helpUri` links the rule page of the released version |
 | `junit` | test dashboards | test cases with a failure per finding |
 
-JSON is the truth. SARIF, JUnit and Markdown are deliberately lossy: they drop what their consumer
-cannot represent, such as coverage floors or declined candidates. When a projection and the JSON
-seem to disagree, read the JSON.
+JSON is the truth. Every other format is deliberately lossy: it drops what its consumer cannot
+represent, such as coverage floors or declined candidates. Console, Markdown and `agent` count
+experimental findings per rule instead of listing them, and list gating findings first, errors
+before warnings. Capped Markdown says so; GitHub shows ten errors and ten warnings per step. If a
+projection and the JSON disagree, read the JSON.
 
 A live run also writes evidence to `--out-dir` (default `./breaklint-report`): one PNG per page and
-the checked PDF. The JSON report records each evidence file's byte length and SHA-256.
+the checked PDF. The JSON report records each evidence file's byte length and SHA-256. Each
+record's `overlayCheck.rasterDiffPx` counts the pixels only the evidence overlay explains; any
+removes the overlay. Optional `unattributedDiffPx` is that count before the rasteriser's own noise
+was excused, `baselineSelfDiffPx` that noise: the unmarked PDF rasterised twice. All three are -1
+when the pages are not comparable.
+
+## Why this exit code
+
+`summary.exitReasons` lists every cause of the exit code, strongest verdict first. Each entry has a
+`code` (`infrastructure/<kind>`, `coverage/below-floor`, `gate/error`, …), `verdict`, `exitCode`,
+`ruleId`, `document`, `count`, `detail` and a `hint`. Errors behind an exit 4
+decide exit 1 once coverage is restored.
+`summary.gateTriggeredBy` names the gating severity whatever verdict decided: an exit 3 or 4
+report with a gating error says `error`; a legacy Report 5 said `null`. Report 6 drops the root
+`evaluations` copy; read `documents[].evaluations`. Every human format prints one `why exit N:`
+line; all but `github` add a `first issue` line naming the most severe gating finding.
 
 ## What every human-readable format shows first
 
@@ -53,13 +71,17 @@ real shortfall shows `Below required floor`.
 
 **Next checks.** Up to three suggestions drawn from the report itself: an infrastructure or
 coverage failure first, then individual coverage shortfalls, then rule groups ordered by severity
-and rule id, experimental groups last. This is a reading order, not a diagnosis or a tested repair.
+and rule id, experimental groups last. When a finding gates, one slot is always its rule group.
+A reading order, not a diagnosis.
 
 **Findings by rule** counts every finding without merging identities or claiming a common cause.
 **Declined candidates** lists, by document, rule and scope, why candidates were not measured; the
 counts sum `documents[].notMeasured[].count`. Entries without a rule are labelled `no rule`.
 Declines stay visible when coverage meets its floor: meeting a floor does not erase what was not
 measured.
+
+Overflow-column copies of printed content are `excluded` (`rule/overflow-residue`); content printed
+on no page is declined (`env/target-outside-page`); in the flow, exit 4 (`env/content-not-printed`).
 
 ## One finding
 
@@ -85,13 +107,12 @@ starting point and run breaklint again after any change.
 
 ## The HTML report
 
-The HTML report is a self-contained file for review, attachment to a build artifact and A4
-printing.
+It is a self-contained file for review, build artifacts and A4 printing.
 
 - **Offline and inert.** Inline CSS only: no scripts, external fonts, stylesheets, telemetry or
   network-loaded assets. Its Content Security Policy allows only the inline stylesheet and
   same-directory or `data:` images. Paths pass through the same redaction as every other reporter.
-  Keep the JSON beside it when the full machine-readable record is needed.
+  Keep the JSON beside it for the full machine-readable record.
 - **Readable on any screen.** Findings never use a table or horizontal scrolling. Coverage is one
   aligned table per document that becomes a two-line grid per row on narrow screens. Body text is
   16 CSS px; long paths wrap after a slash; commands and rule ids never break where a break would
@@ -105,27 +126,27 @@ printing.
   the verdict, exit code and run id. A clean report prints its findings section too, with
   "0 findings". Chrome before 131 prints no page numbers.
 
-The report ships no font file. It declares three system-font roles with different generic
-families — a serif for headings, a sans-serif for body text, a monospace for identifiers and
-values — so the hierarchy survives a missing face. Rendering is therefore deliberately not
-identical across operating systems.
+The report ships no font file: three system-font roles (serif headings, sans-serif body, monospace
+identifiers) keep the hierarchy when a face is missing, so rendering differs across systems.
 
 ## Context packs, bundles and comparisons
 
-Three subcommands, and the matching API functions, work on finished reports. They accept a
-canonical document report — readers accept Report 4 and 5 — and `context` and `bundle` also
+Four subcommands, and the matching API functions, work on finished reports. They accept a
+canonical document report — readers accept Report 4, 5 and 6 — and `context` and `bundle` also
 accept the separate screen-report profile (readers accept Screen 1 and 2). They never acquire
 documents, start a browser, or turn report strings into commands.
 
 ```sh
+breaklint render report.json --format sarif --out report.sarif
 breaklint context report.json --out context.json
 breaklint bundle report.json --out-dir review --evidence-dir breaklint-report
 breaklint compare before.json after.json --out comparison.json
 ```
 
 ```ts
-import { createContextPack, renderReport, writeReportBundle } from "breaklint";
+import { createContextPack, formatReport, renderReport, writeReportBundle } from "breaklint";
 
+const sarif = formatReport(report, "sarif");
 const context = createContextPack(report, { maxFindings: 40 });
 const html = renderReport(report, { theme: "dark" });
 const bundle = writeReportBundle(report, {
@@ -133,6 +154,11 @@ const bundle = writeReportBundle(report, {
   evidenceDir: "./run/evidence",
 });
 ```
+
+**`render`** projects a saved document report into any `--format` without measuring again;
+`formatReport(report, format)` is the same call.
+`json` writes the same report re-serialised, with paths under the home directory shown as `~`;
+it is not migrated. A screen report, or one missing a field the reporters print, is refused.
 
 **`context`** writes a bounded projection for an AI agent or another reader. It names the run,
 whether its finding selection is complete and why entries were omitted, carries an
@@ -167,13 +193,13 @@ kept unchanged. [`revision-comparison.md`](revision-comparison.md) describes the
 |---:|---|
 | 0 | the output was written completely |
 | 1 | `compare --fail-on-new` only: at least one result is `new` |
-| 2 | invalid invocation or input: unknown option, a file that is not a breaklint report of a readable version, an output that would overwrite an input, a non-empty bundle directory |
+| 2 | invalid invocation or input: unknown option, a file that is not a breaklint report of a readable version, an output that would overwrite an input, a non-empty bundle directory, a missing or unknown `render --format` |
 | 3 | the output could not be written, or the after report of `compare` is `infrastructure` |
 | 4 | `compare` only: the after report is `insufficient-coverage`, or findings exist and none can be matched: no stable identity, or no document of the same comparison scope |
 
 A before report that ended `infrastructure` or `insufficient-coverage` produces a warning on
-stderr and does not change the exit code. `breaklint compare --help`, `context --help` and
-`bundle --help` print the same table.
+stderr and does not change the exit code. Each subcommand's `--help` lists only its own codes. A
+file written with `--out` is confirmed on stdout with its absolute path, home shown as `~/…`.
 
 ## Screen reports
 

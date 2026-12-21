@@ -11,7 +11,7 @@ import { assertSurfaceInventory } from "../tools/report-surface-contract.mjs";
 const STATES = ["clean", "findings", "infrastructure", "insufficient-coverage"] as const;
 const THEMES = ["light", "dark"] as const;
 const VIEWPORTS = { desktop: { width: 1280, height: 800 }, tablet: { width: 768, height: 1024 }, mobile: { width: 390, height: 844 } } as const;
-const PAGES = { clean: 3, findings: 8, infrastructure: 8, "insufficient-coverage": 8 } as const;
+const PAGES = { clean: 3, findings: 8, infrastructure: 8, "insufficient-coverage": 9 } as const;
 const hex = (seed: string) => [...seed].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(16).padStart(8, "0").repeat(8);
 
 interface Tile { path: string; index: number; top: number; height: number; sha256: string }
@@ -127,7 +127,7 @@ describe("report-surface inventory invariants", () => {
     const i = inventory();
     const moved = byCell<RasterSet>(i, "print/findings/raster-set").pages.pop()!;
     byCell<RasterSet>(i, "print/infrastructure/raster-set").pages.push({ ...moved, path: "infrastructure--a4-page-9.png" });
-    assert.equal(recount(i.artifacts).rasterPages, 27);
+    assert.equal(recount(i.artifacts).rasterPages, Object.values(PAGES).reduce((sum, pages) => sum + pages, 0), "premise: the raster total is unchanged");
     assert.throws(() => assertSurfaceInventory(i, "linux"), /raster set/u);
   });
 

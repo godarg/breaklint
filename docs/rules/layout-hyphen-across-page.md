@@ -25,6 +25,12 @@ Detected by the paginator's own class, never by comparing characters. The hyphen
 - The finding establishes a paginator-introduced word split, not its severity for a reader.
   Inspect the neighbouring lines and pages before changing word wrapping.
 
+## Model panel
+
+<!-- begin generated model panel: layout/hyphen-across-page -->
+**Model panel** (0.12.0): not observed; no finding in the panel corpus. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: layout/hyphen-across-page -->
+
 ## Remediation
 
 <!-- begin generated remediation: layout/hyphen-across-page -->

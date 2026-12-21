@@ -5,6 +5,7 @@ import {
   argument, classifyIssue, dashboardBody, detectSensitiveInput, githubHeaders, INTAKE_ROUTES, INTAKE_RULES,
   managedComment, REQUIRED_DECLARATIONS, safeInline, SECTION_DEFINITIONS, sections,
 } from "../../tools/community-intake.ts";
+import { ALL_RULES } from "../../src/rules/index.ts";
 
 const completeBody = `### Test route
 
@@ -118,6 +119,9 @@ test("the real issue form and intake classifier share one exact public contract"
   assert.deepEqual(labels, SECTION_DEFINITIONS.map((definition) => definition.heading));
   assert.deepEqual(fieldOptions(issueFormField(form, "route")), [...INTAKE_ROUTES]);
   assert.deepEqual(fieldOptions(issueFormField(form, "rule")), [...INTAKE_RULES]);
+  // Every registered rule is selectable, in registry order, after the general entry. The
+  // expectation comes from the registry so that a rule added there cannot be left out here.
+  assert.deepEqual([...INTAKE_RULES], ["General installation or report", ...ALL_RULES.map((rule) => rule.id)]);
 
   const declarations = [...form.matchAll(/^        - label: (.+)$/gmu)].map((match) => match[1]);
   assert.deepEqual(declarations, REQUIRED_DECLARATIONS);

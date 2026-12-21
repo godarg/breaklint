@@ -16,6 +16,7 @@ import {
   BREAK_CAUSE_CASCADE_HINTS,
   BREAK_CAUSE_DETERMINED_BY,
   BREAK_CAUSE_KINDS,
+  NON_RENDERED_TEXT_TAGS,
   SNAPSHOT_SCHEMA_VERSION,
 } from "../core/enums.ts";
 import type {
@@ -37,6 +38,7 @@ import type { BreakCauseCascadeHint } from "../core/enums.ts";
 import type { InjectionResult } from "../source/inject.ts";
 import { coordinateAtUtf8Byte } from "../source/bytes.ts";
 import { isNotRendered } from "../rules/shared.ts";
+import { OVERFLOW_COLUMN_MIN_GAP_PX } from "../rules/placement.ts";
 import { buildFigureIndexDetail, figureBodyIdentity, isExecutableScript } from "../source/figure-index.ts";
 import { buildTableIndex, measuredTableBodyFragments } from "../source/table-index.ts";
 
@@ -78,7 +80,10 @@ export interface SourceModel {
   figureIndex: NonNullable<Snapshot["figureIndex"]>;
   figureIndexStructuralComplete?: boolean;
   tableIndex: NonNullable<Snapshot["tableIndex"]>;
+  /** The root `<html>` element's `lang` attribute as authored, or null without one. Not in the snapshot. */
+  htmlLang?: string | null;
 }
+
 
 const SOURCE_BLOCK_TAGS = new Set([
   "address", "article", "aside", "blockquote", "caption", "dd", "details", "div", "dl", "dt",
@@ -224,6 +229,7 @@ export function buildSourceModel(
     currentSid: string | null,
     currentSourceBlockIndex: number | null,
     inheritedLang: string,
+    nonRenderedTag: string | null = null,
   ): void => {
     if (isElement(node)) {
       elementCount += 1;
@@ -262,8 +268,10 @@ export function buildSourceModel(
       if (node.tagName.toLowerCase() === "style") {
         uriRefs.push(...cssUriParts(textOf(node), file, distributionRoot, "style-sheet"));
       }
+      const tag = node.tagName.toLowerCase();
+      const ownNonRendered = nonRenderedTag ?? (NON_RENDERED_TEXT_TAGS.has(tag) ? tag : null);
       for (const child of (node as { childNodes?: Node[] }).childNodes ?? []) {
-        walk(child, [node, ...ancestors], sid, ownSourceBlockIndex, lang);
+        walk(child, [node, ...ancestors], sid, ownSourceBlockIndex, lang, ownNonRendered);
       }
       return;
     }
@@ -278,12 +286,14 @@ export function buildSourceModel(
           nodeType: "text",
           ancestorTags: ancestors.map((a) => a.tagName.toLowerCase()),
           lang: inheritedLang,
-          excluded: false,
+          ...(nonRenderedTag === null
+            ? { excluded: false }
+            : { excluded: true, excludeReason: `not-rendered:${nonRenderedTag}` }),
         });
       }
     }
     for (const child of (node as { childNodes?: Node[] }).childNodes ?? []) {
-      walk(child, ancestors, currentSid, currentSourceBlockIndex, inheritedLang);
+      walk(child, ancestors, currentSid, currentSourceBlockIndex, inheritedLang, nonRenderedTag);
     }
   };
 
@@ -292,7 +302,13 @@ export function buildSourceModel(
     uriRefs.push(...cssUriParts(sheet.text, sheet.origin, distributionRoot, "style-sheet"));
   }
   const figureDetail = buildFigureIndexDetail(document);
+  // parse5 always creates the <html> element; its own `lang`, not an inherited one, is what locale
+  // `auto` resolves a document from (src/core/locale.ts).
+  const htmlElement = ((document as { childNodes?: Node[] }).childNodes ?? [])
+    .find((node): node is Element => isElement(node) && node.tagName.toLowerCase() === "html");
+  const htmlLang = htmlElement ? attrsOf(htmlElement).lang ?? null : null;
   return {
+    htmlLang,
     blocks, orderedBlocks, runs, uriRefs, scriptBearing, elementCount,
     figureIndex: figureDetail.index,
     figureIndexStructuralComplete: figureDetail.structuralComplete,
@@ -374,6 +390,20 @@ interface RawBlock extends Omit<BlockRecord, "authorId" | "blockSignature" | "fr
   sourceOrder: number;
   sourceIdentity: string;
   plainText: string;
+  /**
+   * The fragment's own text (not that of a nested source block) in document order, in pieces
+   * marked printed or not: a text node is printed when it has a laid-out box under a shown parent
+   * (visibility and opacity), or when it lies under the hidden in-flow original of a running
+   * element. `display: none` text is listed as not printed, so that every source run has a place.
+   * Absent on raw snapshots written before the field existed, which then count all of their text
+   * as printed, as before.
+   */
+  printSegments?: { text: string; printed: boolean }[];
+}
+
+/** Whitespace, soft hyphens and Paged.js's split hyphen (U+2011) never decide whether text printed. */
+export function printedKey(value: string): string {
+  return value.replace(/[\s\u00ad\u2011]+/gu, "");
 }
 
 /**
@@ -506,6 +536,23 @@ export const SNAPSHOT_SOURCE = `(() => {
     const sid = P.attr(el, "data-bl-sid");
     if (sid) marginCopiesBySid[sid] = (marginCopiesBySid[sid] || 0) + 1;
   }
+  // The same copies by the paginator's own mark, data-ref, which Paged.js puts on EVERY element and
+  // a clone keeps: a running element that is no source block (a <span> inside a heading) and every
+  // running element under --no-source-map carry no source id, so only data-ref ties the margin copy
+  // to its hidden in-flow original. Text under such an original is printed — in the margins.
+  const marginRefs = new Set();
+  for (const page of pagesEls) for (const el of P.all(page, ".pagedjs_margin [data-ref]")) {
+    if (!inFlow(el)) marginRefs.add(P.attr(el, "data-ref"));
+  }
+  const runningCache = new Map();
+  const printsInMargin = (el) => {
+    if (!el || P.nodeType(el) !== 1) return false;
+    if (runningCache.has(el)) return runningCache.get(el);
+    const ref = P.attr(el, "data-ref");
+    const value = (ref !== null && marginRefs.has(ref)) || printsInMargin(P.parent(el));
+    runningCache.set(el, value);
+    return value;
+  };
   const fragments = [];
   const bySidCount = {};
   for (const page of pagesEls) for (const el of P.all(page, SOURCE_BLOCK_SELECTOR)) {
@@ -520,20 +567,48 @@ export const SNAPSHOT_SOURCE = `(() => {
   const blocks = [];
   const textLines = [];
   const fonts = new Set();
+  // The text nodes under an element that can have a box: a display: none subtree has none, and
+  // neither has a script or a style sheet. Visibility is NOT decided here, because it inherits and
+  // can be overridden: p { visibility: hidden } span { visibility: visible } prints the span, and
+  // skipping the hidden paragraph's subtree lost it. Each caller asks shown() of a node's parent.
   const textNodes = (root) => {
     const out = [];
     const visit = (node) => {
       for (const child of P.children(node)) {
         if (child.nodeType === 3) { if ((P.text(child) || "").trim()) out.push(child); continue; }
         if (child.nodeType === 1 && !/^(SCRIPT|STYLE)$/u.test(child.tagName)) {
-          const childStyle = P.style(child, null);
-          if (childStyle.display === "none" || childStyle.visibility === "hidden") continue;
+          if (P.style(child, null).display === "none") continue;
           visit(child);
         }
       }
     };
     visit(root);
     return out;
+  };
+  // Whether an element's own text and paint can be seen: its computed visibility (inherited, so a
+  // visible child of a hidden parent is shown) and no opacity: 0 on it or on an ancestor (opacity
+  // is not inherited, so the ancestors are asked; memoised per element).
+  const fadedCache = new Map();
+  const faded = (el) => {
+    if (!el || P.nodeType(el) !== 1) return false;
+    if (fadedCache.has(el)) return fadedCache.get(el);
+    const value = number(P.style(el, null).opacity, 1) <= 0 || faded(P.parent(el));
+    fadedCache.set(el, value);
+    return value;
+  };
+  // Whether an element strictly between a text node and the block it is measured for has
+  // visibility: hidden or collapse.
+  const hiddenBetween = (node, el) => {
+    for (let at = P.parent(node); at && at !== el && P.nodeType(at) === 1; at = P.parent(at)) {
+      const visibility = P.style(at, null).visibility;
+      if (visibility === "hidden" || visibility === "collapse") return true;
+    }
+    return false;
+  };
+  const shown = (el) => {
+    if (!el || P.nodeType(el) !== 1) return false;
+    const st = P.style(el, null);
+    return st.visibility !== "hidden" && st.visibility !== "collapse" && !faded(el);
   };
   // The natural space of a block: the advance of one U+0020 in its own computed font, plus its
   // letter-spacing, scaled by its effective CSS zoom. It used to be read from the block's FIRST
@@ -628,21 +703,250 @@ export const SNAPSHOT_SOURCE = `(() => {
   // element, a <span style="display: block">). A line is a record's own (TextLine.ownText) when
   // some text on it has that record as its container — the fact the fragmentation rules need,
   // recorded here because a line box shared with floats on both sides cannot be told from theirs
-  // by geometry. An unrecorded float, positioned box or inline-block is transparent: its text is in
-  // the run of the container around it. An unrecorded in-flow block owns its text: its splits are
-  // not judged, and no record is judged on its lines.
+  // by geometry. An unrecorded float, positioned box or atomic inline (inline-block, inline-flex,
+  // inline-grid, inline-table) is transparent: its text is in the run of the container around it,
+  // and so is the text of any block INSIDE an unrecorded atomic inline — the children of an
+  // inline-flex or inline-grid are blockified, and taking the first one as the container made a
+  // flex badge's line nobody's own. An unrecorded in-flow block outside any atomic inline owns its
+  // text: its splits are not judged, and no record is judged on its lines.
+  const ATOMIC_INLINE_DISPLAY = /^inline-(block|flex|grid|table)$/u;
   const containerOf = (node) => {
+    // The nearest unrecorded in-flow block seen since the last atomic inline on the way up.
+    let pending = null;
     for (let at = P.parent(node); at && P.nodeType(at) === 1; at = P.parent(at)) {
       const style = P.style(at, null);
       const display = style.display;
       if (display === "contents" || display === "inline") continue;
-      if (P.closest(at, SOURCE_BLOCK_SELECTOR) === at) return at;
+      if (P.closest(at, SOURCE_BLOCK_SELECTOR) === at) return pending || at;
+      if (ATOMIC_INLINE_DISPLAY.test(display)) { pending = null; continue; }
       const inFlowBlock = !/^inline/u.test(display) && (style.float || style.cssFloat || "none") === "none"
         && style.position !== "absolute" && style.position !== "fixed";
-      if (inFlowBlock) return at;
+      if (inFlowBlock && pending === null) pending = at;
     }
+    return pending;
+  };
+  // Whether a text node sits under an absolutely or fixed positioned element inside the record
+  // (TextLine.outOfFlow): such text lies where the author put it, not in the record's run of lines,
+  // so Paged.js never lays it into an overflow column on its own — a visually-hidden label at
+  // left: -10000px, an off-canvas toast. The record itself being positioned does not count: its
+  // lines are its own flow.
+  const outOfFlowWithin = (node, el) => {
+    for (let at = P.parent(node); at && at !== el && P.nodeType(at) === 1; at = P.parent(at)) {
+      const position = P.style(at, null).position;
+      if (position === "absolute" || position === "fixed") return true;
+    }
+    return false;
+  };
+  // AUTHOR CLIPPING (TextLine.clipped, BlockRecord.clipped, SvgRecord.clipped). What lies entirely
+  // outside the clip region of the elements that clip it — inside the page's content area, never
+  // Paged.js's own page boxes around it — is not painted because its author clipped it: a carousel
+  // card beyond the right edge of an overflow: hidden track or outside a clip-path window, a 1 px
+  // visually-hidden wrapper. Paged.js's overflow column is clipped by the sheet, outside the content
+  // area, and a clipping element Paged.js fragmented into that column has a box spanning both
+  // columns (the browser's bounding box of its fragments), so its content there is never taken for
+  // clipped. The clip region of an element, measured (Chrome, re-audit seven):
+  //   - overflow-x / overflow-y other than visible clip THAT AXIS to the padding box; the other
+  //     axis stays unbounded (hidden, auto and scroll compute a visible other axis to auto, so only
+  //     clip leaves one axis open: overflow-y: clip clipped both axes before);
+  //   - clip-path inset() — what xywh() and rect() compute to as well — clips to its window, its
+  //     offsets in px, % of the reference box or calc() of the two, the reference box the border box
+  //     unless the value names padding-box, content-box or margin-box; a rounded corner is ignored;
+  //     a bare box keyword clips to that box; a polygon() whose points form an axis-aligned
+  //     rectangle clips to it. The whole box of a track clipped to a window took a card outside
+  //     the window but inside the box for content Paged.js lost: exit 4 on a clean report;
+  //   - clip: rect() clips to its rectangle, auto edges at the border box;
+  //   - paint containment clips to the padding box.
+  // Any other clip-path (circle(), ellipse(), another polygon(), path(), url()) or a clip-path on a
+  // transformed element cannot be computed here: it clips EVERYTHING under the element. Nothing
+  // painted under it is then taken for lost content (fail toward silence: what it shows cannot be
+  // told).
+  // CONTAINING BLOCKS. clip-path and paint containment clip every descendant. Overflow and clip
+  // clip only what their containing-block chain passes through: an absolutely positioned element
+  // escapes the overflow of every ancestor below its containing block (the nearest ancestor that
+  // is positioned, transformed, filtered or contains layout or paint, content-visibility: auto or
+  // hidden included), a fixed one of every ancestor below one that is transformed, filtered or
+  // contains layout or paint (CSS 2 §11.1.1).
+  // An escaped note beside the page was recorded as clipped and excluded instead of declined.
+  // A property this misses that makes a containing block leaves the element escaped: excluded as
+  // positioned when its in-flow anchor printed whole, declined otherwise, never claimed lost
+  // (src/rules/placement.ts, POSITIONED OFF THE PAGE).
+  // The region is a rectangle { x, y, right, bottom }, an unbounded axis at ±Infinity; null when
+  // nothing clips; an empty one clips everything.
+  const NO_REGION = { x: 0, y: 0, right: 0, bottom: 0 };
+  const intersect = (a, b) => a === null ? b : b === null ? a : { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y),
+    right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) };
+  const overflowClips = (value) => !!value && value !== "visible";
+  // content-visibility: auto or hidden gives the element layout and paint containment (CSS
+  // Containment 2 §4) without showing in its computed contain: a card with content-visibility: auto
+  // contains and clips the popover its author set beside it; missed, the escaped popover was
+  // declined and an ordinary document ended with exit 4 (hunt nine).
+  const containsByVisibility = (style) => /^(auto|hidden)$/u.test(style.contentVisibility || "");
+  const containsPaint = (style) => /paint|strict|content/u.test(style.contain || "") || containsByVisibility(style);
+  // Whether an element clips its content at all (any axis, clip-path, clip or paint containment).
+  const clipsContent = (style) => overflowClips(style.overflowX) || overflowClips(style.overflowY)
+    || effect(style.clipPath)
+    || ((style.position === "absolute" || style.position === "fixed") && !!style.clip && style.clip !== "auto")
+    || containsPaint(style);
+  const containsFixed = (style) => effect(style.transform) || effect(style.translate) || effect(style.rotate)
+    || effect(style.scale) || effect(style.perspective) || effect(style.filter) || effect(style.backdropFilter)
+    || /layout|paint|strict|content/u.test(style.contain || "") || containsByVisibility(style)
+    || /transform|perspective|filter/u.test(style.willChange || "")
+    || (!!style.containerType && style.containerType !== "normal");
+  const containsAbsolute = (style) => (!!style.position && style.position !== "static") || containsFixed(style);
+  const modeOf = (style) => style.position === "absolute" ? "absolute" : style.position === "fixed" ? "fixed" : "flow";
+  // Splits a CSS value at top-level spaces (or commas), keeping calc(...) whole.
+  const splitTopLevel = (text, comma) => {
+    const out = [];
+    let depth = 0, current = "";
+    for (const ch of text) {
+      if (ch === "(") depth += 1;
+      if (ch === ")") depth -= 1;
+      if (depth === 0 && (ch === " " || (comma && ch === ","))) { if (current) out.push(current); current = ""; continue; }
+      current += ch;
+    }
+    if (current) out.push(current);
+    return out;
+  };
+  // A computed length: px, a percentage of basis, or calc() of terms that are; null otherwise.
+  const resolveLength = (token, basis) => {
+    const term = (t) => {
+      if (/^-?[0-9.]+(e[-+]?[0-9]+)?px$/u.test(t)) return parseFloat(t);
+      if (/^-?[0-9.]+(e[-+]?[0-9]+)?%$/u.test(t)) return parseFloat(t) / 100 * basis;
+      if (t === "0") return 0;
+      return null;
+    };
+    if (P.startsWith(token, "calc(") && token.endsWith(")")) {
+      const parts = splitTopLevel(token.slice(5, -1), false);
+      let sum = 0, sign = 1;
+      for (let i = 0; i < parts.length; i += 1) {
+        if (i % 2 === 1) { if (parts[i] === "+") sign = 1; else if (parts[i] === "-") sign = -1; else return null; continue; }
+        const value = term(parts[i]);
+        if (value === null) return null;
+        sum += sign * value;
+      }
+      return parts.length % 2 === 1 ? sum : null;
+    }
+    return term(token);
+  };
+  // The reference box of a clip-path: the border box, or the box its keyword names.
+  const referenceBox = (b, style, keyword) => {
+    const side = (name) => number(style[name], 0);
+    const border = { x: b.x, y: b.y, right: b.x + b.width, bottom: b.y + b.height };
+    if (keyword === "" || keyword === "border-box" || keyword === "fill-box" || keyword === "stroke-box" || keyword === "view-box") return border;
+    if (keyword === "margin-box") return { x: border.x - side("marginLeft"), y: border.y - side("marginTop"),
+      right: border.right + side("marginRight"), bottom: border.bottom + side("marginBottom") };
+    const padding = { x: border.x + side("borderLeftWidth"), y: border.y + side("borderTopWidth"),
+      right: border.right - side("borderRightWidth"), bottom: border.bottom - side("borderBottomWidth") };
+    if (keyword === "padding-box") return padding;
+    if (keyword === "content-box") return { x: padding.x + side("paddingLeft"), y: padding.y + side("paddingTop"),
+      right: padding.right - side("paddingRight"), bottom: padding.bottom - side("paddingBottom") };
     return null;
   };
+  const BOX_KEYWORDS = ["border-box", "padding-box", "content-box", "margin-box", "fill-box", "stroke-box", "view-box"];
+  // The clip region of a clip-path, or NO_REGION when it cannot be computed (clips everything).
+  const clipPathRegion = (el, style) => {
+    const value = String(style.clipPath).trim();
+    if (effect(style.transform) || effect(style.translate) || effect(style.rotate) || effect(style.scale)) return NO_REGION;
+    const b = P.rect(el);
+    if (BOX_KEYWORDS.includes(value)) return referenceBox(b, style, value) || NO_REGION;
+    const open = value.indexOf("(");
+    if (open < 0) return NO_REGION;
+    const name = value.slice(0, open);
+    let depth = 0, close = -1;
+    for (let i = open; i < value.length; i += 1) {
+      if (value[i] === "(") depth += 1;
+      if (value[i] === ")") { depth -= 1; if (depth === 0) { close = i; break; } }
+    }
+    if (close < 0) return NO_REGION;
+    const keyword = value.slice(close + 1).trim();
+    const ref = referenceBox(b, style, keyword);
+    if (ref === null) return NO_REGION;
+    const width = ref.right - ref.x, height = ref.bottom - ref.y;
+    const inner = value.slice(open + 1, close);
+    if (name === "inset") {
+      const tokens = splitTopLevel(inner, false);
+      const at = tokens.indexOf("round");
+      const offsets = at < 0 ? tokens : tokens.slice(0, at);
+      if (offsets.length < 1 || offsets.length > 4) return NO_REGION;
+      const [t, r = t, bt = t, l = r] = offsets;
+      const top = resolveLength(t, height), right = resolveLength(r, width), bottom = resolveLength(bt, height), left = resolveLength(l, width);
+      if (top === null || right === null || bottom === null || left === null) return NO_REGION;
+      return { x: ref.x + left, y: ref.y + top, right: ref.right - right, bottom: ref.bottom - bottom };
+    }
+    if (name === "polygon") {
+      const points = splitTopLevel(inner, true).map((part) => part.trim()).filter(Boolean);
+      if (points[0] === "nonzero" || points[0] === "evenodd") points.shift();
+      const xy = [];
+      for (let i = 0; i + 1 < points.length; i += 2) {
+        const px = resolveLength(points[i], width), py = resolveLength(points[i + 1], height);
+        if (px === null || py === null) return NO_REGION;
+        xy.push([ref.x + px, ref.y + py]);
+      }
+      if (xy.length * 2 !== points.length || xy.length < 3) return NO_REGION;
+      const xs = [...new Set(xy.map((p) => p[0]))], ys = [...new Set(xy.map((p) => p[1]))];
+      // Only an axis-aligned rectangle is computed: every edge horizontal or vertical, two x and two y.
+      const aligned = xy.every((p, i) => { const q = xy[(i + 1) % xy.length]; return p[0] === q[0] || p[1] === q[1]; });
+      if (xs.length !== 2 || ys.length !== 2 || !aligned) return NO_REGION;
+      return { x: Math.min(...xs), y: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+    }
+    return NO_REGION;
+  };
+  // The region of a clip: rect(top, right, bottom, left) from the border box's top-left corner.
+  const clipPropertyRegion = (el, style) => {
+    const value = String(style.clip).trim();
+    if (!P.startsWith(value, "rect(") || !value.endsWith(")")) return NO_REGION;
+    const parts = splitTopLevel(value.slice(5, -1), true).map((part) => part.trim()).filter(Boolean);
+    const b = P.rect(el);
+    if (parts.length !== 4) return NO_REGION;
+    const at = (token, fallback) => token === "auto" ? fallback : resolveLength(token, 0);
+    const top = at(parts[0], 0), right = at(parts[1], b.width), bottom = at(parts[2], b.height), left = at(parts[3], 0);
+    if (top === null || right === null || bottom === null || left === null) return NO_REGION;
+    return { x: b.x + left, y: b.y + top, right: b.x + right, bottom: b.y + bottom };
+  };
+  // What an element clips of a box that reaches it in the given mode: whether the element contains
+  // that box (the containing-block chain passes through it) decides whether its overflow and clip
+  // apply; its clip-path and paint containment apply either way.
+  const ownClip = (el, style, contained) => {
+    let region = null;
+    if (contained) {
+      const clipX = overflowClips(style.overflowX), clipY = overflowClips(style.overflowY);
+      if (clipX || clipY) {
+        const pad = referenceBox(P.rect(el), style, "padding-box");
+        region = intersect(region, { x: clipX ? pad.x : -Infinity, right: clipX ? pad.right : Infinity,
+          y: clipY ? pad.y : -Infinity, bottom: clipY ? pad.bottom : Infinity });
+      }
+      if ((style.position === "absolute" || style.position === "fixed") && !!style.clip && style.clip !== "auto") {
+        region = intersect(region, clipPropertyRegion(el, style));
+      }
+    }
+    if (effect(style.clipPath)) region = intersect(region, clipPathRegion(el, style));
+    if (containsPaint(style)) region = intersect(region, referenceBox(P.rect(el), style, "padding-box"));
+    return region;
+  };
+  // The clip region of every clipping element from el up to the content area, for a box that
+  // reaches el in mode "flow" (in el's flow: el contains it), "absolute" or "fixed" (positioned, its
+  // containing block not reached yet).
+  const clipMemo = new Map();
+  const clipAbove = (el, mode) => {
+    if (!el || P.nodeType(el) !== 1) return null;
+    const area = P.closest(el, PAGE_AREA_SELECTOR);
+    if (area === null || area === el) return null;
+    let memo = clipMemo.get(el);
+    if (!memo) { memo = {}; clipMemo.set(el, memo); }
+    if (Object.prototype.hasOwnProperty.call(memo, mode)) return memo[mode];
+    const style = P.style(el, null);
+    const contained = mode === "flow" || (mode === "absolute" ? containsAbsolute(style) : containsFixed(style));
+    const region = intersect(ownClip(el, style, contained), clipAbove(P.parent(el), contained ? modeOf(style) : mode));
+    memo[mode] = region;
+    return region;
+  };
+  // The clip region of a text node (in its parent's flow) and of an element's own box.
+  const clipOfText = (node) => clipAbove(P.parent(node), "flow");
+  const clipOfBox = (el) => clipAbove(P.parent(el), modeOf(P.style(el, null)));
+  // Whether a rectangle lies entirely outside a clip rectangle (touching counts as outside: no
+  // area of it is painted). An empty clip rectangle clips everything.
+  const outsideClip = (r, clip) => clip !== null && (clip.right <= clip.x || clip.bottom <= clip.y
+    || r.x >= clip.right || r.x + r.width <= clip.x || r.y >= clip.bottom || r.y + r.height <= clip.y);
   // Whitespace that collapses to one space where the text node's white-space collapses it.
   const COLLAPSING_WHITE_SPACE = { normal: true, nowrap: true };
   const linesFor = (el, justify, blockWordSpacing, blockFacts) => {
@@ -652,9 +956,93 @@ export const SNAPSHOT_SOURCE = `(() => {
     // spacing and zoom are the block's (so no <code>, <em> or spaced <span> contributes), separated
     // only by collapsible whitespace (so no &nbsp;, no preserved double space).
     const sampleWords = [];
+    // Whether each text node printed: a laid-out box and a shown parent (see printSegmentsOf).
+    const printed = new Map();
+    // Text inside an atomic inline — an unrecorded inline-block, inline-flex, inline-grid or
+    // inline-table such as a badge or a <kbd> key cap — sits on the line box around it, but its own
+    // top is offset by the element's padding, font size and vertical-align, so grouping it by top
+    // edge made it a "line" of its own. Measured: a "(5)" badge mid-line, a round "4a" legend badge
+    // before a one-line caption and an "Esc" key cap at the end of a full line each became the
+    // paragraph's closing line for type/short-last-line (5 of 28 findings on real products). Such
+    // text is grouped after the other text, with the line whose glyph band the atomic element's box
+    // overlaps most, by at least half of the smaller of the two heights; it widens that line and
+    // never moves its top or bottom. Any overlap was not enough: under tight leading a badge alone
+    // on the next line touches the band above. Without such a line (a line box holding nothing but
+    // atomic inlines) it forms a line, as before. For word spacing the atomic element is ONE word,
+    // its border box, on the line it joined: its inner words sit in their own band and were lost,
+    // and the gap across the whole badge read as one wide space in justified text.
+    const deferred = [];
+    // A text rectangle joins a line only when it is level with it (top edges within 0.5 px) and less
+    // than one overflow-column gap (${OVERFLOW_COLUMN_MIN_GAP_PX} px, src/rules/placement.ts) away
+    // from it horizontally. Grouping by the top edge alone merged a printed line with a continuation
+    // Paged.js left in the overflow column on the same baseline into one line touching the page, so
+    // a record that did not print whole passed as printed; and a visually-hidden label at
+    // left: -10000px level with a line widened that line and lost its outOfFlow mark. No line of a
+    // real document has such a gap. Positioned text NEAR a line joins it whichever side of the flow
+    // it is on: a footnote marker set position: absolute at its static place after the last word is
+    // part of that line, and kept apart it became a line of its own level with it, which the line
+    // counts of layout/widow and type/short-last-line took for a second line. A line is out of the
+    // flow (TextLine.outOfFlow) only when every text on it is. The distance is taken from the
+    // line's text in flow (fx..fright; all its text while it has none), so positioned text it took
+    // in never bridges it to a tail in the overflow column: a margin note set beside the page level
+    // with a printed line would otherwise reach within one gap of a tail on that baseline.
+    const joins = (g, r) => Math.abs(g.y - r.y) <= 0.5
+      && r.x - g.fright < ${OVERFLOW_COLUMN_MIN_GAP_PX} && g.fx - (r.x + r.width) < ${OVERFLOW_COLUMN_MIN_GAP_PX};
+    const newLine = (r) => ({ x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, fx: r.x, fright: r.x + r.width,
+      words: [], visible: false, own: false, inFlow: false, clipped: true });
+    // Widens a line by a rectangle; its flow extent by a rectangle in flow, which replaces the
+    // extent of positioned text the line held alone until then.
+    const widen = (entry, r, inFlow) => {
+      entry.x = Math.min(entry.x, r.x); entry.right = Math.max(entry.right, r.x + r.width);
+      if (inFlow && !entry.inFlow) { entry.fx = r.x; entry.fright = r.x + r.width; }
+      else if (inFlow || !entry.inFlow) { entry.fx = Math.min(entry.fx, r.x); entry.fright = Math.max(entry.fright, r.x + r.width); }
+      if (inFlow) entry.inFlow = true;
+    };
+    // Puts a text rectangle on the line it joins, or on a new one. A line is clipped by its author
+    // (TextLine.clipped) only when every text on it is (AUTHOR CLIPPING, above).
+    const place = (r, visible, own, inFlow, clipped) => {
+      // The nearest line it joins, measured from that line's text in flow.
+      let existing = null, nearest = Infinity;
+      for (const g of groups) {
+        const distance = Math.max(0, r.x - g.fright, g.fx - (r.x + r.width));
+        if (joins(g, r) && distance < nearest) { existing = g; nearest = distance; }
+      }
+      const entry = existing || newLine(r);
+      if (visible) entry.visible = true;
+      if (own) entry.own = true;
+      if (!clipped) entry.clipped = false;
+      widen(entry, r, inFlow);
+      entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height);
+      if (!existing) groups.push(entry);
+    };
+    // Positioned text is placed after the text in flow, on the nearest line it joins: it joins a
+    // line by that line's text in flow, and two positioned rectangles ahead of the flow in document
+    // order never widen a line into a bridge to a tail in the overflow column, as they did when
+    // lines were formed in document order (sixth audit round).
+    const positioned = [];
+    const atomBoxes = new Map();
+    const ATOMIC_INLINE = /^inline-(block|flex|grid|table)$/u;
+    const atomOf = (node) => {
+      let atom = null;
+      for (let at = P.parent(node); at && at !== el && P.nodeType(at) === 1; at = P.parent(at)) {
+        if (P.closest(at, SOURCE_BLOCK_SELECTOR) === at) break;
+        if (ATOMIC_INLINE.test(P.style(at, null).display || "")) atom = at;
+      }
+      return atom;
+    };
+    // Whether the atomic inline, or an element between it and the text node, clips that text.
+    const atomClips = (node, atom) => {
+      for (let at = P.parent(node); at && P.nodeType(at) === 1; at = P.parent(at)) {
+        if (clipsContent(P.style(at, null))) return true;
+        if (at === atom) break;
+      }
+      return false;
+    };
     for (const node of textNodes(el)) {
       const value = P.text(node) || "";
       const own = containerOf(node) === el;
+      const atom = atomOf(node);
+      const inFlow = !outOfFlowWithin(node, el);
       // Text set with a word-spacing of its own — an inline element's, not the block's — was
       // widened by the author on purpose. Its gaps are not judged: each of its line pieces is one
       // unit in the word boxes, so no gap falls inside it (the block-level rule already leaves a
@@ -664,17 +1052,23 @@ export const SNAPSHOT_SOURCE = `(() => {
       // element, not from the block, because a hidden block may hold a visible descendant
       // (p { visibility: hidden } span { visibility: visible } prints the span).
       const parentStyle = P.style(P.parent(node), null);
-      const nodeVisible = (parentStyle && parentStyle.visibility) !== "hidden";
+      const nodeVisible = shown(P.parent(node));
+      // Hidden text inside a hidden descendant forms no line, as before: a visibility: hidden span
+      // makes no visible line box of its own. Hidden because the block itself is hidden, it forms
+      // an invisible line (TextLine.visible false); shown again inside a hidden descendant, a line.
+      if (!nodeVisible && hiddenBetween(node, el)) { printed.set(node, false); continue; }
+      let laidOut = false;
       for (const r of P.range(node)) {
         if (r.width <= 0 || r.height <= 0) continue;
-        const existing = groups.find((g) => Math.abs(g.y - r.y) <= 0.5);
-        const entry = existing || { x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, words: [], visible: false, own: false };
-        if (nodeVisible) entry.visible = true;
-        if (own) entry.own = true;
-        entry.x = Math.min(entry.x, r.x); entry.right = Math.max(entry.right, r.x + r.width);
-        entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height);
-        if (!existing) groups.push(entry);
+        laidOut = true;
+        const clipped = outsideClip(r, clipOfText(node));
+        if (atom) { deferred.push({ r, atom, atomClips: atomClips(node, atom), visible: nodeVisible, own, inFlow, clipped }); continue; }
+        if (!inFlow) { positioned.push({ r, visible: nodeVisible, own, clipped }); continue; }
+        place(r, nodeVisible, own, true, clipped);
       }
+      printed.set(node, laidOut && nodeVisible);
+      // An atomic inline's words are one unit: its border box, added once it has a line.
+      if (atom) continue;
       if (ownSpacing) {
         for (const r of P.range(node)) {
           if (r.width > 0 && r.height > 0) words.push({ text: value.trim(), x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height) });
@@ -698,8 +1092,61 @@ export const SNAPSHOT_SOURCE = `(() => {
         }
       }
     }
+    // Atomic inlines find their line among the lines formed by text (hosts), never among the
+    // lines other atomic inlines formed. Those in flow do so BEFORE positioned text is placed, and
+    // only among lines in flow: a positioned line on their baseline bridged an inline-block left in
+    // the overflow column to the page, and the lost tail became one in-flow line touching it
+    // (re-audit seven). Atomic inlines out of the flow follow the positioned text, as it does.
+    const atomLines = new Set();
+    const lineOfAtom = new Map();
+    const settleAtoms = (items) => {
+      const hosts = groups.filter((g) => !atomLines.has(g));
+      for (const item of items) {
+        if (!atomBoxes.has(item.atom)) atomBoxes.set(item.atom, P.rect(item.atom));
+        const atomBox = atomBoxes.get(item.atom);
+        const top = atomBox.y, bottom = atomBox.y + atomBox.height;
+        // Where the atomic inline sits on its line is its own layout box, and its host line is
+        // chosen by that box. Its text can lie far from it — an image-replacement icon
+        // (direction: rtl; text-indent: -9999px; overflow: hidden) draws its glyphs ten thousand
+        // pixels to the side — and measured from those glyphs it found no host line and became a
+        // phantom line of its own (sixth audit round). The box stands in for the text's geometry
+        // only where the inline-block (or an element inside it) clips that text: glyphs it lets
+        // overflow are painted, and an 8 px inline-block whose visible text ran 120 px past it made
+        // a full closing line an 8 px runt (re-audit seven). An atomic inline whose box itself lies
+        // in the overflow column is still more than one gap from the lines on the page and joins
+        // none of them.
+        const outside = !(item.r.x < atomBox.x + atomBox.width && item.r.x + item.r.width > atomBox.x);
+        const r = outside && item.atomClips ? { x: atomBox.x, y: item.r.y, width: atomBox.width, height: item.r.height } : item.r;
+        let host = null, best = 0;
+        for (const g of hosts) {
+          if (atomBox.x - g.fright >= ${OVERFLOW_COLUMN_MIN_GAP_PX} || g.fx - (atomBox.x + atomBox.width) >= ${OVERFLOW_COLUMN_MIN_GAP_PX}) continue;
+          const overlap = Math.min(bottom, g.bottom) - Math.max(top, g.y);
+          const enough = overlap >= 0.5 * Math.min(atomBox.height, g.bottom - g.y);
+          if (overlap > 0 && enough && overlap > best) { best = overlap; host = g; }
+        }
+        const existing = host || groups.find((g) => joins(g, r));
+        const entry = existing || newLine(r);
+        if (item.visible) entry.visible = true;
+        if (item.own) entry.own = true;
+        if (!item.clipped) entry.clipped = false;
+        widen(entry, r, item.inFlow);
+        if (!host) { entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height); }
+        if (!existing) { groups.push(entry); atomLines.add(entry); }
+        if (!lineOfAtom.has(item.atom)) lineOfAtom.set(item.atom, entry);
+      }
+    };
+    settleAtoms(deferred.filter((item) => item.inFlow));
+    for (const item of positioned) place(item.r, item.visible, item.own, false, item.clipped);
+    settleAtoms(deferred.filter((item) => !item.inFlow));
+    if (justify) {
+      for (const [atom, line] of lineOfAtom) {
+        const b = atomBoxes.get(atom);
+        words.push({ text: (P.text(atom) || "").replace(/\\s+/gu, " ").trim(), x: round(b.x), y: round(b.y),
+          width: round(b.width), height: round(b.height), line });
+      }
+    }
     groups.sort((a, b) => a.y - b.y || a.x - b.x);
-    return { groups, words: justify ? words : null, sampleWords };
+    return { groups, words: justify ? words : null, sampleWords, printed };
   };
 
   // Paged.js 0.4.3 marks a hyphen at a page split by appending its glyph (U+2011 unless configured;
@@ -710,7 +1157,7 @@ export const SNAPSHOT_SOURCE = `(() => {
   // mark belongs to the nearest source block, never to a wrapper further out.
   const HYPHEN_GLYPH = "\\u2011";
   const boundaryHyphenOf = (el) => {
-    const nodes = textNodes(el);
+    const nodes = textNodes(el).filter((node) => shown(P.parent(node)));
     const last = nodes[nodes.length - 1];
     if (!last || !(P.text(last) || "").replace(/\\s+$/u, "").endsWith(HYPHEN_GLYPH)) return false;
     if (P.closest(P.parent(last), SOURCE_BLOCK_SELECTOR) !== el) return false;
@@ -719,6 +1166,150 @@ export const SNAPSHOT_SOURCE = `(() => {
       if (at === el) break;
     }
     return false;
+  };
+  // What a fragment paints besides text (Snapshot 8, BlockRecord.paint). A colour is fully
+  // transparent when its alpha is 0, whichever notation the browser serialises it in.
+  const transparent = (color) => !color || transparentPaint(color);
+  const INK_SELECTOR = "img,svg,canvas,video,iframe,object,embed,input,select,textarea,button,meter,progress,hr";
+  const decorationOf = (el, s) => {
+    const decoration = [];
+    // A box that is not shown paints nothing of its own: visibility: hidden (its children may still
+    // be shown, and are judged on their own) or opacity: 0 on it or an ancestor.
+    if (s.visibility === "hidden" || s.visibility === "collapse" || faded(el)) return decoration;
+    for (const side of ["Top", "Right", "Bottom", "Left"]) {
+      const style = s["border" + side + "Style"] || "none";
+      if (style !== "none" && style !== "hidden" && number(s["border" + side + "Width"], 0) > 0
+        && !transparent(s["border" + side + "Color"])) decoration.push("border-" + side.toLowerCase());
+    }
+    if (!transparent(s.backgroundColor)) decoration.push("background-color");
+    if ((s.backgroundImage || "none") !== "none") decoration.push("background-image");
+    if ((s.boxShadow || "none") !== "none") decoration.push("box-shadow");
+    if ((s.outlineStyle || "none") !== "none" && number(s.outlineWidth, 0) > 0 && !transparent(s.outlineColor)) {
+      decoration.push("outline");
+    }
+    decoration.sort();
+    return decoration;
+  };
+  const EMPTY_CONTENT = /^(?:none|normal|""|'')$/u;
+  const generatedContent = (el) => {
+    for (const pseudo of ["::before", "::after"]) {
+      const ps = P.style(el, pseudo);
+      if (!ps || EMPTY_CONTENT.test((ps.content || "none").trim()) || ps.display === "none") continue;
+      if (ps.visibility === "hidden" || ps.visibility === "collapse" || number(ps.opacity, 1) <= 0) continue;
+      return true;
+    }
+    return false;
+  };
+  const splitPart = (el) => P.hasAttr(el, "data-split-to") || P.hasAttr(el, "data-split-from");
+  const listMarker = (el, st) => st.display === "list-item" && !P.hasAttr(el, "data-split-from")
+    && ((st.listStyleType || "none") !== "none" || (st.listStyleImage || "none") !== "none");
+  // Everything else a fragment without a visible line can print: generated content (::before and
+  // ::after labels, icon-font glyphs), a list marker, and a descendant box that paints — a bar of a
+  // CSS chart, a background figure. A descendant that is itself a fragment of a box broken here
+  // (data-split-to/-from) does not count: an empty frame inside an empty frame is still empty.
+  // Counted only where no line is visible, the only case in which it decides anything.
+  const otherInk = (el, s) => {
+    let count = 0;
+    if (!faded(el) && s.visibility !== "hidden" && s.visibility !== "collapse") {
+      if (generatedContent(el)) count += 1;
+      if (listMarker(el, s)) count += 1;
+    }
+    const visit = (node) => {
+      for (const child of P.children(node)) {
+        if (P.nodeType(child) !== 1 || /^(SCRIPT|STYLE|TEMPLATE)$/u.test(child.tagName)) continue;
+        const cs = P.style(child, null);
+        if (cs.display === "none") continue;
+        const r = P.rect(child);
+        if (shown(child) && !splitPart(child) && (r.width > 0 || r.height > 0 || cs.display === "contents")) {
+          if ((r.width > 0 && r.height > 0 && decorationOf(child, cs).length > 0) || generatedContent(child) || listMarker(child, cs)) count += 1;
+        }
+        visit(child);
+      }
+    };
+    visit(el);
+    return count;
+  };
+  const paintOf = (el, s, holdsVisibleLine) => {
+    const decoration = decorationOf(el, s);
+    let inkElements = 0;
+    for (const ink of P.all(el, INK_SELECTOR)) {
+      const r = P.rect(ink);
+      if (r.width <= 0 || r.height <= 0) continue;
+      if (!shown(ink)) continue;
+      inkElements += 1;
+    }
+    if (!holdsVisibleLine) inkElements += otherInk(el, s);
+    return { decoration, inkElements };
+  };
+  // The text a fragment holds of its own — not that of a nested source block, which is that
+  // block's — in document order, each piece marked printed or not: printed when its text node was
+  // laid out under a shown parent (linesFor), or sits under the hidden in-flow original of a running
+  // element, whose copies print in the margins. Every own node is listed, display: none ones
+  // included, so that Node can place each source run at its position and tell a hidden duplicate
+  // from the printed one (see printedRunsOf in assembleSnapshot).
+  const printSegmentsOf = (el, printedByNode) => {
+    const segments = [];
+    const push = (text, printed) => {
+      const last = segments[segments.length - 1];
+      if (last && last.printed === printed) last.text += text;
+      else segments.push({ text, printed });
+    };
+    const visit = (node) => {
+      for (const child of P.children(node)) {
+        const type = P.nodeType(child);
+        if (type === 3) {
+          const text = P.text(child) || "";
+          if (!text.trim()) continue;
+          push(text, printedByNode.get(child) === true || printsInMargin(P.parent(child)));
+          continue;
+        }
+        if (type !== 1 || /^(SCRIPT|STYLE)$/u.test(child.tagName)) continue;
+        if (P.closest(child, SOURCE_BLOCK_SELECTOR) === child) continue;
+        visit(child);
+      }
+    };
+    visit(el);
+    return segments;
+  };
+  // Whether a word lies within a line's horizontal extent: two lines level with each other (a
+  // positioned label, residue in the overflow column) do not share their words.
+  const within = (w, line) => w.x >= line.x - 0.5 && w.x + w.width <= line.right + 0.5;
+  // Whether an ancestor of a record, inside its page's content area, is absolutely or fixed
+  // positioned (BlockRecord.outOfFlowAncestor): the record lies where its author put that ancestor
+  // — a visually-hidden block, an off-canvas panel — never in an overflow column on its own.
+  const outOfFlowAncestor = (el) => {
+    const area = P.closest(el, PAGE_AREA_SELECTOR);
+    for (let at = P.parent(el); at && at !== area && P.nodeType(at) === 1; at = P.parent(at)) {
+      const position = P.style(at, null).position;
+      if (position === "absolute" || position === "fixed") return true;
+    }
+    return false;
+  };
+  // The record an out-of-flow record hangs from in the flow (BlockRecord.inFlowAnchor): the nearest
+  // record above its outermost absolutely or fixed positioned ancestor-or-self inside the page's
+  // content area, by node key; null when none (it hangs from the content area itself); undefined
+  // for a record in the flow, and when the nearest source block above is no record of this page.
+  const keyByElement = new Map();
+  const anchored = [];
+  const inFlowAnchorOf = (el) => {
+    const area = P.closest(el, PAGE_AREA_SELECTOR);
+    let root = null;
+    for (let at = el; at && at !== area && P.nodeType(at) === 1; at = P.parent(at)) {
+      const position = P.style(at, null).position;
+      if (position === "absolute" || position === "fixed") root = at;
+    }
+    if (root === null) return undefined;
+    for (let at = P.parent(root); at && at !== area && P.nodeType(at) === 1; at = P.parent(at)) {
+      if (P.closest(at, SOURCE_BLOCK_SELECTOR) === at) return keyByElement.get(at);
+    }
+    return null;
+  };
+  // Whether a record lies entirely outside the clip rectangle of its ancestors (BlockRecord.clipped):
+  // its box or, without one of positive size (display: contents), every line of it clipped.
+  const clippedRecord = (el, groups) => {
+    const b = P.rect(el);
+    if (b.width > 0 && b.height > 0) return outsideClip(b, clipOfBox(el));
+    return groups.length > 0 && groups.every((line) => line.clipped);
   };
   fragments.forEach((item, sourceOrder) => {
     const { page, el, sid, sourceIdentity } = item;
@@ -741,7 +1332,8 @@ export const SNAPSHOT_SOURCE = `(() => {
         && !/justify/u.test(container.textAlignLast || "auto") && P.all(el, SOURCE_BLOCK_SELECTOR).length === 0
         && measured.groups.length > 0) {
       const last = measured.groups[measured.groups.length - 1];
-      const onLast = measured.sampleWords.filter((w) => Math.abs(w.y - last.y) <= 0.5).sort((a, b) => a.x - b.x);
+      const onLast = measured.sampleWords.filter((w) => Math.abs(w.y - last.y) <= 0.5 && within({ x: w.x, width: w.right - w.x }, last))
+        .sort((a, b) => a.x - b.x);
       for (let i = 1; i < onLast.length; i += 1) {
         // sepOk is false for the first word of a text node, so in left-to-right text no gap across
         // two nodes is sampled. Words are paired in visual order, so in right-to-left text one can
@@ -752,17 +1344,32 @@ export const SNAPSHOT_SOURCE = `(() => {
       }
     }
     const nodeKey = "bl:" + sourceIdentity + ":" + String(seenBySid[sourceIdentity] || 0);
+    keyByElement.set(el, nodeKey);
     const base = lineBaseBySid[sourceIdentity] || 0;
     measured.groups.forEach((line, local) => {
-      const lineWords = measured.words === null ? null : measured.words.filter((w) => Math.abs(w.y - line.y) <= 0.5);
+      let lineWords = null;
+      if (measured.words !== null) {
+        // Text words in document order, as before; an atomic inline's one box goes before the first
+        // word to its right, so that its gaps are measured to its edges and not across it.
+        lineWords = measured.words.filter((w) => !w.line && Math.abs(w.y - line.y) <= 0.5 && within(w, line));
+        for (const w of measured.words) {
+          if (w.line !== line) continue;
+          const word = { text: w.text, x: w.x, y: w.y, width: w.width, height: w.height };
+          const at = lineWords.findIndex((other) => other.x > w.x);
+          if (at < 0) lineWords.push(word); else lineWords.splice(at, 0, word);
+        }
+      }
       textLines.push({ blockKey: nodeKey, index: base + local,
         box: { x: round(line.x), y: round(line.y), width: round(line.right - line.x), height: round(line.bottom - line.y) },
-        visible: line.visible, ownText: line.own, width: round(line.right - line.x), wordBoxes: lineWords });
+        visible: line.visible, ownText: line.own, width: round(line.right - line.x), wordBoxes: lineWords,
+        ...(line.inFlow ? {} : { outOfFlow: true }), ...(line.clipped ? { clipped: true } : {}) });
     });
     lineBaseBySid[sourceIdentity] = base + measured.groups.length;
     fonts.add(s.fontFamily);
+    const plainText = P.text(el) || "";
     blocks.push({
-      nodeKey, sid, sourceIdentity, sourceOrder, plainText: (P.text(el) || "").replace(/\\s+/g, " ").trim(),
+      nodeKey, sid, sourceIdentity, sourceOrder, plainText: plainText.replace(/\\s+/g, " ").trim(),
+      printSegments: printSegmentsOf(el, measured.printed),
       page: pagesEls.indexOf(page) + 1, box: box(el), tag: el.tagName.toLowerCase(),
       classList: (P.attr(el, "class") || "").split(/\\s+/u).filter(Boolean), lineHeight,
       spaceWidth: 0, spaceFacts: facts,
@@ -773,11 +1380,20 @@ export const SNAPSHOT_SOURCE = `(() => {
         fontSize, lineHeight, lang: P.attr(el, "lang") || document.documentElement.lang || "" },
       display: s.display || "", marginCopies: sid ? (marginCopiesBySid[sid] || 0) : 0,
       float: s.float || s.cssFloat || "none", position: s.position || "static",
-      boundaryHyphen: boundaryHyphenOf(el),
+      ...(outOfFlowAncestor(el) ? { outOfFlowAncestor: true } : {}),
+      ...(clippedRecord(el, measured.groups) ? { clipped: true } : {}),
+      boundaryHyphen: boundaryHyphenOf(el), paint: paintOf(el, s, measured.groups.some((line) => line.visible)),
+      ...(P.painted(el) === null ? {} : { painted: P.painted(el) }),
       lines: measured.groups.map((_, i) => base + i), inertBreak: null,
     });
+    anchored.push([blocks[blocks.length - 1], el]);
     seenBySid[sourceIdentity] = (seenBySid[sourceIdentity] || 0) + 1;
   });
+  // After every record has its key: an anchor is an ancestor, keyed before its descendants anyway.
+  for (const [block, el] of anchored) {
+    const anchor = inFlowAnchorOf(el);
+    if (anchor !== undefined) block.inFlowAnchor = anchor;
+  }
   for (const block of blocks) {
     const facts = block.spaceFacts;
     delete block.spaceFacts;
@@ -825,11 +1441,12 @@ export const SNAPSHOT_SOURCE = `(() => {
     // no BlockRecord, but its visible Range boxes still consume the page and must prevent blank.
     const rectangles = [];
     for (const node of textNodes(content)) {
+      if (!shown(P.parent(node))) continue;
       for (const rect of P.range(node)) if (rect.width > 0 && rect.height > 0) rectangles.push(rect);
     }
     for (const el of P.all(content, "img,svg,canvas,video,table")) {
       const style = P.style(el, null);
-      if (style.display === "none" || style.visibility === "hidden") continue;
+      if (style.display === "none" || !shown(el)) continue;
       rectangles.push(box(el));
     }
     const measuredRects = rectangles.map((rect) => clipped(rect, cb)).filter(Boolean);
@@ -840,6 +1457,9 @@ export const SNAPSHOT_SOURCE = `(() => {
     return { pageNumber: index + 1, nodeKey: "page:" + (index + 1), epoch: 0,
       blank: measuredRects.length === 0 && pageBlocks.length === 0,
       isLast: index === pagesEls.length - 1, contentBox: cb, pageBox: box(page),
+      // The inline direction of the page's fragmentainer: its overflow column lies on the
+      // inline-end side, to the right in ltr and to the LEFT in rtl (PageRecord.direction).
+      direction: P.style(content, null).direction === "rtl" ? "rtl" : "ltr",
       marginBoxes: P.all(page, '[class*="pagedjs_margin"]').map(box),
       fill: { vertical: cb.height > 0 && last ? round((last[1] - cb.y) / cb.height) : 0,
         topGap: cb.height > 0 && first ? round((first[0] - cb.y) / cb.height) : 0,
@@ -848,6 +1468,19 @@ export const SNAPSHOT_SOURCE = `(() => {
       notMeasured: [] };
   });
 
+  // Whether an SVG root, or an element around it inside its page's content area, is absolutely or
+  // fixed positioned (SvgRecord.outOfFlowAncestor): a screen-only chart in a visually-hidden 1 px
+  // wrapper at left: -10000px lies where its author put it, and the wrapper's box does not hold
+  // the chart's viewport. An SVG outside the content area (a margin box) has none.
+  const svgOutOfFlow = (el) => {
+    const area = P.closest(el, PAGE_AREA_SELECTOR);
+    if (!area) return false;
+    for (let at = el; at && at !== area && P.nodeType(at) === 1; at = P.parent(at)) {
+      const position = P.style(at, null).position;
+      if (position === "absolute" || position === "fixed") return true;
+    }
+    return false;
+  };
   const svg = [];
   pagesEls.forEach((page, pageIndex) => P.all(page, "svg").forEach((el, i) => {
     // querySelectorAll reaches <text> inside <defs>, <symbol>, <clipPath> and <pattern>, under
@@ -1080,6 +1713,8 @@ export const SNAPSHOT_SOURCE = `(() => {
         : viewportUnsupported ? "env/svg-viewport-geometry-unsupported" : null,
       unreadableTargets, unsupportedTargets, notRenderedTargets,
       viewportScreen: box(el), overflow: svgStyle.overflow || "hidden",
+      ...(svgOutOfFlow(el) ? { outOfFlowAncestor: true } : {}),
+      ...(P.rect(el).width > 0 && P.rect(el).height > 0 && outsideClip(P.rect(el), clipOfBox(el)) ? { clipped: true } : {}),
       textTargetCount, textTargetsCapped: capped, texts, shapes: [], paths: [],
       inkPasses: { E: { count: 0, maskHash: "" }, S: { count: 0, maskHash: "" }, F: { count: 0, maskHash: "" } },
       inkCollected: false, inkStable: false });
@@ -1390,7 +2025,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     }
   }
   const mappedNodeKeys = new Set<string>();
-  const blocks: BlockRecord[] = input.raw.blocks.map(({ sourceOrder: _sourceOrder, sourceIdentity, plainText, ...raw }) => {
+  const blocks: BlockRecord[] = input.raw.blocks.map(({ sourceOrder: _sourceOrder, sourceIdentity, plainText, printSegments: _printSegments, ...raw }) => {
     const sid = raw.sid ?? "";
     const fragmentIndex = seen.get(sourceIdentity) ?? 0;
     seen.set(sourceIdentity, fragmentIndex + 1);
@@ -1466,12 +2101,75 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
       }
     }
   }
+  // What each source block printed, over all of its fragments in order (RawBlock.printSegments),
+  // and which of its source runs that covers. The runs of a block are placed IN ORDER on its own
+  // text, each at the first occurrence after the one before (after `printedKey`), so of two
+  // identical runs the hidden one is excluded and the printed one kept — a containment test kept
+  // both or dropped both. A run placed on text that did not print (a span or paragraph the
+  // stylesheet hides with display: none, visibility: hidden or opacity: 0) is excluded like a run
+  // inside a <script>, `not-rendered:not-printed`. A run whose text the page does not hold at all —
+  // a footnote the paginator moved out of the block, text a script replaced — has no place and is
+  // measured, as before: absence is no evidence that the source text is hidden. The in-flow
+  // original of a running element with a source id (`marginCopies > 0`) prints in the margins.
+  const fragmentsByIdentity = new Map<string, RawBlock[]>();
+  for (const raw of input.raw.blocks) {
+    const list = fragmentsByIdentity.get(raw.sourceIdentity) ?? [];
+    list.push(raw);
+    fragmentsByIdentity.set(raw.sourceIdentity, list);
+  }
+  const identityBySourceIndex = new Map<number, string>();
+  if (!input.sourceMapInjection) {
+    for (const [identity, source] of fallbackSourceByIdentity) identityBySourceIndex.set(source.sourceBlockIndex, identity);
+  }
+  interface Placement { text: string; printed: boolean[]; cursor: number }
+  const placementByIdentity = new Map<string, Placement | null>();
+  const placementOf = (identity: string): Placement | null => {
+    if (placementByIdentity.has(identity)) return placementByIdentity.get(identity) ?? null;
+    const fragments = fragmentsByIdentity.get(identity) ?? [];
+    let placement: Placement | null = null;
+    if (!fragments.some((raw) => raw.marginCopies > 0) && fragments.some((raw) => raw.printSegments !== undefined)
+      && fragments.some((raw) => (raw.printSegments ?? []).some((segment) => !segment.printed))) {
+      placement = { text: "", printed: [], cursor: 0 };
+      for (const raw of fragments) {
+        for (const segment of raw.printSegments ?? [{ text: raw.plainText, printed: true }]) {
+          const key = printedKey(segment.text);
+          placement.text += key;
+          for (let i = 0; i < key.length; i += 1) placement.printed.push(segment.printed);
+        }
+      }
+    }
+    placementByIdentity.set(identity, placement);
+    return placement;
+  };
+  const UNLISTED_TEXT_REASONS = new Set(["not-rendered:script", "not-rendered:style", "not-rendered:template"]);
+  /** False only for a run placed on text that did not print. */
+  const runPrinted = (identity: string, text: string): boolean => {
+    const placement = placementOf(identity);
+    if (placement === null) return true;
+    const key = printedKey(text);
+    if (key.length === 0) return true;
+    const at = placement.text.indexOf(key, placement.cursor);
+    if (at < 0) return true;
+    placement.cursor = at + key.length;
+    return placement.printed.slice(at, at + key.length).some(Boolean);
+  };
   const textRuns: TextRun[] = input.sourceModel.runs.flatMap((run) => {
     const blockKeyValue = input.sourceMapInjection
       ? run.sid ? firstBlockBySid.get(run.sid) : undefined
       : firstBlockBySourceIndex.get(run.sourceBlockIndex);
     if (!blockKeyValue) return [];
     const { sid: _sid, sourceBlockIndex: _sourceBlockIndex, ...textRun } = run;
+    const identity = input.sourceMapInjection ? run.sid : identityBySourceIndex.get(run.sourceBlockIndex);
+    if (!textRun.excluded) {
+      if (identity && !runPrinted(identity, textRun.text)) {
+        return [{ ...textRun, excluded: true, excludeReason: "not-rendered:not-printed", blockKey: blockKeyValue }];
+      }
+    } else if (identity && !UNLISTED_TEXT_REASONS.has(textRun.excludeReason ?? "")) {
+      // Excluded by its tag, but present in the page's text (a <noscript>'s raw text, an SVG
+      // <title>): it takes its place, so that a later run is not placed on it. Script and style
+      // text is never listed by the collector and takes none.
+      runPrinted(identity, textRun.text);
+    }
     return [{ ...textRun, blockKey: blockKeyValue }];
   });
   // SVG identity is joined here, not in the page: `svgRootKey` hashes the canonicalised markup

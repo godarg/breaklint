@@ -23,6 +23,7 @@ export interface ActionInputs {
   chromePath: string;
   useProjectInstall: boolean;
   tarball: string;
+  annotations: boolean;
 }
 
 export function parseActionInputs(raw: string | undefined): ActionInputs;
@@ -46,4 +47,7 @@ export function summaryText(markdown: string, trailer: string, limit?: number): 
 export function shadowingPeers(cwd: string): { name: string; dir: string; version: string | null }[];
 export function main(): Promise<void>;
 export const REPORTER_MODULE: string;
-export function loadReporters(root: string): Promise<{ render(report: unknown, format: string, options?: { colour?: boolean }): string }>;
+export const PUBLIC_FORMAT_EXPORT: string;
+/** `render` is the installed breaklint's: before 0.12.0 it may throw or return undefined for `github`. */
+export function emitAnnotations(reporters: { render(report: unknown, format: string): unknown }, report: unknown): boolean;
+export function loadReporters(root: string): Promise<{ render(report: unknown, format: string, options?: { colour?: boolean; uncapped?: boolean }): string; source: "public" | "legacy" }>;

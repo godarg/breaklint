@@ -1,0 +1,26 @@
+<!doctype html>
+<!--
+  Synthetic. Two records under an absolutely positioned ancestor, both to the RIGHT of an ltr page,
+  on the inline-end side where Paged.js's overflow column lies: a paragraph inside a visually-hidden
+  wrapper (position: absolute; right: -10000px; 1 x 1 px, overflow: hidden) and a paragraph inside an
+  off-canvas panel whose own box touches the page. Neither is content Paged.js lost.
+
+  WHAT IT MUST KEEP. The paragraphs are not positioned themselves, so the lost-content gate asked
+  whether an off-page positioned record CONTAINED them: the 1 px wrapper contains no 168 px
+  paragraph and the panel touches the page, so both were claimed lost and an ordinary document
+  ended with exit 4 (fifth review round). The collector records the positioned ancestor
+  (BlockRecord.outOfFlowAncestor) and neither record is claimed lost.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>offscreen-block-child</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+.sr-only { position: absolute; right: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.panel { position: absolute; top: 40px; left: 500px; width: 2600px; }
+.panel p { margin-left: 2000px; width: 400px; }
+</style></head><body>
+<h1 id="title">Report</h1>
+<div class="sr-only" id="skip"><p id="skip-p">Skip to the summary of this report.</p></div>
+<p id="p1">An ordinary paragraph that prints on the page, with text enough to fill a line or two of the page so that it is a plain print document.</p>
+<div class="panel" id="panel"><p id="panel-p">An off-canvas panel whose own content lies far to the right of the page, as its author put it.</p></div>
+<p id="p2">A second ordinary paragraph that prints on the page.</p>
+</body></html>

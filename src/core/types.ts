@@ -10,6 +10,7 @@
  */
 
 import type {
+  BlockDecoration,
   BreakCauseCascadeHint,
   BreakCauseDeterminedBy,
   BreakCauseKind,
@@ -28,6 +29,7 @@ import type {
   Severity,
 } from "./enums.ts";
 import type { ConfigSource, EffectiveConfig, ProfileName } from "../config/contract.ts";
+import type { DocumentLocale } from "./locale.ts";
 
 /** CSS pixels, rounded to 0.01, in the screen coordinate system of the measuring instance. */
 export interface Box {
@@ -104,6 +106,22 @@ export interface TextLine {
   width: number;
   /** Always populated for justified blocks; measured at 4 221 bytes per page, so affordable. */
   wordBoxes: WordBox[] | null;
+  /**
+   * True when every text on this line sits under an absolutely or fixed positioned element inside
+   * the record (Snapshot 8, optional; absent means in flow or not recorded). Such text lies where
+   * its author put it — a visually-hidden label, an off-canvas toast — and never in an overflow
+   * column on its own, so the print witness does not judge it as a part of the record
+   * (src/rules/placement.ts, PRINTED WHOLE).
+   */
+  outOfFlow?: boolean;
+  /**
+   * True when every text on this line lies entirely outside the clip region of an element that
+   * clips it (Snapshot 8, optional; absent means not clipped or not recorded): overflow other than
+   * visible (per axis), a clip-path, a clip or paint containment on its element or an ancestor
+   * inside the page's content area (AUTHOR CLIPPING, src/measure/snapshot.ts). Its author clipped it — a carousel card beyond an overflow: hidden track — so the
+   * print witness does not judge it as a part of the record (src/rules/placement.ts).
+   */
+  clipped?: boolean;
 }
 
 export interface TextRun {
@@ -160,17 +178,78 @@ export interface BlockRecord {
   float: string;
   position: string;
   /**
+   * True when an ancestor of the element inside its page's content area is absolutely or fixed
+   * positioned (Snapshot 8, optional; absent means none or not recorded). Such a record lies where
+   * its author put that ancestor — a visually-hidden block, an off-canvas panel — and is never
+   * listed as content that printed nowhere (src/rules/placement.ts, LOST CONTENT).
+   */
+  outOfFlowAncestor?: boolean;
+  /**
+   * For a record out of the flow (absolutely or fixed positioned, or under such an ancestor): the
+   * node key of the record it hangs from in the flow — the nearest record above its outermost
+   * positioned ancestor-or-self, on the same page — or null when it hangs from the page's content
+   * area itself (Snapshot 8, optional; absent means in the flow or not recorded). When that anchor
+   * printed whole on the page, a record beside the page on its inline-end side lies where its author
+   * put it: Paged.js leaves positioned content in its overflow column only with the in-flow content
+   * it hangs from (src/rules/placement.ts, POSITIONED OFF THE PAGE).
+   */
+  inFlowAnchor?: string | null;
+  /**
+   * True when the element's box (without one, every line of it) lies entirely outside the clip
+   * region of an ancestor inside its page's content area that clips it: overflow other than visible
+   * (per axis, and only for an element whose containing-block chain passes through the ancestor), a
+   * clip-path, a clip or paint containment (Snapshot 8, optional; absent means not clipped or not
+   * recorded). Its author clipped it — a carousel card beyond the right edge of an overflow: hidden
+   * track — and it is never listed as content that printed nowhere (src/rules/placement.ts).
+   */
+  clipped?: boolean;
+  /**
    * Whether Paged.js marked a hyphen at a page split in this block's own inline content (Snapshot
    * 5): the block, or an inline element inside it that is not inside a nested source block,
    * carries `pagedjs_hyphen`. Paged.js marks the parent of the text node it cut, so the class alone
    * in `classList` misses a word cut inside `<em>`.
    */
   boundaryHyphen: boolean;
+  /**
+   * What this fragment paints besides text (Snapshot 8). Absent on Snapshot 5–7 and on hand-built
+   * snapshots; a rule that needs it declines such a block as `env/block-paint-unavailable`.
+   */
+  paint?: BlockPaint;
+  /**
+   * Whether the browser paints the element itself (Snapshot 8, optional): checkVisibility with
+   * visibility, content-visibility and opacity, an ancestor's opacity included. `false` for
+   * `visibility: hidden`, `opacity: 0` on it or an ancestor, and an element without a box of its
+   * own (display: contents), whose descendants are judged by its lines and `paint`. Absent when
+   * the browser cannot answer and on snapshots written before the field: unknown, never read as
+   * painted. Read by the print witness (src/rules/placement.ts).
+   */
+  painted?: boolean;
   /** Either populated, or `notMeasuredReason` says why not. Never silently empty. */
   lines: number[] | null;
   notMeasuredReason?: EnvId;
   /** Set when the source carried a forcing declaration the paginator did not act on. */
   inertBreak?: { side: "before" | "after"; cascadeHint: BreakCauseCascadeHint } | null;
+}
+
+/**
+ * Snapshot 8: what one block fragment paints besides its text, read from the fragment's computed
+ * style and its descendants on the same page. With the fragment's line boxes this says whether a
+ * fragment is an empty stub — a border, background or shadow with nothing in it.
+ */
+export interface BlockPaint {
+  /**
+   * The painted parts of the fragment's own box, sorted: a border side with a style other than
+   * `none`/`hidden`, a width above 0 and a colour that is not fully transparent; a background
+   * colour that is not fully transparent; a background image; a box shadow; an outline. Empty when
+   * the box itself paints nothing (padding alone is not painted).
+   */
+  decoration: BlockDecoration[];
+  /**
+   * Visible replaced, form or rule elements inside the fragment with a non-empty box: img, svg,
+   * canvas, video, iframe, object, embed, input, select, textarea, button, meter, progress, hr.
+   * Text is not counted here; it is in the fragment's line boxes.
+   */
+  inkElements: number;
 }
 
 export interface PageFill {
@@ -186,6 +265,13 @@ export interface PageFill {
 export interface PageRecord {
   /** Actual outer page rectangle in CSS screen coordinates, absent on legacy snapshots. */
   pageBox?: Box;
+  /**
+   * The computed inline direction of the page's fragmentainer (`.pagedjs_page_content`, Snapshot 8,
+   * optional). Paged.js lays its overflow column on the inline-end side: to the right of the page
+   * in `ltr`, to the LEFT in `rtl` (src/rules/placement.ts). Absent on snapshots written before the
+   * field: read as `ltr`, which is what every earlier build assumed.
+   */
+  direction?: "ltr" | "rtl";
   pageNumber: number;
   nodeKey: string;
   epoch: number;
@@ -273,6 +359,17 @@ export interface SvgRecord {
   viewportScreen: Box;
   /** Overflow on the SVG element itself; `visible` means the text is shown after all. */
   overflow: string;
+  /**
+   * True when the SVG root or an element around it inside its page's content area is absolutely or
+   * fixed positioned (Snapshot 8, optional; absent means none or not recorded): a screen-only chart
+   * in a visually-hidden wrapper lies where its author put it (src/rules/placement.ts).
+   */
+  outOfFlowAncestor?: boolean;
+  /**
+   * True when the SVG's viewport lies entirely outside the clip region of an ancestor inside its
+   * page's content area that clips it (Snapshot 8, optional; `BlockRecord.clipped`).
+   */
+  clipped?: boolean;
   textTargetCount: number;
   textTargetsCapped: boolean;
   /**
@@ -557,6 +654,13 @@ export interface Finding {
     keyType: KeyType;
     nodeKey: string;
     sid: string | null;
+    /**
+     * The collector's index of the record `nodeKey` names, not its rank among the printed pieces: a
+     * paragraph moved whole, its copy left beside the page as record 0, is judged on record 1. It
+     * stays raw because evidence binding finds the record by (sid, fragmentIndex) and target
+     * evaluations are unique per (sid, fragmentIndex); a printed rank would point at the copy.
+     * Never part of the fingerprint.
+     */
     fragmentIndex: number;
     boxScreen: Box | null;
     renderBox?: Box & { pageWidth: number; pageHeight: number; coordinateSystem: "css-page-top-left" };
@@ -631,7 +735,26 @@ export interface Evidence {
      */
     referenceDyMm: number;
   } | null;
-  overlayCheck: { styleViolations: number; rasterDiffPx: number; removed: boolean };
+  overlayCheck: {
+    styleViolations: number;
+    /**
+     * Pixels only the overlay explains: they differ from the baseline and from its second
+     * rasterisation. -1 when the pages are not comparable (page count or dimensions differ).
+     */
+    rasterDiffPx: number;
+    removed: boolean;
+    /**
+     * Report 6, optional. Marked against baseline before the noise check; present when the pixel
+     * comparison ran. Above `rasterDiffPx` when the rasteriser's own noise excused pixels. -1 when
+     * the pages are not comparable, as for `rasterDiffPx`.
+     */
+    unattributedDiffPx?: number;
+    /**
+     * Report 6, optional. Baseline against its second rasterisation; present when one was made.
+     * -1 when the two are not comparable, as for `rasterDiffPx`.
+     */
+    baselineSelfDiffPx?: number;
+  };
   bindsFinding: boolean;
   unplacedMarks?: { sid: string; side: "start" | "end"; reason: "fragment-outside-page" }[];
   /** Bytes actually written by this run. Absent on legacy/imported evidence. */
@@ -707,6 +830,12 @@ export interface DocumentSourceBinding {
 }
 
 export interface DocumentReport {
+  /**
+   * The language the type/ rules checked this document's text in (since 0.12.0; additive). Under
+   * locale `auto` it comes from the root `<html lang>`, else the de-DE fallback with a `note`.
+   * Absent when no snapshot was measured or the caller passed no locale to the engine.
+   */
+  locale?: DocumentLocale;
   fontIdentity?: DocumentFontIdentity;
   path: string;
   revision?: DocumentRevision;
@@ -747,6 +876,14 @@ export interface ReportEnvironment {
 
 export interface ReportConfig {
   contractVersion: 1;
+  /**
+   * The JSON configuration file the run read: `origin` "cli" for `--config`, "discovered" for the
+   * nearest `breaklint.config.json` between the working directory and the repository root; `path`
+   * is relative to the working directory and never names a directory outside it (otherwise the
+   * file name alone, with `redacted: true`). Null when no file was read. Absent in reports written
+   * before 0.12.0. Not part of `effective` or `fingerprint`.
+   */
+  file?: { path: string; origin: "cli" | "discovered"; redacted?: true } | null;
   fingerprint: string;
   profile: ProfileName;
   profileSource: ConfigSource;
@@ -762,6 +899,29 @@ export interface ReportConfig {
   network: { mode: NetworkMode; allowed: string[]; blocked: number };
 }
 
+/**
+ * One stated cause of the run's exit code (Report 6). `summary.exitReasons` lists every cause that
+ * contributes, strongest verdict first: the entries whose `verdict` equals `runVerdict` decided the
+ * exit code; later entries are causes that stand behind it (for example error findings under an
+ * exit-4 coverage shortfall) and decide the exit once the stronger cause is gone. Empty exactly
+ * when the run is clean.
+ */
+export interface ExitReason {
+  /** Stable machine code: `infrastructure/<event kind>`, `coverage/<cause>` or `gate/<severity>`. */
+  code: string;
+  /** The verdict this cause produces on its own. */
+  verdict: Exclude<RunVerdict, "clean">;
+  /** The exit code of that verdict. */
+  exitCode: 1 | 2 | 3 | 4;
+  ruleId: string | null;
+  document: string | null;
+  /** Events, unmeasured applicable candidates, unbound pages or gating findings behind the cause. */
+  count: number;
+  detail: string;
+  /** A reading hint, not a tested repair. */
+  hint: string;
+}
+
 export interface ReportSummary {
   error: number;
   warn: number;
@@ -769,10 +929,17 @@ export interface ReportSummary {
   experimental: number;
   suppressed: number;
   ambiguousGroups: number;
-  /** What moved the verdict — not what findings existed. Null when coverage or infra decided. */
+  /**
+   * The severity of the findings that reach the configured gate (`failOn`), whatever verdict
+   * decided the run. Since Report 6 it is set under `infrastructure` and `insufficient-coverage`
+   * too, so errors behind an exit 3 or 4 stay visible; `exitReasons` says which cause decided.
+   * Reports 4 and 5 set it only when the finding gate decided the verdict.
+   */
   gateTriggeredBy: "error" | "warn" | null;
-  /** What the finding gate *would* have said, had it been the deciding factor. */
+  /** What the finding gate *would* have said under `failOn: warn`. */
   gateCandidate: "error" | "warn" | null;
+  /** Report 6: every cause of the exit code, in verdict precedence. Absent on Reports 4 and 5. */
+  exitReasons?: ExitReason[];
 }
 
 export interface Report {
@@ -797,8 +964,11 @@ export interface Report {
   config: ReportConfig;
   documents: DocumentReport[];
   findings: Finding[];
-  /** Canonical, flattened positive/negative target decisions from documents. */
-  evaluations: TargetEvaluation[];
+  /**
+   * Legacy Reports 4 and 5 only: a byte-identical flattened copy of `documents[].evaluations`.
+   * Report 6 no longer writes it; read `documents[].evaluations` (see `reportEvaluations`).
+   */
+  evaluations?: TargetEvaluation[];
   summary: ReportSummary;
 }
 

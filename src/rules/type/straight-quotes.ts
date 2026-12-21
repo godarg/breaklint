@@ -1,7 +1,8 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import { makeFinding, sourceOf, targetEvaluation } from "../shared.ts";
-import { isExcludedRun, pageOfBlock } from "./shared-type.ts";
+import { exclusionReason, pageOfBlock, runBlockKey } from "./shared-type.ts";
+import { concreteLocale } from "../../core/locale.ts";
 
 /**
  * type/straight-quotes — a typewriter quote in typeset German prose.
@@ -18,12 +19,12 @@ export const straightQuotes = defineRule(
     calibrated: false,
     experimental: false,
     unit: "occurrences",
-    defaultOptions: { locale: "de-DE", maxOccurrences: 0, excludeTags: [] },
+    defaultOptions: { locale: "auto", maxOccurrences: 0, excludeTags: [] },
     summary: "A straight quotation mark or apostrophe appears in typeset prose.",
-    declines: [],
+    declines: ["env/target-outside-page"],
     remediation: {
       advice:
-        "Straight typewriter quotation marks (' or \") appear in running prose. Replace them with the curly pair for the configured locale — '&bdquo;'/'&ldquo;' for 'de-DE' (the default), '&ldquo;'/'&rdquo;' for 'en-*' — or use the <q> tag with a matching CSS 'quotes' value. Where the straight mark is deliberate, put it inside <code>, <pre>, <kbd>, <samp> or <var> — this rule never measures those — or name further container tags in its 'excludeTags' option.",
+        "Straight typewriter quotation marks (' or \") appear in running prose. Replace them with the curly pair for the language checked — '&bdquo;'/'&ldquo;' for German, '&ldquo;'/'&rdquo;' for English; the report's 'documents[].locale.resolved' names it (by default the root <html lang>, else 'de-DE') — or use the <q> tag with a matching CSS 'quotes' value. Where the straight mark is deliberate, put it inside <code>, <pre>, <kbd>, <samp> or <var> — this rule never measures those — or name further container tags in its 'excludeTags' option.",
       // No trigger/remedied pair ships with this package and no gate re-runs one, so this
       // advice is untested in the sense the field defines.
       tested: false,
@@ -34,14 +35,17 @@ export const straightQuotes = defineRule(
     const evaluations = [];
     let candidates = 0;
     let measured = 0;
-    const locale = String(ctx.options.locale ?? "de-DE");
+    // The engine resolves `auto` per document; a direct call without one falls back to de-DE.
+    const locale = concreteLocale(ctx.options.locale);
     const extra = (ctx.options.excludeTags as readonly string[] | undefined) ?? [];
 
     for (const [runIndex, run] of snapshot.textRuns.entries()) {
+      const runKey = runBlockKey(snapshot, run);
       candidates += 1;
-      if (isExcludedRun(run, locale, extra)) {
+      const excludedBecause = exclusionReason(run, locale, extra, ctx.documentLocale);
+      if (excludedBecause !== null) {
         candidates -= 1;
-        evaluations.push(targetEvaluation({ ruleId: "type/straight-quotes", keyType: "block", nodeKey: run.blockKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: "configured-or-semantic-text-exclusion" }));
+        evaluations.push(targetEvaluation({ ruleId: "type/straight-quotes", keyType: "block", nodeKey: runKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: excludedBecause }));
         continue;
       }
       measured += 1;
@@ -56,8 +60,8 @@ export const straightQuotes = defineRule(
         if (!sample) sample = run.text.slice(Math.max(0, at - 20), at + 20).trim();
       }
       const permitted = Number(ctx.options.maxOccurrences ?? 0);
-      const block = snapshot.blocks.find((b) => b.nodeKey === run.blockKey);
-      evaluations.push(targetEvaluation({ ruleId: "type/straight-quotes", keyType: "block", nodeKey: run.blockKey, sid: block?.sid ?? null, occurrenceKey: String(runIndex), boxScreen: block?.box ?? null, status: "measured", measurements: [{ name: "straight-quote-occurrences", value: hits, unit: "occurrences", operator: ">", threshold: permitted }], violated: hits > permitted }));
+      const block = snapshot.blocks.find((b) => b.nodeKey === runKey);
+      evaluations.push(targetEvaluation({ ruleId: "type/straight-quotes", keyType: "block", nodeKey: runKey, sid: block?.sid ?? null, fragmentIndex: block?.fragmentIndex ?? 0, occurrenceKey: String(runIndex), boxScreen: block?.box ?? null, status: "measured", measurements: [{ name: "straight-quote-occurrences", value: hits, unit: "occurrences", operator: ">", threshold: permitted }], violated: hits > permitted }));
       if (hits <= permitted) continue;
 
       findings.push(
@@ -68,14 +72,17 @@ export const straightQuotes = defineRule(
           message:
             `occurrences: ${hits} (permitted: ${permitted}). text: "${sample}". Heuristic: inch marks and ` +
             `arc minutes are excluded by a preceding digit; a program quotation is not.`,
-          page: pageOfBlock(snapshot, run.blockKey),
+          page: pageOfBlock(snapshot, runKey),
           keyType: "block",
           key: blockKey({
             authorId: block?.authorId ?? null,
             blockSignature: block?.blockSignature ?? run.text,
           }),
-          nodeKey: run.blockKey,
+          nodeKey: runKey,
           sid: block?.sid ?? null,
+          // The printed record's own fragment: evidence is bound by sid and fragment, and a run keyed
+          // to a copy beside the page is judged on the record that printed (`runBlockKey`).
+          fragmentIndex: block?.fragmentIndex ?? 0,
           boxScreen: block?.box ?? null,
           source: sourceOf(snapshot, block?.sid ?? null),
           value: hits,

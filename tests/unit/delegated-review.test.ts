@@ -170,7 +170,7 @@ describe("delegated AI sight review", () => {
   it("binds every delegated round to its release by table, and the latest round to this package version", () => {
     const ledger = JSON.parse(readFileSync(LEDGER_URL, "utf8")) as ReviewLedger;
     // {round: release}. A new delegated round adds one row here; it needs no new code.
-    const RELEASE_BY_ROUND: Readonly<Record<number, string>> = { 5: "0.9.0", 6: "0.9.0", 7: "0.10.0", 8: "0.10.0", 9: "0.11.0", 10: "0.11.1" };
+    const RELEASE_BY_ROUND: Readonly<Record<number, string>> = { 5: "0.9.0", 6: "0.9.0", 7: "0.10.0", 8: "0.10.0", 9: "0.11.0", 10: "0.11.1", 11: "0.12.0" };
     for (const round of ledger.rounds) {
       if (!round.delegation) continue;
       assert.ok(Object.hasOwn(RELEASE_BY_ROUND, round.round), `delegated round ${round.round} has no row in the {round: release} table`);

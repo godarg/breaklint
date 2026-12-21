@@ -1,0 +1,27 @@
+<!doctype html>
+<!--
+  Synthetic, reduced from a fuzzed print document (precision hunt, 2026-12-21). An A5 page, a
+  heading with `break-after: avoid` and a `break-inside: avoid` figure taller than the page. Paged.js
+  0.4.3 leaves a copy of the figure beside page 2, a 0 px fragment of it on page 3, the chart on page
+  4 and the caption on page 5. Page 3 prints blank.
+
+  WHAT IT MUST KEEP. The copy is not part of the printed chain, so the 0 px fragment is renumbered
+  first in it — but it paints nothing and does not open page 3. layout/orphaned-continuation-page
+  reports the blank page 3, as 0.11.1 did. Red before: the renumbered fragment opened the page and
+  it was measured clean. The layout is load-bearing: paragraphs added before the heading change it
+  and the copy is gone.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>residue-empty-fragment</title><style>
+@page { size: A5; margin: 20mm; @bottom-center { content: counter(page); } @top-center { content: string(t); } }
+body { font: 12pt/1.5 Georgia, serif; }
+h2 { string-set: t content(text); break-after: avoid; }
+figure { break-inside: avoid; }
+figcaption { font-size: 9pt; }
+</style></head><body>
+<h1 id="title">Report</h1>
+<h2 id="heading">Section 2</h2>
+<figure id="fig"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 1100" width="100%" role="img"><rect x="0" y="0" width="400" height="1100" fill="#ddd"/><line x1="0" y1="0" x2="400" y2="1100" stroke="#333"/></svg><figcaption>It reduced idle time in the warehouses, although the effect varied considerably between sites.</figcaption></figure>
+<p>The committee reviewed the quarterly figures and found that operating costs had risen faster than revenue, mostly in logistics.</p>
+<p>The committee reviewed the quarterly figures and found that operating costs had risen faster than revenue, mostly in logistics.</p>
+<p>The committee reviewed the quarterly figures and found that operating costs had risen faster than revenue, mostly in logistics.</p>
+</body></html>

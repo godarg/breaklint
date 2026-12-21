@@ -3,6 +3,7 @@
 import type { EnvId, KeyType, Severity } from "../core/enums.ts";
 import type { BlockRecord, Box, Finding, NotMeasured, PageRecord, Snapshot, SourceRef, TargetEvaluation, TextLine } from "../core/types.ts";
 import type { RuleContext } from "../core/rule.ts";
+import { pagePlacement } from "./placement.ts";
 
 export function sourceOf(snapshot: Snapshot, sid: string | null): SourceRef | null {
   // `sid === null` means the paginator produced the node. Nothing is guessed here; a margin
@@ -200,10 +201,15 @@ export function closingOwnLines(ownership: LineOwnership): number {
  * snapshot has. `joined` is false when the record has no sid, or its sid does not account for
  * exactly `fragmentCount` records with distinct indices; the neighbours are then unknown, not
  * absent.
+ *
+ * The neighbours are those of the PRINTED chain (`pagePlacement`): a copy Paged.js left beside the
+ * page is no fragment of the element, so a printed record whose only predecessor is such a copy has
+ * none, and a printed record is never the neighbour of a copy.
  */
 export function fragmentNeighbours(snapshot: Snapshot): (block: BlockRecord) => {
   joined: boolean; previous: BlockRecord | null; next: BlockRecord | null;
 } {
+  const placement = pagePlacement(snapshot);
   const bySid = new Map<string, BlockRecord[]>();
   for (const block of snapshot.blocks) {
     if (block.sid === null) continue;
@@ -217,11 +223,10 @@ export function fragmentNeighbours(snapshot: Snapshot): (block: BlockRecord) => 
     const joined = group !== undefined && group.length === block.fragmentCount && indices.size === group.length &&
       group.every((item) => item.fragmentCount === block.fragmentCount && item.fragmentIndex >= 0 && item.fragmentIndex < block.fragmentCount);
     if (!joined) return { joined: false, previous: null, next: null };
-    return {
-      joined: true,
-      previous: group!.find((item) => item.fragmentIndex === block.fragmentIndex - 1) ?? null,
-      next: group!.find((item) => item.fragmentIndex === block.fragmentIndex + 1) ?? null,
-    };
+    const own = placement.of(block) === "page";
+    const chain = group!.filter((item) => (placement.of(item) === "page") === own).sort((a, b) => a.fragmentIndex - b.fragmentIndex);
+    const at = chain.indexOf(block);
+    return { joined: true, previous: chain[at - 1] ?? null, next: chain[at + 1] ?? null };
   };
 }
 
@@ -313,8 +318,10 @@ function within(inner: Box, outer: Box, tolerance: number): boolean {
  * and is taken for theirs; a block container the snapshot does not record (a custom element) owns
  * its text, so neither it nor the record around it is judged on those lines; a recorded block
  * inside an UNRECORDED inline-level box is taken for an in-flow block, because the outermost
- * RECORD covering the line decides, so its lines end the run; text in an unrecorded float or
- * positioned box counts as the record's own; and a hand-written snapshot that does not follow
+ * RECORD covering the line decides, so its lines end the run; text in an unrecorded float counts as
+ * the record's own, and so does text in an unrecorded positioned box on a line with text in the flow
+ * (a line of such text alone, `TextLine.outOfFlow`, counts for no record in `containers` mode, and
+ * in `containers: false` mode only where it touches its page box); and a hand-written snapshot that does not follow
  * collection order gets the ownership that order implies.
  *
  * Computed once per call, over the whole snapshot. The function returned answers for a record of
@@ -329,8 +336,27 @@ export function lineOwnership(
   // container does: see `isBlockContainer`.
   const counts = (block: BlockRecord) => !containers || isBlockContainer(snapshot, block);
   const linesByKey = new Map<string, TextLine[]>();
+  // Where each record's page lies, for the lines out of the flow that a text question still asks.
+  const pageOfKey = containers ? null : new Map(snapshot.blocks.map((block) => [block.nodeKey, block.page]));
+  const pageBoxOf = containers ? null : new Map(snapshot.pages.flatMap((page) =>
+    page.pageBox && page.pageBox.width > 0 && page.pageBox.height > 0 ? [[page.pageNumber, page.pageBox] as const] : []));
   for (const line of snapshot.textLines) {
     if (!line.visible) continue;
+    // A line whose every text sits under a positioned element (`TextLine.outOfFlow`: a
+    // visually-hidden label at left: -10000px, wrapped word by word in its 1 px box) lies where its
+    // author put it, outside the record's run of lines: no fragmentation rule (`containers` mode:
+    // widow, orphan) counts it. A question about the TEXT (`containers: false`, the word spacing)
+    // still judges it where it printed — a positioned annotation on the page has gaps of its own,
+    // which 0.11.1 judged (sixth audit round) — but not off the page: a visually-hidden label at
+    // left: -10000px is no text the reader sees. Without a recorded page box, where it lies is
+    // unknown and it is not judged.
+    if (line.outOfFlow === true) {
+      if (containers) continue;
+      const pageBox = pageBoxOf!.get(pageOfKey!.get(line.blockKey) ?? -1);
+      const box = line.box;
+      if (pageBox === undefined || box.x > pageBox.x + pageBox.width || box.x + box.width < pageBox.x ||
+        box.y > pageBox.y + pageBox.height || box.y + box.height < pageBox.y) continue;
+    }
     const list = linesByKey.get(line.blockKey) ?? [];
     list.push(line);
     linesByKey.set(line.blockKey, list);
@@ -571,4 +597,39 @@ export function boxlessDeclined(ruleId: string, snapshot: Snapshot, block: {
       connective: "all", violated: null,
     }),
   };
+}
+
+/**
+ * What one fragment of a block holds on its page (Snapshot 8): `content` when a visible line of its
+ * own or of a descendant, or a visible replaced/form/rule element (`BlockPaint.inkElements`), is in
+ * it; `empty` when neither is; `unknown` when the snapshot carries no `paint` for it (Snapshot 5–7,
+ * a hand-built snapshot) or did not record its lines. A fragment whose box is zero by zero holds
+ * nothing either way and is `empty`.
+ *
+ * Shared by `layout/empty-box-fragment`, which reports a decorated empty fragment of a split box,
+ * and `layout/heading-at-page-bottom`, for which such a fragment is not content after a heading.
+ */
+export type FragmentContent = "content" | "empty" | "unknown";
+
+export function fragmentContent(
+  snapshot: Pick<Snapshot, "textLines">,
+  block: Pick<BlockRecord, "nodeKey" | "lines" | "paint">,
+): FragmentContent {
+  if (block.paint === undefined || block.lines === null) return "unknown";
+  if (block.paint.inkElements > 0) return "content";
+  const visible = snapshot.textLines.some((line) => line.blockKey === block.nodeKey && line.visible);
+  return visible ? "content" : "empty";
+}
+
+/**
+ * A fragment of a split block that holds nothing on its page while the block's content continues
+ * on a later page: the stub a box leaves behind at a page end. Decoration is not required here: an
+ * undecorated stub prints nothing, and is still not content after a heading. "Continues" is read in
+ * the PRINTED chain (src/rules/placement.ts): a copy beside the page recorded after the last
+ * printed fragment is no continuation.
+ */
+export function isEmptyLeadingFragment(snapshot: Snapshot, block: BlockRecord): boolean {
+  const chain = pagePlacement(snapshot).chain(block);
+  return chain.count > 1 && chain.index < chain.count - 1
+    && fragmentContent(snapshot, block) === "empty";
 }

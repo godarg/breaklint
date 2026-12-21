@@ -1,0 +1,20 @@
+<!doctype html>
+<!--
+  Synthetic (re-audit seven, 2026-12-21). A paragraph whose closing line holds only an 8 px wide
+  inline-block with overflow: visible; its text starts past the box (text-indent) and runs about
+  120 px beyond it, painted.
+
+  WHAT IT MUST KEEP. 0.12.0 at 9156c9b took the inline-block's 8 px box for the text whenever the
+  text lay outside it, so the closing line measured 8 px and type/short-last-line reported a runt
+  that 0.11.1, measuring the painted text, did not. The box stands in for the text only where the
+  inline-block clips it (an image-replacement icon); here the painted text is the line.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>atomic-visible-overflow</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+.tag { display: inline-block; width: 8px; text-indent: 12px; white-space: nowrap; }
+</style></head><body>
+<h1 id="title">Labels</h1>
+<p id="p1">The paragraph runs over a full line of ordinary text before it closes with a label set in an inline-block that is narrower than its text.<br><span class="tag">overflowing label text</span></p>
+<p id="p2">A closing paragraph that prints on the page.</p>
+</body></html>

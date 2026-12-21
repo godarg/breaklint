@@ -22,8 +22,17 @@ The mirror of `layout/widow`, with the same permanent ceiling of `warn` for the 
 - Only the block's own lines count, and only the run the break split, exactly as for
   [`layout/widow`](layout-widow.md): a `<section>` whose second paragraph moved whole to the next
   page is not reported for its first paragraph's last line.
+- Fragments are counted in the chain that printed: a copy Paged.js left in the overflow column
+  beside the page is excluded (`rule/overflow-residue`), and so is never a fragment with a
+  successor; the same holds for `layout/widow`.
 - The known false alarms of `layout/widow` apply here too; see the
-  [measurement record](https://github.com/godarg/breaklint/blob/v0.11.1/maintainers/rule-notes/layout-orphan.md).
+  [measurement record](https://github.com/godarg/breaklint/blob/v0.12.0/maintainers/rule-notes/layout-orphan.md).
+
+## Model panel
+
+<!-- begin generated model panel: layout/orphan -->
+**Model panel** (0.12.0): too few findings to judge; 0 of 1 confirmed (too few to judge), 1 missed on probe pages. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: layout/orphan -->
 
 ## Remediation
 

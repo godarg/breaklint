@@ -12,7 +12,7 @@
  * is required is exactly what the three subcommands read, so a field that no projection consumes
  * is not checked. This is not the full report schema (that remains a registered follow-up).
  */
-import { READABLE_REPORT_SCHEMA_VERSIONS, RUN_VERDICTS, SEVERITIES } from "../core/enums.ts";
+import { FAIL_ON_VALUES, READABLE_REPORT_SCHEMA_VERSIONS, REPORT_MODES, RUN_VERDICTS, SEVERITIES } from "../core/enums.ts";
 import type { Report } from "../core/types.ts";
 import { READABLE_SCREEN_REPORT_SCHEMA_VERSIONS, type ReadableScreenReport } from "../web/types.ts";
 
@@ -150,7 +150,23 @@ function documentReport(report: Rec): void {
   array(config.activeRules, "config.activeRules").forEach((rule, index) => text(rule, `config.activeRules[${index}]`));
   record(report.environment, "environment");
   array(report.findings, "findings").forEach((finding, index) => documentFinding(finding, `findings[${index}]`));
-  array(report.evaluations, "evaluations").forEach((evaluation, index) => documentEvaluation(evaluation, `evaluations[${index}]`));
+  // Reports 4 and 5 carry a root copy of `documents[].evaluations`; Report 6 dropped it and states
+  // its exit causes in `summary.exitReasons` instead.
+  if (report.schemaVersion === 4 || report.schemaVersion === 5) {
+    array(report.evaluations, "evaluations").forEach((evaluation, index) => documentEvaluation(evaluation, `evaluations[${index}]`));
+  } else {
+    if (report.evaluations !== undefined) throw new ShapeError("evaluations: Report 6 carries evaluations only in documents[].evaluations");
+    array(record(report.summary, "summary").exitReasons, "summary.exitReasons").forEach((item, index) => {
+      const path = `summary.exitReasons[${index}]`;
+      const reason = record(item, path);
+      for (const key of ["code", "detail", "hint"]) text(reason[key], `${path}.${key}`);
+      oneOf(reason.verdict, RUN_VERDICTS, `${path}.verdict`);
+      oneOf(reason.exitCode, EXIT_CODES, `${path}.exitCode`);
+      nullableText(reason.ruleId, `${path}.ruleId`);
+      nullableText(reason.document, `${path}.document`);
+      finite(reason.count, `${path}.count`);
+    });
+  }
   array(report.documents, "documents").forEach((item, index) => {
     const path = `documents[${index}]`;
     const document = record(item, path);
@@ -267,4 +283,44 @@ export function assertReadableReport(raw: unknown, accept: AcceptedProfiles): Re
     if (error instanceof ShapeError) throw new Error(error.message);
     throw error;
   }
+}
+
+const GATE_SEVERITIES = ["error", "warn", null] as const;
+
+/**
+ * The run-level fields the reporters print besides what `assertReadableReport` checks: the
+ * counters, the mode, the gate and its threshold, the severity counts. A report without them
+ * passes the reader check (compare, context and bundle do not read them) but projects as
+ * "pages analysed: undefined", or not at all. `render` and `formatReport` check them, so a saved
+ * report that lost them is refused as input instead of being projected half empty.
+ */
+function renderedRunFields(report: Rec): void {
+  for (const key of ["inputsFound", "pagesAnalysed", "rulesRun", "measuredRules", "durationMs"]) finite(report[key], key);
+  oneOf(report.mode, REPORT_MODES, "mode");
+  text(report.source, "source");
+  text(record(report.tool, "tool").name, "tool.name");
+  const config = record(report.config, "config");
+  oneOf(config.failOn, FAIL_ON_VALUES, "config.failOn");
+  oneOf(record(config.effective, "config.effective").failOn, FAIL_ON_VALUES, "config.effective.failOn");
+  const summary = record(report.summary, "summary");
+  for (const key of ["error", "warn", "info"]) finite(summary[key], `summary.${key}`);
+  oneOf(summary.gateTriggeredBy, GATE_SEVERITIES, "summary.gateTriggeredBy");
+  if (summary.gateCandidate !== undefined) oneOf(summary.gateCandidate, GATE_SEVERITIES, "summary.gateCandidate");
+  (report.documents as unknown[]).forEach((item, index) => text((item as Rec).verdict, `documents[${index}].verdict`));
+}
+
+/**
+ * `assertReadableReport(raw, "document")` plus every run-level field a reporter prints: what
+ * `render` and `formatReport` accept. Throws an Error naming the first field that is missing or
+ * has the wrong type.
+ */
+export function assertRenderableReport(raw: unknown): Report {
+  const report = assertReadableReport(raw, "document");
+  try {
+    renderedRunFields(report as unknown as Rec);
+  } catch (error) {
+    if (error instanceof ShapeError) throw new Error(error.message);
+    throw error;
+  }
+  return report;
 }

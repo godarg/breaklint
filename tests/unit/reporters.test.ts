@@ -811,6 +811,47 @@ describe("output formats", () => {
   });
 
   /**
+   * A document path, an apparatus detail and a finding's source file come from the document or
+   * the file system, not from breaklint: in the Markdown they are text like every other cell.
+   * They were escaped for `|` only, so a file named `<img src=x>.html` became an element in a
+   * rendered PR comment or step summary, and `*` / `_` / `` ` `` / `[` restyled the row.
+   */
+  it("markdown escapes document paths, apparatus details and source files like every other cell", () => {
+    const hostileText = "a<b>B</b>*c*_d_`e`[f](g)!h";
+    const outcome = runDocument(
+      {
+        path: `doc ${hostileText}.html`,
+        snapshot: null,
+        // `measured` values come from the same places (an event may carry a document-derived string),
+        // and its cell was escaped for `|` only.
+        infrastructure: [{ kind: "checker-crashed", detail: `detail ${hostileText} | pipe`, measured: { note: `m ${hostileText} | m-pipe` } }],
+      },
+      { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} },
+    );
+    const hostile = buildReport({
+      outcomes: [outcome], mode: "live", source: "rendered", toolVersion: "0.1.0", commit: null,
+      startedAt: new Date(0).toISOString(), durationMs: 0, rulesRun: 0, failOn: "error",
+      environment: report.environment, config: report.config,
+    });
+    const withSource = structuredClone(report);
+    const finding = withSource.findings.find((entry) => !entry.experimental);
+    assert.ok(finding, "the demo report has no non-experimental finding");
+    finding.source = { ...finding.source, file: `src ${hostileText}.html`, line: 3 } as NonNullable<typeof finding.source>;
+    for (const md of [render(hostile, "markdown"), render(withSource, "markdown")]) {
+      for (const raw of ["<b>", "*c*", "_d_", "`e`", "[f]", "!h"]) {
+        assert.ok(!md.includes(raw), `the Markdown carries ${JSON.stringify(raw)} unescaped`);
+      }
+    }
+    const apparatus = render(hostile, "markdown").split("\n").find((line) => line.startsWith("| error | `checker-crashed`"));
+    assert.ok(apparatus, "no apparatus row");
+    assert.ok(apparatus.includes("detail a&lt;b&gt;B&lt;/b&gt;"), apparatus);
+    assert.ok(apparatus.includes("\\| pipe"), `the pipe is not escaped once: ${apparatus}`);
+    assert.ok(!apparatus.includes("\\\\|"), `the pipe is escaped twice: ${apparatus}`);
+    assert.ok(apparatus.includes("note=m a&lt;b&gt;B&lt;/b&gt;"), `the measured cell is not escaped: ${apparatus}`);
+    assert.ok(apparatus.includes("\\| m-pipe"), `the measured pipe is not escaped once: ${apparatus}`);
+  });
+
+  /**
    * Redaction must not damage what a finding exists to say.
    *
    * The first version rewrote any `/Users/<x>` or `/home/<x>` prefix, consuming the root AND one

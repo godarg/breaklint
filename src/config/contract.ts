@@ -13,6 +13,7 @@ import { sha256 } from "../core/fingerprint.ts";
 import type { Rule, RuleOptions } from "../core/rule.ts";
 import { ALL_RULES, RULES_BY_ID } from "../rules/index.ts";
 import { DOCUMENT_TIMEOUT_MAX_MS, DOCUMENT_TIMEOUT_MIN_MS, DOCUMENT_TIMEOUT_MS } from "../measure/freeze.ts";
+import { LOCALE_AUTO, LOCALE_PATTERN_SOURCE as LOCALE_PATTERN_TEXT, isLanguageTag } from "../core/locale.ts";
 
 export const CONFIG_CONTRACT_VERSION = 1 as const;
 export const CONFIG_SOURCES = ["default", "profile", "config", "cli"] as const;
@@ -21,11 +22,11 @@ export type ConfigSource = (typeof CONFIG_SOURCES)[number];
 export const PROFILE_NAMES = ["default", "strict"] as const;
 export type ProfileName = (typeof PROFILE_NAMES)[number];
 
-export const LOCALE_PATTERN_SOURCE =
-  "^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*$";
-const LOCALE_PATTERN = new RegExp(LOCALE_PATTERN_SOURCE, "u");
+export { LOCALE_AUTO, LOCALE_FALLBACK, LOCALE_PATTERN_SOURCE } from "../core/locale.ts";
 
 export type ConfigFile = {
+  /** Editor annotation only (for example "./breaklint.schema.json"). Validated as a string, never applied. */
+  $schema?: string;
   profile?: string;
   failOn?: string;
   rules?: Record<string, boolean | Record<string, unknown>>;
@@ -66,7 +67,7 @@ export interface ProfileDefinition {
  * `netFill` sums glyph-box heights, not line boxes, and so never counts leading or block margins;
  * full prose pages at line-height 1.5 read 0.58–0.72 against a threshold of 0.60 — so most of
  * those 37 are pages a reader calls full. A warning that appears on nine documents out of ten
- * teaches its reader to skip warnings, and that cost is paid by the twelve rules that are right.
+ * teaches its reader to skip warnings, and that cost is paid by every other rule in the run.
  *
  * It is not retired and not renamed: `layout/half-empty-page` has been a public rule id since
  * 0.5.0 and lives in configurations, `--disable` invocations, stored reports and fingerprints.
@@ -75,8 +76,41 @@ export interface ProfileDefinition {
  *
  * The threshold was NOT lowered instead. 0.60 is uncalibrated; replacing it with a second
  * uncalibrated number would move the noise rather than account for it.
+ *
+ * The two figure rules are off because they never fired on the model panel's corpus, so nothing
+ * says how their findings read. `layout/empty-box-fragment` (0.12.0) was built from a defect that
+ * panel saw and no rule reported; its own 20 findings there were then judged blind, all confirmed,
+ * so it runs by default from its first release.
+ *
+ * `layout/table-header-not-repeated` and `layout/table-column-drift` were off until 0.12.0 for
+ * want of evidence, not for evidence against them. The model panel of 0.12.0 (docs/model-panel.md,
+ * src/rules/model-panel.ts) confirmed nearly all of their findings on ten printed guides, so they
+ * run by default from 0.12.0 on. That is a reading of precision on one corpus, not a calibration.
  */
-export const OFF_BY_DEFAULT_RULE_IDS: ReadonlySet<string> = new Set(["layout/half-empty-page", "figure/caption-separated", "figure/dangling-reference", "layout/table-header-not-repeated", "layout/table-column-drift"]);
+export const OFF_BY_DEFAULT_RULE_IDS: ReadonlySet<string> = new Set(["layout/half-empty-page", "figure/caption-separated", "figure/dangling-reference"]);
+
+/**
+ * Default-profile coverage floors that differ from the severity's floor.
+ *
+ * The table rules measure only tables of a structure they can follow: simple `colspan` rows, no
+ * `rowspan`, a header that exists. A document whose tables are all of another kind would decline
+ * every candidate and, at the warning floor of 0.5, end with exit 4 — a run that found nothing
+ * wrong stopped because a rule that was not asked for by name could not look. Turned on by
+ * default in 0.12.0, they therefore start at floor 0 there: every decline stays listed in
+ * `notMeasured` and in the report's declined candidates, it just does not decide the exit code.
+ * `profile: "strict"` (floor 1) and an explicit `coverageFloor` in the config are unchanged.
+ *
+ * `layout/empty-box-fragment` is new in 0.12.0 and on by default for the same reason, and it
+ * declines on its own grounds: a split box in multicolumn flow (`env/multicolumn`) or with an
+ * unusable measurement (`env/invalid-measurement`). At the warning floor those declines would end
+ * exit 4 on a document 0.11.1 passed, for a rule the user never asked for; floor 0 lists them
+ * without letting them decide the exit code.
+ */
+export const DEFAULT_PROFILE_COVERAGE_FLOORS: Readonly<Record<string, number>> = Object.freeze({
+  "layout/table-header-not-repeated": 0,
+  "layout/table-column-drift": 0,
+  "layout/empty-box-fragment": 0,
+});
 
 export const PROFILES: Readonly<Record<ProfileName, ProfileDefinition>> = Object.freeze({
   default: Object.freeze({
@@ -92,8 +126,8 @@ export const PROFILES: Readonly<Record<ProfileName, ProfileDefinition>> = Object
   }),
 });
 
-export function defaultCoverageFloor(rule: Rule): number {
-  return COVERAGE_FLOOR_BY_SEVERITY[rule.severity];
+export function defaultCoverageFloor(rule: Pick<Rule, "id" | "severity">): number {
+  return DEFAULT_PROFILE_COVERAGE_FLOORS[rule.id] ?? COVERAGE_FLOOR_BY_SEVERITY[rule.severity];
 }
 
 export function configPointer(...segments: string[]): string {
@@ -109,14 +143,19 @@ function unknownKeys(value: Record<string, unknown>, allowed: readonly string[])
   return Object.keys(value).filter((key) => !allow.has(key)).sort();
 }
 
+/**
+ * `auto` (the default since 0.12.0: each document's root `<html lang>`, else de-DE) or one
+ * explicit language tag. `auto` is matched exactly; `Auto` is a typo, not a request.
+ */
 function assertLocale(value: unknown, path: string): asserts value is string {
-  if (typeof value !== "string" || !LOCALE_PATTERN.test(value)) {
-    throw new Error(`${path} must be a supported language tag such as de-DE or en-US.`);
+  if (typeof value !== "string" || (value !== LOCALE_AUTO && !isLanguageTag(value))) {
+    throw new Error(`${path} must be "auto" or a supported language tag such as de-DE or en-US.`);
   }
 }
 
 export function canonicalLocale(value: string): string {
   assertLocale(value, "locale");
+  if (value === LOCALE_AUTO) return value;
   return value
     .split("-")
     .map((part, index) => {
@@ -192,8 +231,14 @@ function validateRuleValue(rule: Rule, value: unknown): void {
 /** Validate a parsed JSON value before resolution. Unknown input never becomes an ignored field. */
 export function validateConfigFile(raw: unknown): ConfigFile {
   if (!isRecord(raw)) throw new Error("config must be a JSON object.");
-  const unknown = unknownKeys(raw, ["profile", "failOn", "rules", "coverageFloors", "locale", "documentTimeoutMs"]);
+  const unknown = unknownKeys(raw, ["$schema", "profile", "failOn", "rules", "coverageFloors", "locale", "documentTimeoutMs"]);
   if (unknown.length > 0) throw new Error(`config: unknown top-level field "${unknown[0]}".`);
+  // `$schema` lets an editor associate breaklint.schema.json with the file. It is accepted so the
+  // file can carry it, and it must still be a string so a typo'd structure is not waved through;
+  // its value never reaches resolution, the effective config or the fingerprint.
+  if (raw.$schema !== undefined && typeof raw.$schema !== "string") {
+    throw new Error("config: $schema must be a string; it is an editor annotation and breaklint ignores its value.");
+  }
 
   if (raw.profile !== undefined) {
     if (typeof raw.profile !== "string" || !(PROFILE_NAMES as readonly string[]).includes(raw.profile)) {
@@ -293,9 +338,15 @@ export function configSchema(): Record<string, unknown> {
     type: "object",
     additionalProperties: false,
     properties: {
+      $schema: { type: "string", description: "Editor annotation that associates this schema; breaklint ignores its value." },
       profile: { type: "string", enum: [...PROFILE_NAMES], default: "default" },
       failOn: { type: "string", enum: [...FAIL_ON_VALUES] },
-      locale: { type: "string", pattern: LOCALE_PATTERN_SOURCE, default: "de-DE" },
+      locale: {
+        type: "string",
+        oneOf: [{ const: LOCALE_AUTO }, { pattern: LOCALE_PATTERN_TEXT }],
+        default: LOCALE_AUTO,
+        description: "auto: each document's root <html lang> (primary language subtag), else de-DE. A language tag pins every document to it.",
+      },
       documentTimeoutMs: { type: "integer", minimum: DOCUMENT_TIMEOUT_MIN_MS, maximum: DOCUMENT_TIMEOUT_MAX_MS, default: DOCUMENT_TIMEOUT_MS },
       rules: { type: "object", additionalProperties: false, properties: ruleProperties },
       coverageFloors: { type: "object", additionalProperties: false, properties: floorProperties },

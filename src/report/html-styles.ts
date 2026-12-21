@@ -61,6 +61,9 @@ export const REPORT_HTML_STYLES = String.raw`
   .tool-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--bl-space-2); margin-block-end: var(--bl-space-7); font-family: var(--bl-font-mono); font-size: var(--bl-font-size-sm); }
   .state-marker { display: inline-block; margin-block-end: var(--bl-space-3); padding: var(--bl-space-1) var(--bl-space-2); border: var(--bl-border-thin) solid currentColor; border-radius: var(--bl-radius-sm); font-family: var(--bl-font-mono); font-size: var(--bl-font-size-xs); font-weight: 700; letter-spacing: .08em; }
   .status-sentence { max-width: var(--bl-text-width); margin-block-end: var(--bl-space-6); font-size: var(--bl-font-size-lg); }
+  .exit-explanation { max-width: var(--bl-text-width); margin-block-start: var(--bl-space-5); font-family: var(--bl-font-mono); font-size: var(--bl-font-size-sm); overflow-wrap: anywhere; }
+  .exit-explanation p { margin: 0; }
+  .exit-explanation p + p { margin-block-start: var(--bl-space-2); }
   .gate-effect { display: inline-grid; gap: var(--bl-space-1); padding-block-start: var(--bl-space-3); border-block-start: var(--bl-border-strong) solid var(--bl-color-fg-primary); }
   .gate-effect span { color: var(--bl-color-fg-muted); font-size: var(--bl-font-size-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
   section { margin-block-start: var(--bl-space-7); }

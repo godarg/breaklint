@@ -28,10 +28,12 @@
  *   R5  the delivered PDF must be pixel-identical to a PDF of the same document produced on a
  *       page that never had an overlay at all. This is the check that catches a document which
  *       mutates itself permanently when the overlay arrives.
- *   R6  the ordering rule of §11.4a.2 is measured at THIS product, not inherited: with a content
- *       page open the rasteriser must fail to answer, and with it closed it must answer.
+ *   R6  the ordering rule of §11.4a.2 is measured at THIS product, not inherited. Until 0.12.0
+ *       the rasteriser did not answer with a content page open; since it renders with pdf.js's
+ *       `print` intent it answers either way, and the guard refuses the call regardless.
  *   R7  a document that already contains elements of our own class names must come through
  *       untouched. Finding our layers by class selector would delete author content.
+ *   R9  the same PDF bytes rasterised again give the same pixels; every verdict above assumes it.
  */
 
 import assert from "node:assert/strict";
@@ -369,23 +371,26 @@ async function runR6SacrificialProbe(): Promise<R6ProbeResult> {
     contentPage = await probeBrowser.newPage();
     await installAndPaginate(contentPage, document_(CASES[0]!, pagedjs));
     const pdf = await contentPage.pdf({ printBackground: true, preferCSSPageSize: true });
+    // Until 0.12.0 this arm never answered: pdf.js's `display` intent resumes drawing through
+    // `requestAnimationFrame`, which a background page does not get while the content page is in
+    // front. The rasteriser now renders with the `print` intent, which resumes through microtasks
+    // (rasterizer.ts, decision 5), and the open arm is expected to answer. It still runs behind
+    // the process boundary, so a regression back to a silent page is a failed assertion, not a
+    // hung suite.
     const blockedAttempt = startR6Attempt(blockedProbe, pdf, "open");
     const withPageOpen = await blockedAttempt.observe();
-    assert.equal(
-      withPageOpen.kind,
-      "no answer",
-      `the rasteriser answered while a content page was open: ${JSON.stringify(withPageOpen)}`,
-    );
 
     const blockedCloseError = await closeRasterizerBounded(blockedProbe);
     if (blockedCloseError === null) blockedProbe = null;
-    assert.equal(blockedCloseError, null, `could not abort the blocked probe: ${blockedCloseError}`);
+    assert.equal(blockedCloseError, null, `could not close the open-arm probe: ${blockedCloseError}`);
     const blockedTerminal = await consumeR6CompletionAfterAbort(blockedAttempt.completion);
-    assert.equal(
-      blockedTerminal.kind,
-      "threw",
-      `closing the blocked probe did not abort its pending operation: ${JSON.stringify(blockedTerminal)}`,
-    );
+    if (withPageOpen.kind === "no answer") {
+      assert.equal(
+        blockedTerminal.kind,
+        "threw",
+        `closing the blocked probe did not abort its pending operation: ${JSON.stringify(blockedTerminal)}`,
+      );
+    }
 
     await contentPage.close();
     contentPage = null;
@@ -651,8 +656,10 @@ describe("evidence path, live", () => {
     // same browser, verifies all cleanup, emits one structured result, and exits explicitly.
     // No Puppeteer/node:test teardown state from the sacrificial arm can enter this suite.
     const probe = await runR6ProbeChild();
-    assert.equal(probe.withPageOpen.kind, "no answer");
-    assert.equal(probe.blockedTerminal.kind, "threw");
+    // Measured both ways since the `print` intent: the rasteriser answers with a content page in
+    // front as well. The guard below stays, and is now an ordering rule rather than a hang guard.
+    assert.equal(probe.withPageOpen.kind, "rastered", `with a content page open: ${JSON.stringify(probe.withPageOpen)}`);
+    assert.deepEqual(probe.blockedTerminal, probe.withPageOpen);
     assert.equal(probe.withPageClosed.kind, "rastered");
     assert.ok(
       probe.withPageClosed.kind === "rastered" && probe.withPageClosed.pages > 0,
@@ -955,6 +962,61 @@ describe("evidence path, live", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  /**
+   * R9 — the same PDF bytes, rasterised again, give the same pixels.
+   *
+   * Every verdict above compares two rasterisations and reads any difference as the overlay's.
+   * That holds only if the rasteriser reproduces itself. Measured 2026-12-20 under pdf.js's default
+   * `display` intent: a document set in the system UI face — which Chrome on macOS embeds as Type 3
+   * — differed from itself on every one of six repeats (41 to 242 px), and a 49-page product lost
+   * its binding in about half its runs for that reason alone. Red before the `print` intent: run
+   * this file against a rasteriser that calls `page.render` without `intent: "print"`.
+   *
+   * The trigger is platform-dependent and the test says so instead of passing quietly: on macOS
+   * the PDF must contain Type 3 fonts, or the case no longer reaches the defect and fails.
+   * Elsewhere the fonts are recorded in the live report and the assertion still runs.
+   */
+  it("R9 — the rasteriser reproduces its own pixels on a Type 3 document", { skip: live() ? false : "prerequisites absent" }, async () => {
+    const words = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda omicron sigma omega".split(" ");
+    let body = "";
+    for (let i = 0; i < 48; i++) {
+      const text = Array.from({ length: 60 }, (_, k) => words[(i * 7 + k * 3) % words.length]).join(" ");
+      body += `<h2>Section ${i}</h2><p>${text}</p><p class="s">${text} 5 September 2026.</p>`;
+    }
+    const html =
+      "<!doctype html><meta charset=utf-8><style>@page{size:A4;margin:20mm}" +
+      "body{font-family:system-ui;font-size:12pt}.s{font-size:9.84pt;font-style:italic;color:#6b7280}" +
+      `h2{font-size:14pt}</style>${body}`;
+    const page = await browser.newPage();
+    openContentPages++;
+    let pdf: Uint8Array;
+    try {
+      await page.setContent(html);
+      pdf = await page.pdf({ printBackground: true, preferCSSPageSize: true });
+    } finally {
+      await page.close();
+      openContentPages--;
+    }
+    const type3 = Buffer.from(pdf).includes("/Subtype /Type3");
+    const pages = (await rasterizer.rasterise("r9:first", pdf)).length;
+    const repeats: number[] = [];
+    try {
+      for (let i = 0; i < 4; i++) {
+        await rasterizer.rasterise("r9:again", pdf);
+        repeats.push((await rasterizer.diff("r9:first", "r9:again")).pixels);
+      }
+    } finally {
+      await rasterizer.release("r9:first");
+      await rasterizer.release("r9:again");
+    }
+    measured.R9_rasteriserReproducesItself = { platform: process.platform, type3, pages, repeats };
+    if (process.platform === "darwin") {
+      assert.equal(type3, true, "the system UI face no longer arrives as Type 3; R9 needs a new trigger to stay meaningful");
+    }
+    assert.ok(pages > 5, `the R9 document has ${pages} page(s); it was built to have about eleven`);
+    assert.deepEqual(repeats, [0, 0, 0, 0], `the same bytes rasterised to different pixels: ${repeats.join(", ")}`);
   });
 
   it("no case reported a rasteriser page error", { skip: live() ? false : "prerequisites absent" }, () => {

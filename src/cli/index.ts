@@ -16,7 +16,7 @@
 
 import { randomUUID } from "node:crypto";
 import { readFileSync, existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { dirname, extname, relative, resolve as resolvePath } from "node:path";
+import { dirname, extname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { SUPPORTED_PAGEDJS_VERSION } from "../core/enums.ts";
@@ -30,6 +30,8 @@ import { CLI_SUBCOMMANDS, runSubcommand } from "./subcommands.ts";
 import type { Snapshot } from "../core/types.ts";
 import type { RenderEnvironment } from "../acquire/render-run.ts";
 import { err, flushOutput, notice, out } from "./out.ts";
+import { shownPath } from "../api/output-path.ts";
+import { loadConfigFile } from "./config-file.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const VERSION = readPackageVersion();
@@ -63,7 +65,8 @@ export async function main(argv: string[]): Promise<number> {
 
   let config;
   try {
-    config = resolveConfig({ file: loadConfigFile(args.config), cli: args });
+    const loaded = loadConfigFile(args.config);
+    config = resolveConfig({ file: loaded?.value, fileRecord: loaded?.record ?? null, cli: args });
   } catch (error) {
     if (error instanceof UsageError) {
       err(`breaklint: ${error.message}\n`);
@@ -142,6 +145,7 @@ export async function main(argv: string[]): Promise<number> {
       activeRules: config.activeRules,
       optionsByRule: config.optionsByRule,
       coverageFloors: coverageFloorMap(config),
+      locale: config.locale,
     }),
   );
 
@@ -178,24 +182,11 @@ export async function main(argv: string[]): Promise<number> {
   if (args.outFile) {
     mkdirSync(dirname(resolvePath(args.outFile)), { recursive: true });
     writeFileSync(args.outFile, rendered);
-    notice(`breaklint: ${config.format} report written to ${relative(process.cwd(), args.outFile)}\n`);
+    notice(`breaklint: ${config.format} report written to ${shownPath(args.outFile)}\n`);
   } else {
     out(rendered);
   }
   return report.exitCode;
-}
-
-function loadConfigFile(path: string | undefined): unknown | undefined {
-  const candidate = path ?? "breaklint.config.json";
-  if (!existsSync(candidate)) {
-    if (path) throw new UsageError(`--config ${path}: file not found.`);
-    return undefined;
-  }
-  try {
-    return JSON.parse(readFileSync(candidate, "utf8")) as unknown;
-  } catch (error) {
-    throw new UsageError(`--config ${candidate}: not valid JSON (${(error as Error).message}).`);
-  }
 }
 
 function loadDemoSnapshot(): {
@@ -236,9 +227,13 @@ usage
   breaklint compare <before.json> <after.json> [--out <file>] [--repository <dir>] [--fail-on-new]
   breaklint context <report.json> [--out <file>] [--max-findings <n>] [--max-text <n>] [--comparison <file>]
   breaklint bundle <report.json> --out-dir <dir> [--evidence-dir <dir>] [--title <text>] [--theme light|dark] [--comparison <file>] [--max-findings <n>]
+  breaklint render <report.json> --format <format> [--out <file>]
+  breaklint doctor [--json] [--launch] [--config <file>] [--out-dir <dir>]
+  breaklint rules [--json]
 
-  The three subcommands have their own options, ranges and exit codes:
-      breaklint compare --help, breaklint context --help, breaklint bundle --help
+  The subcommands have their own options, ranges and exit codes:
+      breaklint compare --help, context --help, bundle --help, render --help, doctor --help,
+      rules --help
 
   There is no directory recursion and no glob expansion in the tool. Use the shell:
       breaklint docs/**/*.html
@@ -247,8 +242,10 @@ options
   --demo                    Run the rule and reporter chain over a stored snapshot. No
                             renderer needed. Ends with exit 1, because the fixture contains
                             findings on purpose — a demo that ends 0 never shows you one.
-  --format <f>              json | sarif | console | html | junit | markdown  (default console)
-                            json is the truth; every other format is a lossy projection.
+  --format <f>              json | sarif | console | html | junit | markdown | agent | github
+                            (default console). json is the truth; every other format is a
+                            lossy projection. agent: compact text for a coding agent; github:
+                            GitHub Actions annotations.
   --out <file>              Write the report to a file instead of stdout.
   --out-dir <dir>           Where a live run writes its evidence: one PNG per page and the
                             checked PDF (default ./breaklint-report). Not written by --demo.
@@ -259,8 +256,10 @@ options
   --profile <name>          default | strict. strict gates warnings and requires full coverage.
   --only <rule,...>         Run only these rules.
   --disable <rule,...>      Run everything except these.
-  --config <file>           JSON config (default ./breaklint.config.json).
-  --locale <tag>            Locale for the type/ rules (default de-DE).
+  --config <file>           JSON config (default: the nearest breaklint.config.json from
+                            the working directory up to the repository root).
+  --locale <auto|tag>       Language for the type/ rules. auto (default): each document's
+                            <html lang>, else de-DE. A tag such as en-US pins every document.
   --document-timeout-ms <n> Budget for one document in milliseconds (30000–1800000;
                             default 600000). A timeout ends with exit 3.
   --no-evidence-binding     Skip the evidence marks. Findings keep bindsFinding: false.

@@ -75,6 +75,7 @@ export const INPUT_DEFAULTS = Object.freeze({
   "chrome-path": "",
   "use-project-install": "false",
   "breaklint-tarball": "",
+  "annotations": "true",
 });
 
 /** Exits that say the check did not run or judged too little. None of them may pass a step. */
@@ -97,11 +98,15 @@ export const REPORT_FILES = Object.freeze({
 export const EVIDENCE_DIR = "evidence";
 
 /**
- * The installed package's reporter module, relative to its root. Not a public export: the npm
- * package's `exports` map exposes only the API, the package.json and the config schema, and
- * Node's `imports` field serves only the package's own modules, so no package-internal specifier
- * exists that this runner could use instead. The path is therefore held by
- * `tests/unit/action-runner.test.ts` against a fresh build of `src/`.
+ * The installed package's public projection function. From 0.12.0 the package entry exports
+ * `formatReport(report, format, { colour })`, and the Action uses it like any other consumer.
+ */
+export const PUBLIC_FORMAT_EXPORT = "formatReport";
+
+/**
+ * The reporter module of installs before 0.12.0, relative to the package root: a project install
+ * (`use-project-install`) may still hold one. Not a public export, so it is used only when the
+ * package entry has no `formatReport`; the path is held by `tests/unit/action-runner.test.ts`.
  */
 export const REPORTER_MODULE = "dist/report/index.js";
 
@@ -207,6 +212,10 @@ function validateInputs(inputs) {
   if (tarball !== "" && !tarball.endsWith(".tgz")) {
     throw usage(`input 'breaklint-tarball' must name an npm pack tarball ending in .tgz; got '${tarball}'.`);
   }
+  const annotations = inputs["annotations"];
+  if (annotations !== "true" && annotations !== "false") {
+    throw usage(`input 'annotations' must be 'true' or 'false'; got '${annotations}'.`);
+  }
   const chrome = inputs["chrome-path"];
   if (chrome !== "" && !isAbsolute(chrome)) {
     throw usage(`input 'chrome-path' must be an absolute path; got '${chrome}'.`);
@@ -222,6 +231,7 @@ function validateInputs(inputs) {
     chromePath: chrome,
     useProjectInstall: useProjectInstall === "true",
     tarball,
+    annotations: annotations === "true",
   };
 }
 
@@ -504,16 +514,68 @@ function resolveChrome(inputs) {
   return null;
 }
 
+/** The file the package's own `exports["."]` names for `import`, or null when it names none. */
+function publicEntryFile(root) {
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  } catch {
+    return null;
+  }
+  const dot = manifest?.exports?.["."];
+  const target = typeof dot === "string" ? dot : dot?.import ?? dot?.default;
+  if (typeof target !== "string" || !target.startsWith("./") || target.split("/").includes("..")) return null;
+  const file = join(root, ...target.slice(2).split("/"));
+  return existsSync(file) ? file : null;
+}
+
+/**
+ * `{ render(report, format, options), source }`: the package's public `formatReport` when its
+ * entry exports one, otherwise the pre-0.12.0 reporter module. `source` says which was used.
+ *
+ * `formatReport` checks its input, and the report it gets here is the one breaklint has just
+ * written for this run: its exit code is the verdict. Should that report ever fail the check (a
+ * shape the reader refuses on purpose, such as a non-finite measurement written as null), the
+ * verdict must not turn into an Action failure. The projection then falls back to the unvalidated
+ * reporter module and says so once with a ::warning annotation. Anything else formatReport throws,
+ * and a build without the module, still ends the step.
+ */
 export async function loadReporters(root) {
+  const entry = publicEntryFile(root);
   const file = join(root, ...REPORTER_MODULE.split("/"));
+  if (entry) {
+    const api = await import(pathToFileURL(entry).href);
+    if (typeof api[PUBLIC_FORMAT_EXPORT] === "function") {
+      const unvalidated = existsSync(file) ? await import(pathToFileURL(file).href) : null;
+      let warned = false;
+      const render = (report, format, options = {}) => {
+        try {
+          return api[PUBLIC_FORMAT_EXPORT](report, format, options);
+        } catch (error) {
+          if (!(error instanceof TypeError) || typeof unvalidated?.render !== "function") throw error;
+          if (!warned) {
+            warned = true;
+            annotate(
+              "warning",
+              "breaklint Action: report projected without its input check",
+              `${PUBLIC_FORMAT_EXPORT}() refused the report this run wrote (${error.message}); ` +
+                `SARIF, JUnit, Markdown and the log summary were projected from ${REPORTER_MODULE} instead. The verdict is unchanged.`,
+            );
+          }
+          return unvalidated.render(report, format, options);
+        }
+      };
+      return { render, source: "public" };
+    }
+  }
   if (!existsSync(file)) {
-    throw infrastructure(`this breaklint build has no reporter module at ${REPORTER_MODULE}; the Action cannot project SARIF, JUnit or Markdown from it.`);
+    throw infrastructure(`this breaklint build exports no ${PUBLIC_FORMAT_EXPORT}() and has no reporter module at ${REPORTER_MODULE}; the Action cannot project SARIF, JUnit or Markdown from it.`);
   }
   const reporters = await import(pathToFileURL(file).href);
   if (typeof reporters.render !== "function") {
     throw infrastructure("the installed breaklint reporter module exports no render(); the Action cannot project SARIF, JUnit or Markdown from it.");
   }
-  return reporters;
+  return { render: reporters.render, source: "legacy" };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -656,13 +718,27 @@ async function runAction(inputs) {
   const rendered = {
     sarif: reporters.render(report, "sarif"),
     junit: reporters.render(report, "junit"),
-    markdown: reporters.render(report, "markdown"),
+    // The file is the complete Markdown (`markdown-file` promises it uncut); the step summary is
+    // the capped projection, which fits GitHub's limits and points at the JSON for the rest.
+    markdown: reporters.render(report, "markdown", { uncapped: true }),
+    summary: reporters.render(report, "markdown"),
   };
   JSON.parse(rendered.sarif);
   writeFileSync(files.sarif, rendered.sarif);
   writeFileSync(files.junit, rendered.junit);
   writeFileSync(files.markdown, rendered.markdown);
   printUntrusted(reporters.render(report, "console", { colour: false }));
+  // The Action's own annotation first: GitHub shows at most 10 error and 10 warning annotations
+  // per step, and per-finding ones printed before it could push the gate statement out of view.
+  if (status !== 0) {
+    annotate(
+      inputs.failOnExit.has(status) ? "error" : "warning",
+      `breaklint: exit ${status}`,
+      `${EXIT_MEANING[status]} — verdict ${report.runVerdict}, ${report.findings?.length ?? 0} finding(s), ` +
+        `${report.pagesAnalysed} page(s) analysed.${inputs.failOnExit.has(status) ? "" : " Not gated by this step."}`,
+    );
+  }
+  if (inputs.annotations) emitAnnotations(reporters, report);
 
   setOutput("verdict", report.runVerdict);
   setOutput("report-json", files.json);
@@ -672,15 +748,32 @@ async function runAction(inputs) {
   if (existsSync(evidenceDir)) setOutput("evidence-dir", evidenceDir);
 
   const trailer = gateSentence(status, inputs.failOnExit);
-  if (status !== 0) {
-    annotate(
-      inputs.failOnExit.has(status) ? "error" : "warning",
-      `breaklint: exit ${status}`,
-      `${EXIT_MEANING[status]} — verdict ${report.runVerdict}, ${report.findings?.length ?? 0} finding(s), ` +
-        `${report.pagesAnalysed} page(s) analysed.${inputs.failOnExit.has(status) ? "" : " Not gated by this step."}`,
-    );
+  finish(status, inputs.failOnExit, summaryText(rendered.summary, trailer));
+}
+
+/**
+ * One `::error` / `::warning` per finding at its source location, from breaklint's own `github`
+ * format, so a pull request shows each finding on the line that produced it. The projection
+ * escapes every document-supplied string, and it is written after the stop-commands block ends,
+ * where the runner reads workflow commands. A breaklint older than 0.12.0 has no `github` format
+ * (its render() throws or, in 0.11.x, returns undefined); the run then goes on without annotations
+ * and says so once.
+ */
+export function emitAnnotations(reporters, report) {
+  const unavailable = (reason) => {
+    process.stdout.write(`breaklint Action: no per-finding annotations (${reason}); this breaklint has no github format.\n`);
+    return false;
+  };
+  let text;
+  try {
+    text = reporters.render(report, "github");
+  } catch (error) {
+    return unavailable(error instanceof Error ? error.message : String(error));
   }
-  finish(status, inputs.failOnExit, summaryText(rendered.markdown, trailer));
+  // 0.11.x renders an unknown format as undefined rather than throwing.
+  if (typeof text !== "string") return unavailable(`render() returned ${text === null ? "null" : typeof text} for github`);
+  process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
+  return true;
 }
 
 function isSameFile(a, b) {

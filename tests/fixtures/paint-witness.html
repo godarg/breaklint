@@ -1,0 +1,25 @@
+<!doctype html>
+<!--
+  Synthetic. What the collector records for the print witness (src/rules/placement.ts): whether the
+  browser paints a block itself (`BlockRecord.painted`, checkVisibility with opacity) and what its
+  descendants paint. One page, no residue: the premises the unit fixtures of the witness rest on.
+
+    - #shown: an ordinary paragraph, painted.
+    - #faded: a paragraph inside an `opacity: 0` wrapper — the opacity is the ANCESTOR's, which a
+      computed-style read on the paragraph does not see. Painted nothing, no visible line.
+    - #hidden-wrap: a textless `visibility: hidden` wrapper whose SVG is `visibility: visible`: the
+      wrapper is not painted itself, and its ink is.
+    - #faded-table: a table at `opacity: 0`: neither the table nor a cell is painted.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>Paint witness</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+.faded { opacity: 0; }
+#hidden-wrap { visibility: hidden; }
+#hidden-wrap svg { visibility: visible; display: block; }
+</style></head><body>
+<p id="shown">A paragraph the reader sees.</p>
+<div class="faded"><p id="faded">A paragraph inside a wrapper at opacity zero.</p></div>
+<div id="hidden-wrap"><svg width="120" height="60" viewBox="0 0 120 60"><rect width="120" height="60" fill="#333"/></svg></div>
+<table id="faded-table" class="faded"><tr><td>A cell nobody sees</td></tr></table>
+</body></html>

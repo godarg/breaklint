@@ -1,6 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import { declined, layoutOutOfScope, linesOfBlock, makeFinding, num, sourceOf, targetEvaluation } from "../shared.ts";
+import { pagePlacement } from "../placement.ts";
 
 /**
  * type/short-last-line — a paragraph ends on a stub of a line.
@@ -12,7 +13,8 @@ import { declined, layoutOutOfScope, linesOfBlock, makeFinding, num, sourceOf, t
  *
  * Three exclusions, each for a reason rather than for tidiness: a single-line paragraph has no
  * last line in the relevant sense, centred text is set that way on purpose, and the last
- * fragment of a split block continues on the next page, so its "last" line is not one.
+ * fragment of a split block continues on the next page, so its "last" line is not one. Only the
+ * paragraph's own lines count: a nested block's lines are not its closing line.
  */
 export const shortLastLine = defineRule(
   {
@@ -24,7 +26,7 @@ export const shortLastLine = defineRule(
     unit: "width ratio",
     defaultOptions: { maxWidthRatio: 0.15, maxEms: 2 },
     summary: "The closing line of a paragraph is a stub.",
-    declines: ["env/multicolumn", "env/vertical-writing", "env/invalid-measurement"],
+    declines: ["env/multicolumn", "env/vertical-writing", "env/invalid-measurement", "env/target-outside-page"],
     remediation: {
       advice:
         "The final line of a paragraph is shorter than the uncalibrated threshold (a runt). Insert a non-breaking space ('&nbsp;') between the last two words to prevent a single word from standing alone, or reword the paragraph to balance line lengths.",
@@ -41,14 +43,23 @@ export const shortLastLine = defineRule(
     let measured = 0;
     const maxRatio = num(ctx.options.maxWidthRatio, 0.15);
     const maxEms = num(ctx.options.maxEms, 2);
+    const placement = pagePlacement(snapshot);
 
     for (const block of snapshot.blocks) {
       if (block.tag.toLowerCase() !== "p") continue;
       if (/center/u.test(block.effectiveStyle.textAlign)) continue;
-      // A fragment with a successor does not end here; its last line is a page boundary.
-      if (block.fragmentCount > 1 && block.fragmentIndex < block.fragmentCount - 1) continue;
+      // A fragment with a successor does not end here; its last line is a page boundary. Read in
+      // the PRINTED chain (src/rules/placement.ts): a copy beside the page recorded after the last
+      // printed fragment is no successor.
+      const chain = placement.chain(block);
+      if (chain.count > 1 && chain.index < chain.count - 1) continue;
 
-      const lines = linesOfBlock(snapshot, block.nodeKey);
+      // The paragraph's own text flow only (`TextLine.ownText`): a block-level descendant's lines
+      // are recorded under the paragraph too, and the last of them is that block's closing line,
+      // not the paragraph's. Text in an inline-block badge or key cap is part of the line box it
+      // sits on; the collector groups it there instead of making it a line of its own. A line out
+      // of the flow (`TextLine.outOfFlow`: a visually-hidden label) is no line of the paragraph.
+      const lines = linesOfBlock(snapshot, block.nodeKey).filter((line) => line.ownText && line.outOfFlow !== true);
       if (lines.length < 2) continue;
       candidates += 1;
 

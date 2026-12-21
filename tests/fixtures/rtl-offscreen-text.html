@@ -1,0 +1,23 @@
+<!doctype html>
+<!--
+  Synthetic. A one-page right-to-left letter with text moved off the screen on purpose: an
+  image-replacement logo (text-indent: -9999px, which in rtl moves the text to the RIGHT) and the
+  WebAIM visually-hidden label as RTLCSS flips it (position: absolute; right: -10000px). Everything
+  a reader should see printed on page 1.
+
+  WHAT IT MUST KEEP CLEAN. Both lie right of the page, on the inline-START side in rtl, where
+  Paged.js puts nothing. Taking them for lost parts placed the heading and the paragraph outside
+  the page and ended the run insufficient-coverage (breaklint 0.12.0 before the fix; clean at 553a784).
+-->
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><title>rtl letter</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Arial, sans-serif; }
+/* RTLCSS output of the WebAIM pattern .visuallyhidden { position:absolute; left:-10000px; ... } */
+.visuallyhidden { position: absolute; right: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+.logo { text-indent: -9999px; overflow: hidden; height: 40px; width: 200px; background: #333; }
+</style></head><body>
+<h1 class="logo" id="logo">לוגו החברה</h1>
+<p id="p1">פסקה 1: זהו טקסט לדוגמה בעברית שממלא את העמוד כדי שהפסקה תגיע לתחתית העמוד ותמשיך בעמוד הבא בלי בעיות מיוחדות.</p>
+<p id="p2">פסקה 2: זהו טקסט לדוגמה בעברית שממלא את העמוד כדי שהפסקה תגיע לתחתית העמוד ותמשיך בעמוד הבא בלי בעיות מיוחדות <a href="#more">קרא עוד<span class="visuallyhidden"> על התנאים וההגבלות של ההצעה</span></a>.</p>
+<p id="p3">פסקה 3: זהו טקסט לדוגמה בעברית שממלא את העמוד כדי שהפסקה תגיע לתחתית העמוד ותמשיך בעמוד הבא בלי בעיות מיוחדות.</p>
+</body></html>

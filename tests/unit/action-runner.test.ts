@@ -40,7 +40,9 @@ import {
   INPUT_DEFAULTS,
   PEERS,
   REPORTER_MODULE,
+  PUBLIC_FORMAT_EXPORT,
   REPORT_FILES,
+  emitAnnotations,
   SUMMARY_LIMIT_BYTES,
   gateSentence,
   guardPath,
@@ -51,6 +53,9 @@ import {
   summaryText,
 } from "../../action/run.mjs";
 import { canonicalReportStates } from "../fixtures/report-states.ts";
+import { formatReport } from "../../src/api/format-report.ts";
+import { bookSizedReport } from "../fixtures/exit-reason-reports.ts";
+import { MARKDOWN_MAX_CHARS } from "../../src/report/markdown.ts";
 import { render as sourceRender } from "../../src/report/index.ts";
 import { junitProblems, markdownProblems, sarifProblems } from "../tools/report-format-checks.mjs";
 import { ARMS, checkArm } from "../tools/action-selftest.mjs";
@@ -73,14 +78,25 @@ let scratch = "";
 let reports: Record<"clean" | "findings" | "infrastructure" | "insufficient-coverage", string>;
 let fakeBin = "";
 
-/** A stand-in breaklint package: a scripted CLI and the real reporter module. */
-function fakePackage(dir: string, version = PACKAGE.version, reporter?: string): string {
+/**
+ * A stand-in breaklint package: a scripted CLI and the real reporter module. With `publicEntry`,
+ * its package.json has the `exports["."]` of a real 0.12 install and its entry re-exports this
+ * tree's public API, so the Action projects through `formatReport` as it does on every real
+ * install; without it, through the reporter module (a pre-0.12.0 install).
+ */
+function fakePackage(dir: string, version = PACKAGE.version, reporter?: string, publicEntry = false): string {
   const root = join(dir, "node_modules", "breaklint");
   mkdirSync(join(root, "dist", "cli"), { recursive: true });
   mkdirSync(join(root, "dist", "report"), { recursive: true });
   writeFileSync(join(root, "package.json"), JSON.stringify({
-    name: "breaklint", version, type: "module", exports: { "./package.json": "./package.json" },
+    name: "breaklint", version, type: "module",
+    exports: publicEntry
+      ? { ".": { types: "./dist/index.d.ts", default: "./dist/index.js" }, "./package.json": "./package.json" }
+      : { "./package.json": "./package.json" },
   }));
+  if (publicEntry) {
+    writeFileSync(join(root, "dist", "index.js"), `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "src/index.ts")).href)};\n`);
+  }
   writeFileSync(join(root, "dist", "report", "index.js"), reporter ??
     `export { render } from ${JSON.stringify(pathToFileURL(join(ROOT, "src/report/index.ts")).href)};\n`);
   writeFileSync(join(root, "dist", "cli", "index.js"), `
@@ -467,6 +483,7 @@ describe("no input becomes a command, an option or a workflow command", () => {
       JSON.stringify({ ...INPUT_DEFAULTS, paths: "doc.html", "fail-on": "warn --allow-network x" }),
       JSON.stringify({ ...INPUT_DEFAULTS, paths: "doc.html", profile: "lenient" }),
       JSON.stringify({ ...INPUT_DEFAULTS, paths: "doc.html", "use-project-install": "yes" }),
+      JSON.stringify({ ...INPUT_DEFAULTS, paths: "doc.html", annotations: "yes" }),
       JSON.stringify({ ...INPUT_DEFAULTS, paths: "" }),
       "not json",
       "",
@@ -589,10 +606,36 @@ describe("the projections are breaklint's own, from one run", () => {
     };
     assert.equal(report.exitCode, 1);
     const headingIds = [...markdown.matchAll(/^### ([0-9a-f-]{36}:\d+:[0-9a-f]{64}) — /gmu)].map(match => match[1]);
-    assert.deepEqual(headingIds, report.findings.map(finding => finding.runFindingId), "Action Markdown IDs must match its own canonical JSON");
+    // Markdown lists gating findings first, so compare the identities, not the order.
+    assert.deepEqual([...headingIds].sort(), report.findings.map(finding => finding.runFindingId).sort(), "Action Markdown IDs must match its own canonical JSON");
     for (const [index, finding] of report.findings.entries()) {
       assert.equal(finding.runFindingId, `${report.runId}:${index}:${finding.fingerprint}`);
     }
+  });
+
+  it("writes the complete Markdown to markdown-file and the capped one to the step summary", BASH_GLOBSTAR_REQUIRED, async () => {
+    const report = bookSizedReport({ warnings: 1120 });
+    for (const finding of report.findings) finding.message = `${finding.message} ${"long measured explanation ".repeat(6)}`;
+    const file = join(scratch, "book-sized.json");
+    writeFileSync(file, JSON.stringify(report));
+    const workspace = mkdtempSync(join(scratch, "ws-"));
+    writeFileSync(join(workspace, "doc.html"), "<!doctype html><p>x</p>");
+    // Every real 0.12 install exports formatReport, so that is the path this file must survive.
+    const installed = fakePackage(workspace, PACKAGE.version, undefined, true);
+    assert.equal((await loadReporters(installed)).source, "public", "the fake install does not take the public path");
+    const run = runAction({ workspace, inputs: { paths: "doc.html" }, env: { FAKE_REPORT: file, FAKE_EXIT: String(report.exitCode) } });
+    assert.equal(run.outputs["exit-code"], String(report.exitCode), `${run.stdout}${run.stderr}`);
+    const markdown = readFileSync(run.outputs["markdown-file"]!, "utf8");
+    // Measured before: the file was the capped projection, so `markdown-file` ("uncut") was not;
+    // then again through formatReport, which dropped the option.
+    assert.ok(markdown.length > MARKDOWN_MAX_CHARS, `markdown-file has ${markdown.length} characters`);
+    assert.doesNotMatch(markdown, /Truncated/u);
+    assert.equal(markdown, sourceRender(report, "markdown", { uncapped: true }));
+    assert.deepEqual(markdownProblems(markdown, report.runVerdict), []);
+    const capped = sourceRender(report, "markdown");
+    assert.ok(capped.length <= MARKDOWN_MAX_CHARS);
+    assert.ok(run.summary.startsWith(capped.trimEnd()), "the step summary is the capped projection");
+    assert.match(run.summary, /^> \*\*Truncated:\*\* this Markdown is capped at 60000 characters/mu);
   });
 
   it("names every file in its outputs and hands breaklint the files it was asked to write", BASH_GLOBSTAR_REQUIRED, () => {
@@ -612,16 +655,19 @@ describe("the projections are breaklint's own, from one run", () => {
   });
 });
 
-describe("the reporter module the Action loads from an installed package", () => {
+describe("the reporter the Action loads from an installed package", () => {
   /*
-   * The runner imports REPORTER_MODULE from the installed package, a module the package does not
-   * export (see its comment in action/run.mjs). Only the CI job exercised that path until this
-   * test: it builds src/ exactly as `npm run build` does, into a scratch package root inside the
-   * repository (so the build resolves this checkout's node_modules), and loads it through the
-   * runner's own loadReporters(). Moving or renaming src/report/index.ts, changing
-   * REPORTER_MODULE, or changing render()'s (report, format, { colour }) contract turns it red.
+   * From 0.12.0 the runner projects through the package's public `formatReport` export, found via
+   * the installed package.json's own `exports["."]`; installs without it (a project install of an
+   * older version) still go through REPORTER_MODULE, a module the package does not export. Only
+   * the CI job exercised either path until this test: it builds src/ exactly as `npm run build`
+   * does, into a scratch package root inside the repository (so the build resolves this checkout's
+   * node_modules), and loads it through the runner's own loadReporters(), once with this
+   * repository's package.json (public path) and once with an exports map that has no "." entry
+   * (legacy path). Removing the export, moving src/report/index.ts, changing REPORTER_MODULE, or
+   * changing the (report, format, { colour }) contract turns it red.
    */
-  it("exists in a fresh build at the path the runner uses, with render(report, format, { colour })", async () => {
+  it("uses the public formatReport export of a fresh build, and the reporter module without it", async () => {
     const build = JSON.parse(readFileSync(join(ROOT, "tsconfig.build.json"), "utf8")) as { compilerOptions: { outDir: string } };
     assert.equal(build.compilerOptions.outDir, "dist");
     assert.ok(REPORTER_MODULE.startsWith("dist/"), "the reporter module is outside the built directory");
@@ -632,16 +678,48 @@ describe("the reporter module the Action loads from an installed package", () =>
       const tsc = spawnSync(process.execPath, [join(ROOT, "node_modules/typescript/bin/tsc"), "-p", join(ROOT, "tsconfig.build.json"), "--outDir", join(packageRoot, "dist")], { cwd: ROOT, encoding: "utf8" });
       assert.equal(tsc.status, 0, `the build failed:\n${tsc.stdout}${tsc.stderr}`);
       assert.ok(existsSync(join(packageRoot, REPORTER_MODULE)), `a fresh build has no ${REPORTER_MODULE}`);
-      const reporters = await loadReporters(packageRoot);
-      for (const [state, report] of Object.entries(canonicalReportStates())) {
-        for (const format of ["sarif", "junit", "markdown"] as const) {
-          assert.equal(reporters.render(report, format), sourceRender(report, format), `${state} ${format}`);
+      const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as Record<string, unknown>;
+      for (const [arm, exportsMap, expectedSource] of [
+        ["public", manifest.exports, "public"],
+        ["legacy", { "./package.json": "./package.json" }, "legacy"],
+      ] as const) {
+        writeFileSync(join(packageRoot, "package.json"), JSON.stringify({ ...manifest, exports: exportsMap }));
+        const reporters = await loadReporters(packageRoot);
+        assert.equal(reporters.source, expectedSource, `${arm}: the runner loaded the ${reporters.source} reporter`);
+        for (const [state, report] of Object.entries(canonicalReportStates())) {
+          for (const format of ["sarif", "junit", "markdown"] as const) {
+            assert.equal(reporters.render(report, format), sourceRender(report, format), `${arm} ${state} ${format}`);
+          }
+          const text = reporters.render(report, "console", { colour: false });
+          assert.equal(text, sourceRender(report, "console", { colour: false }), `${arm} ${state} console`);
+          assert.doesNotMatch(text, /\u001b\[/u, `${arm} ${state}: { colour: false } still wrote ANSI escapes`);
+          assert.match(reporters.render(report, "console", { colour: true }), /\u001b\[/u, `${arm} ${state}: the colour option is not read`);
         }
-        const text = reporters.render(report, "console", { colour: false });
-        assert.equal(text, sourceRender(report, "console", { colour: false }), `${state} console`);
-        assert.doesNotMatch(text, /\u001b\[/u, `${state}: { colour: false } still wrote ANSI escapes`);
-        assert.match(reporters.render(report, "console", { colour: true }), /\u001b\[/u, `${state}: the colour option is not read`);
+        if (arm === "public") {
+          // The run's own report failing formatReport's input check (here a non-finite measurement
+          // written as null, which the reader refuses on purpose) must not turn the verdict into an
+          // Action failure: the projection falls back to the reporter module, with one warning.
+          const report = structuredClone(canonicalReportStates().findings);
+          assert.ok(report.findings.length > 0, "the findings state has no finding to break");
+          (report.findings[0]!.measurement as { value: unknown }).value = null;
+          const written: string[] = [];
+          const write = process.stdout.write;
+          process.stdout.write = ((chunk: string | Uint8Array) => { written.push(String(chunk)); return true; }) as typeof process.stdout.write;
+          let projected: Record<string, string>;
+          try {
+            projected = Object.fromEntries((["sarif", "junit", "markdown"] as const).map((format) => [format, reporters.render(report, format)]));
+          } finally {
+            process.stdout.write = write;
+          }
+          for (const format of ["sarif", "junit", "markdown"] as const) {
+            assert.equal(projected[format], sourceRender(report, format), `public fallback ${format}`);
+          }
+          const warnings = written.filter((line) => line.startsWith("::warning title=breaklint Action%3A report projected without its input check::"));
+          assert.equal(warnings.length, 1, `expected exactly one ::warning annotation:\n${written.join("")}`);
+          assert.match(warnings[0]!, /formatReport\(\) refused the report this run wrote .*measurement\.value/u);
+        }
       }
+      assert.equal(PUBLIC_FORMAT_EXPORT, "formatReport");
     } finally {
       rmSync(packageRoot, { recursive: true, force: true });
     }
@@ -826,5 +904,82 @@ describe("the runner's small parts", () => {
     assert.match(cut, /was cut at \d+ bytes/u);
     assert.ok(cut.endsWith(`${trailer}\n`));
     assert.ok(cut.startsWith("# breaklint — findings\n"));
+  });
+});
+
+describe("per-finding annotations", () => {
+  function captured(run: () => boolean): { result: boolean; text: string } {
+    const original = process.stdout.write.bind(process.stdout);
+    let text = "";
+    (process.stdout as { write: unknown }).write = (chunk: string | Uint8Array) => {
+      text += String(chunk);
+      return true;
+    };
+    try {
+      return { result: run(), text };
+    } finally {
+      (process.stdout as { write: unknown }).write = original;
+    }
+  }
+
+  it("are on by default", () => {
+    assert.equal(INPUT_DEFAULTS["annotations"], "true");
+  });
+
+  it("print breaklint's github projection, one command per finding", () => {
+    const report = canonicalReportStates().findings;
+    const { result, text } = captured(() => emitAnnotations({ render: (r, f) => formatReport(r as never, f as never) }, report));
+    assert.equal(result, true);
+    assert.equal(text, formatReport(report, "github").replace(/\n*$/u, "\n"));
+    assert.match(text, /^::(?:error|warning) /mu);
+  });
+
+  it("go on without annotations when the installed breaklint has no github format", () => {
+    const { result, text } = captured(() => emitAnnotations({ render: () => { throw new TypeError("unknown format github"); } }, {}));
+    assert.equal(result, false);
+    assert.match(text, /no per-finding annotations/u);
+    assert.doesNotMatch(text, /^::/mu);
+  });
+
+  it("go on without annotations when an older breaklint's render returns no text for github", () => {
+    // 0.11.x: renderRaw() has no `github` case and no default, so render() returns undefined.
+    for (const value of [undefined, null, 42, { text: "x" }]) {
+      const { result, text } = captured(() => emitAnnotations({ render: () => value }, {}));
+      assert.equal(result, false, `render() returning ${JSON.stringify(value)} counted as annotations`);
+      assert.match(text, /no per-finding annotations/u);
+      assert.equal(text.split("\n").filter(Boolean).length, 1, "the gap is said more than once");
+      assert.doesNotMatch(text, /^::/mu);
+    }
+  });
+
+  it("come after the Action's own exit annotation, so GitHub's 10-per-step cap cannot hide the gate", BASH_GLOBSTAR_REQUIRED, () => {
+    for (const [failOnExit, level] of [["1,2,3,4", "error"], ["2,3,4", "warning"]] as const) {
+      const run = withReport("findings", 1, { "fail-on-exit": failOnExit });
+      const commands = run.stdout.split("\n").filter((line) => /^::(?:error|warning)[ :]/u.test(line));
+      assert.ok(commands.length > 1, `fail-on-exit ${failOnExit}: no per-finding annotations to order:\n${run.stdout}`);
+      assert.ok(
+        commands[0]!.startsWith(`::${level} title=breaklint%3A exit 1::`),
+        `fail-on-exit ${failOnExit}: the first annotation is not the Action's own: ${commands[0]}`,
+      );
+      assert.equal(commands.filter((line) => line.includes("title=breaklint%3A exit 1::")).length, 1);
+    }
+  });
+
+  it("leave a clean run clean when the project install is a breaklint older than 0.12.0", BASH_GLOBSTAR_REQUIRED, () => {
+    const workspace = mkdtempSync(join(scratch, "ws-"));
+    writeFileSync(join(workspace, "doc.html"), "<!doctype html><p>x</p>");
+    const real = JSON.stringify(pathToFileURL(join(ROOT, "src/report/index.ts")).href);
+    fakePackage(workspace, "0.11.1",
+      `import { render as current } from ${real};\n` +
+      `export function render(report, format, options) { return format === "github" ? undefined : current(report, format, options); }\n`);
+    const run = runAction({ workspace, inputs: { paths: "doc.html" }, env: { FAKE_REPORT: reports.clean, FAKE_EXIT: "0" } });
+    assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+    assert.equal(run.outputs["exit-code"], "0");
+    assert.equal(run.outputs.verdict, "clean");
+    assert.equal(run.outputs["breaklint-version"], "0.11.1");
+    assert.ok(run.outputs["sarif-file"] && existsSync(run.outputs["sarif-file"]), "sarif-file is not set");
+    assert.ok(run.outputs["markdown-file"] && existsSync(run.outputs["markdown-file"]), "markdown-file is not set");
+    assert.match(run.stdout, /no per-finding annotations/u);
+    assert.doesNotMatch(run.stdout, /breaklint Action: exit 3/u);
   });
 });

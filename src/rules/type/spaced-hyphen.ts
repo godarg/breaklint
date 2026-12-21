@@ -1,7 +1,8 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import { makeFinding, sourceOf, targetEvaluation } from "../shared.ts";
-import { isExcludedRun, pageOfBlock } from "./shared-type.ts";
+import { exclusionReason, pageOfBlock, runBlockKey } from "./shared-type.ts";
+import { concreteLocale } from "../../core/locale.ts";
 
 /** Space, U+002D, space. Not an en dash, not an em dash — the character that is wrong here. */
 const SPACED_HYPHEN = / - /gu;
@@ -25,9 +26,9 @@ export const spacedHyphen = defineRule(
     calibrated: false,
     experimental: false,
     unit: "occurrences",
-    defaultOptions: { locale: "de-DE", mathWindow: 12, maxOccurrences: 0, excludeTags: [] },
+    defaultOptions: { locale: "auto", mathWindow: 12, maxOccurrences: 0, excludeTags: [] },
     summary: "A hyphen stands between spaces where the convention asks for a dash.",
-    declines: [],
+    declines: ["env/target-outside-page"],
     remediation: {
       advice:
         "A hyphen surrounded by whitespace (' - ') is used where a typographic dash is customary. Replace ' - ' with an en-dash (' &ndash; ' or ' – ') or an unspaced em-dash ('&mdash;' or '—').",
@@ -41,17 +42,20 @@ export const spacedHyphen = defineRule(
     const evaluations = [];
     let candidates = 0;
     let measured = 0;
-    const locale = String(ctx.options.locale ?? "de-DE");
+    // The engine resolves `auto` per document; a direct call without one falls back to de-DE.
+    const locale = concreteLocale(ctx.options.locale);
     const windowSize = Number(ctx.options.mathWindow ?? 12);
     const extra = (ctx.options.excludeTags as readonly string[] | undefined) ?? [];
 
     for (const [runIndex, run] of snapshot.textRuns.entries()) {
+      const runKey = runBlockKey(snapshot, run);
       candidates += 1;
       // An excluded run is not "not measured" — it is not a candidate for this rule at all.
       // Counting it as declined would make coverage look worse than it is.
-      if (isExcludedRun(run, locale, extra)) {
+      const excludedBecause = exclusionReason(run, locale, extra, ctx.documentLocale);
+      if (excludedBecause !== null) {
         candidates -= 1;
-        evaluations.push(targetEvaluation({ ruleId: "type/spaced-hyphen", keyType: "block", nodeKey: run.blockKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: "configured-or-semantic-text-exclusion" }));
+        evaluations.push(targetEvaluation({ ruleId: "type/spaced-hyphen", keyType: "block", nodeKey: runKey, sid: null, occurrenceKey: String(runIndex), status: "excluded", reason: excludedBecause }));
         continue;
       }
       measured += 1;
@@ -66,8 +70,8 @@ export const spacedHyphen = defineRule(
         if (!firstContext) firstContext = around.trim();
       }
       const permitted = Number(ctx.options.maxOccurrences ?? 0);
-      const block = snapshot.blocks.find((b) => b.nodeKey === run.blockKey);
-      evaluations.push(targetEvaluation({ ruleId: "type/spaced-hyphen", keyType: "block", nodeKey: run.blockKey, sid: block?.sid ?? null, occurrenceKey: String(runIndex), boxScreen: block?.box ?? null, status: "measured", measurements: [{ name: "spaced-hyphen-occurrences", value: hits, unit: "occurrences", operator: ">", threshold: permitted }], violated: hits > permitted }));
+      const block = snapshot.blocks.find((b) => b.nodeKey === runKey);
+      evaluations.push(targetEvaluation({ ruleId: "type/spaced-hyphen", keyType: "block", nodeKey: runKey, sid: block?.sid ?? null, fragmentIndex: block?.fragmentIndex ?? 0, occurrenceKey: String(runIndex), boxScreen: block?.box ?? null, status: "measured", measurements: [{ name: "spaced-hyphen-occurrences", value: hits, unit: "occurrences", operator: ">", threshold: permitted }], violated: hits > permitted }));
       if (hits <= permitted) continue;
 
       findings.push(
@@ -80,14 +84,17 @@ export const spacedHyphen = defineRule(
             `contact with letters; the dash has neither contact nor the same length. A hyphen ` +
             `surrounded by spaces is neither. Heuristic: mathematical use is excluded by a ` +
             `chosen ±${windowSize}-character window.`,
-          page: pageOfBlock(snapshot, run.blockKey),
+          page: pageOfBlock(snapshot, runKey),
           keyType: "block",
           key: blockKey({
             authorId: block?.authorId ?? null,
             blockSignature: block?.blockSignature ?? run.text,
           }),
-          nodeKey: run.blockKey,
+          nodeKey: runKey,
           sid: block?.sid ?? null,
+          // The printed record's own fragment: evidence is bound by sid and fragment, and a run keyed
+          // to a copy beside the page is judged on the record that printed (`runBlockKey`).
+          fragmentIndex: block?.fragmentIndex ?? 0,
           boxScreen: block?.box ?? null,
           source: sourceOf(snapshot, block?.sid ?? null),
           value: hits,

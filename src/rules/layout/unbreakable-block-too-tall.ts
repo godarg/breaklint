@@ -4,6 +4,7 @@ import {
   boxlessDeclined, declined, hasLayoutBox, isNotRendered, layoutOutOfScope, makeFinding, notRenderedEvaluation, num, pageByNumber, renderingOf, sourceOf,
   targetEvaluation,
 } from "../shared.ts";
+import { pagePlacement } from "../placement.ts";
 
 /**
  * layout/unbreakable-block-too-tall — a block that promises not to break is taller than a page.
@@ -12,7 +13,7 @@ import {
  * earns it: the comparison is between two directly measured heights and the boundary is
  * structural, not chosen. A block that is taller than every page cannot keep its own promise
  * not to break. That is arithmetic, not convention, and it is why this rule may fail a build
- * by default while eleven others may not.
+ * by default while the heuristic rules (every rule without a named proof source) may not.
  *
  * Which height, though. Until 0.6.0 the rule measured the FIRST fragment and skipped the rest,
  * on the stated ground that "the block's height is a property of the block". That holds only
@@ -63,6 +64,16 @@ import {
  * two-fragment case is therefore a KNOWN gap, not a silent one: a block that really is too tall
  * and happens to split into exactly two pieces is not reported. `docs/known-limits.md` says so.
  *
+ * TWO PRINTED FRAGMENTS AFTER A COPY. A copy Paged.js left beside a page (`overflow-residue`) is no
+ * fragment, but it shows how the block printed: Paged.js moved it, and it broke again where it
+ * printed. 0.11.1 counted the copy as a third fragment and reported such blocks; leaving the copy
+ * out made them two-fragment blocks judged on their first piece, and a German guide whose three
+ * callout boxes printed 1421, 1512 and 1491 px tall against a 971 px content box came back clean
+ * (measured 2026-12-21). So a two-fragment block with a copy is judged on the sum of its PRINTED
+ * fragments, never the copy's height: the error stays where it was in 0.11.1, now at the printed
+ * fragment. Repeated decoration can still add a split edge's border to that sum; 0.11.1 judged a
+ * larger sum, so nothing is reported that 0.11.1 did not.
+ *
  * Fragments are correlated by `sid`, the authoring-source identity. A split block whose fragments
  * carry no `sid` — a `--no-source-map` run, or an element a script created — cannot be correlated,
  * and neither can one whose sid does not account for exactly the fragments the snapshot counted.
@@ -80,10 +91,10 @@ export const unbreakableBlockTooTall = defineRule(
     unit: "px",
     defaultOptions: { toleranceRatio: 1.0 },
     summary: "A block with break-inside: avoid is taller than the page content box.",
-    declines: ["env/multicolumn", "env/vertical-writing", "env/invalid-measurement"],
+    declines: ["env/multicolumn", "env/vertical-writing", "env/invalid-measurement", "env/target-outside-page"],
     remediation: {
       advice:
-        "A block with 'break-inside: avoid' is taller than the content box of the page it was laid out on, so the paginator could not keep it whole there. Where it had already been split into three or more fragments, the reported height is the sum of those fragments, which is the height its content needed. Make the block shorter — split it into smaller sections deliberately, or reduce container padding, font size or contained rows. Removing 'break-inside: avoid' also clears the finding, but only because the rule then has no candidate: the block is exactly as tall as before, and it will still be broken, just without having asked not to be.",
+        "A block with 'break-inside: avoid' is taller than the content box of the page it was laid out on, so the paginator could not keep it whole there. Where it had already been split into three or more fragments, or into two after the paginator had moved it to a later page, the reported height is the sum of those fragments, which is the height its content needed. Make the block shorter — split it into smaller sections deliberately, or reduce container padding, font size or contained rows. Removing 'break-inside: avoid' also clears the finding, but only because the rule then has no candidate: the block is exactly as tall as before, and it will still be broken, just without having asked not to be.",
       // No trigger/remedied pair ships with this package and no gate re-runs one, so this
       // advice is untested in the sense the field defines.
       tested: false,
@@ -109,9 +120,19 @@ export const unbreakableBlockTooTall = defineRule(
     // six of them, and a block five and a half pages tall was judged on one piece and came back
     // clean. No coordinate can tell a margin box from a fragment that bleeds into the margin; the
     // page structure can.
+    //
+    // One exception, decided by `pagePlacement` rather than here: a copy Paged.js left beside the
+    // page (`overflow-residue`) is not a fragment. Its element printed elsewhere, and summing the
+    // copy with what printed doubled a figure's height — measured on a shipped document: 2000.01 px
+    // for a figure that printed 1038.56 px tall, reported as an error on the empty page it was left
+    // beside. The engine excludes the copy itself (`rule/overflow-residue`).
+    const placement = pagePlacement(snapshot);
     const flowBySid = new Map<string, { height: number; fragments: number }>();
+    // The elements Paged.js left a copy of beside a page (TWO PRINTED FRAGMENTS AFTER A COPY, header).
+    const residueSids = new Set<string>();
     for (const fragment of snapshot.blocks) {
-      if (fragment.sid === null) continue;
+      if (fragment.sid !== null && placement.of(fragment) === "overflow-residue") residueSids.add(fragment.sid);
+      if (fragment.sid === null || placement.of(fragment) === "overflow-residue") continue;
       const entry = flowBySid.get(fragment.sid) ?? { height: 0, fragments: 0 };
       entry.height += fragment.box.height;
       entry.fragments += 1;
@@ -128,7 +149,8 @@ export const unbreakableBlockTooTall = defineRule(
     // fragment below, as before.
     const leadBySid = new Map<string, number>();
     for (const fragment of snapshot.blocks) {
-      if (fragment.sid === null || renderingOf(snapshot, fragment) !== "box" || fragment.effectiveStyle.visibility !== "visible") continue;
+      if (fragment.sid === null || renderingOf(snapshot, fragment) !== "box" || fragment.effectiveStyle.visibility !== "visible" ||
+        placement.of(fragment) === "overflow-residue") continue;
       const current = leadBySid.get(fragment.sid);
       if (current === undefined || fragment.fragmentIndex < current) leadBySid.set(fragment.sid, fragment.fragmentIndex);
     }
@@ -199,7 +221,8 @@ export const unbreakableBlockTooTall = defineRule(
         evaluations.push(notRenderedEvaluation("layout/unbreakable-block-too-tall", block));
         continue;
       }
-      if (lead === undefined && block.fragmentIndex !== 0) {
+      const chain = placement.chain(block);
+      if (lead === undefined && chain.index !== 0) {
         evaluations.push(targetEvaluation({
           ruleId: "layout/unbreakable-block-too-tall", keyType: "block", nodeKey: block.nodeKey, sid: block.sid,
           fragmentIndex: block.fragmentIndex, boxScreen: block.box, status: "not-applicable",
@@ -246,9 +269,9 @@ export const unbreakableBlockTooTall = defineRule(
       // clean. That is declined, and the decline is charged to coverage, so the run says it could
       // not judge the block instead of saying the block fits.
       const flow = block.sid === null ? undefined : flowBySid.get(block.sid);
-      const correlated = block.fragmentCount <= 1
+      const correlated = chain.count <= 1
         ? block.sid === null || flow?.fragments === 1
-        : flow?.fragments === block.fragmentCount;
+        : flow?.fragments === chain.count;
       if (!correlated) {
         notMeasured.push(
           declined({ scope: "block", ruleId: "layout/unbreakable-block-too-tall", reason: "env/invalid-measurement" }),
@@ -257,8 +280,8 @@ export const unbreakableBlockTooTall = defineRule(
           ruleId: "layout/unbreakable-block-too-tall", keyType: "block", nodeKey: block.nodeKey, sid: block.sid,
           fragmentIndex: block.fragmentIndex, boxScreen: block.box, status: "not-measured", reason: "env/invalid-measurement",
           measurements: [
-            { name: "fragment-count", value: block.fragmentCount, unit: null, operator: null, threshold: null },
-            { name: "fragments-joined-by-sid", value: flow?.fragments ?? 0, unit: null, operator: "=", threshold: block.fragmentCount },
+            { name: "fragment-count", value: chain.count, unit: null, operator: null, threshold: null },
+            { name: "fragments-joined-by-sid", value: flow?.fragments ?? 0, unit: null, operator: "=", threshold: chain.count },
           ],
           connective: "single", violated: null,
         }));
@@ -276,7 +299,9 @@ export const unbreakableBlockTooTall = defineRule(
       // third fragment on. At one or two fragments the recorded value is the first fragment's box,
       // exactly as in 0.5.0: the sum is not recorded there either, because a two-fragment sum is
       // the one this rule cannot tell apart from repeated decoration (see the header).
-      const summable = fragmentCount >= 3;
+      // Two printed fragments are summed too when Paged.js left a copy of the element beside a page
+      // (TWO PRINTED FRAGMENTS AFTER A COPY, header).
+      const summable = fragmentCount >= 3 || (fragmentCount === 2 && block.sid !== null && residueSids.has(block.sid));
       const blockHeight = summable ? flow!.height : block.box.height;
       evaluations.push(targetEvaluation({ ruleId: "layout/unbreakable-block-too-tall", keyType: "block", nodeKey: block.nodeKey, sid: block.sid, fragmentIndex: block.fragmentIndex, boxScreen: block.box, status: "measured", measurements: [{ name: "block-height", value: blockHeight, unit: "px", operator: ">", threshold: limit }], violated: blockHeight > limit }));
       if (blockHeight <= limit) continue;

@@ -6,6 +6,10 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Editor annotation that associates this schema; breaklint ignores its value."
+    },
     "profile": {
       "type": "string",
       "enum": [
@@ -24,8 +28,16 @@
     },
     "locale": {
       "type": "string",
-      "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*$",
-      "default": "de-DE"
+      "oneOf": [
+        {
+          "const": "auto"
+        },
+        {
+          "pattern": "^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?(?:-(?:[A-Za-z0-9]{5,8}|[0-9][A-Za-z0-9]{3}))*$"
+        }
+      ],
+      "default": "auto",
+      "description": "auto: each document's root <html lang> (primary language subtag), else de-DE. A language tag pins every document to it."
     },
     "documentTimeoutMs": {
       "type": "integer",
@@ -376,6 +388,19 @@
             }
           ],
           "description": "Continuation data-cell edges differ from the first visible header's measured column tracks."
+        },
+        "layout/empty-box-fragment": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {}
+            }
+          ],
+          "description": "A bordered or shaded box breaks at a page and leaves a fragment with no text or image in it."
         }
       }
     },
@@ -475,13 +500,19 @@
         },
         "layout/table-header-not-repeated": {
           "type": "number",
-          "minimum": 0.5,
+          "minimum": 0,
           "maximum": 1,
           "description": "May raise the active profile floor; runtime rejects lowering a stricter profile."
         },
         "layout/table-column-drift": {
           "type": "number",
-          "minimum": 0.5,
+          "minimum": 0,
+          "maximum": 1,
+          "description": "May raise the active profile floor; runtime rejects lowering a stricter profile."
+        },
+        "layout/empty-box-fragment": {
+          "type": "number",
+          "minimum": 0,
           "maximum": 1,
           "description": "May raise the active profile floor; runtime rejects lowering a stricter profile."
         }
@@ -587,6 +618,11 @@
                 "maximum": 1
               },
               "layout/table-column-drift": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 1
+              },
+              "layout/empty-box-fragment": {
                 "type": "number",
                 "minimum": 1,
                 "maximum": 1

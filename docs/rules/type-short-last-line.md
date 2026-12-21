@@ -19,12 +19,21 @@ Both conditions must hold. The relative test alone fires on narrow columns where
 
 Single-line paragraphs, centred text, and the non-final fragment of a split block are all out of scope.
 
+Only the paragraph's own lines count. An inline-block, inline-flex or similar badge or key cap
+joins the line whose glyphs it overlaps by at least half the smaller height; a badge alone on its
+line, after a `<br>` or under tight leading, is a line of its own and can be the closing line. The
+lines of a block-level descendant are that block's, not the paragraph's.
+
 ## Calibration
 
 `calibrated: false`. The threshold has not been fitted to a corpus of real documents with
 human-checked truth; no such corpus exists for this project. Every finding says so, and the
 report says so in `measurement.calibrated`. That is the honest state, not a defect — but it is
 also why this rule ships with the severity it has.
+
+<!-- begin generated model panel: type/short-last-line -->
+**Model panel** (0.12.0): supported; 22 of 23 confirmed (95 % interval 0.79–0.99), median impact 2 of 3, 21 missed on probe pages. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: type/short-last-line -->
 
 ## Remediation
 

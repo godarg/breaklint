@@ -44,7 +44,7 @@ table { border-collapse: collapse; } th, td { border: 1px solid black; padding: 
       const report = runDocument(input, { activeRules: config.activeRules, optionsByRule: config.optionsByRule,
         coverageFloors: coverageFloorMap(config), failOn: config.failOn }).report;
       assert.notEqual(report.exitReason, "checker-crashed", variant.name);
-      assert.equal(Object.keys(report.coverage).length, 12, variant.name);
+      assert.equal(Object.keys(report.coverage).length, 15, variant.name);
       const tables = runDocument(input, { activeRules: [tableHeaderNotRepeated, tableColumnDrift], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
       if (variant.supported) {
         assert.equal(input.snapshot.tableIndex?.complete, true);
@@ -67,7 +67,7 @@ it("collects actual continued cells and independently witnesses missing heads in
     assert.equal(rendered.fatal, null);
     const input = rendered.documents[0]!;
     assert.ok(input.snapshot, JSON.stringify(input.infrastructure));
-    assert.equal(input.snapshot.schemaVersion, 7);
+    assert.equal(input.snapshot.schemaVersion, 8);
     const pdf = readdirSync(root).find(name => name.endsWith("-checked.pdf"));
     assert.ok(pdf);
     const text = spawnSync("pdftotext", ["-layout", join(root, pdf), "-"], { encoding: "utf8" });

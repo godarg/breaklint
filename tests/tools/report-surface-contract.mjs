@@ -749,9 +749,14 @@ export function assessSightGate(ledger, manifest, currentFingerprint, reviewInpu
 // base-category tags, state-qualified finding gates, and mono slash-wrapped rule IDs in Next checks
 // and Declined candidates measured 214 viewport tiles on macOS and 212 viewport tiles on Linux CI
 // (ubuntu-latest run 44894380636, 2026-11-21), with unchanged 3/8/8/8 (27) PDF pages on both.
+// 0.12.0: the why-exit and first-issue lines sit under the banner (inside it they pushed the clean
+// banner past the 40 % unbreakable-unit bound). The insufficient-coverage report, whose explanation
+// is the longest, grew from 8 to 9 pages on macOS (measured 2026-12-20: the coverage table now starts
+// on page 9). The Linux value is set to the same 9 without a Linux measurement; the CI technical
+// matrix is the measurement that confirms or corrects it.
 export const EXPECTED_PRINT_PAGES_BY_PLATFORM = Object.freeze({
-  darwin: Object.freeze({ clean: 3, findings: 8, infrastructure: 8, "insufficient-coverage": 8 }),
-  linux: Object.freeze({ clean: 3, findings: 8, infrastructure: 8, "insufficient-coverage": 8 }),
+  darwin: Object.freeze({ clean: 3, findings: 8, infrastructure: 8, "insufficient-coverage": 9 }),
+  linux: Object.freeze({ clean: 3, findings: 8, infrastructure: 8, "insufficient-coverage": 9 }),
 });
 // 0.11.1: the tile TOTAL is no longer pinned. It is a change detector, not an oracle: Linux and
 // macOS differ by two tiles on the same candidate, and every runner-image font change moved it on an

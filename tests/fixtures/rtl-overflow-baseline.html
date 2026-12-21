@@ -1,0 +1,30 @@
+<!doctype html>
+<!--
+  Synthetic. rtl-overflow-straddle.html with the tall block 1499.33 px high and a one-line tail:
+  Paged.js 0.4.3 stops inside the list item on the only page and leaves its tail in the overflow
+  column to the left of the page ON THE SAME BASELINE as the item's printed head (measured: both
+  lines at y = 613.58, the tail at x = -2956 beside a page box at x = 198).
+
+  WHAT IT MUST MAKE RED. The collector grouped a record's text by its top edge alone, so the tail
+  and the printed head became one line touching the page; the item counted as printed whole and the
+  run was clean, exit 0 (fifth review round). The two stay separate lines, the item is placed outside
+  the page and the run ends with exit 4, env/content-not-printed.
+-->
+<html lang="en" dir="rtl"><head><meta charset="utf-8"><title>straddle</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+.tall { display:block; height: 1499.33px; background:#eee; break-inside: avoid; }
+</style></head><body>
+<p>Paragraph 1 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 2 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 3 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 4 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 5 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 6 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 7 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<p>Paragraph 8 fills the page above the list so that the list item lands near the foot of the page, with a block that cannot fit after it.</p>
+<ul><li id="item">The list item starts here with its own text that prints on the page.
+<span class="tall"></span>
+And continues here, never printed.</li></ul>
+
+</body></html>

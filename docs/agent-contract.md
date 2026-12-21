@@ -18,13 +18,13 @@ Always check the process exit code before inspecting findings. Never interpret m
 | **1** | `findings` | At least one non-experimental finding reached the gate set by `failOn`. | **Repair needed.** Inspect findings, locate source, apply remediation. |
 | **2** | `usage` | Invalid invocation: unknown option, invalid or unknown configuration, a missing input path, or an input that is not a `.html`/`.htm` file. **No report is written** — nothing on stdout, nothing at `--out`. | **Fix invocation.** Do not edit the document; correct the command line or the config file. |
 | **3** | `infrastructure` | The run could not measure: no renderer or driver, a font that failed to load, pagination aborted, a geometry cross-check that failed, an unstable render, a crashed checker. A failure before any document was measured (no renderer, for example) writes no report; a failure inside one document writes a report whose `documents[].exitReason` names it. | **Investigate setup.** Read stderr and `exitReason`; the document may be fine. |
-| **4** | `insufficient-coverage` | Nothing or too little was judged. `documents[].exitReason` says which: a rule's declined candidates took it below its coverage floor (`<rule> below its coverage floor`), no rule measured a single candidate, the input was empty, or required evidence binding is incomplete. | **Do NOT treat as clean.** Even if `findings: []`, the checks did not run to completion. |
+| **4** | `insufficient-coverage` | Nothing or too little was judged. `documents[].exitReason` says which: content printed on no page (`coverage/content-not-printed` in `summary.exitReasons`), a rule's declined candidates took it below its coverage floor (`<rule> below its coverage floor`), no rule measured a single candidate, the input was empty, or required evidence binding is incomplete. | **Do NOT treat as clean.** Even if `findings: []`, the checks did not run to completion. `summary.exitReasons` lists every cause in precedence order, including error findings (`gate/error`) that decide exit 1 once coverage is restored; `summary.gateTriggeredBy` names them too. |
 
 ### Critical Rule for Exit 4 (`insufficient-coverage`)
 When breaklint exits with code 4, the report may show zero findings (`findings: []`). **This is not a clean pass.**
-Exit 4 does not require a decline: `--only layout/widow --disable layout/widow` leaves no rule to run and ends exit 4 with "no rule measured a single candidate". Where candidates were declined, `documents[].coverage` shows the rule below its floor and `documents[].notMeasured[].reason` names why, as an `env/` id. The two `error` rules require full coverage in the default profile, so one decline by either of them is enough: `layout/unbreakable-block-too-tall` declines on `env/multicolumn`, `env/vertical-writing` or `env/invalid-measurement` (a split block whose fragments cannot be joined by source id, or a printed block with no box of its own), and `svg/text-overflows-viewport` on `env/svg-not-inline`, `env/svg-no-text`, `env/svg-too-many-text-targets`, `env/svg-ctm-unavailable`, `env/svg-viewport-geometry-unsupported` or `env/svg-painted-bounds-unsupported`. Each list is complete for its rule; `tests/unit/agent-contract.test.ts` fails when a rule declares a coverage-relevant reason this page does not list. A target that is out of scope altogether — `env/svg-overflow-visible` — does not count against coverage.
+Exit 4 does not require a decline: `--only layout/widow --disable layout/widow` leaves no rule to run and ends exit 4 with "no rule measured a single candidate". Where candidates were declined, `documents[].coverage` shows the rule below its floor and `documents[].notMeasured[].reason` names why, as an `env/` id. The two `error` rules require full coverage in the default profile, so one decline by either of them is enough: `layout/unbreakable-block-too-tall` declines on `env/multicolumn`, `env/vertical-writing`, `env/invalid-measurement` (a split block whose fragments cannot be joined by source id, or a printed block with no box of its own) or `env/target-outside-page` (content Paged.js left beside the page that printed on no page), and `svg/text-overflows-viewport` on `env/svg-not-inline`, `env/svg-no-text`, `env/svg-too-many-text-targets`, `env/svg-ctm-unavailable`, `env/svg-viewport-geometry-unsupported`, `env/svg-painted-bounds-unsupported` or `env/target-outside-page`. Each list is complete for its rule; `tests/unit/agent-contract.test.ts` fails when a rule declares a coverage-relevant reason this page does not list. A target that is out of scope altogether — `env/svg-overflow-visible` — does not count against coverage.
 
-**Document runs do not write `context.json` directly.** `--format` on a document check offers `json | sarif | console | html | junit | markdown` and nothing else; produce the bounded context pack from a saved report JSON with `breaklint context <report.json>` (or `breaklint bundle <report.json> --out-dir <dir>` / the library call `writeReportBundle(report, {outDir})`, which writes `report.json`, `context.json`, `report.html`, `bundle.json` and the verified `assets/` together — see `docs/reporting.md`). On a direct document check, `report.json` is the canonical machine-readable surface.
+**Document runs do not write `context.json` directly.** `--format` on a document check offers `json | sarif | console | html | junit | markdown | agent | github` and nothing else (`agent` is a compact, lossy text projection of the same report: gating findings first, experimental ones counted, one fix hint per rule, at most about 10 KB); produce the bounded context pack from a saved report JSON with `breaklint context <report.json>` (or `breaklint bundle <report.json> --out-dir <dir>` / the library call `writeReportBundle(report, {outDir})`, which writes `report.json`, `context.json`, `report.html`, `bundle.json` and the verified `assets/` together — see `docs/reporting.md`). On a direct document check, `report.json` is the canonical machine-readable surface. To get another format from it without a second run, use `breaklint render <report.json> --format <format>` or `formatReport(report, format)`. Before a first run, `breaklint doctor --json` lists every missing prerequisite with a fix, exit 0 or 2.
 
 ---
 
@@ -52,7 +52,7 @@ A warning never establishes an objective defect, and no threshold here has been 
 a corpus of real documents with human-checked truth. Never sacrifice document design or readability
 to satisfy one.
 
-What separates the two `error` rules from the fifteen candidate warnings is `measurement.proofSource`, not
+What separates the two `error` rules from the sixteen candidate warnings is `measurement.proofSource`, not
 calibration: their threshold is structural — zero occurrences, or the page box itself — rather than
 chosen. `svg/text-overflows-viewport` and `layout/unbreakable-block-too-tall` are the two, and they
 are the only rules that gate by default. See `docs/known-limits.md` for what "uncalibrated" carries.
@@ -73,21 +73,24 @@ spacing need human/source context. Do not inflate fonts, stretch leading or add 
 a fill ratio. Verify the following image, table or keep chain before trying a small change, then
 check both pages and downstream layout. Suggestions remain untested unless the report says otherwise.
 
-### Coverage and optional checks
+### Coverage and default checks
 
 Coverage totals sum applicable rule-candidate evaluations, not unique objects. Not-applicable
 exclusions and unavailable tool capabilities are outside the denominator; applicable declines
-remain inside it. A shared rule ID does not prove a shared cause. JSON retains canonical counts.
+remain inside it. A copy Paged.js left beside the page whose element printed elsewhere is
+`excluded` (`rule/overflow-residue`): it is not a candidate of any rule. A shared rule ID does not prove a shared cause. JSON retains canonical counts.
 
-Strict enables all 17 registered checks. Default enables 12; half-empty-page, both figure and both
-table checks are off. Legacy snapshots lacking their source inventories explicitly decline.
+Strict enables all 18 registered checks. Default enables 15; `layout/half-empty-page`,
+`figure/caption-separated` and `figure/dangling-reference` are off, and `layout/table-header-not-repeated`,
+`layout/table-column-drift` and `layout/empty-box-fragment` run at coverage floor 0: their declines
+are listed but never end a run with exit 4. Legacy snapshots lacking their source inventories explicitly decline.
 A missing target is not proved by an old ID inventory that lacks legacy named anchors. Table
 checks require exact source/runtime row/cell membership and content, visible existing headers,
 `rowSpan === 1` with uniform column-grid width (supporting simple regular `colspan` rows) and
 supported flow; they do not invent headers or accept a wrapper as cell geometry.
 
 Ten selected examples received human labels; the maintainers record their selection, results and
-limits in [`maintainers/evaluation-0.10.md`](https://github.com/godarg/breaklint/blob/v0.11.1/maintainers/evaluation-0.10.md).
+limits in [`maintainers/evaluation-0.10.md`](https://github.com/godarg/breaklint/blob/v0.12.0/maintainers/evaluation-0.10.md).
 Selected-example labels, rules adjusted from those labels, bounded validation and population
 calibration must be reported separately. `calibrated: false` remains the contract.
 
@@ -101,8 +104,9 @@ When iterating on document repairs:
 Each item names only levers its rule's own `remediation.advice` proposes; the advice in the finding is the full text.
 
 1. **Punctuation (`type/straight-quotes`):** replace straight quotes with the curly pair for the
-   configured locale — `&bdquo;`…`&ldquo;` for `de-DE`, `&ldquo;`…`&rdquo;` for `en-*`. The rule
-   defaults to `de-DE`; check `--locale` before you substitute.
+   language checked — `&bdquo;`…`&ldquo;` for German, `&ldquo;`…`&rdquo;` for English. Read it from
+   the report's `documents[].locale.resolved` (by default the root `<html lang>`, else `de-DE`)
+   before you substitute.
 2. **Dashes (`type/spaced-hyphen`):** replace a spaced hyphen ` - ` with a spaced en dash
    (`&ndash;`) or an unspaced em dash (`&mdash;`).
 3. **Split paragraphs and table rows (`layout/widow`, `layout/orphan`):** inside a table row, keep

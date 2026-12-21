@@ -2,6 +2,7 @@ import { defineRule } from "../../core/rule.ts";
 import { pageKey } from "../../core/fingerprint.ts";
 import type { BlockRecord, Box, PageRecord, Snapshot, TextLine } from "../../core/types.ts";
 import { declined, makeFinding, num, renderedBox, targetEvaluation } from "../shared.ts";
+import { pagePlacement } from "../placement.ts";
 
 /** Box-coordinate slack for rounded geometry, in CSS px. A tolerance, not a threshold. */
 const EDGE_TOLERANCE_PX = 1;
@@ -11,19 +12,69 @@ const EDGE_TOLERANCE_PX = 1;
  * for a block with no box of its own (`display: contents`), the union of its line boxes — the
  * shared `renderedBox`. A block printed nowhere (a `display: none` original of a running element,
  * an empty positioned marker, anything with neither a box nor lines) is not part of the flow, and
- * neither is one that lies wholly above or below the content box.
+ * neither is one that lies wholly above or below the content box, nor a copy beside the page
+ * (`pagePlacement`). Each carries its index in the element's printed chain.
  */
-type FlowBlock = { block: BlockRecord; box: Box };
+type FlowBlock = { block: BlockRecord; box: Box; fragmentIndex: number };
+const VISIBLE_LINE_KEYS = new WeakMap<object, Set<string>>();
+/**
+ * Whether a record paints nothing: no visible line and no ink (an ink element or a decoration of
+ * its own box), whatever its height. Such a fragment does not OPEN a page by being renumbered
+ * first in its element's printed chain: Paged.js left a figure's copy beside page 18, a 0 px
+ * fragment of it on page 19 and the figure on page 20, and page 19 — blank — is a continuation
+ * page (measured on a fuzzed document, 2026-12-21; 0.11.1 reported it). A fragment of 1 px — a
+ * padding or border edge left at the split, nothing painted in it — is as empty (sixth audit
+ * round). Without paint facts (`paint`, absent on Snapshot 5–7) or without measured lines
+ * (`lines: null`, as `fragmentContent` reads it: unmeasured lines are no evidence of emptiness,
+ * re-audit seven) only a fragment of no height is known to paint nothing.
+ */
+function paintsNothing(snapshot: Snapshot, block: BlockRecord): boolean {
+  let visible = VISIBLE_LINE_KEYS.get(snapshot.textLines);
+  if (visible === undefined) {
+    visible = new Set(snapshot.textLines.filter((line) => line.visible).map((line) => line.blockKey));
+    VISIBLE_LINE_KEYS.set(snapshot.textLines, visible);
+  }
+  const ink = block.paint !== undefined && (block.paint.inkElements > 0 || block.paint.decoration.length > 0);
+  return !visible.has(block.nodeKey) && !ink && ((block.paint !== undefined && block.lines !== null) || block.box.height === 0);
+}
+
 function flowBlocks(snapshot: Snapshot, page: PageRecord): FlowBlock[] {
   const top = page.contentBox.y;
   const bottom = page.contentBox.y + page.contentBox.height;
+  const placement = pagePlacement(snapshot);
   const flow: FlowBlock[] = [];
   for (const block of snapshot.blocks) {
     if (block.page !== page.pageNumber) continue;
+    // A copy Paged.js left beside the page (overflow residue) lies in the content box's band but
+    // did not print, and the record that printed is numbered in the element's PRINTED chain: an
+    // element moved whole opens the page it printed on, whatever its copy's recorded index. A
+    // fragment that paints nothing keeps its own index (`paintsNothing`).
+    if (placement.of(block) !== "page") continue;
     const box = renderedBox(snapshot, block);
-    if (box !== null && box.y < bottom && box.y + box.height > top) flow.push({ block, box });
+    const index = placement.chain(block).index;
+    const fragmentIndex = index === 0 && block.fragmentIndex > 0 && paintsNothing(snapshot, block) ? block.fragmentIndex : index;
+    if (box !== null && box.y < bottom && box.y + box.height > top) flow.push({ block, box, fragmentIndex });
   }
   return flow;
+}
+
+/**
+ * The records of a page with no block of its flow on it (`flowBlocks` empty): every record laid
+ * out there that touches the content box's band, wherever it lies horizontally, at its own
+ * collector index. A trailing page Paged.js made only for the continuation of an element positioned
+ * off the page prints blank; judged from these records it is the continuation page it is, as 0.11.1
+ * judged it, instead of an empty page that carries no continuation.
+ */
+function offFlowRecords(snapshot: Snapshot, page: PageRecord): FlowBlock[] {
+  const top = page.contentBox.y;
+  const bottom = page.contentBox.y + page.contentBox.height;
+  const records: FlowBlock[] = [];
+  for (const block of snapshot.blocks) {
+    if (block.page !== page.pageNumber) continue;
+    const box = renderedBox(snapshot, block);
+    if (box !== null && box.y < bottom && box.y + box.height > top) records.push({ block, box, fragmentIndex: block.fragmentIndex });
+  }
+  return records;
 }
 
 /** Whether the centre of a line's box lies inside a block's box (within the tolerance). */
@@ -74,13 +125,13 @@ function nextPageOpensWithRunningText(
   const next = snapshot.pages.find((p) => p.pageNumber === page.pageNumber + 1);
   if (!next) return false;
   const blocks = flowBlocks(snapshot, next);
-  const fresh = blocks.filter((f) => f.block.fragmentIndex === 0);
+  const fresh = blocks.filter((f) => f.fragmentIndex === 0);
   const firstBand = next.contentBox.y + next.fill.topGap * next.contentBox.height;
   const top = Math.min(firstBand, ...fresh.map((f) => f.box.y));
   const svgs = snapshot.svg.filter((svg) => svg.page === next.pageNumber).map((svg) => svg.viewportScreen);
-  return blocks.some(({ block: continuing, box: continuingBox }, at) => {
-    if (continuing.fragmentIndex === 0) return false;
-    const ownedByLater = blocks.slice(at + 1).filter((f) => f.block.fragmentIndex === 0);
+  return blocks.some(({ block: continuing, box: continuingBox, fragmentIndex }, at) => {
+    if (fragmentIndex === 0) return false;
+    const ownedByLater = blocks.slice(at + 1).filter((f) => f.fragmentIndex === 0);
     return (linesByBlock.get(continuing.nodeKey) ?? []).some((line) =>
       !ownedByLater.some((f) => centreInside(line.box, f.box)) &&
       opensPage(line.box, top, continuing.lineHeight, svgs, continuingBox));
@@ -194,8 +245,9 @@ export const orphanedContinuationPage = defineRule(
       measured += 1;
 
       // Collection order: within a page, document order (see the invariant above).
-      const onPage = flowBlocks(snapshot, page);
-      const continuationOnly = onPage.length > 0 && onPage.every((f) => f.block.fragmentIndex > 0);
+      const flow = flowBlocks(snapshot, page);
+      const onPage = flow.length > 0 ? flow : offFlowRecords(snapshot, page);
+      const continuationOnly = onPage.length > 0 && onPage.every((f) => f.fragmentIndex > 0);
       const endsOnPage = onPage.length > 0 && !nextPageOpensWithRunningText(snapshot, page, linesByBlock);
       const violated = continuationOnly && endsOnPage && page.fill.net < maxNetFill;
       evaluations.push(targetEvaluation({ ruleId: "layout/orphaned-continuation-page", keyType: "page", nodeKey: page.nodeKey, sid: null, boxScreen: page.contentBox, status: "measured", measurements: [{ name: "continuation-only", value: continuationOnly, unit: null, operator: "=", threshold: true }, { name: "ends-on-page", value: endsOnPage, unit: null, operator: "=", threshold: true }, { name: "net-fill", value: page.fill.net, unit: "fill ratio", operator: "<", threshold: maxNetFill }], connective: "all", violated }));

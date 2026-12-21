@@ -168,7 +168,10 @@ try {
     assert.equal(red.status, 4, `evidence is ${coverage.status}, so the run must end insufficient-coverage (exit 4)\n${diagnostic(red)}`);
     assert.equal(redReport.runVerdict, "insufficient-coverage");
     assert.equal(redReport.exitCode, 4);
-    assert.equal(redReport.summary.gateTriggeredBy, null);
+    // Report 6 names the gating error behind the exit 4 instead of null, and states both causes.
+    assert.equal(redReport.summary.gateTriggeredBy, "error");
+    assert.equal(redReport.summary.exitReasons[0].code, "coverage/evidence-incomplete");
+    assert.ok(redReport.summary.exitReasons.some((reason) => reason.code === "gate/error" && reason.ruleId === "layout/unbreakable-block-too-tall"));
     assert.equal(coverage.status, "partial", `evidence must be partial, not ${coverage.status}: a red control without any bound page proves nothing about binding`);
     assert.ok(coverage.boundPages < coverage.expectedPages);
   }

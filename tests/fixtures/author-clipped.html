@@ -1,0 +1,26 @@
+<!doctype html>
+<!--
+  Synthetic (re-audit six, 2026-12-21). A print report with two carousels: a flex track with
+  `overflow: hidden` shows its first card and clips the second one, which lies entirely beyond the
+  page's right edge (a 200 px gap); a second track clips with `clip-path: inset(0)`. The clipped
+  cards hold a paragraph and a chart with a text label. Every printable word prints.
+
+  WHAT IT MUST KEEP. The clipped cards lie beside the page on its inline-end side, where Paged.js
+  leaves what it did not print, and are in the flow: 0.12.0 at e9a8a64 claimed them lost and ended
+  the run with exit 4 (env/content-not-printed) where 0.11.1 was clean. The collector records that
+  their author clipped them (BlockRecord.clipped, TextLine.clipped, SvgRecord.clipped): they are
+  never claimed lost and are excluded (rule/target-positioned-off-page), not declined.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>author-clipped</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+.track { display: flex; overflow: hidden; width: 100%; gap: 200px; margin: 1em 0; }
+.track.path { overflow: visible; clip-path: inset(0); }
+.card { flex: 0 0 100%; }
+</style></head><body>
+<h1 id="title">Quarterly overview</h1>
+<p id="p1">The overview shows the selected card of each carousel. The other cards are kept in the document for the screen version and clipped by the carousel in print.</p>
+<div class="track" id="track"><div class="card" id="shown"><p id="shown-p">The selected card, which prints on the page as its author intended.</p></div><div class="card" id="hidden"><p id="hidden-p">The second card, clipped beyond the right edge of the track by its author.</p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 220" width="300" height="140" role="img"><rect x="60" y="100" width="50" height="90" fill="#4a6fa5"/><text x="85" y="208" font-size="12" text-anchor="middle">North</text></svg></div></div>
+<div class="track path" id="track2"><div class="card" id="shown2"><p id="shown2-p">The selected card of the second carousel, clipped with a clip path.</p></div><div class="card" id="hidden2"><p id="hidden2-p">The other card of the second carousel, outside its clip path.</p></div></div>
+<p id="p2">A closing paragraph that prints on the page.</p>
+</body></html>

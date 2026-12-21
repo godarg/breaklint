@@ -28,6 +28,10 @@ human-checked truth; no such corpus exists for this project. Every finding says 
 report says so in `measurement.calibrated`. That is the honest state, not a defect — but it is
 also why this rule ships with the severity it has.
 
+<!-- begin generated model panel: artifact/local-uri -->
+**Model panel** (0.12.0): not observed; no finding in the panel corpus. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: artifact/local-uri -->
+
 ## Remediation
 
 <!-- begin generated remediation: artifact/local-uri -->

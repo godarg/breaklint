@@ -12,8 +12,8 @@
       "expected": {
         "exitCode": 0,
         "pagesAnalysed": 9,
-        "rulesRun": 12,
-        "measuredRules": 8,
+        "rulesRun": 15,
+        "measuredRules": 10,
         "infrastructureKinds": [
           "geometry-cross-check-passed"
         ],
@@ -39,7 +39,7 @@
       "expected": {
         "exitCode": 0,
         "pagesAnalysed": 6,
-        "rulesRun": 12,
+        "rulesRun": 15,
         "measuredRules": 10,
         "infrastructureKinds": [
           "image-content-unavailable",
@@ -74,6 +74,31 @@
         "dargel-kleingewerbe": {
           "rulesRun": 13,
           "measuredRules": 11
+        }
+      }
+    },
+    {
+      "recordedOn": "2026-12-20",
+      "release": "0.12.0",
+      "what": "measuredRules 8 -> 10 for project-gutenberg-gettysburg-address",
+      "why": "document bytes unchanged; locale auto now measures the English text. The default locale is now auto, so this document's <html lang=\"en\"> makes type/straight-quotes and type/spaced-hyphen measure its English runs (84 of 84) instead of skipping them as not de-DE; the run stays exit 0 with warnings only. dargel-kleingewerbe (lang=\"de\") resolves to de and is unchanged. Page count, rule count, infrastructure events and geometry evidence are unchanged for both. Re-measured on the admitted bytes (sha256 2da09414…35d9), not adjusted to make a gate pass.",
+      "previous": {
+        "project-gutenberg-gettysburg-address": {
+          "measuredRules": 8
+        }
+      }
+    },
+    {
+      "recordedOn": "2026-12-20",
+      "release": "0.12.0",
+      "what": "rulesRun 12 -> 15 for both admitted documents",
+      "why": "layout/table-header-not-repeated and layout/table-column-drift (coverage floor 0) and the new layout/empty-box-fragment run in the default profile from 0.12.0 on. Neither document has a continued table or a split decorated box, so these rules run and report nothing: measuredRules, findings, page counts and infrastructure events are unchanged. What changed is the size of the default rule set. Re-measured on the admitted bytes, not adjusted to make a gate pass.",
+      "previous": {
+        "project-gutenberg-gettysburg-address": {
+          "rulesRun": 12
+        },
+        "dargel-kleingewerbe": {
+          "rulesRun": 12
         }
       }
     }

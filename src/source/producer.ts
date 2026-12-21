@@ -782,7 +782,7 @@ export async function checkProducedDocuments(input: {
         } } : {}),
       }, {
       failOn: resolved.failOn, activeRules: resolved.activeRules,
-      optionsByRule: resolved.optionsByRule, coverageFloors: coverageFloorMap(resolved),
+      optionsByRule: resolved.optionsByRule, coverageFloors: coverageFloorMap(resolved), locale: resolved.locale,
       });
     });
     const version = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version?: string };

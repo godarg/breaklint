@@ -1,0 +1,73 @@
+<!doctype html>
+<!--
+  Synthetic. One <section> holding paragraphs, a heading and a tall inline SVG chart (display:
+  block, break-inside: avoid) twice. Paged.js 0.4.3 moves each chart to the next page and leaves a
+  copy beside the page it moved it from; the PDF is complete ("Chart 1 label 18", "Paragraph 219").
+  The SVG is no block record, so no record accounts for its copy: its text lines belong to the section.
+
+  WHAT IT MUST KEEP CLEAN. The copy's labels made the section's fragment that printed the heading
+  partly off its page: it was placed outside the page and widow, orphan and hyphen-across-page
+  measured 6 of 8 (8 of 8 at 553a784). The section printed on later pages, so the lines beside the
+  page are a copy's, and every record of it is judged on its page.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>svg residue 2</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+h2 { break-after: avoid; }
+svg.chart { display: block; width: 100%; height: 900px; break-inside: avoid; }
+</style></head><body>
+<section id="sec">
+<p>Paragraph 1 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 2 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 3 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 4 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 5 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 6 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 7 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 8 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<h2>First chart</h2>
+<svg class="chart" viewBox="0 0 600 900"><text x="20" y="40" font-size="14">Chart 1 label 0: value 0</text><rect x="260" y="25" width="50" height="20" fill="#68a"/><text x="20" y="85" font-size="14">Chart 1 label 1: value 7</text><rect x="260" y="70" width="65" height="20" fill="#68a"/><text x="20" y="130" font-size="14">Chart 1 label 2: value 14</text><rect x="260" y="115" width="80" height="20" fill="#68a"/><text x="20" y="175" font-size="14">Chart 1 label 3: value 21</text><rect x="260" y="160" width="95" height="20" fill="#68a"/><text x="20" y="220" font-size="14">Chart 1 label 4: value 28</text><rect x="260" y="205" width="110" height="20" fill="#68a"/><text x="20" y="265" font-size="14">Chart 1 label 5: value 35</text><rect x="260" y="250" width="125" height="20" fill="#68a"/><text x="20" y="310" font-size="14">Chart 1 label 6: value 42</text><rect x="260" y="295" width="140" height="20" fill="#68a"/><text x="20" y="355" font-size="14">Chart 1 label 7: value 49</text><rect x="260" y="340" width="155" height="20" fill="#68a"/><text x="20" y="400" font-size="14">Chart 1 label 8: value 56</text><rect x="260" y="385" width="170" height="20" fill="#68a"/><text x="20" y="445" font-size="14">Chart 1 label 9: value 63</text><rect x="260" y="430" width="185" height="20" fill="#68a"/><text x="20" y="490" font-size="14">Chart 1 label 10: value 70</text><rect x="260" y="475" width="200" height="20" fill="#68a"/><text x="20" y="535" font-size="14">Chart 1 label 11: value 77</text><rect x="260" y="520" width="215" height="20" fill="#68a"/><text x="20" y="580" font-size="14">Chart 1 label 12: value 84</text><rect x="260" y="565" width="230" height="20" fill="#68a"/><text x="20" y="625" font-size="14">Chart 1 label 13: value 91</text><rect x="260" y="610" width="245" height="20" fill="#68a"/><text x="20" y="670" font-size="14">Chart 1 label 14: value 98</text><rect x="260" y="655" width="260" height="20" fill="#68a"/><text x="20" y="715" font-size="14">Chart 1 label 15: value 105</text><rect x="260" y="700" width="275" height="20" fill="#68a"/><text x="20" y="760" font-size="14">Chart 1 label 16: value 112</text><rect x="260" y="745" width="290" height="20" fill="#68a"/><text x="20" y="805" font-size="14">Chart 1 label 17: value 119</text><rect x="260" y="790" width="305" height="20" fill="#68a"/><text x="20" y="850" font-size="14">Chart 1 label 18: value 126</text><rect x="260" y="835" width="320" height="20" fill="#68a"/></svg>
+<p>Paragraph 100 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 101 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 102 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 103 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 104 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 105 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 106 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 107 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 108 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 109 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 110 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 111 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 112 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 113 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 114 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 115 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 116 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 117 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 118 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 119 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<h2>Second chart</h2>
+<svg class="chart" viewBox="0 0 600 900"><text x="20" y="40" font-size="14">Chart 2 label 0: value 0</text><rect x="260" y="25" width="50" height="20" fill="#68a"/><text x="20" y="85" font-size="14">Chart 2 label 1: value 7</text><rect x="260" y="70" width="65" height="20" fill="#68a"/><text x="20" y="130" font-size="14">Chart 2 label 2: value 14</text><rect x="260" y="115" width="80" height="20" fill="#68a"/><text x="20" y="175" font-size="14">Chart 2 label 3: value 21</text><rect x="260" y="160" width="95" height="20" fill="#68a"/><text x="20" y="220" font-size="14">Chart 2 label 4: value 28</text><rect x="260" y="205" width="110" height="20" fill="#68a"/><text x="20" y="265" font-size="14">Chart 2 label 5: value 35</text><rect x="260" y="250" width="125" height="20" fill="#68a"/><text x="20" y="310" font-size="14">Chart 2 label 6: value 42</text><rect x="260" y="295" width="140" height="20" fill="#68a"/><text x="20" y="355" font-size="14">Chart 2 label 7: value 49</text><rect x="260" y="340" width="155" height="20" fill="#68a"/><text x="20" y="400" font-size="14">Chart 2 label 8: value 56</text><rect x="260" y="385" width="170" height="20" fill="#68a"/><text x="20" y="445" font-size="14">Chart 2 label 9: value 63</text><rect x="260" y="430" width="185" height="20" fill="#68a"/><text x="20" y="490" font-size="14">Chart 2 label 10: value 70</text><rect x="260" y="475" width="200" height="20" fill="#68a"/><text x="20" y="535" font-size="14">Chart 2 label 11: value 77</text><rect x="260" y="520" width="215" height="20" fill="#68a"/><text x="20" y="580" font-size="14">Chart 2 label 12: value 84</text><rect x="260" y="565" width="230" height="20" fill="#68a"/><text x="20" y="625" font-size="14">Chart 2 label 13: value 91</text><rect x="260" y="610" width="245" height="20" fill="#68a"/><text x="20" y="670" font-size="14">Chart 2 label 14: value 98</text><rect x="260" y="655" width="260" height="20" fill="#68a"/><text x="20" y="715" font-size="14">Chart 2 label 15: value 105</text><rect x="260" y="700" width="275" height="20" fill="#68a"/><text x="20" y="760" font-size="14">Chart 2 label 16: value 112</text><rect x="260" y="745" width="290" height="20" fill="#68a"/><text x="20" y="805" font-size="14">Chart 2 label 17: value 119</text><rect x="260" y="790" width="305" height="20" fill="#68a"/><text x="20" y="850" font-size="14">Chart 2 label 18: value 126</text><rect x="260" y="835" width="320" height="20" fill="#68a"/></svg>
+<p>Paragraph 200 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 201 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 202 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 203 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 204 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 205 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 206 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 207 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 208 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 209 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 210 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 211 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 212 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 213 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 214 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 215 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 216 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 217 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 218 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+<p>Paragraph 219 fills the page above the heading so that the heading lands near the foot of the page, with a chart that cannot fit after it.</p>
+</section>
+</body></html>

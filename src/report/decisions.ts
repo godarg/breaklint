@@ -1,6 +1,7 @@
 import { mergeDeclineDetail } from "../core/rule.ts";
 import type { Finding, NotMeasured, Report, RuleCoverage } from "../core/types.ts";
 import { IS } from "../core/enums.ts";
+import { isGatingFinding } from "../core/engine.ts";
 
 /** Coverage counts are rule evaluations, not a census of unique document objects. */
 export function coverageAccounting(rows: readonly RuleCoverage[]) {
@@ -57,6 +58,8 @@ export interface FindingGroup {
   firstIndex: number;
   pages: number[];
   priority: number;
+  /** At least one finding of this rule reaches the configured gate. */
+  gating: boolean;
 }
 
 export interface NextCheck {
@@ -64,6 +67,8 @@ export interface NextCheck {
   title: string;
   detail: string;
   findingIndex: number | null;
+  /** A finding group that reaches the configured gate. One slot is always kept for it. */
+  gating?: boolean;
 }
 
 export interface ReportDecisions {
@@ -111,14 +116,16 @@ export function projectDecisions(report: Report): ReportDecisions {
   const groupsByRule = new Map<string, FindingGroup>();
   for (const [index, finding] of report.findings.entries()) {
     const existing = groupsByRule.get(finding.ruleId);
+    const gating = isGatingFinding(finding, report.config.failOn);
     if (existing) {
       existing.findingIds.push(finding.runFindingId);
       existing.pages.push(finding.page);
       existing.priority = Math.min(existing.priority, priority(finding));
+      existing.gating ||= gating;
     } else {
       groupsByRule.set(finding.ruleId, {
         ruleId: finding.ruleId, findingIds: [finding.runFindingId], firstIndex: index,
-        pages: [finding.page], priority: priority(finding),
+        pages: [finding.page], priority: priority(finding), gating,
       });
     }
   }
@@ -149,13 +156,20 @@ export function projectDecisions(report: Report): ReportDecisions {
       findingIndex: null,
     });
   }
-  for (const group of [...groups].sort((a, b) => a.priority - b.priority || compareText(a.ruleId, b.ruleId))) {
+  for (const group of [...groups].sort((a, b) => Number(b.gating) - Number(a.gating) || a.priority - b.priority || compareText(a.ruleId, b.ruleId))) {
     nextChecks.push({
       kind: "findings", title: `Inspect findings for ${group.ruleId}`,
-      detail: `${group.findingIds.length} finding${group.findingIds.length === 1 ? "" : "s"}. ` +
+      detail: `${group.findingIds.length} finding${group.findingIds.length === 1 ? "" : "s"}` +
+        (group.gating ? `, reaching fail-on ${report.config.failOn}${partial ? " behind this partial run" : ""}` : "") + ". " +
         "Read each message, source and evidence before choosing a repair.",
       findingIndex: group.firstIndex,
+      gating: group.gating,
     });
   }
-  return { declines, groups, nextChecks: nextChecks.slice(0, 3) };
+  // Measurement and coverage notes come first, but they may not crowd out the finding that gates:
+  // on a 228-page run three coverage notes took every slot and two error findings went unnamed.
+  const selected = nextChecks.slice(0, 3);
+  const firstGating = nextChecks.find((check) => check.gating);
+  if (firstGating && !selected.includes(firstGating)) selected[selected.length - 1] = firstGating;
+  return { declines, groups, nextChecks: selected };
 }

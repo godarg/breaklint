@@ -43,9 +43,12 @@ describe("Configuration Contract v1", () => {
 
   it("rejects wrong types, ranges, fake selectors and non-origin network values", () => {
     const cases: [unknown, Parameters<typeof resolveConfig>[0]["cli"], RegExp][] = [
-      [{ locale: 123 }, {}, /locale must be a supported language tag/u],
-      [{ locale: "not_a_locale" }, {}, /locale must be a supported language tag/u],
-      [{ locale: "en-abc-abc" }, {}, /locale must be a supported language tag/u],
+      [{ $schema: 123 }, {}, /\$schema must be a string/u],
+      [{ locale: 123 }, {}, /locale must be "auto" or a supported language tag/u],
+      [{ locale: "not_a_locale" }, {}, /locale must be "auto" or a supported language tag/u],
+      [{ locale: "en-abc-abc" }, {}, /locale must be "auto" or a supported language tag/u],
+      [{ locale: "Auto" }, {}, /locale must be "auto" or a supported language tag/u],
+      [undefined, { locale: "AUTO" }, /--locale AUTO: expected "auto" or a valid language tag/u],
       [{ rules: { "layout/widow": 1 } }, {}, /must be true, false, or an options object/u],
       [{ rules: { "layout/widow": { extraLines: -1 } } }, {}, /finite number greater than or equal to 0/u],
       [{ rules: { "type/straight-quotes": { excludeTags: [".math"] } } }, {}, /HTML tag names, not CSS selectors/u],
@@ -103,13 +106,13 @@ describe("Configuration Contract v1", () => {
    * notion of "enabled" but the rule list an engine would actually run (`activeRules`) and its
    * complement (`disabledRuleIds`), which is what a report prints.
    */
-  it("keeps the five off-by-default rules disabled while preserving explicit enablement", () => {
+  it("keeps the three off-by-default rules disabled while preserving explicit enablement", () => {
     const OFF = "layout/half-empty-page";
 
     const defaults = resolve();
     assert.equal(defaults.activeRules.some((rule) => rule.id === OFF), false, "default profile still runs it");
-    assert.deepEqual(defaults.disabledRuleIds, [OFF, "figure/caption-separated", "figure/dangling-reference", "layout/table-header-not-repeated", "layout/table-column-drift"], "five measured registry rules are off by default");
-    assert.equal(defaults.activeRules.length, ALL_RULES.length - 5);
+    assert.deepEqual(defaults.disabledRuleIds, [OFF, "figure/caption-separated", "figure/dangling-reference"], "three measured registry rules are off by default");
+    assert.equal(defaults.activeRules.length, ALL_RULES.length - 3);
     assert.equal(defaults.sources[configPointer("rules", OFF, "enabled")], "default");
 
     const strict = resolve({ profile: "strict" });
@@ -130,13 +133,25 @@ describe("Configuration Contract v1", () => {
     assert.equal(strictButDisabled.activeRules.some((rule) => rule.id === OFF), false);
 
     // Naming the rule with only OPTIONS turns it on too. `rules` reads as "the caller has an
-    // opinion about this rule": false disables, anything else enables. For the twelve rules that
-    // run anyway this is invisible; for the five that do not, tuning one also activates it. That
+    // opinion about this rule": false disables, anything else enables. For the fifteen rules that
+    // run anyway this is invisible; for the three that do not, tuning one also activates it. That
     // is the intended reading, and it is pinned here so it stays a decision rather than a surprise.
     const byOptionsOnly = resolve({ rules: { [OFF]: { minNetFill: 0.4 } } });
     assert.equal(byOptionsOnly.activeRules.some((rule) => rule.id === OFF), true, "an options object must not leave the rule off");
     assert.equal(byOptionsOnly.optionsByRule[OFF]!.minNetFill, 0.4);
     assert.equal(byOptionsOnly.sources[configPointer("rules", OFF, "enabled")], "config");
+  });
+
+  it("runs the two table checks and empty-box-fragment by default at floor 0, so their declines do not end exit 4", () => {
+    for (const id of ["layout/table-header-not-repeated", "layout/table-column-drift", "layout/empty-box-fragment"]) {
+      const defaults = resolve();
+      assert.equal(defaults.activeRules.some((rule) => rule.id === id), true, `${id} runs by default`);
+      assert.equal(defaults.coverageFloorsByRule[id], 0, `${id}: default floor`);
+      assert.equal(resolve({ profile: "strict" }).coverageFloorsByRule[id], 1, `${id}: strict floor`);
+      assert.equal(resolve({ coverageFloors: { [id]: 0.5 } }).coverageFloorsByRule[id], 0.5, `${id}: a config may raise it`);
+    }
+    // Every other warning rule keeps the severity floor.
+    assert.equal(resolve().coverageFloorsByRule["layout/widow"], 0.5);
   });
 
   it("lets CLI rule selection override file enablement", () => {
@@ -173,6 +188,22 @@ describe("Configuration Contract v1", () => {
     assert.deepEqual(a.effective, b.effective);
     assert.equal(a.fingerprint, b.fingerprint);
     assert.match(a.fingerprint, /^[0-9a-f]{64}$/u);
+  });
+
+  it("defaults to locale auto, keeps it through every layer and lets an explicit tag override it", () => {
+    const defaults = resolve();
+    assert.equal(defaults.locale, "auto");
+    assert.equal(defaults.effective.locale, "auto");
+    assert.equal(defaults.sources["/locale"], "default");
+    assert.equal(defaults.optionsByRule["type/straight-quotes"]!.locale, "auto");
+    assert.equal(defaults.optionsByRule["type/spaced-hyphen"]!.locale, "auto");
+    assert.equal(resolve({ locale: "auto" }).sources["/locale"], "config");
+    const pinned = resolve({ locale: "auto" }, { locale: "en-us" });
+    assert.equal(pinned.locale, "en-US");
+    assert.equal(pinned.sources["/locale"], "cli");
+    assert.equal(pinned.optionsByRule["type/straight-quotes"]!.locale, "en-US");
+    assert.notEqual(pinned.fingerprint, defaults.fingerprint);
+    assert.equal(resolve({ locale: "auto" }).fingerprint, defaults.fingerprint);
   });
 
   it("canonicalises equivalent locale spellings before fingerprinting", () => {
@@ -250,9 +281,20 @@ describe("Configuration Contract v1", () => {
     assert.deepEqual(ruleSchemas.properties["svg/text-overflows-viewport"]!.oneOf[1]!.properties, {});
     assert.ok(ruleSchemas.properties["type/straight-quotes"]!.oneOf[1]!.properties!.excludeTags);
     assert.equal(ruleSchemas.properties["type/straight-quotes"]!.oneOf[1]!.properties!.excludeSelectors, undefined);
-    assert.equal(ALL_RULES.length, 17, "the independent rule-count literal changed; audit the schema surface");
+    assert.equal(ALL_RULES.length, 18, "the independent rule-count literal changed; audit the schema surface");
     assert.equal(ruleSchemas.properties["svg/text-clipped"], undefined, "a research-only rule entered the public schema");
     assert.equal(ruleSchemas.properties["svg/text-ink-collision"], undefined, "a research-only rule entered the public schema");
+  });
+
+  it("accepts the documented complete example, $schema included, in runtime and schema alike", () => {
+    const page = readFileSync(new URL("../../docs/configuration.md", import.meta.url), "utf8");
+    const block = /## Complete example\s+```json\n([\s\S]*?)\n```/u.exec(page);
+    assert.ok(block, "docs/configuration.md lost its complete example");
+    const example = JSON.parse(block[1]!) as Record<string, unknown>;
+    assert.equal(typeof example.$schema, "string");
+    assert.equal(example.locale, "auto");
+    assert.equal(new Ajv2020({ allErrors: true, strict: true }).compile(configSchema())(example), true);
+    assert.equal(resolve(example).locale, "auto");
   });
 
   it("agrees with an independent JSON Schema validator on a shared positive and negative corpus", () => {
@@ -267,7 +309,14 @@ describe("Configuration Contract v1", () => {
       },
       { valid: false, value: null },
       { valid: false, value: { locale: "en-abc-abc" } },
-      { valid: false, value: { $schema: "./breaklint.schema.json" } },
+      { valid: true, value: { locale: "auto" } },
+      { valid: true, value: { locale: "en-GB" } },
+      { valid: false, value: { locale: "Auto" } },
+      { valid: false, value: { locale: "" } },
+      // Since 0.12.0 `$schema` is accepted as an editor annotation (string only) and ignored.
+      { valid: true, value: { $schema: "./breaklint.schema.json" } },
+      { valid: false, value: { $schema: 1 } },
+      { valid: false, value: { $schema: "./breaklint.schema.json", $comment: "still unknown" } },
       { valid: false, value: { profile: "strict", coverageFloors: { "layout/widow": 0.9 } } },
       { valid: false, value: { coverageFloors: { "layout/widow": 0.4 } } },
       { valid: false, value: { rules: { "layout/widow": { extraLines: -1 } } } },

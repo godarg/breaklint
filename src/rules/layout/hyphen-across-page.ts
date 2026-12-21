@@ -1,6 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import { declined, layoutOutOfScope, makeFinding, num, pageByNumber, sourceOf, targetEvaluation } from "../shared.ts";
+import { pagePlacement } from "../placement.ts";
 
 /**
  * layout/hyphen-across-page — a word was hyphenated across a page boundary.
@@ -33,7 +34,7 @@ export const hyphenAcrossPage = defineRule(
     unit: "occurrences",
     defaultOptions: { maxOccurrences: 0 },
     summary: "A word is split by a hyphen across a page boundary.",
-    declines: ["env/multicolumn", "env/vertical-writing"],
+    declines: ["env/multicolumn", "env/vertical-writing", "env/target-outside-page"],
     remediation: {
       advice:
         "The last text line on a page ends in a hyphen that breaks a word across the page boundary. The rule reads the paginator's own hyphenation class, so it only reports a hyphen Paged.js introduced — a hard hyphen you typed is not reported. Paged.js marks a page split that falls inside a word, and a split right after a soft hyphen counts as one: do not insert soft hyphens ('&shy;') to cure this finding, and do not rely on 'hyphens: manual', under which soft hyphens still break. In justified text 'type/excessive-word-spacing' owns the block-level 'hyphens' setting and where soft hyphens go, so change only the boundary word there: wrap it in '<span style=\"hyphens: none\">' or 'white-space: nowrap', or reword slightly. In a block that is not justified, 'hyphens: none' on the paragraph is the direct fix.",
@@ -52,10 +53,14 @@ export const hyphenAcrossPage = defineRule(
     const evaluations = [];
     let candidates = 0;
     let measured = 0;
+    const placement = pagePlacement(snapshot);
 
     for (const block of snapshot.blocks) {
-      // Only a fragment that hands over to a following page can hyphenate across one.
-      if (block.fragmentCount < 2 || block.fragmentIndex >= block.fragmentCount - 1) continue;
+      // Only a fragment that hands over to a following page can hyphenate across one, read in the
+      // PRINTED chain (src/rules/placement.ts): a copy beside the page recorded after the last
+      // printed fragment is not a following page.
+      const chain = placement.chain(block);
+      if (chain.count < 2 || chain.index >= chain.count - 1) continue;
       candidates += 1;
 
       const outOfScope = layoutOutOfScope(block.effectiveStyle);

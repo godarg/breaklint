@@ -1,0 +1,64 @@
+<!doctype html>
+<!--
+  Synthetic. Nothing here is copied from a product; the shape repeats the one measured on a shipped
+  print document: a heading near the foot of a page, then a `break-inside: avoid` figure — a tall
+  chart and its data table, `tr { break-inside: avoid }` — taller than an A4 content box.
+  Paged.js 0.4.3 lays the figure into the overflow column beside the page (one column pitch to the
+  right, invisible: the sheet is `overflow: hidden`), and the collector records what sits there as
+  fragments of the page.
+
+  WHAT IT MUST MAKE RED. Paged.js prints the figure on the following pages and does not remove the
+  copy, so every block of the figure has a printed twin with the same source id. Measured with
+  breaklint 0.11.1 (evidence binding off): 85 findings and exit 1 — `layout/orphan` on 42 cells of
+  the copy and a `layout/unbreakable-block-too-tall` ERROR on it, at a page-relative x of 1869 to
+  3930 px on a 794 px page, and `layout/widow` on the 42 printed cells, judged as continuations of
+  their copies. The printed pages carry none of it except the figure's own error: it IS taller than
+  the page, and is reported on its first printed fragment with its printed height (0.12.0).
+
+  The counts are load-bearing: 8 paragraphs place the heading low enough, 8 rows make the figure
+  taller than the page, 11 trailing paragraphs keep the paginator going. Changing them can remove
+  the copy (no residue) or the twin (see overflow-lost.html).
+-->
+<html lang="en"><head><meta charset="utf-8"><title>Overflow residue</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+h2 { break-after: avoid; }
+figure { margin: 1.8em 0; break-inside: avoid; }
+.chart { height: 800px; background: #eee; border: 1px solid #999; }
+table { border-collapse: collapse; width: 100%; break-inside: auto; }
+tr { break-inside: avoid; }
+td, th { padding: 6px; border-bottom: 1px solid #ccc; }
+</style></head><body>
+<p>Paragraph 1 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 2 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 3 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 4 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 5 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 6 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 7 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<p>Paragraph 8 fills the page above the heading so that the heading lands near the foot of the page, with a figure that cannot fit after it.</p>
+<h2 id="heading">What a cycle cost</h2>
+<figure id="figure"><div class="chart"></div>
+<figcaption>Fig. 1 — a tall chart followed by its data table.
+<table id="ledger"><thead><tr><th>Date</th><th>Type</th><th>Amount</th><th>Note</th></tr></thead><tbody>
+<tr><td>2026-07-11</td><td>entry 1</td><td>+1.00</td><td>a note that is long enough to wrap in its cell 1</td></tr>
+<tr><td>2026-07-12</td><td>entry 2</td><td>+2.00</td><td>a note that is long enough to wrap in its cell 2</td></tr>
+<tr><td>2026-07-13</td><td>entry 3</td><td>+3.00</td><td>a note that is long enough to wrap in its cell 3</td></tr>
+<tr><td>2026-07-14</td><td>entry 4</td><td>+4.00</td><td>a note that is long enough to wrap in its cell 4</td></tr>
+<tr><td>2026-07-15</td><td>entry 5</td><td>+5.00</td><td>a note that is long enough to wrap in its cell 5</td></tr>
+<tr><td>2026-07-16</td><td>entry 6</td><td>+6.00</td><td>a note that is long enough to wrap in its cell 6</td></tr>
+<tr><td>2026-07-17</td><td>entry 7</td><td>+7.00</td><td>a note that is long enough to wrap in its cell 7</td></tr>
+<tr><td>2026-07-18</td><td>entry 8</td><td>+8.00</td><td>a note that is long enough to wrap in its cell 8</td></tr>
+</tbody></table></figcaption></figure>
+<p>After 1: prose that follows the figure and gives the paginator further pages to make.</p>
+<p>After 2: prose that follows the figure and gives the paginator further pages to make.</p>
+<p>After 3: prose that follows the figure and gives the paginator further pages to make.</p>
+<p>After 4: prose that follows the figure and gives the paginator further pages to make.</p>
+<p>After 5: prose that follows the figure and gives the paginator further pages to make.</p>
+<p>After 6: prose that follows the figure and gives the paginator further pages to make.</p>
+<p>After 7: prose that follows the figure and gives the paginator further pages to make.</p>
+<p>After 8: prose that follows the figure and gives the paginator further pages to make.</p>
+<p>After 9: prose that follows the figure and gives the paginator further pages to make.</p>
+<p>After 10: prose that follows the figure and gives the paginator further pages to make.</p>
+<p>After 11: prose that follows the figure and gives the paginator further pages to make.</p>
+</body></html>

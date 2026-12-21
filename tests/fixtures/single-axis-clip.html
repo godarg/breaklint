@@ -1,0 +1,28 @@
+<!doctype html>
+<!--
+  Synthetic (re-audit seven, 2026-12-21). Two sections that clip on one axis only.
+    - #ysec has overflow-y: clip and leaves overflow-x visible. A flex row inside it is wider than
+      the page; its second item lies beyond the page's right edge, which the sheet cuts off: that
+      paragraph printed nowhere.
+    - #xsec has overflow-x: clip and a fixed height; its paragraph runs on below the section's box,
+      where overflow-y is visible and every line prints.
+
+  WHAT IT MUST KEEP. 0.12.0 at 9156c9b clipped both axes of either section: the lost paragraph was
+  taken for clipped by its author (a false clean) and the visible lines below #xsec were marked
+  clipped. The collector clips each axis on its own: the paragraph is content not printed, and
+  the run ends with exit 4; the lines below #xsec are not clipped.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>single-axis-clip</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+#ysec { overflow-y: clip; }
+.row { display: flex; width: 1400px; gap: 200px; }
+.item { flex: 0 0 600px; }
+#xsec { overflow-x: clip; height: 40px; margin-bottom: 8em; }
+</style></head><body>
+<h1 id="title">Overview</h1>
+<p id="p1">A paragraph that prints on the page.</p>
+<section id="ysec"><div class="row"><div class="item" id="item1"><p id="item1-p">The first item, on the page.</p></div><div class="item" id="item2"><p id="lost-p">The second item, beyond the page's right edge, where the sheet cuts it off.</p></div></div></section>
+<section id="xsec"><p id="tall">A paragraph in a section that clips only horizontally. Its section is forty pixels high, and its lines run on below the section's box, where nothing clips them vertically, so every one of them prints on the page as its author set it.</p></section>
+<p id="p2">A closing paragraph that prints on the page.</p>
+</body></html>

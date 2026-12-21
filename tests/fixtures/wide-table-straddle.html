@@ -1,0 +1,77 @@
+<!doctype html>
+<!--
+  Synthetic. A ledger 1000 px wide over three pages: a two-line item column and a right-aligned
+  amount column whose cells STRADDLE the page edge, the amounts entirely past it (clipped by the
+  sheet), vertically centred between the item's two lines. Paged.js 0.4.3 does not repeat the header.
+
+  WHAT IT MUST KEEP MEASURED. The table's records took the clipped amounts for parts beside the page:
+  every table, body and row record was placed outside its page, the header and column-drift findings
+  on pages 2 and 3 were withdrawn, and the loss was called the paginator's overflow column (fifth
+  review round). A table is judged by rows: the findings stay, and the amount cells' records report
+  their clipped text, "clipped", exit 4.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>wide-straddle</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 11pt/1.5 Georgia, serif; }
+table { border-collapse: collapse; table-layout: fixed; width: 1000px; }
+col.a { width: 550px; } col.c { width: 450px; }
+td, th { border: 1px solid #999; padding: 4px 8px; white-space: nowrap; }
+.num { text-align: right; }
+</style></head><body>
+<h1>Ledger</h1>
+<p>The ledger below is wider than the page: its amount column starts on the page and its right-aligned figures lie past the page edge, where the sheet clips them.</p>
+<table id="ledger"><colgroup><col class="a"><col class="c"></colgroup>
+<thead><tr><th>Item<br>Reference</th><th class="num">Amount</th></tr></thead>
+<tbody>
+<tr><td>Item 1<br>Reference R-001</td><td class="num">1,234.50</td></tr>
+<tr><td>Item 2<br>Reference R-002</td><td class="num">2,469.00</td></tr>
+<tr><td>Item 3<br>Reference R-003</td><td class="num">3,703.50</td></tr>
+<tr><td>Item 4<br>Reference R-004</td><td class="num">4,938.00</td></tr>
+<tr><td>Item 5<br>Reference R-005</td><td class="num">6,172.50</td></tr>
+<tr><td>Item 6<br>Reference R-006</td><td class="num">7,407.00</td></tr>
+<tr><td>Item 7<br>Reference R-007</td><td class="num">8,641.50</td></tr>
+<tr><td>Item 8<br>Reference R-008</td><td class="num">9,876.00</td></tr>
+<tr><td>Item 9<br>Reference R-009</td><td class="num">11,110.50</td></tr>
+<tr><td>Item 10<br>Reference R-010</td><td class="num">12,345.00</td></tr>
+<tr><td>Item 11<br>Reference R-011</td><td class="num">13,579.50</td></tr>
+<tr><td>Item 12<br>Reference R-012</td><td class="num">14,814.00</td></tr>
+<tr><td>Item 13<br>Reference R-013</td><td class="num">16,048.50</td></tr>
+<tr><td>Item 14<br>Reference R-014</td><td class="num">17,283.00</td></tr>
+<tr><td>Item 15<br>Reference R-015</td><td class="num">18,517.50</td></tr>
+<tr><td>Item 16<br>Reference R-016</td><td class="num">19,752.00</td></tr>
+<tr><td>Item 17<br>Reference R-017</td><td class="num">20,986.50</td></tr>
+<tr><td>Item 18<br>Reference R-018</td><td class="num">22,221.00</td></tr>
+<tr><td>Item 19<br>Reference R-019</td><td class="num">23,455.50</td></tr>
+<tr><td>Item 20<br>Reference R-020</td><td class="num">24,690.00</td></tr>
+<tr><td>Item 21<br>Reference R-021</td><td class="num">25,924.50</td></tr>
+<tr><td>Item 22<br>Reference R-022</td><td class="num">27,159.00</td></tr>
+<tr><td>Item 23<br>Reference R-023</td><td class="num">28,393.50</td></tr>
+<tr><td>Item 24<br>Reference R-024</td><td class="num">29,628.00</td></tr>
+<tr><td>Item 25<br>Reference R-025</td><td class="num">30,862.50</td></tr>
+<tr><td>Item 26<br>Reference R-026</td><td class="num">32,097.00</td></tr>
+<tr><td>Item 27<br>Reference R-027</td><td class="num">33,331.50</td></tr>
+<tr><td>Item 28<br>Reference R-028</td><td class="num">34,566.00</td></tr>
+<tr><td>Item 29<br>Reference R-029</td><td class="num">35,800.50</td></tr>
+<tr><td>Item 30<br>Reference R-030</td><td class="num">37,035.00</td></tr>
+<tr><td>Item 31<br>Reference R-031</td><td class="num">38,269.50</td></tr>
+<tr><td>Item 32<br>Reference R-032</td><td class="num">39,504.00</td></tr>
+<tr><td>Item 33<br>Reference R-033</td><td class="num">40,738.50</td></tr>
+<tr><td>Item 34<br>Reference R-034</td><td class="num">41,973.00</td></tr>
+<tr><td>Item 35<br>Reference R-035</td><td class="num">43,207.50</td></tr>
+<tr><td>Item 36<br>Reference R-036</td><td class="num">44,442.00</td></tr>
+<tr><td>Item 37<br>Reference R-037</td><td class="num">45,676.50</td></tr>
+<tr><td>Item 38<br>Reference R-038</td><td class="num">46,911.00</td></tr>
+<tr><td>Item 39<br>Reference R-039</td><td class="num">48,145.50</td></tr>
+<tr><td>Item 40<br>Reference R-040</td><td class="num">49,380.00</td></tr>
+<tr><td>Item 41<br>Reference R-041</td><td class="num">50,614.50</td></tr>
+<tr><td>Item 42<br>Reference R-042</td><td class="num">51,849.00</td></tr>
+<tr><td>Item 43<br>Reference R-043</td><td class="num">53,083.50</td></tr>
+<tr><td>Item 44<br>Reference R-044</td><td class="num">54,318.00</td></tr>
+<tr><td>Item 45<br>Reference R-045</td><td class="num">55,552.50</td></tr>
+<tr><td>Item 46<br>Reference R-046</td><td class="num">56,787.00</td></tr>
+<tr><td>Item 47<br>Reference R-047</td><td class="num">58,021.50</td></tr>
+<tr><td>Item 48<br>Reference R-048</td><td class="num">59,256.00</td></tr>
+<tr><td>Item 49<br>Reference R-049</td><td class="num">60,490.50</td></tr>
+</tbody></table>
+<p>After the ledger.</p>
+</body></html>

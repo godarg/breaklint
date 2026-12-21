@@ -1,5 +1,129 @@
 # Changelog
 
+## 0.12.0 — TBD-at-tag
+
+A blind panel of three AI models from three vendors (OpenAI, Google, Anthropic) re-read every
+finding breaklint reported on ten printed guides. What they rejected was traced to its cause and
+fixed; how often they confirmed each rule is now printed on its rule page and by `breaklint rules`.
+Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
+
+### New in 0.12
+
+- **`breaklint rules`** lists every rule with its severity, whether it runs by default and the
+  model panel's result (`--json` for tools). [docs/model-panel.md](docs/model-panel.md) gives the
+  method, the per-rule table and its limits.
+- **New rule `layout/empty-box-fragment`** (warning, on by default at coverage floor 0): a bordered
+  or shaded box breaks at a page and leaves a fragment with no line and no image in it. The panel saw this defect
+  where no rule reported it, then confirmed all 20 of the new rule's findings.
+  `layout/heading-at-page-bottom` also reports a heading followed on its page only by such a stub.
+- **The two table checks run by default.** `layout/table-header-not-repeated` (44 of 44 confirmed)
+  and `layout/table-column-drift` (32 of 35) start at coverage floor 0, so a table they cannot
+  follow is listed as declined and never ends a run with exit 4.
+- **Output for agents and CI.** `--format agent` is compact text for a coding agent, gating
+  findings first; `--format github` writes Actions annotations at each finding's source line, and
+  the Action emits them by default (input `annotations`, default `true`).
+- **Why this exit code.** Every human format starts with a `why exit N:` line naming the first
+  gating finding; the JSON report states every cause in `summary.exitReasons`.
+- **`breaklint render`** turns a saved report into any format without a second run; the public
+  `formatReport(report, format)` does the same in code.
+- **`breaklint doctor`** checks, without rendering, whether a print run can start: Node, the three
+  renderer peers, the browser, the configuration and the evidence directory, with one fix per
+  failed item.
+- **Playwright:** `assertCleanPage` and `formatScreenFailure` turn a screen report into a test
+  failure that names the findings.
+- **Typography in each document's language.** `locale` defaults to `auto`: each document's
+  `<html lang>` decides (German and English are checked, other languages are not), without `lang`
+  `de-DE`. English documents are no longer skipped by the `type/*` rules.
+- **Configuration is found upward.** Without `--config`, the nearest `breaklint.config.json` from
+  the working directory up to the repository root is used; `$schema` is accepted for editors.
+
+### Fixed
+
+- **Content Paged.js left beside the page** (overflow residue) is no longer judged as printed: on
+  the panel's corpus this removed 37 of 38 `layout/orphan` and 34 `layout/widow` findings, all of
+  which the panel had rejected; the 2 rejected `layout/unbreakable-block-too-tall` findings on a
+  copy move to the block's printed fragment, measured on its printed height (a block Paged.js moved
+  and that still split over two pages is judged on both printed fragments). Rules number a
+  split by its printed fragments, judge text, references, captions and tables on the record that
+  printed (typography evidence binds there too, a table-backed or responsive figure keeps its
+  caption check, two table fragments beside one page are declined instead of exit 3), and
+  recognise a copy without source ids by the collector's fragment identity. Only positive evidence
+  that the element printed (on a page, painted, opacity included) on a later page makes another
+  record a copy: content that printed nowhere, or only on or before its page, stays in the coverage
+  base. A record or table fragment that touches its page while a line or painted cell of it lies
+  beside the page, in the overflow column on the page's inline-end side (to the right in `ltr`, to
+  the LEFT in `rtl`), did not print whole: it is declined, never measured, and proves no copy. Text
+  moved off the screen on purpose (a visually-hidden label at `left: -10000px`, or `right:
+  -10000px` in `rtl`; an image-replacement heading at `text-indent: -9999px`, also in an `rtl`
+  section of an `ltr` page; text inside an absolutely positioned element) does not count, and neither does the copy of content that has no
+  record of its own (an inline SVG chart, a custom element) when its element printed on a later
+  page. A table row whose right-hand cells are clipped at the page edge printed: the table rules
+  keep measuring the table, also when a straddling cell's right-aligned text is cut off. A target
+  its author positioned off the page, out of the flow and away from the overflow column (a
+  screen-reader table or a screen-only chart at `left: -10000px`, or an SVG under a positioned
+  ancestor on either side), is excluded (`rule/target-positioned-off-page`), not declined, and so
+  is an out-of-flow block beside the page whose in-flow parent printed whole there or, as the copy
+  Paged.js left behind, on a later page (a popover beside its card, a screen-only chart container
+  at body level), and one outside an ancestor that clips it (a
+  carousel card beyond an `overflow: hidden` track or outside a `clip-path: inset()` window).
+  Overflow clips per axis and only what its containing block chain passes through
+  (`content-visibility: auto` or `hidden` contains and clips); a `clip-path` other than `inset()`
+  or a rectangle clips everything under it. `layout/orphaned-continuation-page` still
+  reports a blank page that holds only a fragment that paints nothing after a copy, or only the
+  continuation of an element positioned off the page.
+- **Content that printed nowhere ends the run with exit 4** (`env/content-not-printed`, a
+  document-level decline; `summary.exitReasons` code `coverage/content-not-printed`), whatever the
+  per-rule coverage floors absorb: a record in the flow left in the overflow column, or clipped
+  past the page's inline-end edge (a table wider than the page). Before, a one-page `rtl` document
+  missing eight of its paragraphs came back clean. Content under a positioned ancestor, content its
+  author clipped, hidden decoration and empty boxes do not count; a tail left on a printed line's
+  baseline does, and is stated beside any exit-3 cause. A stored Snapshot 5–7, which records
+  neither positioned ancestors nor clipping, never ends with it.
+- **Only printed text is judged.** Text inside `<script>`, `<style>`, hidden or fully transparent
+  elements and running headers no longer reaches `type/straight-quotes`, `type/spaced-hyphen`,
+  `type/short-last-line` or `type/excessive-word-spacing`; text runs are placed by position.
+- **Inline badges** (key caps, inline-block and inline-flex labels) stay in their line, so
+  `type/short-last-line`, `layout/widow` and `layout/orphan` no longer see phantom lines, also not
+  from an image-replacement icon, while a badge's visibly overflowing text keeps its width; nor
+  does an absolutely positioned footnote marker or
+  visually-hidden label count as a paragraph line (`type/excessive-word-spacing` still judges a
+  positioned annotation printed on the page).
+- **Stable evidence.** The same document no longer flips between exit 1 and exit 4
+  (`coverage/evidence-incomplete`): pages are rasterised with pdf.js's `print` intent, and pixels
+  the unmarked PDF also produces are no longer blamed on the evidence overlay. Each evidence
+  record's `overlayCheck` states the count before that excusal (`unattributedDiffPx`) and the
+  rasteriser's own noise (`baselineSelfDiffPx`), both optional.
+- Capped projections (console, Markdown, agent) always keep the gating findings.
+
+### Upgrading from 0.11
+
+- **Report schema 6.** `summary.exitReasons` is new. `summary.gateTriggeredBy` names the gating
+  severity whatever verdict decided: an exit 3 or 4 report with a gating error now says `"error"`
+  where Report 5 said `null`. The root `Report.evaluations` copy is removed: read
+  `documents[].evaluations`. Readers accept
+  Report 4, 5 and 6. Screen 2, context pack 2, comparison 1 and Configuration Contract 1 are
+  unchanged.
+- **Snapshot 8** adds per-fragment paint facts (`BlockRecord.paint`, optional `BlockRecord.painted`)
+  and optional placement facts (`PageRecord.direction`, `TextLine.outOfFlow`, `TextLine.clipped`,
+  `BlockRecord.outOfFlowAncestor`, `BlockRecord.clipped`, `SvgRecord.outOfFlowAncestor`,
+  `SvgRecord.clipped`); readers accept Snapshot 5–8. A stored snapshot without `paint` declines `layout/empty-box-fragment`
+  as `env/block-paint-unavailable`, outside the coverage base; without `painted`, a copy beside the
+  page whose element shows no visible line or ink is declined, not excluded. So a stored Snapshot 5–7
+  with a moved box without text (an image-only `break-inside: avoid` figure) can now end with exit 4
+  where an earlier build of this release excluded the copy: nothing in it proves the box printed.
+- **Default runs change.** 15 of 18 rules run by default (was 12 of 17). Config fingerprints of
+  default runs change because `effective.locale` is now `auto`; `compare` treats reports with a
+  different resolved locale as environment-incompatible. Pass `--locale de-DE` for the 0.11
+  behaviour.
+- **New findings are possible** from the table checks, from `layout/empty-box-fragment`, from
+  `layout/heading-at-page-bottom` above an empty box fragment, and from the `type/*` rules on
+  English documents.
+- **Each subcommand's `--help`** lists only its own exit codes; "written to" confirmations print the
+  absolute path (home shown as `~`).
+- Markdown output is capped at 60 000 characters; the Action's `markdown-file` and
+  `formatReport(report, "markdown", { uncapped: true })` stay complete;
+  console and Markdown count experimental findings per rule instead of listing them.
+
 ## 0.11.1 — 2026-11-21
 
 The first 0.11 release on npm; changes are listed against 0.10.0. 0.11.0 was tagged but never

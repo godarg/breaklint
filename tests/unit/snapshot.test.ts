@@ -396,13 +396,13 @@ describe("the engine honors its explicit snapshot reader contract", () => {
    * rather than fails: an undefined `display` is not "contents", so every box-less block would pass as unrendered. The
    * engine accepts only its explicit reader set and refuses malformed required fields (exit 3).
    */
-  it("refuses an unsupported stamp and judges the three supported stamps", () => {
+  it("refuses an unsupported stamp and judges the four supported stamps", () => {
     const config = resolveConfig({ file: {}, cli: {} });
     const engine = { failOn: config.failOn, activeRules: config.activeRules, optionsByRule: config.optionsByRule, coverageFloors: coverageFloorMap(config) };
     const current = structuredClone(loadCorpus().find((item) => item.name === "too-tall-trigger")!.snapshot);
     assert.equal(current.schemaVersion, SNAPSHOT_SCHEMA_VERSION);
-    assert.equal(SNAPSHOT_SCHEMA_VERSION, 7);
-    assert.deepEqual(READABLE_SNAPSHOT_SCHEMA_VERSIONS, [5, 6, 7]);
+    assert.equal(SNAPSHOT_SCHEMA_VERSION, 8);
+    assert.deepEqual(READABLE_SNAPSHOT_SCHEMA_VERSIONS, [5, 6, 7, 8]);
     const judged = runDocument({ path: "doc.html", snapshot: current, infrastructure: [] }, engine).report;
     assert.ok(judged.findings.length > 0, "premise: the current-stamp snapshot is judged");
     for (const stamp of [5, 6]) {
@@ -421,12 +421,36 @@ describe("the engine honors its explicit snapshot reader contract", () => {
       assert.deepEqual(missingInventory.findings, []);
       assert.equal(missingInventory.notMeasured[0]?.reason, "env/table-index-unavailable");
     }
-    for (const stamp of [4, 8]) {
+    for (const stamp of [4, 9]) {
       const old = { ...structuredClone(current), schemaVersion: stamp };
       const report = runDocument({ path: "doc.html", snapshot: old, infrastructure: [] }, engine).report;
       assert.equal(report.verdict, "infrastructure", `a schema ${stamp} snapshot was judged`);
       assert.deepEqual(report.findings, []);
       assert.ok(report.infrastructure.some((event) => event.kind === "checker-crashed" && /snapshot is schema/u.test(event.detail)));
+    }
+    // Snapshot 8's paint facts are optional, but present ones must be well-formed: an unknown
+    // decoration or a negative ink count would read as "paints nothing" or "holds nothing".
+    for (const paint of [{ decoration: ["border"], inkElements: 0 }, { decoration: [], inkElements: -1 }, { decoration: "none", inkElements: 0 }]) {
+      const malformed = structuredClone(current);
+      (malformed.blocks[0] as unknown as { paint: unknown }).paint = paint;
+      const report = runDocument({ path: "doc.html", snapshot: malformed, infrastructure: [] }, engine).report;
+      assert.equal(report.verdict, "infrastructure", `malformed paint ${JSON.stringify(paint)} was judged`);
+      assert.ok(report.infrastructure.some((event) => event.kind === "checker-crashed" && event.detail.includes("BlockRecord.paint")));
+    }
+    // So is `painted`: absent is unknown, a boolean is the browser's answer, anything else is refused.
+    for (const painted of ["true", 1, null]) {
+      const malformed = structuredClone(current);
+      (malformed.blocks[0] as unknown as { painted: unknown }).painted = painted;
+      const report = runDocument({ path: "doc.html", snapshot: malformed, infrastructure: [] }, engine).report;
+      assert.equal(report.verdict, "infrastructure", `malformed painted ${JSON.stringify(painted)} was judged`);
+      assert.ok(report.infrastructure.some((event) => event.kind === "checker-crashed" && event.detail.includes("BlockRecord.painted")));
+    }
+    for (const painted of [true, false, undefined]) {
+      const valid = structuredClone(current);
+      if (painted === undefined) delete (valid.blocks[0] as { painted?: boolean }).painted;
+      else valid.blocks[0]!.painted = painted;
+      const report = runDocument({ path: "doc.html", snapshot: valid, infrastructure: [] }, engine).report;
+      assert.notEqual(report.verdict, "infrastructure", `painted ${String(painted)} was refused`);
     }
   });
 });

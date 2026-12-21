@@ -36,6 +36,12 @@ agree within 0.1 px or 3 %; otherwise the block is declined.
 - Only visible lines are read. Hidden blocks and margin-box content are excluded; a block whose
   lines were not recorded is declined. See [known limits](../known-limits.md).
 
+## Model panel
+
+<!-- begin generated model panel: type/excessive-word-spacing -->
+**Model panel** (0.12.0): not observed; no finding in the panel corpus. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: type/excessive-word-spacing -->
+
 ## Remediation
 
 <!-- begin generated remediation: type/excessive-word-spacing -->

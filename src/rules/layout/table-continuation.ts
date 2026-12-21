@@ -1,8 +1,10 @@
 import { sourceTableMatches, tableGridColumns } from "../../source/table-index.ts";
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
-import type { Snapshot, TableFragment, TableIndex } from "../../core/types.ts";
-import { declined, isNotRendered, layoutOutOfScope, makeFinding, renderedBox, sourceOf, targetEvaluation } from "../shared.ts";
+import type { BlockRecord, Box, Snapshot, TableFragment, TableIndex } from "../../core/types.ts";
+import { SNAPSHOT_ROUNDING_PX } from "../../core/enums.ts";
+import { judgeTableFragment, pagePlacement, printedTableFragments, tableFragmentEvidence } from "../placement.ts";
+import { declined, hasLayoutBox, isNotRendered, layoutOutOfScope, makeFinding, renderedBox, sourceOf, targetEvaluation } from "../shared.ts";
 
 type Table = TableIndex["tables"][number];
 const HEADER = "layout/table-header-not-repeated";
@@ -42,9 +44,42 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
       evaluations: [targetEvaluation({ ruleId: id, keyType: "generated", nodeKey: "table-inventory", sid: null,
         occurrenceKey: "unaddressable-rest:table-inventory", status: "not-measured", reason })] };
   }
-  const blocks = new Map(snapshot.blocks.map(block => [`${block.sid}:${block.page}`, block]));
-  for (const table of index.tables) {
-    const fragments = [...table.fragments].filter(fragment => fragment.visible).sort((a, b) => a.page - b.page);
+  // Each table fragment is matched to its own collector record. Both come from the same element on
+  // the same page and carry the same box (src/measure/snapshot.ts measures both with one `box()`),
+  // so the record with the fragment's box is its record. Without one, the record of the page that
+  // printed stands in: a copy Paged.js left beside the page (overflow residue) is recorded on the
+  // same page as a printed fragment could be, and must not stand in for it — not even as the last
+  // resort, which takes a record beside the page only when nothing of the table printed (outside
+  // the page: declined, never dropped). No record serves two
+  // fragments — two fragments beside one page, nothing of the table printed, once shared one record,
+  // and the duplicate evaluation crashed both table rules (exit 3). A fragment left without a record
+  // is declined on its own, below.
+  const placement = pagePlacement(snapshot);
+  const recordsOf = (sid: string) => snapshot.blocks.filter(block => block.sid === sid);
+  const sameBox = (a: Box, b: Box) => Math.abs(a.x - b.x) <= SNAPSHOT_ROUNDING_PX && Math.abs(a.y - b.y) <= SNAPSHOT_ROUNDING_PX
+    && Math.abs(a.width - b.width) <= SNAPSHOT_ROUNDING_PX && Math.abs(a.height - b.height) <= SNAPSHOT_ROUNDING_PX;
+  const matchRecords = (sid: string, fragments: readonly TableFragment[]): (BlockRecord | undefined)[] => {
+    const records = recordsOf(sid);
+    const used = new Set<BlockRecord>();
+    const take = (block: BlockRecord | undefined) => { if (block) used.add(block); return block; };
+    // A copy's record never stands in for a printed fragment, not even by its box: two box-less
+    // records ({0,0,0,0}) once matched each other.
+    const byBox = fragments.map(fragment => take(records.find(block => !used.has(block) && block.page === fragment.page
+      && placement.of(block) !== "overflow-residue" && sameBox(block.box, fragment.box))));
+    return fragments.map((fragment, at) => byBox[at] ?? take(
+      records.find(block => !used.has(block) && block.page === fragment.page && placement.of(block) === "page")
+        ?? records.find(block => !used.has(block) && block.page === fragment.page && placement.of(block) !== "overflow-residue")));
+  };
+  for (const authored of index.tables) {
+    // Row membership, the lead fragment and the continuations are read from the fragments that
+    // printed: a copy repeats rows printed elsewhere, which declined the whole table as
+    // structurally unsupported, and a copy on an earlier page became its first fragment.
+    // The chain is every printed fragment that painted (`tableFragmentEvidence`, the paint half of
+    // the print witness): the table or a cell of it. Not the table's own `visible`: a
+    // display: contents continuation paints its cells and has no visible wrapper, and filtering on
+    // the wrapper dropped it — the table then looked complete on one page and came back clean.
+    const table = { ...authored, fragments: printedTableFragments(snapshot, authored) };
+    const fragments = [...table.fragments].filter(fragment => tableFragmentEvidence(fragment).paint === "painted").sort((a, b) => a.page - b.page);
     const lead = fragments[0];
     if (!fragments.length) {
       const authored = snapshot.blocks.filter(block => block.sid === table.sid);
@@ -79,12 +114,20 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
     const columnTracksUnavailable = id === COLUMNS && refEdges === null;
     const hiddenDataCell = fragments.some(f => f.rows.filter(row => !table.headerRowSids.includes(row.sid!))
       .some(row => row.cells.some(cell => !cell.visible || cell.box.width <= 0 || cell.box.height <= 0)));
+    // Header presence and column edges are read against each fragment's own box; a fragment without
+    // one (display: contents) gives no geometry to compare, and the table is declined.
+    const boxless = fragments.some(f => !hasLayoutBox(f.box));
+    // A fragment whose box touches its page while a painted cell of it lies entirely beside the page
+    // did not print whole (src/rules/placement.ts, PRINTED WHOLE): Paged.js stopped inside the table
+    // and left rows in the overflow column. Measuring its rows would judge rows no reader sees.
+    const partlyOff = fragments.some(f => judgeTableFragment(snapshot, f).partlyOff);
     const unsupported = !sourceTableMatches(table) || gridColumns === null || !lead || !table.headerRowSids.length
-      || !visibleHeader(table, lead) || columnTracksUnavailable || hiddenDataCell;
+      || !visibleHeader(table, lead) || columnTracksUnavailable || hiddenDataCell || boxless || partlyOff;
     // The first observed condition behind the decline, for the report (the code stays the same).
     const rowSpanned = (header: boolean) => table.rows.some(row => table.headerRowSids.includes(row.sid ?? "") === header
       && row.cells.some(cell => cell.rowSpan !== 1));
     const unsupportedDetail = !unsupported ? null
+      : partlyOff ? "a painted cell of a fragment lies beside its page (not printed)"
       : rowSpanned(true) ? "rowSpan > 1 in thead"
       : rowSpanned(false) ? "rowSpan > 1 in a data row"
       : !sourceTableMatches(table) ? "rendered rows or cells differ from the source (membership, order, text or span)"
@@ -92,6 +135,7 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
       : !table.headerRowSids.length ? "no header row"
       : !lead || !visibleHeader(table, lead) ? "header row not visible on the first fragment"
       : columnTracksUnavailable ? "no observed reference edge for a continued column on the first fragment"
+      : boxless ? "a table fragment has no box of its own (display: contents)"
       : "a data cell is invisible or has an empty box";
     if (!unsupported) {
       for (const edge of [...missingEdges].sort()) {
@@ -105,10 +149,15 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
           status: "not-measured", reason }));
       }
     }
+    const records = matchRecords(table.sid, fragments);
+    const recordedIndices = new Set(records.flatMap(block => block ? [block.fragmentIndex] : []));
     for (const [at, fragment] of fragments.entries()) {
-      const block = blocks.get(`${table.sid}:${fragment.page}`);
+      const block = records[at];
+      // A fragment without a record is addressed by its position; should that collide with the
+      // fragment index of a record of the same table, its position also names the occurrence.
+      const occurrence = !block && recordedIndices.has(at) ? { occurrenceKey: `table-fragment:${at}` } : {};
       const target = { ruleId: id, keyType: "block" as const, nodeKey: block?.nodeKey ?? `table:${table.sid}:${fragment.page}`,
-        sid: table.sid, fragmentIndex: block?.fragmentIndex ?? at, boxScreen: block ? renderedBox(snapshot, block) : fragment.box };
+        sid: table.sid, fragmentIndex: block?.fragmentIndex ?? at, boxScreen: block ? renderedBox(snapshot, block) : fragment.box, ...occurrence };
       candidates += 1;
       const reason = fragment.flowReason || (block ? layoutOutOfScope(block.effectiveStyle) : null)
         || (!block || unsupported ? "env/table-structure-unsupported" as const : null);
@@ -153,7 +202,7 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
   }
   return { findings, candidates, measured, notMeasured, evaluations };
 }
-const declines = ["env/table-index-unavailable", "env/table-structure-unsupported", "env/multicolumn", "env/vertical-writing"] as const;
+const declines = ["env/table-index-unavailable", "env/table-structure-unsupported", "env/multicolumn", "env/vertical-writing", "env/target-outside-page"] as const;
 export const tableHeaderNotRepeated = defineRule({ id: HEADER, severity: "warn", proofSource: null, calibrated: false,
   experimental: false, unit: "missing header rows", defaultOptions: {}, declines,
   summary: "An existing visible table header is absent from a measured continuation with data rows.",

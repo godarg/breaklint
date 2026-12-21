@@ -1,0 +1,132 @@
+<!doctype html>
+<!--
+  A decorated box that breaks at a page end with nothing in its first fragment
+  (tests/live/printed-lines.test.ts).
+
+  THE COMPLICATION is that the stub is drawn but holds no content, and that Paged.js does not
+  leave one for a plain box: a box whose first line does not fit is moved whole. It leaves one when
+  the box's first children are chained with break-after: avoid — a label and a stamp that must stay
+  with the first paragraph, as on the record boxes of our own products. The paginator then breaks
+  inside the box before the label and carries label, stamp and paragraph to the next page, leaving
+  the box's top padding, its left bar and its background behind. A blind panel judged two such
+  stubs on 30 random page pairs as defects (impact 2–3), and a heading followed only by one as
+  stranded, which layout/heading-at-page-bottom did not report: the stub counted as content after
+  the heading, and the room it took kept the heading above its threshold.
+
+  Content box: 148 x 210 mm page, 15 mm margins, so 680.31 px tall. Each case starts on a new page.
+
+    - stub: a record box (4 px left bar, background) whose chained label, stamp and paragraph
+      move to the next page;
+    - heading: a heading with break-after: avoid followed only by the same kind of stub;
+    - remedied: the stub case with the advice applied verbatim, break-inside: avoid on the box;
+    (stub and remedied are the examples of docs/rules/layout-empty-box-fragment.md, verbatim)
+    - wrapper: an undecorated box with the same chain; Paged.js 0.4.3 moves it whole (measured),
+      and it would paint nothing if it did not;
+    - kept: a record box that breaks after its first paragraph, a normal split;
+    - figure: a record box whose first fragment holds only an image, which is content;
+    - ghost: the same with an opacity: 0 image, which prints nothing: a stub;
+    - bar: the same with a painted bar (a div with a background and no text, as in a CSS chart)
+      instead of an image, which is content;
+    - labelled: the stub case with a ::before label on the box, generated content that prints in
+      the first fragment;
+    - hidden-frame: the stub case on a box with visibility: hidden whose children are visible
+      again: the box's own bar and background do not print, so its first fragment shows nothing.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Empty box fragment</title>
+<style>
+  @page { size: 148mm 210mm; margin: 15mm; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: serif; font-size: 12px; line-height: 18px; }
+  .case { break-before: page; }
+  .case:first-child { break-before: auto; }
+  .record { margin: 28px 0 0; padding: 20px 24px 20px 26px; border-left: 4px solid #3a6; background: #eef6ee; }
+  .plain { margin: 28px 0 0; padding: 20px 24px 20px 26px; }
+  .record p, .plain p { margin: 0 0 8px; }
+  .label, .stamp { font-size: 9px; line-height: 13px; break-after: avoid; }
+  h3 { margin: 22px 0 5px; font-size: 14px; line-height: 17px; break-after: avoid; }
+  img { display: block; width: 60px; height: 8px; margin: 0 0 8px; }
+  .ghost-img { opacity: 0; }
+  .bar { display: block; width: 60px; height: 8px; margin: 0 0 8px; background: #3a6; }
+  .labelled::before { content: "RECORD"; display: block; font-size: 9px; line-height: 13px; }
+  .hidden-frame { visibility: hidden; }
+  .hidden-frame > * { visibility: visible; }
+</style>
+</head>
+<body>
+<div class="case" id="case-stub">
+  <div style="height: 600px"></div>
+  <section class="record" id="stub"><p class="label">THE RECORD</p>
+  <p class="stamp">metrics.md, read 2026-08-25</p>
+  <p>The first paragraph does not fit below label and stamp.</p></section>
+</div>
+<div class="case" id="case-heading">
+  <div style="height: 540px"></div>
+  <h3 id="stranded">A heading followed only by a stub</h3>
+  <section class="record" id="heading-stub"><p class="label">THE RECORD &ndash; FENNEC</p>
+    <p class="stamp">04_Ops/metrics.md EXP-001, read 2026-08-25</p>
+    <p>The only preregistered experiment measured whether the listings were seen at all, daily and at two endpoints instead of one, as a counter-check.</p>
+    <p>The series ran cleanly for sixteen days.</p></section>
+</div>
+<div class="case" id="case-remedied">
+  <div style="height: 600px"></div>
+  <section class="record" id="remedied" style="break-inside: avoid"><p class="label">THE RECORD</p>
+  <p class="stamp">metrics.md, read 2026-08-25</p>
+  <p>The first paragraph does not fit below label and stamp.</p></section>
+</div>
+<div class="case" id="case-wrapper">
+  <div style="height: 600px"></div>
+  <section class="plain" id="wrapper"><p class="label">THE RECORD &ndash; FENNEC</p>
+    <p class="stamp">04_Ops/metrics.md EXP-001, read 2026-08-25</p>
+    <p>The only preregistered experiment measured whether the listings were seen at all, daily and at two endpoints instead of one, as a counter-check.</p>
+    <p>The series ran cleanly for sixteen days.</p></section>
+</div>
+<div class="case" id="case-kept">
+  <div style="height: 520px"></div>
+  <section class="record" id="kept"><p class="label">THE RECORD &ndash; FENNEC</p>
+    <p class="stamp">04_Ops/metrics.md EXP-001, read 2026-08-25</p>
+    <p>The only preregistered experiment measured whether the listings were seen at all, daily and at two endpoints instead of one, as a counter-check.</p>
+    <p>The series ran cleanly for sixteen days.</p></section>
+</div>
+<div class="case" id="case-figure">
+  <div style="height: 600px"></div>
+  <section class="record" id="figure-box"><img alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">
+    <p class="label">THE RECORD &ndash; FENNEC</p>
+    <p class="stamp">04_Ops/metrics.md EXP-001, read 2026-08-25</p>
+    <p>The only preregistered experiment measured whether the listings were seen at all, daily and at two endpoints instead of one, as a counter-check.</p>
+    <p>The series ran cleanly for sixteen days.</p></section>
+</div>
+<div class="case" id="case-ghost">
+  <div style="height: 600px"></div>
+  <section class="record" id="ghost"><img class="ghost-img" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==">
+    <p class="label">THE RECORD &ndash; FENNEC</p>
+    <p class="stamp">04_Ops/metrics.md EXP-001, read 2026-08-25</p>
+    <p>The only preregistered experiment measured whether the listings were seen at all, daily and at two endpoints instead of one, as a counter-check.</p>
+    <p>The series ran cleanly for sixteen days.</p></section>
+</div>
+<div class="case" id="case-bar">
+  <div style="height: 600px"></div>
+  <section class="record" id="bar-box"><span class="bar"></span>
+    <p class="label">THE RECORD &ndash; FENNEC</p>
+    <p class="stamp">04_Ops/metrics.md EXP-001, read 2026-08-25</p>
+    <p>The only preregistered experiment measured whether the listings were seen at all, daily and at two endpoints instead of one, as a counter-check.</p>
+    <p>The series ran cleanly for sixteen days.</p></section>
+</div>
+<div class="case" id="case-labelled">
+  <div style="height: 600px"></div>
+  <section class="record labelled" id="labelled"><p class="label">THE RECORD &ndash; FENNEC</p>
+    <p class="stamp">04_Ops/metrics.md EXP-001, read 2026-08-25</p>
+    <p>The only preregistered experiment measured whether the listings were seen at all, daily and at two endpoints instead of one, as a counter-check.</p>
+    <p>The series ran cleanly for sixteen days.</p></section>
+</div>
+<div class="case" id="case-hidden-frame">
+  <div style="height: 600px"></div>
+  <section class="record hidden-frame" id="hidden-frame"><p class="label">THE RECORD &ndash; FENNEC</p>
+    <p class="stamp">04_Ops/metrics.md EXP-001, read 2026-08-25</p>
+    <p>The only preregistered experiment measured whether the listings were seen at all, daily and at two endpoints instead of one, as a counter-check.</p>
+    <p>The series ran cleanly for sixteen days.</p></section>
+</div>
+</body>
+</html>

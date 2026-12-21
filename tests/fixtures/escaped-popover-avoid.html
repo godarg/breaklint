@@ -1,0 +1,29 @@
+<!doctype html>
+<!--
+  Synthetic (hunt nine, 2026-12-21). Two printed cards, each holding an absolutely positioned
+  popover (an aside with break-inside: avoid) set beside the page's right edge. #static-clip is a
+  static overflow: hidden box, whose overflow the popover escapes (CSS 2 §11.1.1); #plain clips
+  nothing. Neither card contains its popover, which is painted where its author put it: beside the
+  page, outside the sheet. Each card prints whole on the page.
+
+  WHAT IT MUST KEEP CLEAN. 0.12.0 at 9a6341f declined both popovers (env/target-outside-page) as if
+  Paged.js had left them in its overflow column: layout/unbreakable-block-too-tall fell below its
+  coverage floor and the run ended with exit 4. 0.11.1 was clean. Paged.js leaves positioned content
+  in its overflow column only with the in-flow content it hangs from; the collector records that
+  anchor (BlockRecord.inFlowAnchor), it printed whole, and the popovers are excluded
+  (rule/target-positioned-off-page).
+-->
+<html lang="en"><head><meta charset="utf-8"><title>escaped-popover-avoid</title><style>
+@page { size: A4; margin: 20mm; }
+body { font: 12pt/1.5 Georgia, serif; }
+aside { break-inside: avoid; }
+.card { border: 1px solid #ccc; padding: 8px; margin: 1em 0; }
+#static-clip { overflow: hidden; }
+.pop { position: absolute; left: 100%; margin-left: 300px; width: 260px; }
+</style></head><body>
+<h1 id="title">Terms</h1>
+<p id="p1">A paragraph that prints on the page.</p>
+<div class="card" id="static-clip"><p id="in-clip">A card that prints, with a popover its author set beside it.</p><aside class="pop" id="pop-clip">Popover text beside the page, escaped from the card.</aside></div>
+<div class="card" id="plain"><p id="in-plain">A second card that prints, clipping nothing.</p><aside class="pop" id="pop-plain">Popover text beside the page.</aside></div>
+<p id="p2">A closing paragraph that prints on the page.</p>
+</body></html>

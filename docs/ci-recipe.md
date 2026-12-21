@@ -10,12 +10,11 @@ What the Action does, in one run:
    directory — or uses your project's own install;
 2. runs breaklint once over the HTML paths you give it with the runner's Chrome, and writes the
    canonical JSON report;
-3. renders SARIF, JUnit and Markdown from that report, appends the Markdown to the job summary and
-   prints the console report to the log;
+3. renders SARIF, JUnit and Markdown from that report, appends the Markdown to the job summary,
+   marks each finding at its source line and prints the console report to the log;
 4. ends the step with breaklint's own exit code, or passes it.
 
-Two rules fail a build by default; every other rule is an uncalibrated warning that gates only
-with `fail-on: warn` ([known limits](known-limits.md)).
+Two rules fail a build by default; the others warn, and gate only with `fail-on: warn`.
 
 ## The workflow
 
@@ -108,9 +107,8 @@ Security for code scanning.
 step passes on exit 1 with a warning). `fail-on: never` instead changes breaklint's own gate, so
 the exit code no longer shows findings.
 
-The Action's path expansion requires Bash 4 or newer with globstar (GitHub's Ubuntu runner has
-it; macOS `/bin/bash` 3.2 does not). Without it, a failed install, an unsupported runner or a
-missing report, the Action ends with exit 3; an invalid input is exit 2.
+Path expansion needs Bash 4 or newer with globstar (macOS `/bin/bash` 3.2 lacks it). Without it, a
+failed install, an unsupported runner or a missing report ends with exit 3; an invalid input, 2.
 
 ## Inputs
 
@@ -120,12 +118,13 @@ missing report, the Action ends with exit 3; an invalid input is exit 2.
 | `fail-on-exit` | `1,2,3,4` | which exit codes fail the step; 2, 3 and 4 are mandatory |
 | `fail-on` | breaklint's | `--fail-on`: `error`, `warn` or `never` |
 | `profile` | breaklint's | `--profile`: `default` or `strict` |
-| `config` | `./breaklint.config.json` if present | `--config`: path to a JSON config ([configuration](configuration.md)) |
+| `config` | nearest `breaklint.config.json` | `--config`: path to a JSON config ([configuration](configuration.md)) |
 | `allow-network` | none (offline) | `--allow-network`: one origin per line, e.g. a font host |
 | `output-dir` | `$RUNNER_TEMP/breaklint-report` | where the reports and `evidence/` go |
 | `chrome-path` | `$BREAKLINT_CHROME`, else `google-chrome` | absolute path to Chrome |
 | `use-project-install` | `false` | `true` uses `node_modules/breaklint` from your own lockfile |
 | `breaklint-tarball` | none | an `npm pack` tarball to install instead, e.g. a release candidate |
+| `annotations` | `true` | marks each finding at its source line (`--format github`) |
 
 
 ## Outputs
@@ -137,7 +136,7 @@ missing report, the Action ends with exit 3; an invalid input is exit 2.
 | `report-json` | `breaklint.json`, the canonical report |
 | `sarif-file` | `breaklint.sarif`, SARIF 2.1.0 for `upload-sarif` |
 | `junit-file` | `breaklint.junit.xml` |
-| `markdown-file` | `breaklint.md`, the uncut Markdown report |
+| `markdown-file` | `breaklint.md`, the uncut Markdown report; the step summary is capped |
 | `evidence-dir` | evidence images and PDFs, when the run produced any |
 | `output-dir` | the directory all of the above are in |
 | `breaklint-version`, `chrome-path` | what ran, and with which browser |

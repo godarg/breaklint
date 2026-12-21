@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { buildReport } from "../../src/core/build-report.ts";
 import { runDocument } from "../../src/core/engine.ts";
+import { computeExitReasons } from "../../src/core/exit-reasons.ts";
 import type { Report, Snapshot } from "../../src/core/types.ts";
 import { resolveConfig, toReportConfig } from "../../src/config/resolve.ts";
 import { ALL_RULES } from "../../src/rules/index.ts";
@@ -17,9 +18,10 @@ function clone(report: Report): Report {
 }
 
 // This presentation fixture keeps its original 13-rule baseline. New figure checks require
-// authored inventory; the source-less handwritten demo cannot fabricate that coverage.
+// authored inventory, and layout/empty-box-fragment the Snapshot 8 paint facts; the source-less
+// handwritten demo (a Snapshot 7) cannot fabricate either.
 const SURFACE_BASELINE_RULES = ALL_RULES.filter(rule => !rule.id.startsWith("figure/")
-  && !["layout/table-header-not-repeated", "layout/table-column-drift"].includes(rule.id));
+  && !["layout/table-header-not-repeated", "layout/table-column-drift", "layout/empty-box-fragment"].includes(rule.id));
 function findingsBase(): Report {
   const parsed = JSON.parse(readFileSync(new URL("../../examples/demo-snapshot.json", import.meta.url), "utf8")) as {
     snapshot: Snapshot;
@@ -135,7 +137,14 @@ export function cleanReportState(): Report {
     ambiguousGroups: 0,
     gateTriggeredBy: null,
     gateCandidate: null,
+    exitReasons: [],
   };
+  return report;
+}
+
+/** A handwritten state edits verdict and documents, so its stated exit causes are recomputed. */
+function restate(report: Report): Report {
+  report.summary.exitReasons = computeExitReasons({ inputsFound: report.inputsFound, documents: report.documents, failOn: report.config.failOn });
   return report;
 }
 
@@ -143,7 +152,8 @@ export function infrastructureReportState(): Report {
   const report = clone(findingsBase());
   report.runVerdict = "infrastructure";
   report.exitCode = 3;
-  report.summary.gateTriggeredBy = null;
+  // Report 6: the error findings still reach the gate; the infrastructure verdict decides the exit.
+  report.summary.gateTriggeredBy = "error";
   report.summary.gateCandidate = "error";
   const document = report.documents[0];
   if (!document) throw new Error("surface fixture requires one document");
@@ -154,14 +164,14 @@ export function infrastructureReportState(): Report {
     detail: "The evidence rasterizer stopped before the final page could be verified.",
     measured: { stage: "evidence", pagesCompleted: 2 },
   });
-  return report;
+  return restate(report);
 }
 
 export function insufficientCoverageReportState(): Report {
   const report = clone(findingsBase());
   report.runVerdict = "insufficient-coverage";
   report.exitCode = 4;
-  report.summary.gateTriggeredBy = null;
+  report.summary.gateTriggeredBy = "error";
   report.summary.gateCandidate = "error";
   const document = report.documents[0];
   if (!document) throw new Error("surface fixture requires one document");
@@ -182,7 +192,7 @@ export function insufficientCoverageReportState(): Report {
   coverage.coverage = 0.5;
   coverage.floor = 1;
   coverage.ok = false;
-  return report;
+  return restate(report);
 }
 
 /**

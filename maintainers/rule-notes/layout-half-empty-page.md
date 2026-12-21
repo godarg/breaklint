@@ -72,3 +72,19 @@ no low-coverage warning. A full prose page with low net fill but less remaining 
 twice the smallest recorded line height also receives none.
 
 These are explanatory cases, not a tested repair pair. The registry advice remains untested.
+
+## Cut from the user page in 0.12.0
+
+The generated model-panel line took the user page over its 600-word budget. These sentences were
+cut from it; each is kept above in its pre-0.11.1 form, and the user page still carries the fact
+they served:
+
+- "it is not an accuracy measurement" (after the 0.58–0.72 / 0.34–0.36 figures): maintainer
+  justification, see "Why the rule remains experimental" above.
+- "It does not replace net fill with line-box occupancy, ... or identify an avoidable source
+  cause." The page keeps "does not prove that a following block could fit or that the gap is
+  avoidable"; the first paragraph already says net fill is not line-box occupancy.
+- "That observation does not establish that the author wanted a short page." The next paragraph
+  and the generated advice both say the ending leaves author intent unknown.
+- "Inspect both pages before changing image dimensions or a keep declaration." (Potential warning
+  example): restates the generated advice.

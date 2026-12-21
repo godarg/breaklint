@@ -4,6 +4,7 @@ import { SNAPSHOT_ROUNDING_PX } from "../../core/enums.ts";
 import type { FigureBodyCandidate, FigureBodyFragment, Snapshot } from "../../core/types.ts";
 import { declined, isNotRendered, layoutOutOfScope, makeFinding, renderedBox, sourceOf, targetEvaluation } from "../shared.ts";
 import { blocksFor, unavailable } from "./shared.ts";
+import { printedFigureBodyFragments, printedTableFragments } from "../placement.ts";
 import { sourceTableMatches, measuredTableBodyFragments } from "../../source/table-index.ts";
 const ID = "figure/caption-separated";
 
@@ -15,14 +16,24 @@ function resolveFigureBody(
   table: NonNullable<Snapshot["tableIndex"]>["tables"][number] | null;
   fragments: FigureBodyFragment[];
 } {
+  // An image copy a figure moved whole leaves beside the page is recorded as a body fragment like
+  // the printed image; read only the printed ones, or the figure has two bodies (declined as
+  // unsupported) or one outside the content box. Table bodies are read from the table index, and
+  // from its printed fragments for the same reason: a table copy repeats data rows (source
+  // membership fails) and lies outside the content box. Every later check reads the filtered table.
+  const bodyFragments = printedFigureBodyFragments(snapshot, figure.sid, figure.bodyFragments);
+  const printedTable = (sid: string | undefined) => {
+    const table = snapshot.tableIndex?.tables.find(item => item.sid === sid);
+    return table ? { ...table, fragments: printedTableFragments(snapshot, table) } : undefined;
+  };
   if (figure.body !== null) {
     const isTable = figure.body.tag === "table";
     const table = isTable && snapshot.tableIndex?.complete
-      ? snapshot.tableIndex.tables.find(item => item.sid === figure.body?.tableSid) ?? null
+      ? printedTable(figure.body.tableSid) ?? null
       : null;
     const fragments = (isTable && table
       ? measuredTableBodyFragments(table, figure.body.identity)
-      : [...figure.bodyFragments]).sort((a, b) => a.page - b.page);
+      : bodyFragments).sort((a, b) => a.page - b.page);
     return { body: figure.body, table, fragments };
   }
   const candidates = figure.bodyCandidates;
@@ -37,7 +48,7 @@ function resolveFigureBody(
   }
   const renderedImgSvg: FigureBodyFragment[] = [];
   const nonRenderedById = new Map<string, number>();
-  for (const fragment of figure.bodyFragments) {
+  for (const fragment of bodyFragments) {
     if (!authoredImgSvgCount.has(fragment.identity)) return { body: null, table: null, fragments: [] };
     if (fragment.nonRendered === true) {
       if (fragment.visible) return { body: null, table: null, fragments: [] };
@@ -54,7 +65,7 @@ function resolveFigureBody(
   if (tableCandidates.length > 0) {
     if (!snapshot.tableIndex?.complete) return { body: null, table: null, fragments: [] };
     for (const candidate of tableCandidates) {
-      const table = snapshot.tableIndex.tables.find(item => item.sid === candidate.tableSid);
+      const table = printedTable(candidate.tableSid);
       if (!table || table.fragments.length === 0) return { body: null, table: null, fragments: [] };
       if (table.fragments.some(fragment => fragment.nonRendered === true && fragment.visible)) {
         return { body: null, table: null, fragments: [] };
@@ -98,7 +109,7 @@ export const captionSeparated = defineRule({
   unit: "pages", defaultOptions: { maxPageDistance: 0 },
   optionBounds: { maxPageDistance: { integer: true, maximum: Number.MAX_SAFE_INTEGER } },
   summary: "A standard figure's measured image or source-matched table body and its caption exceed the page-distance allowance.",
-  declines: ["env/figure-index-unavailable", "env/figure-body-unsupported", "env/multicolumn", "env/vertical-writing"],
+  declines: ["env/figure-index-unavailable", "env/figure-body-unsupported", "env/multicolumn", "env/vertical-writing", "env/target-outside-page"],
   remediation: { advice: "Inspect the measured body boundary and caption on the named pages. For a short image or table with a short caption, try 'break-inside: avoid' on the figure or remove an unintended forced break on its caption. For a multi-page table, keep only the caption with the nearest body rows rather than keeping the entire table. These are untested suggestions: deliberate separation can be acceptable, and the rule does not prove the pagination cause or that a keep will fit.", tested: false },
 }, (snapshot, ctx) => {
   const index = snapshot.figureIndex;

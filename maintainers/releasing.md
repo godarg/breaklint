@@ -26,6 +26,19 @@ published repair from this change set and binds the child CLI to the actual cons
 run `33320332110` completed the Node 22.13/24 consumer matrix, npm provenance verification and
 GitHub Release creation on 2026-08-30.
 
+Version 0.12.0 is a minor pre-1.0 release: the document report moves Report 5 → 6
+(`summary.exitReasons` is new, `summary.gateTriggeredBy` is always set, the root `Report.evaluations`
+copy is removed) and the measurement snapshot moves Snapshot 7 → 8 (per-fragment paint facts,
+`BlockRecord.paint`). Readers accept Report 4, 5 and 6. Readers accept Snapshot 5, 6, 7 and 8; a stored
+snapshot without paint facts declines `layout/empty-box-fragment` as `env/block-paint-unavailable`.
+Screen 2, context pack 2, comparison 1 and Configuration Contract 1 remain unchanged. Rules also
+change what they report on unchanged documents: 15 of 18 rules run by default, `locale` defaults to
+`auto`, and overflow residue, unprinted text and inline badges are no longer judged; `CHANGELOG.md`
+lists those changes. Report-surface sight review for 0.12.0 is required before tagging: the
+delegated-review tests stay red until a round binds 0.12.0.
+
+<!-- docs-truth: historical -->
+
 Version 0.11.0 is a minor pre-1.0 release: `PublicScreenReport` moves from Screen 1 → 2 (readers
 accept Screen 1 and 2) to add CSS Color 4 alpha visibility, geometry-correct evaluation under
 semi-transparent opacity / `filter` / `backdrop-filter`, stabilization drift details,
@@ -78,6 +91,8 @@ optional `Finding.remediation`, and the agent context pack becomes 2 with one ne
 finding-card keys. Snapshot stays 4 and Configuration Contract 1 is untouched. Readers accept
 Report 4 and 5, so a stored artefact does not have to be migrated — but an optional property does
 not let a schema-aware consumer distinguish the two shapes, and that is what a version is for.
+
+<!-- docs-truth: end -->
 
 0.5.0 is a minor pre-1.0 release because live document output moves to Report 4 and Snapshot 4,
 and the installed package gains public producer, screen, comparison and report-bundle APIs.

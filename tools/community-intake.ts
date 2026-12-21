@@ -62,11 +62,16 @@ export const SECTION_DEFINITIONS: readonly SectionDefinition[] = [
   { id: "volunteer-terms", heading: "Volunteer terms", responseRequired: true },
 ];
 export const INTAKE_ROUTES = ["Ten-minute smoke test", "Real-page visual judgement", "Documentation or setup review", "Adversarial or boundary test"] as const;
+// The general entry, then every registered rule in registry order (src/rules/index.ts). Kept as a
+// literal so the workflow runs this file without loading the rule code; the community-intake test
+// derives the expected list from ALL_RULES, so a rule added there fails the test until it is here.
 export const INTAKE_RULES = [
-  "General installation or report", "svg/text-overflows-viewport",
+  "General installation or report",
   "layout/widow", "layout/orphan", "layout/unbreakable-block-too-tall", "layout/heading-at-page-bottom",
-  "layout/half-empty-page", "layout/orphaned-continuation-page", "layout/hyphen-across-page", "type/spaced-hyphen",
-  "type/straight-quotes", "type/short-last-line", "type/excessive-word-spacing", "artifact/local-uri"
+  "layout/half-empty-page", "layout/orphaned-continuation-page", "layout/hyphen-across-page",
+  "svg/text-overflows-viewport", "type/spaced-hyphen", "type/straight-quotes", "type/short-last-line",
+  "type/excessive-word-spacing", "artifact/local-uri", "figure/caption-separated", "figure/dangling-reference",
+  "layout/table-header-not-repeated", "layout/table-column-drift", "layout/empty-box-fragment"
 ] as const;
 const ROUTES = new Set<string>(INTAKE_ROUTES);
 const RULES = new Set<string>(INTAKE_RULES);

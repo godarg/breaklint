@@ -28,6 +28,20 @@ export const ENV_IDS = [
   "env/page-area-static",
   "env/evidence-overlay-removed",
   "env/evidence-fragment-outside-page",
+  /**
+   * The target lies entirely outside its page and nothing of its element printed on a page: what
+   * Paged.js leaves in an overflow column when it fails to move it on. Applied by the engine
+   * (`settlePlacement`) to every rule with block or SVG text targets, each of which declares it;
+   * counted against coverage.
+   */
+  "env/target-outside-page",
+  /**
+   * Document-level (scope `document`, no rule): content of the document printed nowhere — a record
+   * in the flow that Paged.js left in an overflow column or that lies beyond the page's inline-end
+   * edge, clipped (`PagePlacement.lost`, src/rules/placement.ts). The run ends with exit 4 whatever
+   * the per-rule coverage floors say: a document whose content went missing must not come back clean.
+   */
+  "env/content-not-printed",
   /** A collector projection supplied unusable geometry; never report it as a clean measurement. */
   "env/invalid-measurement",
   "env/figure-index-unavailable",
@@ -35,8 +49,17 @@ export const ENV_IDS = [
   "env/figure-reference-ambiguous",
   "env/table-index-unavailable",
   "env/table-structure-unsupported",
+  /** The snapshot carries no `BlockRecord.paint` for the block (Snapshot 5–7, a hand-built one). */
+  "env/block-paint-unavailable",
 ] as const;
 export type EnvId = (typeof ENV_IDS)[number];
+
+/** The parts of a box's own decoration that paint, as recorded in `BlockPaint.decoration` (Snapshot 8). */
+export const BLOCK_DECORATIONS = [
+  "background-color", "background-image", "border-bottom", "border-left", "border-right", "border-top",
+  "box-shadow", "outline",
+] as const;
+export type BlockDecoration = (typeof BLOCK_DECORATIONS)[number];
 
 /**
  * The subset of `ENV_IDS` that describes a missing capability of THIS BUILD rather than a
@@ -56,8 +79,14 @@ export type EnvId = (typeof ENV_IDS)[number];
  *
  * The list is deliberately short and enumerated here rather than derived from a naming pattern:
  * a new `env/` id must be argued into this set, not fall into it because of what it is called.
+ *
+ * `env/block-paint-unavailable` (0.12.0) is argued in: a snapshot written before Snapshot 8 has no
+ * `BlockRecord.paint` because the build that measured it could not collect it. Whether a split
+ * box's empty fragment is drawn is a fact the document has; that it is unknown is a fact about the
+ * measuring build. Charged to coverage, every re-judged stored snapshot with one split empty
+ * fragment would end in exit 4 under `--profile strict`.
  */
-export const TOOL_CAPABILITY_ENV_IDS = ["env/pixel-oracle-unavailable"] as const;
+export const TOOL_CAPABILITY_ENV_IDS = ["env/pixel-oracle-unavailable", "env/block-paint-unavailable"] as const;
 
 /**
  * The subset of `ENV_IDS` that says the question does not arise for this target at all.
@@ -243,15 +272,15 @@ export const SEVERITIES = ["error", "warn", "info"] as const;
 export type Severity = (typeof SEVERITIES)[number];
 
 /**
- * The gate threshold. `error` is the default: only two of the thirteen registered rules carry a
- * named proof source, and a tool that breaks a build on the other eleven self-declared
- * uncalibrated heuristics contradicts its own burden-of-proof rule.
+ * The gate threshold. `error` is the default: only two of the registered rules carry a named
+ * proof source, and a tool that breaks a build on the other, self-declared uncalibrated
+ * heuristics contradicts its own burden-of-proof rule.
  */
 export const FAIL_ON_VALUES = ["error", "warn", "never"] as const;
 export type FailOn = (typeof FAIL_ON_VALUES)[number];
 
 /** Output formats. `json` is the truth; every other format is a lossy projection of it. */
-export const OUTPUT_FORMATS = ["json", "sarif", "console", "html", "junit", "markdown"] as const;
+export const OUTPUT_FORMATS = ["json", "sarif", "console", "html", "junit", "markdown", "agent", "github"] as const;
 export type OutputFormat = (typeof OUTPUT_FORMATS)[number];
 
 /** Proof classes for `error`. `C` is defined but claimed by no v1 rule — no spike supports it. */
@@ -312,21 +341,55 @@ export const SUPPORTED_PDFJS_VERSION = "6.2.108";
 /**
  * Report and snapshot evolve independently; a version stamp must not claim an unperformed
  * migration — and, in the other direction, a structure change must not travel under an unchanged
- * stamp. 5 adds the optional `Finding.remediation`. Readers accept 4 and 5; only the emitter moved.
+ * stamp. 5 adds the optional `Finding.remediation`. 6 adds `summary.exitReasons` and the optional
+ * `evidence[].overlayCheck.unattributedDiffPx` and `baselineSelfDiffPx`, sets
+ * `summary.gateTriggeredBy` whatever verdict decided, and drops the root `evaluations`, which was a
+ * byte-identical copy of `documents[].evaluations`. Readers accept 4, 5 and 6.
  */
-export const REPORT_SCHEMA_VERSION = 5;
-/** Document report shapes this build can read. A 4 simply carries no `remediation`. */
-export const READABLE_REPORT_SCHEMA_VERSIONS: readonly number[] = [4, 5];
+export const REPORT_SCHEMA_VERSION = 6;
+/**
+ * Document report shapes this build can read. A 4 carries no `remediation`; a 4 or 5 carries the
+ * root `evaluations` copy and no `exitReasons`, which readers derive from its documents.
+ */
+export const READABLE_REPORT_SCHEMA_VERSIONS: readonly number[] = [4, 5, 6];
+/**
+ * Elements whose text is part of the source but never printed: the contents of a script, a style
+ * sheet, a `<noscript>` (raw text while scripting is on, which it is under Paged.js), a
+ * `<template>` (parse5 keeps it outside the tree, listed for completeness), a `<title>` and SVG
+ * metadata (`<desc>`, `<metadata>`; an SVG `<title>` is the same tag). A text run inside one is
+ * recorded as `excluded` with `excludeReason` `not-rendered:<tag>` (Snapshot 8), and the text rules
+ * also exclude a run with such a tag among its `ancestorTags` themselves, so that a Snapshot 5–7
+ * written before the exclusion existed gets it too (src/rules/type/shared-type.ts).
+ * Measured before: an inline `<script>` in a chapter section made `type/straight-quotes` report
+ * 33, 198 and 39 "occurrences" of JavaScript string quotes on three real chapters.
+ */
+export const NON_RENDERED_TEXT_TAGS: ReadonlySet<string> = new Set([
+  "script", "style", "noscript", "template", "title", "desc", "metadata",
+]);
+
 /**
  * The measurement snapshot's own shape. 5 adds the required `BlockRecord.display`,
  * `BlockRecord.marginCopies`, `BlockRecord.float`, `BlockRecord.position`,
  * `BlockRecord.boundaryHyphen` and `TextLine.ownText`. 6 adds the optional authored figure
- * inventory and separately measured body fragments. Readers retain 5: absent figure data stays
- * unknown and enabled figure rules decline it. Schemas before 5 are refused.
+ * inventory and separately measured body fragments. 7 adds the table inventory. 8 adds the
+ * optional `BlockRecord.paint` (decoration and ink elements per fragment); a block without it is
+ * declined by the rules that need it. 8 also adds the optional `BlockRecord.painted` (the browser's
+ * checkVisibility, opacity included); absent, a record's paint is unknown to the print witness
+ * (src/rules/placement.ts), which then makes no copy of its element. 8 also adds the optional
+ * `PageRecord.direction` (absent: `ltr`), `TextLine.outOfFlow` (absent: in flow) and
+ * `BlockRecord.outOfFlowAncestor` (absent: none) with `BlockRecord.inFlowAnchor` (absent: unknown), which tell the print witness on which side of a
+ * page its overflow column lies and which text and records are positioned where their author put
+ * them; and the optional `TextLine.clipped`, `BlockRecord.clipped`, `SvgRecord.outOfFlowAncestor`
+ * and `SvgRecord.clipped` (absent: none), which say what the author placed out of the flow or clipped
+ * with an ancestor's overflow or clip-path. 8 also changes what `TextRun.excluded` covers: a run the page
+ * did not print (inside a tag of NON_RENDERED_TEXT_TAGS, `excludeReason` `not-rendered:<tag>`, or
+ * placed on hidden text, `not-rendered:not-printed`) is excluded; a 5–7 marks neither, and the text
+ * rules apply the tag test to its `ancestorTags` themselves. Readers retain 5: absent figure data stays unknown and
+ * enabled figure rules decline it. Schemas before 5 are refused.
  */
-export const SNAPSHOT_SCHEMA_VERSION = 7;
+export const SNAPSHOT_SCHEMA_VERSION = 8;
 /** Old snapshots retain their old inventory limits; new rules decline absent figure data. */
-export const READABLE_SNAPSHOT_SCHEMA_VERSIONS: readonly number[] = [5, 6, 7];
+export const READABLE_SNAPSHOT_SCHEMA_VERSIONS: readonly number[] = [5, 6, 7, 8];
 
 const asSet = <T extends string>(values: readonly T[]): ReadonlySet<string> => new Set(values);
 

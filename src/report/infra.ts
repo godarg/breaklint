@@ -29,6 +29,8 @@
 
 import type { DocumentReport, InfraEvent, Report } from "../core/types.ts";
 import { IS } from "../core/enums.ts";
+import { residueHint } from "../core/exit-reasons.ts";
+import { residueDetail, type FragmentainerReport } from "../measure/fragmentainer.ts";
 
 export type InfraLineLevel = "error" | "warning" | "note";
 
@@ -43,6 +45,63 @@ export interface InfraLine {
   level: InfraLineLevel;
   /** `measured`, rendered as short `key=value` pairs. Long collections are summarised, not dumped. */
   measured: string[];
+  /**
+   * What Paged.js could not place (`measured.fragmentainerResidue`), one line per sampled element:
+   * page, tag, display, source id and text. Empty when the event carries no residue.
+   */
+  residue: string[];
+  /** One-line reading hint for an unplaceable-content residue; null otherwise. */
+  hint: string | null;
+}
+
+/**
+ * The event detail with the producer's residue sentence (`residueDetail`) replaced by a pointer to
+ * the element lines, as one line. The text before and after the sentence is capped separately: both
+ * are bounded producer sentences, and one cap over the whole cut the closing sentence ("so the
+ * report is not written") that says what the event did. Without the sentence verbatim (an older
+ * report) the detail is capped whole, like any other.
+ */
+function residueDetailLine(detail: string, measured: Record<string, unknown> | null): string {
+  const at = residueClause(detail, measured);
+  if (!at) return oneLine(detail);
+  const before = oneLine(detail.slice(0, at.start)).trimEnd();
+  const after = oneLine(detail.slice(at.end)).trim();
+  return [before, "Unplaced content is listed below.", after].filter(Boolean).join(" ");
+}
+
+function residueClause(detail: string, measured: Record<string, unknown> | null): { start: number; end: number } | null {
+  const residue = measured?.fragmentainerResidue as Partial<FragmentainerReport> | undefined;
+  // Shape checked before the producer reads it: a stored report is input, not a trusted object.
+  if (!residue || typeof residue.count !== "number" || typeof residue.atomicCount !== "number" ||
+    !Array.isArray(residue.pages) || !Array.isArray(residue.sample) ||
+    residue.sample.some((entry) => typeof entry !== "object" || entry === null)) return null;
+  const clause = residueDetail(residue as FragmentainerReport);
+  const start = clause === "" ? -1 : detail.indexOf(clause);
+  return start < 0 ? null : { start, end: start + clause.length };
+}
+
+/** Residue elements printed per event; the JSON keeps the producer's whole sample. */
+export const MAX_RESIDUE_LINES = 6;
+
+interface ResidueShape { pages?: unknown; count?: unknown; atomicCount?: unknown; sample?: unknown }
+
+function residueLines(measured: Record<string, unknown> | null): string[] {
+  const residue = measured?.fragmentainerResidue as ResidueShape | undefined;
+  if (!residue || typeof residue.count !== "number" || residue.count <= 0) return [];
+  const pages = Array.isArray(residue.pages) ? residue.pages.filter((page) => typeof page === "number") as number[] : [];
+  const shownPages = pages.length > 6 ? `${pages.slice(0, 6).join(", ")} and ${pages.length - 6} more` : pages.join(", ");
+  const atomic = typeof residue.atomicCount === "number" && residue.atomicCount > 0 ? `; ${residue.atomicCount} unsplittable table box(es)` : "";
+  const lines = [`${residue.count} element(s) left in an overflow column on page(s) ${shownPages || "unknown"}${atomic}`];
+  const sample = Array.isArray(residue.sample) ? residue.sample : [];
+  for (const raw of sample.slice(0, MAX_RESIDUE_LINES)) {
+    const entry = (raw ?? {}) as Record<string, unknown>;
+    const text = typeof entry.text === "string" && entry.text !== "" ? ` "${entry.text}"` : "";
+    lines.push(cap(flatten(`page ${String(entry.page)} <${String(entry.tag ?? "?").toLowerCase()}> display=${String(entry.display ?? "?")} ` +
+      `sourceId=${typeof entry.sourceId === "string" ? entry.sourceId : "none"}${text}`), MAX_VALUE_CHARS));
+  }
+  const rest = residue.count - Math.min(sample.length, MAX_RESIDUE_LINES);
+  if (rest > 0) lines.push(`${rest} more element(s); the JSON report keeps the sample of ${sample.length}`);
+  return lines;
 }
 
 /** Beyond this many entries a collection is summarised. A reader cannot use fifty rows inline. */
@@ -135,15 +194,26 @@ export function infraLines(report: Report): InfraLine[] {
   for (const doc of report.documents as DocumentReport[]) {
     for (const event of doc.infrastructure as InfraEvent[]) {
       const fatal = !IS.nonFatalInfraEventKind.has(event.kind);
+      const residue = residueLines(event.measured);
+      // With a residue, the sentence's residue clause is replaced by the element lines: a capped
+      // "(484 chars)" sentence named the tags but not the elements a reader has to find.
+      // Only the residue clause is replaced; what the producer wrote after it (the cross-check's
+      // "so the report is not written", the PDF's print-media reason) stays.
+      const detail = residue.length > 0 ? residueDetailLine(event.detail, event.measured) : oneLine(event.detail);
       lines.push({
         document: doc.path,
         kind: event.kind,
-        detail: oneLine(event.detail),
+        detail,
         fatal,
         level: fatal ? "error" : event.kind === "geometry-cross-check-passed" ? "note" : "warning",
         measured: event.measured
-          ? Object.entries(event.measured).map(([key, value]) => `${key}=${renderValue(value)}`)
+          ? Object.entries(event.measured)
+            .filter(([key]) => residue.length === 0 || key !== "fragmentainerResidue")
+            .map(([key, value]) => `${key}=${renderValue(value)}`)
           : [],
+        residue,
+        // Worded per kind: a failed cross-check with the same residue is a probe disagreement first.
+        hint: residue.length > 0 ? residueHint(event) : null,
       });
     }
   }

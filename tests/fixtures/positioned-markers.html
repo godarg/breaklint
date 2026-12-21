@@ -1,0 +1,46 @@
+<!doctype html>
+<!--
+  Positioned text inside a paragraph's line (tests/live/printed-lines.test.ts).
+
+  Reduced from a generated document of the 0.12.0 review (fy2-22-mark / c1-*-mark, c1-*-sr): a
+  footnote marker set as `position: absolute` with no offsets (it stays at its static position,
+  right after the last word), and a WebAIM visually-hidden span (`position: absolute; left:
+  -10000px; width: 1px; height: 1px; overflow: hidden`) at a paragraph's end.
+
+  THE COMPLICATION is how the collector groups text into lines. 0.11.1 grouped by top edge alone,
+  so the marker widened the line it sits on, while the visually-hidden span, which wraps word by
+  word in its 1 px box, made lines of its own below the paragraph. 0.12.0 first kept positioned
+  text apart from the text in flow: the marker became a line of its own LEVEL with the last line,
+  and every rule that counts lines counted it.
+
+    - widow-mark: nine short lines, eight fit on the first page, orphans 8 keeps them there and the
+      browser relaxes widows (tests/fixtures/widows-orphans.html, case relaxed): one line continues,
+      a real widow. The marker ends that line; it is no second line of the fragment;
+    - widow-sr: the same with a visually-hidden span at the end;
+    - full-mark, full-sr: two-line paragraphs whose closing line is long, ending with a marker or a
+      visually-hidden span: neither is a short closing line;
+    - runt-mark: the positive control, a genuine closing line of one short word followed by a
+      marker, which must still be reported.
+
+  Geometry follows widows-orphans.html: every widow-case line is a short `<br>`-separated line that
+  cannot wrap, the line height is a fixed 20px, the page content box 220px tall, and the spacer
+  leaves half a line of slack.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>positioned markers</title><style>
+@page { size: 400px 300px; margin: 40px; }
+body { margin: 0; font-family: serif; font-size: 12px; line-height: 20px; }
+p { margin: 0; }
+.label { break-before: page; }
+.label.first { break-before: auto; }
+.mark { position: absolute; margin-left: 3px; }
+.sr-only { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }
+</style></head><body>
+<p class="label first" id="label-widow-mark">case widow-mark</p><div class="spacer" style="height: 30px"></div>
+<p class="probe" id="widow-mark" style="orphans: 8">mark line 1 of 9<br>mark line 2 of 9<br>mark line 3 of 9<br>mark line 4 of 9<br>mark line 5 of 9<br>mark line 6 of 9<br>mark line 7 of 9<br>mark line 8 of 9<br>mark line 9 of 9<span class="mark">*</span></p>
+<p class="label" id="label-widow-sr">case widow-sr</p><div class="spacer" style="height: 30px"></div>
+<p class="probe" id="widow-sr" style="orphans: 8">sr line 1 of 9<br>sr line 2 of 9<br>sr line 3 of 9<br>sr line 4 of 9<br>sr line 5 of 9<br>sr line 6 of 9<br>sr line 7 of 9<br>sr line 8 of 9<br>sr line 9 of 9<span class="sr-only"> (opens the source document)</span></p>
+<p class="label" id="label-full">case full</p>
+<p id="full-mark">The first line of this paragraph is long,<br>and its closing line ends on a marker.<span class="mark">*</span></p>
+<p id="full-sr">The first line of this paragraph is long,<br>and its closing line ends on hidden text.<span class="sr-only"> (opens in a new tab)</span></p>
+<p id="runt-mark">The first line of this paragraph is long,<br>it.<span class="mark">*</span></p>
+</body></html>

@@ -3,6 +3,9 @@ import { describe, it } from "node:test";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 
 import { ALL_RULES, RULES_BY_ID, VALIDATION_RULES_BY_ID } from "../../src/rules/index.ts";
+import { runDocument } from "../../src/core/engine.ts";
+import { resolveConfig } from "../../src/config/resolve.ts";
+import { loadCorpus } from "../fixtures/corpus.ts";
 import { generatedBlock, markerPairCount, pageNameFor, precedenceLines } from "../../tools/rule-docs.ts";
 import { IS, SEVERITIES } from "../../src/core/enums.ts";
 import {
@@ -72,8 +75,8 @@ describe("rule registry", () => {
     // No rule has a human-calibrated population claim. Saying so in
     // the type, in every finding and in the docs is the honest form. The two withdrawn ink
     // definitions remain under this guard too: research-only must not become calibrated by drift.
-    assert.equal(ALL_RULES.length, 17, "released rule count drifted");
-    assert.equal(VALIDATION_RULES_BY_ID.size, 19, "released + research rule inventory drifted");
+    assert.equal(ALL_RULES.length, 18, "released rule count drifted");
+    assert.equal(VALIDATION_RULES_BY_ID.size, 20, "released + research rule inventory drifted");
     for (const rule of VALIDATION_RULES_BY_ID.values()) assert.equal(rule.calibrated, false, `${rule.id}`);
   });
 
@@ -83,6 +86,81 @@ describe("rule registry", () => {
         assert.ok(IS.envId.has(reason), `${rule.id}: ${reason} is not a declared EnvId`);
       }
     }
+  });
+
+  it("every rule that can judge a block or an SVG text declares env/target-outside-page", () => {
+    // The engine settles every block and svg-text target against its page (src/rules/placement.ts)
+    // and turns a measured target that printed on no page into this decline. A rule that does not
+    // declare it crashes there (exit 3) the first time such a target occurs. "Can judge" is read
+    // twice, so that neither reading alone decides: from the rule's module (a block or svg-text
+    // target written out, or a shared helper that writes one), and from what the rule evaluated
+    // over the whole corpus.
+    const corpus = loadCorpus();
+    const helpers = /\b(notRenderedEvaluation|boxlessDeclined)\(/u;
+    const literal = /keyType: "(block|svg-text)"/u;
+    const modules = readdirSync("src/rules", { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".ts")).map((file) => readFileSync(`src/rules/${file}`, "utf8"));
+    for (const rule of ALL_RULES) {
+      const own = modules.filter((text) => text.includes(`"${rule.id}"`));
+      assert.ok(own.length > 0, `${rule.id}: no module names the rule`);
+      const statically = own.some((text) => literal.test(text) || helpers.test(text));
+      const observed = corpus.some(({ snapshot }) => runDocument(
+        { path: "registry.html", snapshot: structuredClone(snapshot), infrastructure: [] },
+        { activeRules: [rule], optionsByRule: {}, coverageFloors: {}, failOn: "warn" },
+      ).report.evaluations.some((row) => row.ruleId === rule.id && (row.targetRef.keyType === "block" || row.targetRef.keyType === "svg-text")));
+      if (statically || observed) {
+        assert.ok(rule.declines.includes("env/target-outside-page"),
+          `${rule.id} judges block or svg-text targets but does not declare env/target-outside-page`);
+      }
+    }
+  });
+
+  it("the --fail-on usage error counts the proven and heuristic rules of the registry", () => {
+    // Red in the 0.12.0 candidate: the message said "the other eleven are heuristics" with 18 rules
+    // registered, two of them with a named proof source.
+    const words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+      "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+    const number = (word: string) => /^\d+$/u.test(word) ? Number(word) : words.indexOf(word);
+    let message = "";
+    try {
+      resolveConfig({ file: {}, cli: { failOn: "sometimes" } });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    // Red before the third audit round: "the other sixteen are heuristics that should not break a
+    // build unless you ask them to" counted layout/half-empty-page, which is experimental and never
+    // breaks a build, whatever --fail-on asks. Red before the fourth: "never breaks a build"
+    // overstated it — a decline of the experimental rule still fails a coverage floor (exit 4).
+    const counted = /: (\w+) rules? carr(?:y|ies) a named proof source, and (\w+) (?:other rules? is a heuristic|others are heuristics) that should not break a build unless you ask (?:it|them) to; findings of (\w+) experimental rules? never trigger exit 1 \(coverage floors still apply\)\./u.exec(message);
+    assert.ok(counted, `the usage error no longer counts the rules: ${message}`);
+    const proven = ALL_RULES.filter((rule) => rule.severity === "error").length;
+    const experimental = ALL_RULES.filter((rule) => rule.experimental).length;
+    assert.ok(experimental > 0, "the registry has no experimental rule left: drop the clause");
+    assert.equal(number(counted[1]!), proven, message);
+    assert.equal(number(counted[2]!), ALL_RULES.length - proven - experimental, message);
+    assert.equal(number(counted[3]!), experimental, message);
+  });
+
+  it("a shipped page that counts the released rules, or names the release it describes, agrees with the package", () => {
+    // Red in the 0.12.0 candidate: community-testing.md said "All thirteen released rules" (18
+    // are registered) and known-limits.md "What breaklint 0.11 does not measure".
+    const words = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+      "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+    const pages = ["README.md", ...readdirSync(new URL("docs/", REPO_ROOT)).filter((name) => name.endsWith(".md")).map((name) => `docs/${name}`)];
+    let counted = 0;
+    for (const page of pages) {
+      const text = readFileSync(new URL(page, REPO_ROOT), "utf8").replace(/\s+/gu, " ");
+      for (const match of text.matchAll(/\b[Aa]ll (\w+) (?:released|registered) (?:rules|checks)\b/gu)) {
+        counted += 1;
+        const n = /^\d+$/u.test(match[1]!) ? Number(match[1]) : words.indexOf(match[1]!.toLowerCase());
+        assert.equal(n, ALL_RULES.length, `${page}: "${match[0]}"`);
+      }
+    }
+    assert.ok(counted >= 1, "no page counts the released rules; this guard has lost its subject");
+    const minor = (JSON.parse(readFileSync(new URL("package.json", REPO_ROOT), "utf8")) as { version: string }).version.split(".").slice(0, 2).join(".");
+    const limits = /What breaklint (\d+\.\d+) does not measure/u.exec(readFileSync(new URL("docs/known-limits.md", REPO_ROOT), "utf8"));
+    assert.ok(limits, "known-limits.md no longer names its release; this guard has lost its subject");
+    assert.equal(limits[1], minor, "docs/known-limits.md names another release");
   });
 
   it("every rule has a documentation page", () => {

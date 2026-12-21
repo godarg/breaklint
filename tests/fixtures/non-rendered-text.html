@@ -1,0 +1,73 @@
+<!doctype html>
+<!--
+  Text that is in the source but never printed (tests/live/printed-lines.test.ts).
+
+  THE COMPLICATION is that the text rules read source text runs, not printed lines. A run is every
+  text node inside a source block, and an inline <script> inside a chapter section is one: on our
+  own products type/straight-quotes reported 33, 198 and 39 "occurrences" on whole chapter blocks,
+  all of them quotation marks in JavaScript. The same holds for <style>, <noscript> (raw text while
+  scripting is on, so its markup arrives as one text run) and for elements the stylesheet hides.
+
+    - chapter: a section whose inline script, style and noscript carry straight quotes and spaced
+      hyphens; its only printed paragraph has neither;
+    - tpl: a <template> with the same marks, which is never part of the document tree;
+    - gone: a paragraph hidden by a class rule (display: none), not by an inline style;
+    - mixed: a printed paragraph with a span the stylesheet hides; only the span carries marks;
+    - invisible: a paragraph with visibility: hidden, laid out but not printed;
+    - shown-in-hidden: a paragraph with a visibility: hidden span holding a visibility: visible
+      span, which prints (the collector skipped the whole hidden subtree); the hidden text has no
+      marks, the visible span has both;
+    - faded: a paragraph with opacity: 0, laid out but not seen;
+    - dupe: two spans with the same marked text, the first hidden by a class rule: one run is
+      printed, one is not, and containment could not tell them apart;
+    - runhead: a heading holding a running span (position: running), which is no source block and
+      so carries no source id; Paged.js hides its in-flow original and prints copies in the top
+      margin of every page, which is where its marks are printed;
+    - real: the positive control, a printed paragraph with one straight quote pair and one spaced
+      hyphen, which must still be reported by both rules.
+
+  The same file is rendered once more without source ids (--no-source-map), where every running
+  element is tied to its copies by Paged.js's data-ref alone.
+-->
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Not rendered text</title>
+<style>
+  @page { size: 148mm 210mm; margin: 15mm; }
+  body { font-family: serif; font-size: 12px; line-height: 1.4; }
+  .gone { display: none; }
+  .invisible { visibility: hidden; }
+  .shown { visibility: visible; }
+  .faded { opacity: 0; }
+  .run { position: running(chapter); }
+  @page { @top-center { content: element(chapter); } }
+</style>
+</head>
+<body>
+<section id="chapter">
+  <p id="chapter-text">Gedruckter Absatz ohne gerade Anführungszeichen.</p>
+  <script>
+    var ids = ["cc-in", "cc-out", 'sa-in', 'sa-out'];
+    void document.getElementById("sa-out");
+    var note = "a - b";
+  </script>
+  <style>
+    .chapter-note::before { content: "Hinweis - "; }
+  </style>
+  <noscript><p>Bitte "JavaScript" aktivieren - danke.</p></noscript>
+</section>
+<section id="tpl-host">
+  <p id="tpl-text">Noch ein gedruckter Absatz.</p>
+  <template><p>Vorlage "nie" gedruckt - nirgends.</p></template>
+</section>
+<p id="gone" class="gone">Versteckt "per Klasse" - nie gedruckt.</p>
+<p id="mixed">Gedruckter Text <span class="gone">mit "verstecktem" - Teil</span> endet hier.</p>
+<p id="invisible" class="invisible">Unsichtbar "aber gesetzt" - nie gedruckt.</p>
+<p id="shown-in-hidden">Gedruckt, <span class="invisible">unsichtbar gesetzt, aber <span class="shown">ein "sichtbarer" Teil - gedruckt</span></span></p>
+<p id="faded" class="faded">Durchsichtig "nie" - gesehen.</p>
+<p id="dupe"><span class="gone">"Doppelt" - gleich</span> und <span>"Doppelt" - gleich</span></p>
+<h2 id="runhead">Kapitel <span class="run">"Eins" - laufend</span></h2>
+<p id="real">Ein "echtes" Zitat - gedruckt.</p>
+</body>
+</html>

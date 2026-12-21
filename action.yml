@@ -38,7 +38,7 @@ inputs:
     required: false
     default: ""
   config:
-    description: Path to a breaklint JSON config file (`--config`). Empty uses ./breaklint.config.json when it exists.
+    description: Path to a breaklint JSON config file (`--config`). Empty uses the nearest breaklint.config.json, searched upward from the workspace to the repository root.
     required: false
     default: ""
   allow-network:
@@ -60,6 +60,10 @@ inputs:
     description: "`true` runs the breaklint (and peers) your own lockfile installed in node_modules, instead of installing the version this Action ref pins."
     required: false
     default: "false"
+  annotations:
+    description: "`true` (default) marks each finding at its source line in the pull request, from breaklint's `github` format (0.12.0 or newer). `false` keeps only the summary annotation."
+    required: false
+    default: "true"
   breaklint-tarball:
     description: Path to an `npm pack` tarball of breaklint to install instead of the pinned registry version, e.g. to gate on a release candidate.
     required: false
@@ -82,7 +86,7 @@ outputs:
     description: JUnit XML. Empty when breaklint wrote no report.
     value: ${{ steps.breaklint.outputs.junit-file }}
   markdown-file:
-    description: The Markdown report that was appended to the step summary, uncut. Empty when breaklint wrote no report.
+    description: The complete Markdown report, uncut; the step summary shows it capped. Empty when breaklint wrote no report.
     value: ${{ steps.breaklint.outputs.markdown-file }}
   evidence-dir:
     description: Evidence images and PDFs, when the run produced any.

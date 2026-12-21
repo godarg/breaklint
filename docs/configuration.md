@@ -5,9 +5,21 @@ introduced in 0.2.0, every accepted field has four obligations: it is validated,
 appears in the canonical JSON report, and carries the source that won during resolution. Anything
 unknown is rejected with exit 2 before an input document is opened.
 
-The default file is `breaklint.config.json`. A different JSON file can be selected with
-`--config <file>`. JavaScript configuration is intentionally unsupported because loading it would
-execute repository code inside the checking process.
+Without `--config <file>`, breaklint uses the nearest `breaklint.config.json`, searching from the
+working directory upward and stopping at the first directory that contains `.git`, or at the
+filesystem root. The report's `config.file` names the file used (`origin` `cli` or `discovered`,
+path relative to the working directory; a path naming a directory outside it is reduced to the
+file name with `redacted: true`), or is `null`. JavaScript configuration is intentionally
+unsupported because loading it would execute repository code inside the checking process.
+
+## Checking the environment
+
+`breaklint doctor` reads, without rendering, what a print run needs: platform, Node version, the
+three renderer peers against the versions `package.json` supports, the browser the checker would
+use, inherited variables its launcher refuses, this configuration file (or `--config <file>`),
+and whether the evidence directory can be written. Each failed check prints one fix command.
+`--launch` also starts and closes the browser once; `--json` prints the checklist as JSON. It
+ends with exit 0 when every check passed and exit 2 otherwise.
 
 ## Screen checks
 
@@ -21,9 +33,10 @@ exported input schema. They are described in [`screen-checks.md`](screen-checks.
 
 ```json
 {
+  "$schema": "./node_modules/breaklint/breaklint.schema.json",
   "profile": "default",
   "failOn": "warn",
-  "locale": "de-DE",
+  "locale": "auto",
   "documentTimeoutMs": 600000,
   "rules": {
     "layout/half-empty-page": true,
@@ -37,9 +50,9 @@ exported input schema. They are described in [`screen-checks.md`](screen-checks.
 ```
 
 The generated schema is shipped at `breaklint.schema.json` and exported by the package as
-`breaklint/config.schema.json`. Associate it with `breaklint.config.json` in the editor's workspace
-settings. Do not add a `$schema` property to the runtime file: the contract rejects unknown
-top-level fields, and `$schema` is an editor annotation rather than a breaklint setting.
+`breaklint/config.schema.json`. A top-level `"$schema": "./node_modules/breaklint/breaklint.schema.json"`
+associates it in most editors. breaklint ignores that value, but it must be a string; every other
+unknown top-level field is still rejected.
 
 ## Resolution and profiles
 
@@ -53,8 +66,8 @@ There are exactly two profiles:
 
 | profile | finding gate | coverage floors | rules enabled |
 |---|---|---|---|
-| `default` | `error` | by severity: error 1, warning 0.5, info 0 | 12 of 17 rules; half-empty-page, both figure checks and both table checks are off |
-| `strict` | `warn` | 1 for every rule | all 17 rules, including the five optional checks; experimental half-empty-page never gates |
+| `default` | `error` | by severity: error 1, warning 0.5, info 0; the table checks and empty-box-fragment 0 | 15 of 18 rules; half-empty-page and both figure checks are off |
+| `strict` | `warn` | 1 for every rule | all 18 rules, including the three optional checks; experimental half-empty-page never gates |
 
 A config-file `failOn` can replace a profile's gate, and `--fail-on` can replace the file.
 Coverage is different: `coverageFloors` can equal or raise the active profile floor, never lower
@@ -72,11 +85,25 @@ are present. The value must be an integer from 30000 to 1800000 ms. Invalid valu
 Chrome starts with exit 2. Exceeding the budget ends with exit 3 and names the
 effective budget. A larger budget is not a page-count or memory guarantee.
 
+## Locale
+
+`locale` decides which language `type/straight-quotes` and `type/spaced-hyphen` check. The default
+is `auto`: each document uses the primary language of its root `<html lang>` (`en-GB` and `en_GB`
+become `en`). `auto` checks only languages whose convention these rules document, German and
+English; for any other root language the rules judge no text, and the document's `locale.note`
+says so. Without a usable root `lang`, `auto` falls back to `de-DE`, the default before 0.12.0, and
+the report says so. A language tag such as `en-US`, in the file or as `--locale`, applies to every
+document instead, in any language. Either way, text whose nearest `lang` names another language is
+skipped, not checked in that language. `auto` is case-sensitive; anything that
+is neither `auto` nor a language tag is exit 2. Adding `auto` and making it the default keeps
+Configuration Contract v1: every v1 file stays valid, and the new default shows in
+`config.effective.locale` and therefore in the fingerprint.
+
 ## Rules and options
 
 A rule value is either `true`, `false`, or an options object. `false` disables the rule; any other
 value enables it — `true`, and equally an options object, including an empty one. For the rules that
-run by default this is invisible; for any of the five off-by-default rules it means that
+run by default this is invisible; for any of the three off-by-default rules it means that
 configuring an option also turns the rule on, and a
 `{"rules": {"layout/half-empty-page": false}}` still turns it off under `strict`. The complete rule
 and option surface, including types and defaults, is in the generated
@@ -95,7 +122,7 @@ For `type/spaced-hyphen` and `type/straight-quotes`, `excludeTags` is a list of 
 as `samp` or `span`. It is not a CSS selector list. Values are lower-cased, deduplicated and sorted
 before use and fingerprinting. The older misleading name `excludeSelectors` is not accepted.
 
-The optional table checks are `layout/table-header-not-repeated` (enablement only) and
+The table checks are `layout/table-header-not-repeated` (enablement only) and
 `layout/table-column-drift` (`maxColumnDriftPx`, default 2 CSS px). The latter accepts a finite
 non-negative number as a chosen warning tolerance. It does not relax the source-membership or
 geometry requirements. For example:
@@ -111,23 +138,30 @@ geometry requirements. For example:
 
 ## What the JSON report proves
 
-The canonical document JSON report uses report schema 5 and records:
+The canonical document JSON report uses report schema 6 and records:
 
 - `config.contractVersion`, currently 1;
 - the selected profile and its `profileSource`, plus the finding gate and rule enablement;
 - every effective rule option and coverage floor;
 - a source for every effective leaf: `default`, `profile`, `config`, or `cli`;
-- a 64-character SHA-256 `config.fingerprint`.
+- a 64-character SHA-256 `config.fingerprint`;
+- `config.file`: the file read, or `null` (not fingerprinted);
+- `documents[].locale`: per document, the `setting`, the root `htmlLang`, the `resolved` locale, how
+  it was chosen (`resolvedFrom`: `setting`, `html-lang` or `fallback`), whether the `type/*` rules
+  judged that language (`typeConvention`), the languages of its text (`textLanguages`), and a
+  `note` for a fallback or an unjudged language. A stored snapshot records no root `lang`, so
+  `--demo` reports a fallback.
 
 The profile is reported with its source but excluded from `config.effective`, because its effects
 already appear as `failOn` and per-rule floors. The fingerprint covers canonicalised effective
 semantics only (domain prefix `breaklint-effective-config-v1`): reordering keys or set-like values
 does not change it; changing an effective option does.
 
-Report and snapshot schemas evolve independently. The document report is schema 5 (readers accept
-4 and 5), snapshots are Snapshot 7 (readers accept Snapshot 5, 6 and 7), and the Configuration
+Report and snapshot schemas evolve independently. The document report is schema 6 (readers accept
+4, 5 and 6), snapshots are Snapshot 8 (readers accept Snapshot 5, 6, 7 and 8), and the Configuration
 Contract is v1. Unknown stamps and malformed data are refused; a stored snapshot without a figure
-or table inventory declines the corresponding enabled checks.
+or table inventory declines the corresponding enabled checks, and one without paint facts declines
+`layout/empty-box-fragment` outside the coverage base.
 
 `figure/caption-separated` and `figure/dangling-reference` are warning checks, off by default.
 Their allowances `maxPageDistance` and `maxMissingTargets` default to 0 and accept safe integers
@@ -135,9 +169,8 @@ from 0 upward.
 
 ## Command-line output options
 
-`--format`, `--out` and `--out-dir` are command-line options only; a config file cannot set them,
-and they are not part of `config.effective` or the fingerprint, because they decide where and in
-which projection a result is written rather than what is measured.
+`--format`, `--out` and `--out-dir` are command-line options only, outside `config.effective` and
+the fingerprint: they decide where and how a result is written, not what is measured.
 
 `--out-dir <dir>` is where a live run writes its evidence: one PNG per page and the checked PDF
 (default `./breaklint-report`, created on first write; `--demo` writes nothing). A blank value is

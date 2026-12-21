@@ -36,6 +36,10 @@ it. A deliberately separated caption can be accepted with design context. For a 
 whole-table keep is unsuitable when the body cannot fit one page; rerender every fragment and
 check rows, columns and caption context after any change.
 
+<!-- begin generated model panel: figure/caption-separated -->
+**Model panel** (0.12.0): not observed; no finding in the panel corpus. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: figure/caption-separated -->
+
 ## Remediation
 
 <!-- begin generated remediation: figure/caption-separated -->

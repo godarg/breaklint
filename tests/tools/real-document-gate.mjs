@@ -86,8 +86,8 @@ try {
 
     const report = JSON.parse(readFileSync(reportPath, "utf8"));
     // Literal on purpose: this gate runs against the INSTALLED package and must notice a stamp
-  // change rather than follow it. Source of truth: REPORT_SCHEMA_VERSION in src/core/enums.ts.
-  assert.equal(report.schemaVersion, 5);
+    // change rather than follow it. Source of truth: REPORT_SCHEMA_VERSION in src/core/enums.ts.
+    assert.equal(report.schemaVersion, 6);
     assert.equal(report.mode, "live");
     assert.equal(report.source, "rendered");
     assert.equal(report.inputsFound, 1);

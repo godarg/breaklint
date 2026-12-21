@@ -20,6 +20,12 @@ containing block, not the exact inline link. The check does not validate printed
 printed page references or target visibility. Warning, default-off, uncalibrated; strict and
 explicit enablement run it. Cause, intent and the proposed repair remain unverified.
 
+## Model panel
+
+<!-- begin generated model panel: figure/dangling-reference -->
+**Model panel** (0.12.0): not observed; no finding in the panel corpus. Not a calibration: [method](../model-panel.md).
+<!-- end generated model panel: figure/dangling-reference -->
+
 ## Remediation
 
 <!-- begin generated remediation: figure/dangling-reference -->
