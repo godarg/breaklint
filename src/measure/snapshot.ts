@@ -949,7 +949,7 @@ export const SNAPSHOT_SOURCE = `(() => {
     if (justify) {
       for (const [atom, line] of lineOfAtom) {
         const b = atomBoxes.get(atom);
-        words.push({ text: (P.text(atom) || "").replace(/\s+/gu, " ").trim(), x: round(b.x), y: round(b.y),
+        words.push({ text: (P.text(atom) || "").replace(/\\s+/gu, " ").trim(), x: round(b.x), y: round(b.y),
           width: round(b.width), height: round(b.height), line });
       }
     }
