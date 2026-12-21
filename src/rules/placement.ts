@@ -99,7 +99,7 @@
  *
  * Unknown is never a witness. Where the evidence is missing or ambiguous — paint unknown, no
  * geometry, no page box, or two sources about one element that disagree (a table's block records
- * and its table fragments: when both exist, both must show a witness) — nothing is a copy: every
+ * and its table fragments: when both exist, both must show a witness on the same page) — nothing is a copy: every
  * record stays a candidate and an off-page one is declined (`env/target-outside-page`, or the
  * table and figure rules' own `env/table-structure-unsupported` / `env/figure-body-unsupported`).
  * The direction is fixed: missing evidence costs coverage, never a clean run.
@@ -537,21 +537,26 @@ export function blockEvidence(snapshot: Snapshot, block: BlockRecord): PrintEvid
 }
 
 /**
- * Whether the two sources about a table agree that it printed: a witness among its table fragments
- * and, when the snapshot has block records of it, a witness among those too. A table both sources
- * do not witness has no copy: every fragment and record of it stays a candidate.
+ * The pages on which the two sources about a table agree that it printed: a witness among its table
+ * fragments on that page and, when the snapshot has block records of it, a witness among those on
+ * the SAME page. Only these pages witness a copy of the table, in both inventories alike: a witness
+ * in each on different pages let the block records and the table fragments decide one copy
+ * differently. A table without such a page has no copy: every fragment and record of it stays a
+ * candidate.
  */
-function tableWitnessed(snapshot: Snapshot, pageBoxes: ReadonlyMap<number, PageFrame>, sid: string, fragments: readonly TableFragment[]): boolean {
-  if (!fragments.some((fragment) => judgePrint(pageBoxes, tableFragmentEvidence(fragment)).witness)) return false;
+function tableWitnessPages(snapshot: Snapshot, pageBoxes: ReadonlyMap<number, PageFrame>, sid: string, fragments: readonly TableFragment[]): Set<number> {
+  const pages = new Set(fragments.filter((fragment) => judgePrint(pageBoxes, tableFragmentEvidence(fragment)).witness).map((fragment) => fragment.page));
   const records = snapshot.blocks.filter((block) => block.sid === sid);
-  return records.length === 0 || records.some((block) => judgePrint(pageBoxes, blockEvidence(snapshot, block)).witness);
+  if (records.length === 0) return pages;
+  const recordPages = new Set(records.filter((block) => judgePrint(pageBoxes, blockEvidence(snapshot, block)).witness).map((block) => block.page));
+  return new Set([...pages].filter((page) => recordPages.has(page)));
 }
 
 /**
  * The fragments of a table (`Snapshot.tableIndex`) that printed. A fragment whose position lies
- * entirely outside its page box is a copy beside the page when the table is witnessed
- * (`tableWitnessed`: a witness among its fragments and among its block records) and a witness
- * fragment lies on a later page (`copyWitnessed`), and is left out:
+ * entirely outside its page box is a copy beside the page when a LATER page witnesses the table
+ * (`tableWitnessPages`: a witness among its fragments and among its block records on that page;
+ * `copyWitnessed`), and is left out:
  * it repeats rows the table printed elsewhere, and a table judged with it has duplicated data rows
  * (declined as unsupported) or a copy as its first fragment. A fragment without a position is
  * always kept. Without a witness every fragment is kept, and the rules decline the ones off the
@@ -560,10 +565,9 @@ function tableWitnessed(snapshot: Snapshot, pageBoxes: ReadonlyMap<number, PageF
  */
 export function printedTableFragments(snapshot: Snapshot, table: { sid: string; fragments: readonly TableFragment[] }): TableFragment[] {
   const pageBoxes = pageBoxesOf(snapshot);
-  if (!tableWitnessed(snapshot, pageBoxes, table.sid, table.fragments)) return [...table.fragments];
-  const judged = table.fragments.map((fragment) => judgePrint(pageBoxes, tableFragmentEvidence(fragment)));
-  const witnessPages = table.fragments.filter((_, at) => judged[at]!.witness).map((fragment) => fragment.page);
-  return table.fragments.filter((fragment, at) => !(judged[at]!.off && copyWitnessed(fragment.page, witnessPages)));
+  const witnessPages = tableWitnessPages(snapshot, pageBoxes, table.sid, table.fragments);
+  if (witnessPages.size === 0) return [...table.fragments];
+  return table.fragments.filter((fragment) => !(judgePrint(pageBoxes, tableFragmentEvidence(fragment)).off && copyWitnessed(fragment.page, witnessPages)));
 }
 
 /**
@@ -571,7 +575,7 @@ export function printedTableFragments(snapshot: Snapshot, table: { sid: string; 
  * by the rule of `printedTableFragments`: a fragment entirely outside its page box is the copy a
  * figure moved whole leaves beside the page, and is left out when a witness shows the figure's
  * body printed on a later page (`copyWitnessed`) — a body fragment that witnesses, or a
- * fragment of a witnessed table (`tableWitnessed`) the figure names as its body or a body candidate. The tables count: a
+ * fragment of a table witnessed on its page (`tableWitnessPages`) the figure names as its body or a body candidate. The tables count: a
  * responsive figure whose printed body is a table and whose image alternative is display: none has
  * no rendered image at all. With no witness, every fragment is kept.
  *
@@ -598,11 +602,11 @@ export function printedFigureBodyFragments(snapshot: Snapshot, figureSid: string
     .flatMap((candidate) => candidate?.tag === "table" && candidate.tableSid !== undefined ? [candidate.tableSid] : []));
   const bodyPieces = fragments.map((fragment) => ({ page: fragment.page, ...judgePrint(pageBoxes, bodyFragmentEvidence(fragment)), positioned: bodyFragmentEvidence(fragment).geometry !== null }));
   const tablePieces = (snapshot.tableIndex?.tables ?? []).filter((table) => tableSids.has(table.sid)).flatMap((table) => {
-    const witnessed = tableWitnessed(snapshot, pageBoxes, table.sid, table.fragments);
+    const witnessPages = tableWitnessPages(snapshot, pageBoxes, table.sid, table.fragments);
     return table.fragments.map((fragment) => {
       const evidence = tableFragmentEvidence(fragment);
       const judged = judgePrint(pageBoxes, evidence);
-      return { page: fragment.page, off: judged.off, witness: judged.witness && witnessed, positioned: evidence.geometry !== null };
+      return { page: fragment.page, off: judged.off, witness: judged.witness && witnessPages.has(fragment.page), positioned: evidence.geometry !== null };
     });
   });
   const pieces = [...bodyPieces, ...tablePieces].filter((piece) => piece.positioned);
@@ -636,7 +640,7 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
   // Only a witness (`judgePrint`) makes another record of the element a copy: a hidden record on
   // page 1 once turned the only visible fragment of a table, beside page 2, into residue, and strict
   // coverage came back clean for a table that printed nowhere. A table is witnessed only when its
-  // table fragments agree (`tableWitnessed`).
+  // table fragments agree on the page (`tableWitnessPages`).
   const tables = new Map((snapshot.tableIndex?.tables ?? []).map((table) => [table.sid, table.fragments]));
   const byElement = new Map<string, BlockRecord[]>();
   for (const block of snapshot.blocks) {
@@ -650,10 +654,9 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
   for (const [element, group] of byElement) {
     const sid = group[0]!.sid;
     const fragments = sid === null ? undefined : tables.get(sid);
-    const agreed = fragments === undefined || fragments.length === 0 || tableWitnessed(snapshot, pageBoxes, sid!, fragments);
-    witnessesByElement.set(element, agreed
-      ? group.filter((block) => judged.get(block.nodeKey)!.witness).sort((a, b) => a.fragmentIndex - b.fragmentIndex)
-      : []);
+    const agreed = fragments === undefined || fragments.length === 0 ? null : tableWitnessPages(snapshot, pageBoxes, sid!, fragments);
+    witnessesByElement.set(element, group.filter((block) => judged.get(block.nodeKey)!.witness && (agreed === null || agreed.has(block.page)))
+      .sort((a, b) => a.fragmentIndex - b.fragmentIndex));
   }
   const witnessesOf = (block: BlockRecord): BlockRecord[] | null => {
     const element = elementOf(block);

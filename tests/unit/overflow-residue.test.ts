@@ -1836,6 +1836,28 @@ describe("positioned ancestors, ink, row evidence and witness agreement (fifth r
     assert.deepEqual(lostKeys(snap), ["bl:s-r1-b:0:clipped", "bl:s-r2-b:0:clipped"]);
   });
 
+  it("makes a table copy only on a page where both inventories witness it", () => {
+    // Page 1 witnesses in both; beside page 2 lie a record and a fragment; page 3 has a witnessing
+    // record but a fragment with a row beside the page. Red before: the record beside page 2 was
+    // residue (witnessed by the page-3 record) while its fragment was kept (no later fragment
+    // witness) — the two inventories decided one copy differently.
+    const at = (pageNumber: number, x: number) => box(x, top(pageNumber) + 52.91, 180, 24);
+    const fragment = (pageNumber: number, x: number, rows: Box[]) => ({ page: pageNumber, flowReason: null, visible: true, box: at(pageNumber, x),
+      rows: rows.map((cellBox, n) => ({ sid: `r${n}`, cells: [{ sid: `r${n}-c`, tag: "td", text: "x", colSpan: 1, rowSpan: 1, box: cellBox, visible: true }] })) });
+    const fragments = [
+      fragment(1, 44.84, [at(1, 44.84)]),
+      fragment(2, RESIDUE_X, [at(2, RESIDUE_X)]),
+      fragment(3, 44.84, [at(3, 44.84), box(RESIDUE_X, top(3) + 80, 180, 24)]),
+    ];
+    const tableRecord = (n: number, pageNumber: number, x: number): BlockRecord => ({ ...block("s-t", n, 3, pageNumber, at(pageNumber, x)), tag: "table", display: "table" });
+    const records = [tableRecord(0, 1, 44.84), tableRecord(1, 2, RESIDUE_X), tableRecord(2, 3, 44.84)];
+    const snap = snapshot([page(1), page(2), page(3, { isLast: true })], records, records.map(line));
+    snap.tableIndex = { complete: true, tables: [{ sid: "s-t", headerRowSids: [], rows: [], fragments }] };
+    const placement = pagePlacement(snap);
+    assert.equal(placement.of(records[1]!), "outside-page");
+    assert.deepEqual(printedTableFragments(snap, snap.tableIndex.tables[0]!).map((f) => f.page), [1, 2, 3]);
+  });
+
   it("does not take a zero SVG viewport at the origin for an SVG beside a later page", () => {
     // Red before: a 0x0 viewport touches page 1 and no later page, so the same SVG was on the page on
     // page 1 and outside it on page 2.
