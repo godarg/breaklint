@@ -36,8 +36,8 @@ trust in a container or network namespace without egress. Details: [SECURITY.md]
 
 ## Input
 
-Only `.html` and `.htm` paths are accepted (exit 2 otherwise). The content is not sniffed:
-Markdown saved as `.html` is parsed as HTML and ends with exit 3.
+Only `.html` and `.htm` paths are accepted (exit 2 otherwise). Content is not sniffed: Markdown
+saved as `.html` ends with exit 3.
 
 ## Print documents
 
@@ -56,9 +56,10 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
   `env/content-not-printed`: it records no positioned ancestors or clipping. Lost middles and
   wrapper parts pass for copies; an image or text-less SVG left beside its printed wrapper goes
   undetected. Table rows there: exit 3; copied responsive figures: declined. `rtl` pages bind no
-  evidence. Content positioned off the page elsewhere or outside an ancestor that clips it
-  (`overflow`, `clip-path`) is excluded (`rule/target-positioned-off-page`); neither it nor lines
-  outside their element's box are claimed lost.
+  evidence. Content positioned off the page elsewhere, an SVG under a positioned ancestor on any
+  side, or content outside an ancestor that clips it is excluded
+  (`rule/target-positioned-off-page`), never claimed lost. A `clip-path` other than `inset()` or a
+  rectangle clips everything under it.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums the fragments of a
   block split into three or more pieces, or into two after Paged.js moved it; otherwise one split
   in two is reported only if its first piece alone exceeds the page.
@@ -75,9 +76,8 @@ Markdown saved as `.html` is parsed as HTML and ends with exit 3.
 
 Widow, orphan and continuation-page checks read Paged.js' own break decision. A break it forced
 (`break-before`, `break-after`, a change of named page) is the author's choice: the fragments next
-to it are declined as `env/forced-break` and counted against coverage. Why
-it was forced stays unknown. An element hidden with `display: none` that carries
-`page:` still forces a break.
+to it are declined as `env/forced-break` and counted against coverage. An element hidden with
+`display: none` that carries `page:` still forces a break.
 
 ## Screen checks (Playwright)
 

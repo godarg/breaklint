@@ -60,9 +60,12 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   page. A table row whose right-hand cells are clipped at the page edge printed: the table rules
   keep measuring the table, also when a straddling cell's right-aligned text is cut off. A target
   its author positioned off the page, out of the flow and away from the overflow column (a
-  screen-reader table or a screen-only chart at `left: -10000px`), is excluded
-  (`rule/target-positioned-off-page`), not declined, and so is one outside an ancestor that clips
-  it (a carousel card beyond an `overflow: hidden` track, a `clip-path`). `layout/orphaned-continuation-page` still
+  screen-reader table or a screen-only chart at `left: -10000px`, or an SVG under a positioned
+  ancestor on either side), is excluded (`rule/target-positioned-off-page`), not declined, and so
+  is one outside an ancestor that clips it (a carousel card beyond an `overflow: hidden` track or
+  outside a `clip-path: inset()` window). Overflow clips per axis and only what its containing
+  block chain passes through; a `clip-path` other than `inset()` or a rectangle clips everything
+  under it. `layout/orphaned-continuation-page` still
   reports a blank page that holds only a fragment that paints nothing after a copy, or only the
   continuation of an element positioned off the page.
 - **Content that printed nowhere ends the run with exit 4** (`env/content-not-printed`, a
@@ -78,7 +81,8 @@ Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
   `type/short-last-line` or `type/excessive-word-spacing`; text runs are placed by position.
 - **Inline badges** (key caps, inline-block and inline-flex labels) stay in their line, so
   `type/short-last-line`, `layout/widow` and `layout/orphan` no longer see phantom lines, also not
-  from an image-replacement icon; nor does an absolutely positioned footnote marker or
+  from an image-replacement icon, while a badge's visibly overflowing text keeps its width; nor
+  does an absolutely positioned footnote marker or
   visually-hidden label count as a paragraph line (`type/excessive-word-spacing` still judges a
   positioned annotation printed on the page).
 - **Stable evidence.** The same document no longer flips between exit 1 and exit 4
