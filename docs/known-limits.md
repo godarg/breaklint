@@ -15,7 +15,7 @@ What breaklint 0.12 does not measure and what results do not establish. Exit 3 m
 ## Environment
 
 - **Paged.js exactly 0.4.3.** The break cause is read from attributes Paged.js writes and does not
-  guarantee as an interface. Any other resolved version ends with exit 3; no flag overrides it.
+  guarantee as an interface. Any other version ends with exit 3; no flag overrides it.
 - **macOS and Linux.** Live runs rely on POSIX process groups. On Windows only `--demo` and the rule
   and reporter chain work.
 - **Fonts must load.** A declared font that fails to load stops the run: a missing font changes
@@ -27,7 +27,7 @@ What breaklint 0.12 does not measure and what results do not establish. Exit 3 m
 
 ## Untrusted HTML
 
-The document's scripts run in Chrome. breaklint uses a fresh profile, keeps the browser sandbox
+The document's scripts run in Chrome. breaklint uses a fresh profile, keeps Chrome's sandbox
 on, and blocks page requests to anything but its own loopback origin unless you allow an origin.
 That interception is not an egress control: WebSocket, WebTransport and WebRTC connections and the
 browser's own traffic (secure DNS, component updates) are not covered. Run documents you do not
@@ -62,7 +62,7 @@ saved as `.html` ends with exit 3.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums a block split
   into three or more pieces, or into two after Paged.js left a copy beside an earlier page;
   otherwise a two-piece split is reported only if its first piece exceeds the page.
-- **A fixed `height` or `min-height` taller than the page** ends with exit 3
+- **A fixed `height` or `min-height` near or above the page height** can end with exit 3
   (`geometry-cross-check-failed`): remove it.
 - **SVG text.** Text with complex paint — `<use>` references, filters, masks, or a stroke "halo"
   that touches the viewport edge — and SVG roots with borders, padding, rounded clipping or

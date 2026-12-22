@@ -54,8 +54,8 @@ pages where breaklint reported nothing; it is a hint about recall, not a measure
 
 ## Method
 
-1. **Items.** Every finding is judged, except for `layout/half-empty-page`: a sample of 40 of
-   its 354, picked by hash. Each becomes one image: the page and, where the defect spans a break, its
+1. **Items.** Every finding is judged, except two late ones (below) and `layout/half-empty-page`:
+   a sample of 40 of its 354, picked by hash. Each becomes one image: the page and, where the defect spans a break, its
    neighbour, with the target outlined. Typographic findings are shown at twice the size.
 2. **Blind question.** Each batch asks one plain-language question about one kind of defect. The
    judges never see a rule id, message, severity, threshold or measured value.

@@ -18,6 +18,8 @@ One of two rules that carry `error`. Two directly measured heights, a structural
 ## Limits and known false alarms
 
 - Multi-column and vertical writing are declined rather than judged.
+- A fixed `height` or `min-height` near or above the page height can end the run with exit 3
+  (`geometry-cross-check-failed`) instead of this finding.
 - A split block is judged on all of its fragments, joined by source id. Fragments that cannot be
   joined (no source id, for example after `--no-source-map`) are declined as
   `env/invalid-measurement` and count against coverage.
@@ -53,9 +55,11 @@ A block with 'break-inside: avoid' is taller than the content box of the page it
 ### Firing case (trigger)
 
 ```html
-<!-- Page content height is ~257mm; 300mm block cannot fit -->
-<div style="break-inside: avoid; height: 300mm; background: #eee;">
-  Content too tall to fit on any single page.
+<!-- A4 with 20 mm margins: 90 one-line paragraphs need about three pages -->
+<div style="break-inside: avoid;">
+  <p>Line 1 of the block.</p>
+  <!-- … 88 more one-line paragraphs … -->
+  <p>Line 90 of the block.</p>
 </div>
 ```
 
@@ -63,11 +67,8 @@ A block with 'break-inside: avoid' is taller than the content box of the page it
 
 ```html
 <!-- Split the content deliberately into sections that each fit a page -->
-<div style="break-inside: avoid; height: 150mm; background: #eee;">
-  First part of the content.
-</div>
-<div style="break-inside: avoid; height: 150mm; background: #eee;">
-  Second part of the content.
+<div style="break-inside: avoid;">
+  <p>Line 1 of the block.</p>
+  <!-- … to line 20; four more sections like this one follow … -->
 </div>
 ```
-

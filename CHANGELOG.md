@@ -4,7 +4,8 @@
 
 A blind panel of three AI models from three vendors (OpenAI, Google, Anthropic) re-read the
 findings breaklint reported on ten printed guides (a sample of 40 for the off-by-default
-`layout/half-empty-page`, all of them for the other rules). What they rejected was traced to its cause and
+`layout/half-empty-page`; for the other rules all but two late
+`layout/unbreakable-block-too-tall` findings). What they rejected was traced to its cause and
 fixed; how often they confirmed each rule is now printed on its rule page and by `breaklint rules`.
 Thresholds stay uncalibrated: `calibrated` is `false` everywhere.
 
