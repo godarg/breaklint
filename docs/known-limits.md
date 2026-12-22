@@ -1,7 +1,6 @@
 # Known limits
 
-What breaklint 0.12 does not measure, where it stops instead of guessing, and what results do
-not establish. Exit 3 means the checker could not finish; exit 4 that too little was measured.
+What breaklint 0.12 does not measure and what results do not establish. Exit 3 means the checker could not finish; exit 4 that too little was measured.
 
 ## Results
 
@@ -18,7 +17,7 @@ not establish. Exit 3 means the checker could not finish; exit 4 that too little
 - **Paged.js exactly 0.4.3.** The break cause is read from attributes Paged.js writes and does not
   guarantee as an interface. Any other resolved version ends with exit 3; no flag overrides it.
 - **macOS and Linux.** Live runs rely on POSIX process groups. On Windows only `--demo` and the rule
-  and reporter chain work; no `os` field blocks the install.
+  and reporter chain work.
 - **Fonts must load.** A declared font that fails to load stops the run: a missing font changes
   breaks. Rendering varies across machines; page images are evidence, not a baseline.
 - **Images.** A failed image decode is tolerated only when the HTML declares a positive `width` and
@@ -63,14 +62,16 @@ saved as `.html` ends with exit 3.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums a block split
   into three or more pieces, or into two after Paged.js left a copy beside an earlier page;
   otherwise a two-piece split is reported only if its first piece exceeds the page.
+- **A fixed `height` or `min-height` taller than the page** ends with exit 3
+  (`geometry-cross-check-failed`): remove it.
 - **SVG text.** Text with complex paint — `<use>` references, filters, masks, or a stroke "halo"
   that touches the viewport edge — and SVG roots with borders, padding, rounded clipping or
-  rotating transforms are declined, not guessed. The viewport rule needs full coverage: one declined
+  rotating transforms are declined. The viewport rule needs full coverage: one declined
   label ends the run with exit 4.
 - **Figures and tables** are checked conservatively and only when enabled. Anything the checks
   cannot match exactly between source and pages — several bodies or captions, split images,
   missing source addresses, irregular `colspan`, `rowspan` in a table header, documents whose
-  scripts change the DOM — is declined with its reason, not judged.
+  scripts change the DOM — is declined with its reason.
 
 ### The break cause of a page boundary
 

@@ -6,7 +6,8 @@ stated here rather than left to be inferred from a passing test suite.
 
 ## Version 0.12.0: model panel, printed-only judging, agent and CI output
 
-**Publication state:** prepared, not yet tagged.
+**Publication state:** 0.12.0 was published on 2026-12-21 (23:33 UTC) to npm by Trusted Publishing,
+with a GitHub Release and the Action `@v0.12.0`.
 
 Version 0.12.0 registers 18 print rules, 15 of them enabled by default; `layout/half-empty-page`,
 `figure/caption-separated` and `figure/dangling-reference` stay off by default. Live document output
