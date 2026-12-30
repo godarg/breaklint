@@ -7,9 +7,9 @@ system or a coding agent.
 ## Choosing a format
 
 `--format` selects one format per run; `--out <file>` writes it to a file instead of stdout and
-replaces an earlier report there. It ends with exit 2 and writes nothing if that file is a document,
-the configuration, a local file that a document or stylesheet it read refers to, or an HTML file
-other than a breaklint report updated with `--format html`.
+replaces an earlier report there. Exit 2, unchanged, if that file is a document, the
+configuration, a local file that a document or stylesheet it read refers to, or an HTML file
+that is not a breaklint report (update one with `--format html`).
 
 | Format | For | Contains |
 |---|---|---|
