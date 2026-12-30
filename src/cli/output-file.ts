@@ -7,9 +7,9 @@
 
 import { randomBytes } from "node:crypto";
 import {
-  accessSync, closeSync, constants, fchmodSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
+  accessSync, closeSync, constants, fchmodSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
 } from "node:fs";
-import { basename, dirname, extname, join, sep } from "node:path";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 
 import { outputPath, shownPath } from "../api/output-path.ts";
 import { UsageError } from "../config/resolve.ts";
@@ -204,12 +204,32 @@ function writeOver(path: string, bytes: Buffer): void {
   }
 }
 
+const STDOUT_NAMES = new Set(["/dev/stdout", "/dev/fd/1", "/proc/self/fd/1"]);
+
 /**
- * Writes the output to `--out` or stdout. The confirmation names the written file by its absolute
- * path (`shownPath()`), so a CI log says where it is whatever the step's working directory was.
+ * Whether `--out` names what this process prints to anyway: by one of its device names, or as the
+ * terminal, pipe or file behind it. A file that already has content is not meant: the shell appends
+ * there (`>>`), and the report belongs in its place, not behind it.
+ */
+function isOwnStdout(outFile: string): boolean {
+  if (STDOUT_NAMES.has(resolve(outFile))) return true;
+  try {
+    const own = fstatSync(1, { bigint: true });
+    const target = statSync(outputPath(outFile), { bigint: true });
+    return own.dev === target.dev && own.ino === target.ino && !(own.isFile() && own.size > 0n);
+  } catch {
+    return false; // A new file, or no stdout at all.
+  }
+}
+
+/**
+ * Writes the output to `--out` or stdout. On stdout it stands alone, or a program reading it would
+ * find the confirmation behind the JSON; and `out()` waits for a pipe that is full, where writing to
+ * the device failed. The confirmation names the written file by its absolute path (`shownPath()`),
+ * so a CI log says where it is whatever the step's working directory was.
  */
 export function emitText(rendered: string, outFile: string | undefined, kind: string): void {
-  if (outFile) {
+  if (outFile && !isOwnStdout(outFile)) {
     writeOutputFile(outFile, rendered);
     notice(`breaklint: ${kind} written to ${shownPath(outFile)}\n`);
   } else {

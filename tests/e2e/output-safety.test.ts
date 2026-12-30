@@ -282,7 +282,47 @@ describe("--out keeps writing where it always wrote", () => {
     } finally {
       closeSync(fd);
     }
-    assert.match(readFileSync(join(dir, "redirected.html"), "utf8"), /End of report/u);
+    assert.match(readFileSync(join(dir, "redirected.html"), "utf8"), /End of report[\s\S]*<\/html>\n$/u, "something follows the report");
+  });
+
+  // Through a real shell: what the reader of the pipe or the redirected file gets must be one JSON
+  // document. A confirmation line stood behind it, and past the pipe's buffer the write failed (EAGAIN).
+  const shell = (dir: string, command: string, args: readonly string[]) =>
+    spawnSync("/bin/sh", ["-c", command, process.execPath, "--experimental-strip-types", CLI, ...args], { cwd: dir, encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+  const EXEC = '"$0" "$@"';
+  const demo = ["--demo", "--format", "json"];
+
+  it("the program's own stdout gets the report and nothing else, through a pipe and into a file", { skip: !existsSync("/dev/stdout") }, () => {
+    const dir = caseDir();
+    for (const args of [demo, ["compare", REPORT, REPORT], ["context", REPORT], ["render", REPORT, "--format", "json"]]) {
+      const expected = JSON.parse(shell(dir, EXEC, args).stdout) as Record<string, unknown>;
+      for (const target of ["/dev/stdout", "/dev/fd/1"]) {
+        const label = `${args[0]} ${target}`;
+        const piped = shell(dir, `${EXEC} | cat`, [...args, "--out", target]);
+        assert.equal(piped.stderr.includes("Error"), false, `${label}: ${piped.stderr}`);
+        assert.deepEqual(Object.keys(JSON.parse(piped.stdout) as object), Object.keys(expected), label);
+        const redirected = shell(dir, `${EXEC} > got.json`, [...args, "--out", target]);
+        assert.equal(redirected.status, shell(dir, EXEC, args).status, `${label}: ${redirected.stderr}`);
+        assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(dir, "got.json"), "utf8")) as object), Object.keys(expected), label);
+      }
+    }
+    assert.ok(shell(dir, `${EXEC} | cat`, [...demo, "--out", "/dev/stdout"]).stdout.length > 65_536, "premise: longer than a pipe holds");
+  });
+
+  it("a file that is also the redirected stdout holds one report; one appended to keeps its confirmation beside it", { skip: !existsSync("/bin/sh") }, () => {
+    const dir = caseDir();
+    assert.equal(shell(dir, `${EXEC} > report.json`, [...demo, "--out", "report.json"]).status, DEMO_EXIT);
+    JSON.parse(readFileSync(join(dir, "report.json"), "utf8"));
+    // Appending to an earlier report would join two documents, so this one is replaced as before.
+    assert.equal(shell(dir, `${EXEC} >> report.json`, [...demo, "--out", "report.json"]).status, DEMO_EXIT);
+    JSON.parse(readFileSync(join(dir, "report.json"), "utf8"));
+    const other = shell(dir, EXEC, [...demo, "--out", "other.json"]);
+    assert.match(other.stdout, /^breaklint: json report written to .*other\.json\n$/u, "every other target keeps its confirmation");
+  });
+
+  it("a reader of /dev/stdout that is gone ends the run with exit 3", { skip: !existsSync("/dev/stdout") }, () => {
+    const run = shell(caseDir(), `{ ${EXEC}; echo "code $?" >&2; } | true`, [...demo, "--out", "/dev/stdout"]);
+    assert.match(run.stderr, /could not write to stdout \(EPIPE\).*\ncode 3\n$/u);
   });
 
   // root may write anywhere, so the permission cases prove nothing there.
