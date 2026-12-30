@@ -4,7 +4,7 @@ import type { Report, DocumentReport, DocumentRevision, StableTargetIdentity, Fi
 import { verifyGitAncestry } from "../source/revision.ts";
 import { inlineFontDigest } from "../source/font-identity.ts";
 import { READABLE_REPORT_SCHEMA_VERSIONS } from "../core/enums.ts";
-import { layoutSourceOf } from "../core/layout-source.ts";
+import { reportLayoutSource } from "../core/layout-source.ts";
 
 export type ComparisonStatus = "new" | "persisting" | "resolved" | "unmatchable" | "not-sufficiently-measured";
 export type ComparisonReason = "identity-unavailable" | "identity-ambiguous" | "target-deleted-or-replaced" | "scope-incompatible-or-unknown" | "revision-unverified" | "rule-disabled-or-incompatible" | "configuration-incompatible" | "environment-incompatible-or-unknown" | "resource-identity-incomplete-or-incompatible" | "inventory-incomplete" | "infrastructure-or-coverage-incomplete" | "target-not-positively-measured" | "target-parts-reduced" | "positive-target-measurement" | "finding-observed";
@@ -58,7 +58,7 @@ function resourceCompatible(before: DocumentReport, after: DocumentReport): bool
 function environmentCompatible(before: Report, after: Report, a: DocumentReport, b: DocumentReport): boolean {
   const fields = ["browserVersion", "platform", "locale"] as const;
   if (fields.some(field => !before.environment[field] || before.environment[field] !== after.environment[field])) return false;
-  const layout = layoutSourceOf(before.environment); const nextLayout = layoutSourceOf(after.environment);
+  const layout = reportLayoutSource(before); const nextLayout = reportLayoutSource(after);
   if (!layout || !nextLayout || layout.engine !== nextLayout.engine || layout.version !== nextLayout.version) return false;
   if (JSON.stringify(before.environment) !== JSON.stringify(after.environment)) return false;
   // Under locale `auto` two equal settings can judge the same document in different languages

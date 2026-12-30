@@ -24,6 +24,11 @@ export function layoutSourceOf(holder: { layoutSource?: unknown; pagedjsVersion?
   return typeof version === "string" && version !== "" ? { engine: "pagedjs", version } : null;
 }
 
+/** The same for a report of a known schema: since Report 7 only the new field names a layout source. */
+export function reportLayoutSource(report: { schemaVersion: number; environment: { layoutSource?: unknown; pagedjsVersion?: unknown } }): LayoutSource | null {
+  return report.schemaVersion >= 7 && report.environment.layoutSource === undefined ? null : layoutSourceOf(report.environment);
+}
+
 const ENGINE_NAMES: Readonly<Record<LayoutEngine, string>> = { pagedjs: "Paged.js" };
 
 /** `Paged.js 0.4.3`. */

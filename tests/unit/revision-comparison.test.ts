@@ -96,6 +96,15 @@ it("the real host producer + renderer + Git revisions confirm a preserved target
     assert.equal((await compareReports(asStoredReport6(before), asStoredReport6(before))).results[0]!.status, "persisting", "two stored Reports 6 of one version still compare");
     writeFileSync(source, body(100)); writeFileSync(css, cssBody("navy")); const after = await check();
     assert.equal(after.findings.length, 0); assert.ok(after.documents.flatMap((document) => document.evaluations).some(e => e.stableIdentity?.status === "unique" && e.predicate.violated === false));
+    // The old field is Reports 4 to 6 only: under stamp 7 it names nothing, whatever the other side is.
+    const restamped = (report: Report): Report => ({ ...asStoredReport6(report), schemaVersion: 7 });
+    assert.equal((await compareReports(asStoredReport6(before), asStoredReport6(after))).results[0]!.status, "resolved", "premise: two stored Reports 6 confirm the repair");
+    for (const [label, old, next] of [["6 against 7", asStoredReport6(before), restamped(after)], ["7 against 7", restamped(before), restamped(after)],
+      ["7 against 6", restamped(before), asStoredReport6(after)]] as const) {
+      const [row] = (await compareReports(old, next)).results;
+      assert.equal(row!.status, "not-sufficiently-measured", `a Report 7 with the old field confirmed a repair (${label})`);
+      assert.ok(row!.reasons.includes("environment-incompatible-or-unknown"), `${label}: ${JSON.stringify(row)}`);
+    }
     const repaired = await compareReports(before, after); assert.equal(repaired.results[0]!.status, "resolved", JSON.stringify({ repaired, fontBefore: before.documents[0]!.fontIdentity, fontAfter: after.documents[0]!.fontIdentity, resources: after.documents[0]!.inputIdentity, infra: after.documents[0]!.infrastructure, notMeasured: after.documents[0]!.notMeasured, coverage: after.documents[0]!.coverage }));
     // Locale `auto` can judge the same document in another language once its <html lang> changes.
     // When both reports record the resolved locale per document, it must agree — in either direction.
