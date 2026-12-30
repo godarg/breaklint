@@ -224,7 +224,7 @@ describe("the M2d live production chain", () => {
     assert.notEqual(result.environment.browserVersion, "");
     assert.equal(result.environment.rendererPresent, true);
     assert.ok(result.environment.rendererPath);
-    assert.equal(result.environment.pagedjsVersion, "0.4.3");
+    assert.deepEqual(result.environment.layoutSource, { engine: "pagedjs", version: "0.4.3" });
     assert.ok(result.environment.rasterizer);
     assert.ok(result.environment.fontFamiliesResolved.some((family) => family.includes("Georgia")));
     assert.ok(result.environment.fontFamiliesResolved.some((family) => family === "serif"));

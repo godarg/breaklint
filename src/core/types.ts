@@ -19,6 +19,7 @@ import type {
   FailOn,
   InfraEventKind,
   KeyType,
+  LayoutEngine,
   NetworkMode,
   NotMeasuredScope,
   ProofSource,
@@ -27,6 +28,8 @@ import type {
   ReportSource,
   RunVerdict,
   Severity,
+  TextExcludedReason,
+  TextUnavailableReason,
 } from "./enums.ts";
 import type { ConfigSource, EffectiveConfig, ProfileName } from "../config/contract.ts";
 import type { DocumentLocale } from "./locale.ts";
@@ -67,6 +70,11 @@ export interface BreakCause {
   kind: BreakCauseKind;
   determinedBy: BreakCauseDeterminedBy;
   cascadeHint: BreakCauseCascadeHint | null;
+  /**
+   * False when the element that forced the break prints nowhere, so nobody can see why the page
+   * ends (Snapshot 9, optional). Absent: it prints, or the snapshot does not say.
+   */
+  originRendered?: false;
 }
 
 /** The style properties a rule may read. Resolved after pagination unless noted otherwise. */
@@ -258,6 +266,11 @@ export interface PageFill {
   topGap: number;
   /** Sum of semantic band heights over content height. The threshold quantity. */
   net: number;
+  /**
+   * Like `net`, with the gaps that ordinary line spacing leaves between bands closed (Snapshot 9,
+   * optional). Absent: `net` decides.
+   */
+  occupied?: number;
   /** Diagnostic only: the naive area union reads 1.000 on every single page, even a bare one. */
   area: number;
 }
@@ -301,6 +314,11 @@ export interface SvgTextTarget {
   /** Run-local injected address into source.map; never a fingerprint identity. */
   sourceAddressKey?: string | null;
   boxScreen: Box;
+  /**
+   * Box of the painted glyphs, in the coordinates of `boxScreen` (Snapshot 9, optional). Absent:
+   * not determined; `boxScreen` is the font's box, which is larger than the ink.
+   */
+  inkScreen?: Box;
   clipState: "none" | "clip-path" | "mask" | "both";
   /**
    * How many targets in this SVG share this exact `svgTextKey`.
@@ -359,6 +377,11 @@ export interface SvgRecord {
   viewportScreen: Box;
   /** Overflow on the SVG element itself; `visible` means the text is shown after all. */
   overflow: string;
+  /**
+   * What is left of this SVG after it and its SVG ancestors have clipped (Snapshot 9, optional);
+   * null: none of them clips. Absent: `viewportScreen` and `overflow` decide.
+   */
+  clipScreen?: Box | null;
   /**
    * True when the SVG root or an element around it inside its page's content area is absolutely or
    * fixed positioned (Snapshot 8, optional; absent means none or not recorded): a screen-only chart
@@ -460,10 +483,17 @@ export interface InputIdentity {
   redirects: { from: string; to: string; status: number }[];
 }
 
+/** What laid the document out, and its version. Read it with `layoutSourceOf` (src/core/layout-source.ts). */
+export interface LayoutSource {
+  engine: LayoutEngine;
+  version: string;
+}
+
 export interface SnapshotMeta {
   renderer: string | null;
   browserVersion: string;
-  pagedjsVersion: string;
+  /** Snapshot 9. Older snapshots carry `pagedjsVersion` instead. */
+  layoutSource: LayoutSource;
   platform: string;
   locale: string;
   inputIdentity: InputIdentity | null;
@@ -529,7 +559,90 @@ export interface TableFragment {
 }
 export interface TableIndex {
   complete: boolean;
-  tables: { sid: string; headerRowSids: string[]; rows: TableRow[]; fragments: TableFragment[] }[];
+  tables: {
+    sid: string;
+    headerRowSids: string[];
+    rows: TableRow[];
+    fragments: TableFragment[];
+    /**
+     * A cell has a span this inventory cannot represent (`rowspan="0"`); `rows` and `fragments` are
+     * then empty and the table is declined, not the document's other tables (Snapshot 9, optional).
+     */
+    unsupportedSpans?: true;
+  }[];
+}
+
+/** One run of the source's text that the PDF does not show, or that could not be judged. */
+export interface TextPassage {
+  /** The nearest source block. */
+  sid: string | null;
+  /** At most 80 characters, white space collapsed. */
+  text: string;
+  /** Full length after normalising. */
+  characters: number;
+  /** Up to 30 characters that precede it. */
+  before: string | null;
+  /** Page of the last matched character before it, and of the first one after it. */
+  pageBefore: number | null;
+  pageAfter: number | null;
+}
+
+/** One block whose text the author clipped or positioned. */
+export interface TextBlockFact {
+  sid: string | null;
+  nodeKey: string | null;
+  page: number | null;
+  /** Page of the last matched character before the block. */
+  pageBefore: number | null;
+  cut: "box" | "ellipsis" | "line-clamp" | null;
+  characters: number;
+  missing: number;
+  text: string;
+}
+
+/**
+ * The source's text against the PDF's (Snapshot 9 and Report 7). `textComparisonIssue`
+ * (src/core/text-comparison.ts) holds the relations between these fields.
+ */
+export interface TextComparison {
+  method: "reference-print-v1";
+  status: "complete" | "partial" | "unavailable";
+  /** Set exactly when `status` is `unavailable`. */
+  reason: TextUnavailableReason | null;
+  detail: string | null;
+  characters: {
+    /** All visible characters of the source, without `excluded`; the sum of the last five. */
+    visible: number;
+    /** The part of `visible` in the normal flow. */
+    flow: number;
+    /** Found in the PDF. */
+    matched: number;
+    /** In the flow, not in the PDF, confirmed by both readers. */
+    lost: number;
+    /** Positioned or SVG text that was not found: a warning, never called lost. */
+    missing: number;
+    /** The readers disagree, or the source changed between the two loads. */
+    unclear: number;
+    /** Vertical writing, or a font without Unicode values. */
+    unread: number;
+  };
+  excluded: { reason: TextExcludedReason; characters: number }[];
+  /** At most 50 passages; `lostTotal` counts all of them. */
+  lost: TextPassage[];
+  lostTotal: number;
+  unclear: TextPassage[];
+  unclearTotal: number;
+  /** Blocks under an author's clip box. */
+  boxed: TextBlockFact[];
+  /** Positioned blocks and SVG text. */
+  positioned: TextBlockFact[];
+  reference: { pages: number; fontScale: number } | null;
+}
+
+/** `TextComparison` in a report: every passage names its source range where one is known. */
+export interface DocumentTextComparison extends Omit<TextComparison, "lost" | "unclear"> {
+  lost: (TextPassage & { source: SourceRef | null })[];
+  unclear: (TextPassage & { source: SourceRef | null })[];
 }
 
 export interface Snapshot {
@@ -588,6 +701,8 @@ export interface Snapshot {
   uriRefs: UriRef[];
   resources: ResourceRecord[];
   notMeasured: NotMeasured[];
+  /** The source's text against the PDF's (Snapshot 9, optional). Absent: not compared, no claim. */
+  textComparison?: TextComparison;
 }
 
 export interface Measurement {
@@ -705,6 +820,8 @@ export interface TargetEvaluation {
   status: "measured" | "not-measured" | "excluded" | "not-applicable";
   /** False for a real target inventory row outside this rule's historic coverage candidates. */
   countsTowardCoverage?: boolean;
+  /** Written only when the target is known to be invisible on its page (Report 7, optional). */
+  targetPainted?: false;
   reason: string | null;
   measurements: EvaluationMeasurement[];
   predicate: { connective: "all" | "any" | "single"; violated: boolean | null };
@@ -818,6 +935,8 @@ export interface RuleCoverage {
   coverage: number | null;
   floor: number;
   ok: boolean;
+  /** The user asked for this rule by name (Report 7, optional). */
+  requested?: true;
 }
 
 export interface DocumentSourceBinding {
@@ -858,6 +977,8 @@ export interface DocumentReport {
   infrastructure: InfraEvent[];
   evidence: Evidence[];
   evaluations: TargetEvaluation[];
+  /** The source's text against the PDF's (Report 7, optional). Absent: not compared, no claim. */
+  textComparison?: DocumentTextComparison;
 }
 
 export interface ReportEnvironment {
@@ -865,7 +986,8 @@ export interface ReportEnvironment {
   platform: string;
   rendererPath: string | null;
   rendererPresent: boolean;
-  pagedjsVersion: string;
+  /** Report 7. Older reports carry `pagedjsVersion` instead. */
+  layoutSource: LayoutSource;
   rasterizer: Rasterizer | null;
   /** Mandatory once `rasterizer` is set. Read from what the loaded rasteriser reports. */
   rasterizerVersion: string | null;
@@ -884,6 +1006,11 @@ export interface ReportConfig {
    * before 0.12.0. Not part of `effective` or `fingerprint`.
    */
   file?: { path: string; origin: "cli" | "discovered"; redacted?: true } | null;
+  /**
+   * What absolute paths in the documents were resolved against: each document's own folder, or one
+   * site folder (Report 7, optional). Like `file`, not part of `effective` or `fingerprint`.
+   */
+  documentRoot?: "document-folder" | "site-root";
   fingerprint: string;
   profile: ProfileName;
   profileSource: ConfigSource;
@@ -900,7 +1027,7 @@ export interface ReportConfig {
 }
 
 /**
- * One stated cause of the run's exit code (Report 6). `summary.exitReasons` lists every cause that
+ * One stated cause of the run's exit code (since Report 6). `summary.exitReasons` lists every cause that
  * contributes, strongest verdict first: the entries whose `verdict` equals `runVerdict` decided the
  * exit code; later entries are causes that stand behind it (for example error findings under an
  * exit-4 coverage shortfall) and decide the exit once the stronger cause is gone. Empty exactly
@@ -938,7 +1065,7 @@ export interface ReportSummary {
   gateTriggeredBy: "error" | "warn" | null;
   /** What the finding gate *would* have said under `failOn: warn`. */
   gateCandidate: "error" | "warn" | null;
-  /** Report 6: every cause of the exit code, in verdict precedence. Absent on Reports 4 and 5. */
+  /** Since Report 6: every cause of the exit code, in verdict precedence. Absent on Reports 4 and 5. */
   exitReasons?: ExitReason[];
 }
 
@@ -966,7 +1093,7 @@ export interface Report {
   findings: Finding[];
   /**
    * Legacy Reports 4 and 5 only: a byte-identical flattened copy of `documents[].evaluations`.
-   * Report 6 no longer writes it; read `documents[].evaluations` (see `reportEvaluations`).
+   * Since Report 6 it is not written; read `documents[].evaluations` (see `reportEvaluations`).
    */
   evaluations?: TargetEvaluation[];
   summary: ReportSummary;

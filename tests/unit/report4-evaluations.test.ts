@@ -26,7 +26,7 @@ function run(snapshot: ReturnType<typeof loadCorpus>[number]["snapshot"]) {
     startedAt: "2026-09-12T00:00:00.000Z", durationMs: 0, rulesRun: 1,
     environment: {
       browserVersion: "test", platform: "test", rendererPath: null, rendererPresent: false,
-      pagedjsVersion: "0.4.3", rasterizer: null, rasterizerVersion: null,
+      layoutSource: { engine: "pagedjs", version: "0.4.3" }, rasterizer: null, rasterizerVersion: null,
       textPositionExtractor: null, fontFamiliesResolved: [], locale: "en",
     },
     config: toReportConfig(resolved, { interventions: [], networkBlocked: 0 }), failOn: resolved.failOn,

@@ -101,7 +101,7 @@ function snapshot(pages: PageRecord[], blocks: BlockRecord[], textLines: TextLin
   return {
     schemaVersion: SNAPSHOT_SCHEMA_VERSION,
     meta: {
-      renderer: null, browserVersion: "", pagedjsVersion: "0.4.3", platform: "", locale: "en-US", inputIdentity: null,
+      renderer: null, browserVersion: "", layoutSource: { engine: "pagedjs", version: "0.4.3" }, platform: "", locale: "en-US", inputIdentity: null,
       freezeSignature: "fixture", freezeRetries: 0, epochCount: 1, interventions: [],
     },
     source: {

@@ -94,6 +94,7 @@ function documentInputs(): [string, string][] {
   return [
     ["Report 4 (v0.5.0)", join(FIXTURES, "report4-v0.5.0-demo.json")],
     ["Report 5 (v0.10.0)", join(FIXTURES, "report5-v0.10.0-demo.json")],
+    ["Report 6 (v0.12.1)", join(FIXTURES, "report6-v0.12.1-demo.json")],
     ["current demo", currentDemo],
   ];
 }

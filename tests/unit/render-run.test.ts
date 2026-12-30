@@ -38,6 +38,7 @@ import {
   BROWSER_CLOSE_TIMEOUT_MS,
 } from "../../src/acquire/render-run.ts";
 import { captureProcessTreeOwnership, ownServerLifecycle, terminateProcessTree, type PageLike, type CdpSessionLike } from "../../src/acquire/browser.ts";
+import type { InfraEvent, NotMeasured } from "../../src/core/types.ts";
 import type { EvidenceOutcome } from "../../src/render/evidence.ts";
 import { writeEvidencePng, type Rasterizer } from "../../src/render/rasterizer.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
@@ -138,7 +139,7 @@ function exitCodeFor(documents: Awaited<ReturnType<typeof renderDocuments>>["doc
       platform: "test",
       rendererPath: null,
       rendererPresent: false,
-      pagedjsVersion: "0.4.3",
+      layoutSource: { engine: "pagedjs", version: "0.4.3" },
       rasterizer: null,
       rasterizerVersion: null,
       textPositionExtractor: null,
@@ -1141,6 +1142,24 @@ describe("the live path fails closed at its process boundary", () => {
     assert.equal(engine.report.findings.length, 0, "withdrawn evidence must leave no snapshot for rules to inspect");
     assert.deepEqual(engine.report.renderArtifact, result.renderArtifact, "the diagnostic PDF survives without claiming valid measurement");
     assert.equal(exitCodeFor([result]), 3);
+  });
+
+  it("carries the acquisition's own declines into the verdict, first, on the fatal path too", () => {
+    const snapshot = loadCorpus().find((entry) => entry.name === "spaced-hyphen-clean-formula")!.snapshot;
+    const own: NotMeasured = { scope: "document", ruleId: null, reason: "env/image-not-loaded", target: null, count: 1, detail: "/logo.png (403)" };
+    const later: NotMeasured = { scope: "page", ruleId: null, reason: "env/evidence-overlay-removed", target: null, count: 1 };
+    const evidence = (infrastructure: InfraEvent[]): EvidenceOutcome => ({
+      evidence: [], infrastructure, notMeasured: [later], boundSids: new Set(), marks: [], ambiguousMarks: 0,
+      deliveredPdf: new Uint8Array(), deliveredWithOverlay: false, overlayInstalled: false, candidates: { marked: null, baseline: new Uint8Array() },
+    });
+    for (const [infrastructure, verdict] of [[[], "insufficient-coverage"], [[{ kind: "checker-crashed", detail: "boom", measured: null }], "infrastructure"]] as [InfraEvent[], string][]) {
+      const result = finalizeEvidenceAcquisition("doc.html", snapshot, [], evidence(infrastructure), undefined, [own]);
+      assert.deepEqual(result.notMeasured, [own, later]);
+      const report = runDocument(result, { failOn: "error", activeRules: [spacedHyphen], optionsByRule: {}, coverageFloors: {} }).report;
+      assert.equal(report.verdict, verdict);
+      assert.ok(report.notMeasured.some((entry) => entry.reason === "env/image-not-loaded"));
+      if (verdict === "insufficient-coverage") assert.equal(report.exitReason, "env/image-not-loaded");
+    }
   });
 
   it("withdraws completed findings and bindings if browser cleanup later becomes fatal", () => {

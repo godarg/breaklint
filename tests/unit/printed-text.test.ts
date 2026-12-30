@@ -116,7 +116,7 @@ function input(fragments = FRAGMENTS): AssembleSnapshotInput {
       hooks: {}, discardedRecords: 0, unreconciledPages: 0, attributeDrift: [], epochCount: 1,
     },
     sourceModel: model, sourceMap: injected.map, sourceMapInjection: true,
-    renderer: "unit", browserVersion: "unit", pagedjsVersion: "0.4.3", platform: "test", locale: "de-DE",
+    renderer: "unit", browserVersion: "unit", layoutSource: { engine: "pagedjs", version: "0.4.3" }, platform: "test", locale: "de-DE",
     freezeSignature: "unit", freezeRetries: 0,
     inputIdentity: inputIdentity({ html: injected.html, browserVersion: "unit", platform: "test", fontFamilies: [], resources: [] }),
     evidenceOverlayApplied: false, resources: [],

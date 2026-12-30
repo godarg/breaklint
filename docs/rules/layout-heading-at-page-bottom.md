@@ -18,7 +18,7 @@ The threshold is chosen; measured in the heading's own line heights, not pixels,
 ## Limits and known false alarms
 
 A heading with a measured block under it on the same page is not reported. An empty fragment of a
-box whose content continues on the next page (no line, no image; Snapshot 8 paint facts) is not
+box whose content continues on the next page (no line, no image; Snapshot 9 paint facts) is not
 such a block: a heading followed only by one, with no line or image printed between them, is
 reported whatever room remains; its measurement is the empty fragment, not the room. The finding
 records the count of following blocks and remaining heading-line heights. Its message names the outgoing

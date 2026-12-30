@@ -67,7 +67,7 @@ function assemble(raw: RawSnapshot, collector: CollectorResult, injected: Return
     sourceModel: buildSourceModel(injected.html, "margin-boxes.html"),
     sourceMap: injected.map,
     sourceMapInjection: true,
-    renderer: "fake", browserVersion: "fake", pagedjsVersion: "0.4.3", platform: "test", locale: "en-US",
+    renderer: "fake", browserVersion: "fake", layoutSource: { engine: "pagedjs", version: "0.4.3" }, platform: "test", locale: "en-US",
     freezeSignature: "fake", freezeRetries: 0,
     inputIdentity: inputIdentity({ html: injected.html, browserVersion: "fake", platform: "test", fontFamilies: [], resources: [] }),
     evidenceOverlayApplied: false,

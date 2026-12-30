@@ -41,9 +41,10 @@ when the pages are not comparable.
 `ruleId`, `document`, `count`, `detail` and a `hint`. Errors behind an exit 4
 decide exit 1 once coverage is restored.
 `summary.gateTriggeredBy` names the gating severity whatever verdict decided: an exit 3 or 4
-report with a gating error says `error`; a legacy Report 5 said `null`. Report 6 drops the root
-`evaluations` copy; read `documents[].evaluations`. Every human format prints one `why exit N:`
-line; all but `github` add a `first issue` line naming the most severe gating finding.
+report with a gating error says `error`; a legacy Report 5 said `null`. Since 0.12.0
+evaluations stand only in `documents[].evaluations`. Report 7 names the paginator in
+`environment.layoutSource`, no longer in `pagedjsVersion`. Every human format prints one
+`why exit N:` line; all but `github` add a `first issue` line naming the most severe gating finding.
 
 ## What every human-readable format shows first
 
@@ -126,14 +127,14 @@ It is a self-contained file for review, build artifacts and A4 printing.
   the verdict, exit code and run id. A clean report prints its findings section too, with
   "0 findings". Chrome before 131 prints no page numbers.
 
-The report ships no font file: three system-font roles (serif headings, sans-serif body, monospace
-identifiers) keep the hierarchy when a face is missing, so rendering differs across systems.
+The report ships no font file but uses three system-font roles (serif headings, sans-serif body,
+monospace identifiers), so rendering differs across systems.
 
 ## Context packs, bundles and comparisons
 
-Four subcommands, and the matching API functions, work on finished reports. They accept a
-canonical document report — readers accept Report 4, 5 and 6 — and `context` and `bundle` also
-accept the separate screen-report profile (readers accept Screen 1 and 2). They never acquire
+Four subcommands and their API functions work on finished reports. They accept a canonical
+document report (readers accept Report 4, 5, 6 and 7); `context` and `bundle` also accept
+the separate screen-report profile (readers accept Screen 1 and 2). They never acquire
 documents, start a browser, or turn report strings into commands.
 
 ```sh

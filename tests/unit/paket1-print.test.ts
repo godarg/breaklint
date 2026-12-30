@@ -40,7 +40,7 @@ function baseAssembleInput(html: string, runtimeVerified?: boolean): AssembleSna
     sourceMap: injected.map,
     sourceMapInjection: true,
     ...(runtimeVerified !== undefined ? { runtimeFigureVerification: { verified: runtimeVerified } } : {}),
-    renderer: "unit", browserVersion: "unit", pagedjsVersion: "0.4.3", platform: "test", locale: "en-US",
+    renderer: "unit", browserVersion: "unit", layoutSource: { engine: "pagedjs", version: "0.4.3" }, platform: "test", locale: "en-US",
     freezeSignature: "unit", freezeRetries: 0,
     inputIdentity: inputIdentity({ html: injected.html, browserVersion: "unit", platform: "test", fontFamilies: [], resources: [] }),
     evidenceOverlayApplied: false, resources: [],

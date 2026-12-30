@@ -217,7 +217,7 @@ describe("targets outside their page, live", () => {
   it("renders every fixture through the production chain on Paged.js 0.4.3", (t) => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
-    assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
+    assert.deepEqual(result?.environment?.layoutSource, { engine: "pagedjs", version: "0.4.3" });
     for (const document of [residue, lost, paint, offscreen, rtlStraddle, rtlLost, rtlOffscreen, wideTable, svgWrapper, noteEnd, baseline, blockChild,
       straddleTable, movedSplit, rtlIr, positioned, emptyFragment, trailing, clipped, svgSr, inset, axis, escape, svgEnd,
       cvPopover, popover, screenCopy, residueAnchor]) {

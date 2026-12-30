@@ -1,4 +1,4 @@
-import { asStoredReport4 } from "../fixtures/legacy-reports.ts";
+import { asStoredReport4, asStoredReport5, asStoredReport6 } from "../fixtures/legacy-reports.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
@@ -69,19 +69,31 @@ it("the real host producer + renderer + Git revisions confirm a preserved target
     // The accepted set is READABLE_REPORT_SCHEMA_VERSIONS, so the message names it. A schema-4
     // report must still be accepted here: this rejection is about schema 1 and the screen profile,
     // not about narrowing the reader.
-    await assert.rejects(compareReports({ schemaVersion: 1, profileKind: "screen" } as unknown as Report, before), /requires a document Report of schema 4 or 5 or 6/u);
+    await assert.rejects(compareReports({ schemaVersion: 1, profileKind: "screen" } as unknown as Report, before), /requires a document Report of schema 4 or 5 or 6 or 7/u);
     // A stored schema-4 artefact is a schema-5 one without `remediation`; strip it rather than
     // only restamping the version, or the assertion says nothing about the older shape. The
     // comparison must produce the SAME rows as the schema-5 original: accepting the old shape is
-    // the claim, not merely not throwing on it.
+    // the claim, not merely not throwing on it. Both sides are old: since Report 7 the environment
+    // has another shape, and a comparison across it is never confirmed.
     const storedSchema4 = asStoredReport4(before);
     assert.ok(before.findings.some(finding => finding.remediation), "the schema-5 fixture must carry remediation, or the schema-4 control is vacuous");
     assert.ok(storedSchema4.findings.every(finding => !("remediation" in finding)), "the schema-4 control still carries a schema-5 property");
     assert.deepEqual(
-      (await compareReports(storedSchema4, before)).results.map(row => row.status),
+      (await compareReports(storedSchema4, asStoredReport5(before))).results.map(row => row.status),
       (await compareReports(before, before)).results.map(row => row.status),
       "a stored schema-4 report must compare exactly like the schema-5 report it was written from",
     );
+    // The paginator is part of the environment: an unchanged one confirms, any other does not, and
+    // neither does the same one named in the older shape.
+    const relaid = structuredClone(before); relaid.environment.layoutSource.version = "0.5.0";
+    const unnamed = structuredClone(before); delete (unnamed.environment as { layoutSource?: unknown }).layoutSource;
+    for (const [label, other] of [["another version", relaid], ["no paginator", unnamed], ["a stored Report 6", asStoredReport6(before)]] as const) {
+      const [row] = (await compareReports(before, other)).results;
+      assert.equal(row!.status, "not-sufficiently-measured", label);
+      assert.ok(row!.reasons.includes("environment-incompatible-or-unknown"), `${label}: ${JSON.stringify(row)}`);
+    }
+    assert.notEqual((await compareReports(unnamed, unnamed)).results[0]!.status, "persisting", "two reports that name no paginator are not the same environment");
+    assert.equal((await compareReports(asStoredReport6(before), asStoredReport6(before))).results[0]!.status, "persisting", "two stored Reports 6 of one version still compare");
     writeFileSync(source, body(100)); writeFileSync(css, cssBody("navy")); const after = await check();
     assert.equal(after.findings.length, 0); assert.ok(after.documents.flatMap((document) => document.evaluations).some(e => e.stableIdentity?.status === "unique" && e.predicate.violated === false));
     const repaired = await compareReports(before, after); assert.equal(repaired.results[0]!.status, "resolved", JSON.stringify({ repaired, fontBefore: before.documents[0]!.fontIdentity, fontAfter: after.documents[0]!.fontIdentity, resources: after.documents[0]!.inputIdentity, infra: after.documents[0]!.infrastructure, notMeasured: after.documents[0]!.notMeasured, coverage: after.documents[0]!.coverage }));

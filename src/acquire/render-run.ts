@@ -35,7 +35,7 @@ import { measureCapturedFontIdentity, prepareCapturedFontIdentity, releaseCaptur
 import { sha256Short } from "../core/fingerprint.ts";
 import type { DocumentInput } from "../core/engine.ts";
 import type { BreakCauseCascadeHint } from "../core/enums.ts";
-import type { InfraEvent, ReportEnvironment, ResourceRecord, SourceRef } from "../core/types.ts";
+import type { InfraEvent, LayoutSource, NotMeasured, ReportEnvironment, ResourceRecord, SourceRef } from "../core/types.ts";
 import {
   compareGeometry, crossCheckEvent, crossCheckPassedEvent, CROSS_CHECK_SAMPLE_SIZE,
   CROSS_CHECK_TOLERANCE_PX, geometrySampleSource, quadEnvelope,
@@ -1216,8 +1216,11 @@ export function finalizeEvidenceAcquisition(
   infrastructure: readonly InfraEvent[],
   evidence: EvidenceOutcome,
   evidenceRequired?: boolean,
+  /** Document-level declines of the acquisition itself; first, because they precede the evidence. */
+  acquisitionDeclines: readonly NotMeasured[] = [],
 ): DocumentInput {
   const allInfrastructure = [...infrastructure, ...evidence.infrastructure];
+  const notMeasured = [...acquisitionDeclines, ...evidence.notMeasured];
   const renderArtifact = evidence.pdfArtifact ? {
     ...evidence.pdfArtifact, kind: "diagnostic-pdf" as const,
     inputHtmlSha256: snapshot.meta.inputIdentity?.html ?? null,
@@ -1233,7 +1236,7 @@ export function finalizeEvidenceAcquisition(
       infrastructure: allInfrastructure,
       evidence: [],
       boundSids: [],
-      notMeasured: evidence.notMeasured,
+      notMeasured,
     };
   }
   return {
@@ -1244,7 +1247,7 @@ export function finalizeEvidenceAcquisition(
     infrastructure: allInfrastructure,
     evidence: evidence.evidence,
     boundSids: [...evidence.boundSids],
-    notMeasured: evidence.notMeasured,
+    notMeasured,
   };
 }
 
@@ -1262,7 +1265,7 @@ interface AcquireContext {
   browser: BrowserLike;
   browserVersion: string;
   rendererPath: string;
-  pagedjsVersion: string;
+  layoutSource: LayoutSource;
   pagedjsSource: string;
   rasterizer: OpenRasterizerResult["rasterizer"];
   options: RenderOptions;
@@ -2792,7 +2795,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       runtimeFigureVerification: { verified: runtimeFigureVerified, detail: runtimeFigureDetail },
       renderer: context.rendererPath,
       browserVersion: context.browserVersion,
-      pagedjsVersion: context.pagedjsVersion,
+      layoutSource: context.layoutSource,
       platform: process.platform,
       locale: context.options.locale,
       freezeSignature: stable.signature,
@@ -3087,11 +3090,12 @@ export async function renderDocuments(
       localResources: [],
     };
   }
+  const layoutSource: LayoutSource = { engine: "pagedjs", version: paged.version! };
   const context: AcquireContext = {
     browser,
     browserVersion,
     rendererPath: launched.executablePath,
-    pagedjsVersion: paged.version!,
+    layoutSource,
     pagedjsSource,
     rasterizer: rasterizerResult.rasterizer,
     options,
@@ -3212,7 +3216,7 @@ export async function renderDocuments(
       platform: process.platform,
       rendererPath: launched.executablePath,
       rendererPresent: true,
-      pagedjsVersion: paged.version!,
+      layoutSource,
       rasterizer: rasterizerResult.rasterizer?.name ?? null,
       rasterizerVersion: rasterizerResult.rasterizer?.version ?? null,
       textPositionExtractor: rasterizerResult.rasterizer

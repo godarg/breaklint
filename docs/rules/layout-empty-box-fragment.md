@@ -21,7 +21,7 @@ to judge. It usually happens when the box's first children are chained with `bre
 ## What counts
 
 A candidate is a fragment of a split box that paints something of its own, a border side, a
-background, a shadow or an outline, and is not `visibility: hidden` or `opacity: 0` (Snapshot 8
+background, a shadow or an outline, and is not `visibility: hidden` or `opacity: 0` (Snapshot 9
 `paint.decoration`). It is reported when it has a height and prints nothing: no visible line, its
 own or a descendant's, and no other ink (`paint.inkElements`): an image, SVG, canvas, video,
 object, form control, `hr`, generated content or list marker, or a descendant box that paints

@@ -138,7 +138,7 @@ describe("fragmentation levers under Paged.js, live", () => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
     assert.equal(result?.documents.length, 2);
-    assert.equal(result?.environment?.pagedjsVersion, "0.4.3", "the pin was recorded against Paged.js 0.4.3");
+    assert.deepEqual(result?.environment?.layoutSource, { engine: "pagedjs", version: "0.4.3" }, "the pin was recorded against Paged.js 0.4.3");
     for (const document of [widowsOrphans, softHyphen]) {
       assert.ok(document?.snapshot,
         `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);

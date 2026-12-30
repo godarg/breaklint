@@ -396,13 +396,13 @@ describe("the engine honors its explicit snapshot reader contract", () => {
    * rather than fails: an undefined `display` is not "contents", so every box-less block would pass as unrendered. The
    * engine accepts only its explicit reader set and refuses malformed required fields (exit 3).
    */
-  it("refuses an unsupported stamp and judges the four supported stamps", () => {
+  it("refuses an unsupported stamp and judges the five supported stamps", () => {
     const config = resolveConfig({ file: {}, cli: {} });
     const engine = { failOn: config.failOn, activeRules: config.activeRules, optionsByRule: config.optionsByRule, coverageFloors: coverageFloorMap(config) };
     const current = structuredClone(loadCorpus().find((item) => item.name === "too-tall-trigger")!.snapshot);
     assert.equal(current.schemaVersion, SNAPSHOT_SCHEMA_VERSION);
-    assert.equal(SNAPSHOT_SCHEMA_VERSION, 8);
-    assert.deepEqual(READABLE_SNAPSHOT_SCHEMA_VERSIONS, [5, 6, 7, 8]);
+    assert.equal(SNAPSHOT_SCHEMA_VERSION, 9);
+    assert.deepEqual(READABLE_SNAPSHOT_SCHEMA_VERSIONS, [5, 6, 7, 8, 9]);
     const judged = runDocument({ path: "doc.html", snapshot: current, infrastructure: [] }, engine).report;
     assert.ok(judged.findings.length > 0, "premise: the current-stamp snapshot is judged");
     for (const stamp of [5, 6]) {
@@ -421,7 +421,7 @@ describe("the engine honors its explicit snapshot reader contract", () => {
       assert.deepEqual(missingInventory.findings, []);
       assert.equal(missingInventory.notMeasured[0]?.reason, "env/table-index-unavailable");
     }
-    for (const stamp of [4, 9]) {
+    for (const stamp of [4, 10]) {
       const old = { ...structuredClone(current), schemaVersion: stamp };
       const report = runDocument({ path: "doc.html", snapshot: old, infrastructure: [] }, engine).report;
       assert.equal(report.verdict, "infrastructure", `a schema ${stamp} snapshot was judged`);

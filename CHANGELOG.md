@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Report 7 and Snapshot 9 say what laid the document out.** `environment.layoutSource` in the
+  report and `meta.layoutSource` in the snapshot (`engine`, `version`) replace `pagedjsVersion`;
+  `engine` is always `pagedjs`. Programs that read `report.environment.pagedjsVersion` switch to
+  `report.environment.layoutSource.version` and check `layoutSource.engine === "pagedjs"`; the
+  exported type `Report` no longer has the old field. The console footer reads
+  `layout: Paged.js 0.4.3`. Reports 4 to 6 and Snapshots 5 to 8 stay readable; `compare` confirms
+  nothing between a Report 7 and an older one, whose environment has another shape. Both formats
+  also define optional fields that no run writes yet. Rules, thresholds, fingerprints, findings and
+  exit codes are unchanged.
+
 ## 0.12.1 — TBD-at-tag
 
 A patch release for data safety and correct advice. What the rules detect, their thresholds,

@@ -138,7 +138,7 @@ geometry requirements. For example:
 
 ## What the JSON report proves
 
-The canonical document JSON report uses report schema 6 and records:
+The canonical document JSON report uses report schema 7 and records:
 
 - `config.contractVersion`, currently 1;
 - the selected profile and its `profileSource`, plus the finding gate and rule enablement;
@@ -157,8 +157,8 @@ already appear as `failOn` and per-rule floors. The fingerprint covers canonical
 semantics only (domain prefix `breaklint-effective-config-v1`): reordering keys or set-like values
 does not change it; changing an effective option does.
 
-Report and snapshot schemas evolve independently. The document report is schema 6 (readers accept
-4, 5 and 6), snapshots are Snapshot 8 (readers accept Snapshot 5, 6, 7 and 8), and the Configuration
+Report and snapshot schemas evolve independently. The document report is schema 7 (readers accept
+4, 5, 6 and 7), snapshots are Snapshot 9 (readers accept Snapshot 5, 6, 7, 8 and 9), and the Configuration
 Contract is v1. Unknown stamps and malformed data are refused; a stored snapshot without a figure
 or table inventory declines the corresponding enabled checks, and one without paint facts declines
 `layout/empty-box-fragment` outside the coverage base.

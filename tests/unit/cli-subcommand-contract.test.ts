@@ -20,6 +20,7 @@
  * Real report fixtures (tests/fixtures/reports/, written by the named released builds, minified):
  *   report4-v0.5.0-demo.json        `breaklint --demo --format json` of v0.5.0 (report schema 4)
  *   report5-v0.10.0-demo.json       `breaklint --demo --format json` of v0.10.0 (report schema 5)
+ *   report6-v0.12.1-demo.json       `breaklint --demo --format json` of v0.12.1 (report schema 6)
  *   screen1-v0.10.0-overflow.json   `checkPage` of v0.10.0 on a live overflowing page (screen 1)
  *   screen2-v0.11.1-overflow.json   `checkPage` of 0.11.1 on the same page (screen 2)
  * The current document report is produced in this file by the staged CLI's own `--demo`.
@@ -38,7 +39,7 @@ import type { Report } from "../../src/core/types.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const FIXTURES = join(ROOT, "tests/fixtures/reports");
-const REAL_DOCUMENT = ["report4-v0.5.0-demo.json", "report5-v0.10.0-demo.json"];
+const REAL_DOCUMENT = ["report4-v0.5.0-demo.json", "report5-v0.10.0-demo.json", "report6-v0.12.1-demo.json"];
 const REAL_SCREEN = ["screen1-v0.10.0-overflow.json", "screen2-v0.11.1-overflow.json"];
 
 let stage = "";
@@ -174,11 +175,14 @@ describe("C1: a subcommand reads only a breaklint report of a readable version",
       ["measurement-object", (r) => { r.findings[0].measurement.value = { "<b>": 1 }; }, /findings\[0\]\.measurement\.value/u],
       ["measurement-nan", (r) => { r.findings[0].measurement.threshold = "NaN"; r.findings[0].measurement.value = Number.NaN; }, /findings\[0\]\.measurement\.value/u],
       ["coverage-string", (r) => { const first = Object.keys(r.documents[0].coverage)[0]!; r.documents[0].coverage[first].candidates = "1"; }, /coverage\[".*"\]\.candidates/u],
-      // Report 6 carries evaluations per document only (the root copy of Reports 4 and 5 is gone).
+      // Since Report 6 evaluations stand per document only (the root copy of Reports 4 and 5 is gone).
       ["evaluation-target-null", (r) => { r.documents[0].evaluations[0].targetRef = null; }, /documents\[0\]\.evaluations\[0\]\.targetRef/u],
-      ["report6-root-evaluations", (r) => { r.evaluations = r.documents[0].evaluations; }, /evaluations: Report 6 carries evaluations only in documents\[\]\.evaluations/u],
+      ["report6-root-evaluations", (r) => { r.evaluations = r.documents[0].evaluations; }, /evaluations: since Report 6 evaluations stand only in documents\[\]\.evaluations/u],
       ["report6-exit-reasons-missing", (r) => { delete r.summary.exitReasons; }, /summary\.exitReasons/u],
       ["report6-exit-reason-verdict", (r) => { r.summary.exitReasons[0].verdict = "fine"; }, /summary\.exitReasons\[0\]\.verdict/u],
+      ["report7-layout-source-missing", (r) => { delete r.environment.layoutSource; }, /environment\.layoutSource/u],
+      ["report7-layout-source-unknown", (r) => { r.environment.layoutSource = { engine: "prince", version: "16" }; }, /environment\.layoutSource/u],
+      ["report7-layout-source-legacy-field", (r) => { delete r.environment.layoutSource; r.environment.pagedjsVersion = "0.4.3"; }, /environment\.layoutSource/u],
       ["verdict-unknown", (r) => { r.runVerdict = "fine"; }, /runVerdict/u],
       ["active-rules-missing", (r) => { delete r.config.activeRules; }, /config\.activeRules/u],
       // A damaged archive: the coverage decline list holds a non-object the projections read.

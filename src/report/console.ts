@@ -1,3 +1,4 @@
+import { layoutSourceLabel, layoutSourceOf } from "../core/layout-source.ts";
 import type { Finding, Report } from "../core/types.ts";
 import { summaryLine } from "./mandatory.ts";
 import { emptyStateSentence, infraLines } from "./infra.ts";
@@ -220,9 +221,10 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
 
   out.push("");
   out.push(summaryLine(report));
+  const layout = layoutSourceOf(report.environment);
   out.push(
     `breaklint ${report.tool.version} · ${report.environment.browserVersion || "no browser"} · ` +
-      `paged.js ${report.environment.pagedjsVersion || "not resolved"}`,
+      `layout: ${layout ? layoutSourceLabel(layout) : "not resolved"}`,
   );
   const s = report.summary;
   out.push(

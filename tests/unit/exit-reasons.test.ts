@@ -7,18 +7,22 @@ import { describe, it } from "node:test";
 import { compareReports, createContextPack, renderReport } from "../../src/index.ts";
 import { runDocument } from "../../src/core/engine.ts";
 import { computeExitReasons, exitReasonsOf } from "../../src/core/exit-reasons.ts";
-import { READABLE_REPORT_SCHEMA_VERSIONS, REPORT_SCHEMA_VERSION } from "../../src/core/enums.ts";
-import type { Report } from "../../src/core/types.ts";
+import { REPORT_SCHEMA_VERSION } from "../../src/core/enums.ts";
+import type { EnvId } from "../../src/core/enums.ts";
+import { buildReport } from "../../src/core/build-report.ts";
+import { resolveConfig } from "../../src/config/resolve.ts";
+import type { DocumentTextComparison, InfraEvent, NotMeasured, Report } from "../../src/core/types.ts";
 import { render } from "../../src/report/index.ts";
+import { loadCorpus } from "../fixtures/corpus.ts";
 import { asStoredReport5 } from "../fixtures/legacy-reports.ts";
 import { cli, demoReport, withRaisedFloor } from "../fixtures/exit-reason-reports.ts";
 
-describe("stated exit reasons (Report 6)", () => {
+describe("stated exit reasons (since Report 6)", () => {
   it("names the errors behind an exit 4 in the JSON, ordered by verdict precedence", () => {
     const run = withRaisedFloor((config) => cli(["--demo", "--config", config, "--format", "json"]));
     assert.equal(run.code, 4);
     const report = JSON.parse(run.stdout) as Report;
-    assert.equal(report.schemaVersion, 6);
+    assert.equal(report.schemaVersion, REPORT_SCHEMA_VERSION);
     assert.equal(report.runVerdict, "insufficient-coverage");
     // Until Report 5 this was null under exit 4, and the two errors were named on no surface.
     assert.equal(report.summary.gateTriggeredBy, "error");
@@ -81,6 +85,78 @@ describe("stated exit reasons (Report 6)", () => {
       [["infrastructure/checker-crashed", 3], ["coverage/content-not-printed", 4]]);
   });
 
+  /*
+   * The ids are written out here, not read from `DOCUMENT_DECLINE_ENV_IDS`: an id that leaves the
+   * list would otherwise leave this test with it, and its document would pass as clean.
+   */
+  describe("a document-level decline ends the run with exit 4 on its own and is named", () => {
+    const DECLINES: [EnvId, RegExp, RegExp][] = [
+      ["env/content-not-printed", /fit the page width/u, /why exit 4: 2 blocks printed on no page in doc\.html/u],
+      ["env/image-not-loaded", /image named in CSS or SVG is missing/u, /why exit 4: 2 images did not load in doc\.html/u],
+      ["env/canvas-content-lost", /insert the drawing as an image or SVG/u, /why exit 4: 2 canvas drawings not in the PDF in doc\.html/u],
+      ["env/local-data-blocked", /write the data into the document/u, /why exit 4: 2 local files not served to the document in doc\.html/u],
+      ["env/text-comparison-unavailable", /missing text could go unnoticed/u, /why exit 4: too little text compared with the PDF in doc\.html/u],
+    ];
+    const row = (reason: EnvId, over: Partial<NotMeasured> = {}): NotMeasured =>
+      ({ scope: "document", ruleId: null, reason, target: null, count: 2, detail: `seen: ${reason}`, ...over });
+    // Built inside the cases: a throw while a suite is being described does not fail the run.
+    const run = (notMeasured: NotMeasured[], infrastructure: InfraEvent[] = []): Report => {
+      const snapshot = loadCorpus().find((item) => item.name === "spaced-hyphen-clean-formula")!.snapshot;
+      const config = resolveConfig({ file: {}, cli: { only: ["type/spaced-hyphen"] } });
+      const outcome = runDocument({ path: "doc.html", snapshot, infrastructure, notMeasured },
+        { failOn: "error", activeRules: config.activeRules, optionsByRule: config.optionsByRule, coverageFloors: config.coverageFloorsByRule });
+      const { documents: _, findings: __, summary: ___, ...shell } = demoReport();
+      return buildReport({ ...shell, commit: null, toolVersion: "0.0.0-test", outcomes: [outcome], failOn: "error" });
+    };
+
+    it("premise: the same document without a decline is clean", () => {
+      assert.deepEqual([run([]).exitCode, run([]).summary.exitReasons], [0, []]);
+    });
+
+    for (const [id, hint, why] of DECLINES) {
+      it(id, () => {
+        const report = run([row(id)]);
+        assert.equal(report.exitCode, 4);
+        assert.equal(report.documents[0]!.exitReason, id);
+        const [stated, ...others] = report.summary.exitReasons!;
+        assert.deepEqual(others, []);
+        assert.deepEqual([stated!.code, stated!.exitCode, stated!.count, stated!.detail], [id.replace("env/", "coverage/"), 4, 2, `seen: ${id}`]);
+        assert.match(stated!.hint, hint);
+        assert.match(render(report, "console"), why);
+        // A broken measurement still decides, and the decline stays named behind it.
+        const broken = run([row(id)], [{ kind: "render-unstable", detail: "moved", measured: null }]);
+        assert.equal(broken.exitCode, 3);
+        assert.deepEqual(broken.summary.exitReasons!.map((reason) => reason.code), ["infrastructure/render-unstable", id.replace("env/", "coverage/")]);
+        const { detail: _detail, ...bare } = row(id);
+        assert.notEqual(run([bare]).summary.exitReasons![0]!.detail, "", "a row without a detail still says what happened");
+      });
+    }
+
+    it("several: each is named, and the first of the fixed order is the document's exit reason", () => {
+      const report = run([...DECLINES].reverse().map(([id]) => row(id)));
+      assert.equal(report.documents[0]!.exitReason, "env/content-not-printed");
+      assert.equal(run([row("env/text-comparison-unavailable"), row("env/image-not-loaded")]).documents[0]!.exitReason, "env/image-not-loaded");
+      assert.deepEqual(report.summary.exitReasons!.map((reason) => reason.code).sort(), DECLINES.map(([id]) => id.replace("env/", "coverage/")).sort());
+    });
+
+    it("a rule's own row, and a reason outside the list, decide nothing here", () => {
+      assert.equal(run([row("env/text-comparison-unavailable", { ruleId: "layout/widow" })]).exitCode, 0);
+      assert.equal(run([row("env/evidence-overlay-removed")]).exitCode, 0);
+    });
+
+    it("lost text and a missing comparison say what to do about that cause", () => {
+      const report = run([row("env/content-not-printed"), row("env/text-comparison-unavailable")]);
+      const hints = (comparison: Partial<DocumentTextComparison>) => computeExitReasons({ inputsFound: 1, failOn: "error",
+        documents: [{ ...report.documents[0]!, textComparison: comparison as DocumentTextComparison }] }).map((reason) => reason.hint);
+      assert.match(hints({ lostTotal: 1 })[0]!, /compare the named passage with the PDF/u);
+      assert.match(hints({ lostTotal: 0, reason: "no-pdf-reader" })[1]!, /npm i -D pdfjs-dist@6\.2\.108/u);
+      assert.match(hints({ lostTotal: 0, reason: "reader-failed" })[1]!, /missing text could go unnoticed/u);
+      const lost = structuredClone(report);
+      lost.documents[0]!.textComparison = { lostTotal: 1 } as DocumentTextComparison;
+      assert.match(render(lost, "console"), /why exit 4: 2 passages or blocks printed on no page/u);
+    });
+  });
+
   it("groups 80 000 gating findings in linear time", () => {
     // Measured before: one array copy per finding made this quadratic, 9.6 s for 80 000 findings,
     // on every buildReport and every why-exit line of a stored report.
@@ -95,11 +171,9 @@ describe("stated exit reasons (Report 6)", () => {
   });
 });
 
-describe("Report 6 migration", () => {
+describe("Report 5 to 6: the root evaluations copy", () => {
   it("drops the root evaluations copy, which the old emitters wrote byte-identical to documents[].evaluations", () => {
     const six = demoReport();
-    assert.equal(REPORT_SCHEMA_VERSION, 6);
-    assert.deepEqual([...READABLE_REPORT_SCHEMA_VERSIONS], [4, 5, 6]);
     assert.equal("evaluations" in six, false);
     // The oracle is what released versions WROTE: stored emissions of 0.5.0 (Report 4) and 0.10.0
     // (Report 5), not a copy this test builds itself.
@@ -111,19 +185,19 @@ describe("Report 6 migration", () => {
     assert.ok(JSON.stringify(six).length < JSON.stringify(asStoredReport5(six)).length);
   });
 
-  it("reads a stored Report 5 exactly like the Report 6 it was written from", async () => {
+  it("reads a stored Report 5 exactly like the current report it was written from", async () => {
     const six = demoReport();
     const five = asStoredReport5(six);
     assert.deepEqual((await compareReports(five, six)).results, (await compareReports(six, six)).results);
     const { canonicalReport: a, ...fromFive } = createContextPack(five);
     const { canonicalReport: b, ...fromSix } = createContextPack(six);
-    assert.deepEqual([a.schemaVersion, b.schemaVersion], [5, 6]);
+    assert.deepEqual([a.schemaVersion, b.schemaVersion], [5, REPORT_SCHEMA_VERSION]);
     assert.deepEqual(fromFive, fromSix);
     assert.equal(renderReport(five), renderReport(six), "the public HTML view reads both shapes alike");
     assert.match(render(five, "html"), /class="exit-reason">why exit 4: layout\/orphaned-continuation-page below its coverage floor/u);
   });
 
-  it("the CLI subcommands accept Report 5 and Report 6 and refuse a Report 6 with a root copy", () => {
+  it("the CLI subcommands accept a Report 5 and a current report and refuse a current one with a root copy", () => {
     const dir = mkdtempSync(join(tmpdir(), "breaklint-report6-"));
     try {
       const six = demoReport();

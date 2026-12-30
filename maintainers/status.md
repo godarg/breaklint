@@ -4,6 +4,16 @@ This page exists because the alternative is worse. A layout checker whose green 
 nothing is more dangerous than no checker at all, so what has been measured and what has not is
 stated here rather than left to be inferred from a passing test suite.
 
+## The next version, after 0.12.1 (not released)
+
+Live document output is Report 7 (readers accept Report 4, 5, 6 and 7) and the live measurement
+stamp is Snapshot 9 (readers accept Snapshot 5, 6, 7, 8 and 9). Both name the paginator in
+`layoutSource` (`engine`, `version`) in place of `pagedjsVersion`; Paged.js is the only engine. Five
+document-level reasons can end a run with exit 4 on their own (`DOCUMENT_DECLINE_ENV_IDS`), of which
+only `env/content-not-printed` has a producer so far. The optional fields of both formats that have
+no writer yet are listed in `src/core/enums.ts` at the two stamps. No rule, threshold, fingerprint
+or exit code changes.
+
 ## Version 0.12.1: data safety and corrected advice
 
 **Publication state:** 0.12.1 is the release candidate described here; until its tag is published,
@@ -39,9 +49,9 @@ with a GitHub Release and the Action `@v0.12.0`.
 
 Version 0.12.0 registers 18 print rules, 15 of them enabled by default; `layout/half-empty-page`,
 `figure/caption-separated` and `figure/dangling-reference` stay off by default. Live document output
-is Report 6 (readers accept Report 4, 5 and 6): `summary.exitReasons` is new,
+moved Report 5 → 6: `summary.exitReasons` is new,
 `summary.gateTriggeredBy` is always set and the root `Report.evaluations` copy is removed. The live
-measurement stamp is Snapshot 8 (readers accept Snapshot 5, 6, 7 and 8), which adds per-fragment
+measurement stamp moved Snapshot 7 → 8, which adds per-fragment
 paint facts (`BlockRecord.paint`) and, as optional additive fields, who placed a record where it
 lies (positioned ancestors, author clipping, the in-flow anchor of a positioned block, the page's
 direction); a stored snapshot without paint facts declines `layout/empty-box-fragment` as

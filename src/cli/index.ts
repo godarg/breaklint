@@ -23,6 +23,7 @@ import { SUPPORTED_PAGEDJS_VERSION } from "../core/enums.ts";
 import { buildReport } from "../core/build-report.ts";
 import { runDocument } from "../core/engine.ts";
 import type { DocumentInput } from "../core/engine.ts";
+import { layoutSourceOf } from "../core/layout-source.ts";
 import { coverageFloorMap, resolveConfig, toReportConfig, UsageError } from "../config/resolve.ts";
 import { render } from "../report/index.ts";
 import { parseArgs } from "./args.ts";
@@ -173,7 +174,7 @@ export async function main(argv: string[]): Promise<number> {
       platform: liveEnvironment?.platform ?? process.platform,
       rendererPath: liveEnvironment?.rendererPath ?? null,
       rendererPresent: liveEnvironment?.rendererPresent ?? false,
-      pagedjsVersion: liveEnvironment?.pagedjsVersion ?? inputs[0]?.snapshot?.meta.pagedjsVersion ?? SUPPORTED_PAGEDJS_VERSION,
+      layoutSource: liveEnvironment?.layoutSource ?? layoutSourceOf(inputs[0]?.snapshot?.meta ?? {}) ?? { engine: "pagedjs", version: SUPPORTED_PAGEDJS_VERSION },
       rasterizer: liveEnvironment?.rasterizer ?? null,
       rasterizerVersion: liveEnvironment?.rasterizerVersion ?? null,
       textPositionExtractor: liveEnvironment?.textPositionExtractor ?? null,

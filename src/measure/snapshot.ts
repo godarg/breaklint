@@ -22,6 +22,7 @@ import {
 import type {
   BlockRecord,
   InputIdentity,
+  LayoutSource,
   PageRecord,
   Snapshot,
   SourceRef,
@@ -1793,7 +1794,7 @@ export interface AssembleSnapshotInput {
   sourceMapInjection: boolean;
   renderer: string | null;
   browserVersion: string;
-  pagedjsVersion: string;
+  layoutSource: LayoutSource;
   platform: string;
   locale: string;
   freezeSignature: string;
@@ -2265,7 +2266,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     meta: {
       renderer: input.renderer,
       browserVersion: input.browserVersion,
-      pagedjsVersion: input.pagedjsVersion,
+      layoutSource: input.layoutSource,
       platform: input.platform,
       locale: input.locale,
       inputIdentity: input.inputIdentity,

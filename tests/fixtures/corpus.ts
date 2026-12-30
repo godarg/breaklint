@@ -136,7 +136,7 @@ function snapshot(parts: {
     meta: {
       renderer: null,
       browserVersion: "",
-      pagedjsVersion: "0.4.3",
+      layoutSource: { engine: "pagedjs", version: "0.4.3" },
       platform: "",
       locale: "de-DE",
       inputIdentity: null,

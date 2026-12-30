@@ -78,7 +78,7 @@ function run(input: {
       platform: "test",
       rendererPath: null,
       rendererPresent: false,
-      pagedjsVersion: "0.4.3",
+      layoutSource: { engine: "pagedjs", version: "0.4.3" },
       rasterizer: null,
       rasterizerVersion: null,
       textPositionExtractor: null,
@@ -592,9 +592,10 @@ describe("exit matrix", () => {
     });
 
     it("every declared kind is covered by a row below", () => {
-      // G-103/G-89 add a fatal source-layout-unsupported event. Keep the count as an
+      // G-103/G-89 add a fatal source-layout-unsupported event; 0.13.0 adds document-not-attempted,
+      // fatal because an input nobody opened must not pass. Keep the count as an
       // independent ratchet; the loop below still tests each kind's exit and verdict.
-      assert.equal(INFRA_EVENT_KINDS.length, 23, "a kind was added or removed without deciding its fatality");
+      assert.equal(INFRA_EVENT_KINDS.length, 24, "a kind was added or removed without deciding its fatality");
     });
 
     for (const kind of INFRA_EVENT_KINDS) {

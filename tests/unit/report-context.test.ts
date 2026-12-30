@@ -387,9 +387,10 @@ describe("bounded public report views", () => {
   });
 
   it("emits the schema stamp that matches its own structure", () => {
-    // 5 added Finding.remediation; 6 added summary.exitReasons and dropped the root evaluations copy.
-    assert.equal(REPORT_SCHEMA_VERSION, 6, "summary.exitReasons and the dropped root evaluations changed the canonical report's structure; the stamp moves with it");
-    assert.deepEqual([...READABLE_REPORT_SCHEMA_VERSIONS], [4, 5, 6]);
+    // 5 added Finding.remediation; 6 added summary.exitReasons and dropped the root evaluations
+    // copy; 7 replaced environment.pagedjsVersion by environment.layoutSource.
+    assert.equal(REPORT_SCHEMA_VERSION, 7, "environment.layoutSource changed the canonical report's structure; the stamp moves with it");
+    assert.deepEqual([...READABLE_REPORT_SCHEMA_VERSIONS], [4, 5, 6, 7]);
     assert.equal(createContextPack(clone()).canonicalReport.schemaVersion, REPORT_SCHEMA_VERSION);
   });
 
@@ -398,15 +399,15 @@ describe("bounded public report views", () => {
    * reader that still required the root copy would show every Report 6 as the legacy stub, and one
    * that stopped reading it would lose the target decisions of a stored Report 5. Both directions.
    */
-  it("projects a Report 6 without root evaluations and a stored Report 5 with them identically", () => {
+  it("projects a current report without root evaluations and a stored Report 5 with them identically", () => {
     const six = clone();
-    assert.equal("evaluations" in six, false, "Report 6 writes no root evaluations");
+    assert.equal("evaluations" in six, false, "a report since 6 writes no root evaluations");
     const five = asStoredReport5(six);
     assert.ok(Array.isArray(five.evaluations) && five.evaluations.length > 0, "the Report 5 control carries the root copy");
     const fromSix = createContextPack(six), fromFive = createContextPack(five);
     assert.notEqual(fromSix.selection.reason, "legacy-or-invalid-report-cannot-establish-source-or-repair-claims");
     assert.deepEqual({ ...fromFive, canonicalReport: null }, { ...fromSix, canonicalReport: null });
-    // A Report 6 that still carries a root copy is not a Report 6.
+    // A report that still carries a root copy is not a report of a schema since 6.
     const forged = { ...six, evaluations: five.evaluations };
     assert.equal(createContextPack(forged).selection.reason, "legacy-or-invalid-report-cannot-establish-source-or-repair-claims");
   });

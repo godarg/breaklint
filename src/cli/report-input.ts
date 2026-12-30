@@ -12,7 +12,8 @@
  * is required is exactly what the three subcommands read, so a field that no projection consumes
  * is not checked. This is not the full report schema (that remains a registered follow-up).
  */
-import { FAIL_ON_VALUES, READABLE_REPORT_SCHEMA_VERSIONS, REPORT_MODES, RUN_VERDICTS, SEVERITIES } from "../core/enums.ts";
+import { FAIL_ON_VALUES, LAYOUT_ENGINES, READABLE_REPORT_SCHEMA_VERSIONS, REPORT_MODES, RUN_VERDICTS, SEVERITIES } from "../core/enums.ts";
+import { isLayoutSource } from "../core/layout-source.ts";
 import type { Report } from "../core/types.ts";
 import { READABLE_SCREEN_REPORT_SCHEMA_VERSIONS, type ReadableScreenReport } from "../web/types.ts";
 
@@ -148,14 +149,18 @@ function documentReport(report: Rec): void {
   const config = record(report.config, "config");
   text(config.fingerprint, "config.fingerprint");
   array(config.activeRules, "config.activeRules").forEach((rule, index) => text(rule, `config.activeRules[${index}]`));
-  record(report.environment, "environment");
+  const environment = record(report.environment, "environment");
+  // Reports 4 to 6 name Paged.js in `environment.pagedjsVersion`; since Report 7 the engine is named too.
+  if (Number(report.schemaVersion) >= 7 && !isLayoutSource(environment.layoutSource)) {
+    fail("environment.layoutSource", `does not name an engine (${LAYOUT_ENGINES.join(", ")}) and its version`);
+  }
   array(report.findings, "findings").forEach((finding, index) => documentFinding(finding, `findings[${index}]`));
-  // Reports 4 and 5 carry a root copy of `documents[].evaluations`; Report 6 dropped it and states
-  // its exit causes in `summary.exitReasons` instead.
+  // Reports 4 and 5 carry a root copy of `documents[].evaluations`; since Report 6 it is gone and
+  // the exit causes are stated in `summary.exitReasons`.
   if (report.schemaVersion === 4 || report.schemaVersion === 5) {
     array(report.evaluations, "evaluations").forEach((evaluation, index) => documentEvaluation(evaluation, `evaluations[${index}]`));
   } else {
-    if (report.evaluations !== undefined) throw new ShapeError("evaluations: Report 6 carries evaluations only in documents[].evaluations");
+    if (report.evaluations !== undefined) throw new ShapeError("evaluations: since Report 6 evaluations stand only in documents[].evaluations");
     array(record(report.summary, "summary").exitReasons, "summary.exitReasons").forEach((item, index) => {
       const path = `summary.exitReasons[${index}]`;
       const reason = record(item, path);
