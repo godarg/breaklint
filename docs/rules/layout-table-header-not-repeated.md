@@ -21,5 +21,5 @@ On in the default profile since 0.12.0, at coverage floor 0: declines are listed
 ## Remediation
 
 <!-- begin generated remediation: layout/table-header-not-repeated -->
-Compare the named header and continuation pages. If the first fragment contains only the header, first try keeping that header with the first data row. Preserve the existing header and try a producer/Paged.js repeated-header handler or appropriate table-header-group styling for later fragments. Confirm that every data row remains exactly once, column edges stay aligned and page fill remains acceptable. A whole-table keep is unsuitable when the table cannot fit. This is an untested suggestion, not proof of the break cause.
+Compare the named header and continuation pages. If the first fragment contains only the header, first try keeping that header with the first data row. Paged.js 0.4.3 does not repeat a table header, and 'display: table-header-group' does not change that in tests; try a Paged.js handler that repeats the existing header. Confirm that every data row remains exactly once, column edges stay aligned and page fill remains acceptable. A whole-table keep is unsuitable when the table cannot fit. This is an untested suggestion, not proof of the break cause.
 <!-- end generated remediation: layout/table-header-not-repeated -->

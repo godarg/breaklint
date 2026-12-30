@@ -65,23 +65,24 @@ The four verdicts use different headings and sentences, not colour alone:
 
 Infrastructure and coverage failures say explicitly that the result is not clean. Findings that
 exist in either state are labelled partial: they do not describe everything a complete run might
-have found. An infrastructure run is always `Not trustworthy`; partial counters are reported as
-partial ("24 of 26 candidates measured before the checker failed"), never as `Coverage met`. A run
-in which no rule measured a candidate is `insufficient-coverage` and its summary says
-`Not established`, even though each zero-candidate rule is `ok: true` in the JSON. A rule with a
-real shortfall shows `Below required floor`.
+have found. An infrastructure run is always `Not trustworthy`; its counters are marked partial ("24
+of 26 candidates measured before the checker failed"), never as `Coverage met`. A run in which no
+rule measured a candidate is `insufficient-coverage` and its summary says `Not established`, even
+though each zero-candidate rule is `ok: true` in the JSON. A rule with a real shortfall shows `Below
+required floor`.
 
 **Next checks.** Up to three suggestions drawn from the report itself: an infrastructure or
 coverage failure first, then individual coverage shortfalls, then rule groups ordered by severity
 and rule id, experimental groups last. When a finding gates, one slot is always its rule group.
 
-**Findings by rule** counts every finding without merging identities or claiming a common cause.
+**Findings by rule** counts every finding without merging identities.
 **Declined candidates** lists, by document, rule and scope, why candidates were not measured; the
 counts sum `documents[].notMeasured[].count`. Entries without a rule are labelled `no rule`.
 Declines stay visible when coverage meets its floor.
 
-Overflow-column copies of printed content are `excluded` (`rule/overflow-residue`); content printed
-on no page is declined (`env/target-outside-page`); in the flow, exit 4 (`env/content-not-printed`).
+Overflow-column copies of printed content are `excluded` (`rule/overflow-residue`); other content
+beside the page is declined (`env/target-outside-page`); an in-flow block or ink beyond the page
+edge: exit 4 (`env/content-not-printed`). Lost text can go [unnoticed](known-limits.md).
 
 ## One finding
 

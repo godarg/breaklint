@@ -26,6 +26,11 @@ import {
  * This rule owns the block-level `hyphens` setting and the soft hyphens of justified blocks;
  * `layout/hyphen-across-page` defers to it on both and changes only the boundary word
  * (`remediation.interactions` on both rules).
+ *
+ * The advice names hyphenation only with its risk. Paged.js 0.4.3 cuts a page one letter too late
+ * when the page ends inside a hyphenated word (`textBreak`, src/chunker/layout.js), and where that
+ * letter no longer fits, the end of the word or the whole line leaves the page and is printed
+ * nowhere. Soft hyphens lose text exactly like `hyphens: auto`.
  */
 export const excessiveWordSpacing = defineRule(
   {
@@ -40,7 +45,7 @@ export const excessiveWordSpacing = defineRule(
     declines: ["env/multicolumn", "env/vertical-writing", "env/invalid-measurement", "env/target-outside-page"],
     remediation: {
       advice:
-        "Justified text produces word spacing exceeding the uncalibrated threshold ('rivers' of whitespace). Use left alignment ('text-align: left;'), insert soft hyphens ('&shy;') into long words, or enable hyphenation with 'hyphens: auto;' together with an HTML 'lang' attribute. Automatic hyphenation happens only where the rendering browser has a hyphenation dictionary for that language; where it has none, 'hyphens: auto' changes nothing and soft hyphens are the lever that works. This rule owns the block-level 'hyphens' setting and the soft hyphens of justified text: where a hyphen, soft or automatic, then falls on a page boundary, 'layout/hyphen-across-page' changes only that word and neither turns hyphenation off nor removes soft hyphens for the block.",
+        "Justified text stretches the word gaps of this block past the uncalibrated threshold. Set the text left aligned ('text-align: left;'): that removes the stretched gaps. A wider text area or other wording only makes them rarer. Hyphenation narrows the gaps too, but Paged.js 0.4.3 can drop text where a page ends inside a hyphenated word — a letter, a word or a whole line — and the run can still end clean. Automatic hyphenation ('hyphens: auto', which needs an HTML 'lang' attribute and a browser dictionary for that language) and soft hyphens ('&shy;') both lost text in tests. With either, compare the printed text at every page break with the source. This rule owns the block-level 'hyphens' setting and the soft hyphens of justified text; 'layout/hyphen-across-page' changes only the word at a page boundary.",
       interactions: [
         { ruleId: "layout/hyphen-across-page", lever: "hyphens", relation: "prevails", scope: "justified" },
         { ruleId: "layout/hyphen-across-page", lever: "soft-hyphen", relation: "prevails", scope: "justified" },
@@ -173,7 +178,7 @@ export const excessiveWordSpacing = defineRule(
           message:
             `Line ${worstLine} of this justified block has a word gap of ${worst.toFixed(2)}× the ` +
             `natural space; threshold ${maxFactor.toFixed(1)}×. Heuristic: the threshold is a ` +
-            `chosen default. Hyphenation usually fixes this.`,
+            `chosen default. Left-aligned text has no stretched gaps.`,
           page: block.page,
           keyType: "block",
           key: blockKey({ authorId: block.authorId, blockSignature: block.blockSignature }),

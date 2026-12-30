@@ -127,7 +127,7 @@ export type InteractionScope = keyof typeof INTERACTION_SCOPES;
 
 /**
  * The levers a precedence can be declared on. A lever is not always a CSS property: a soft hyphen
- * is markup, and it is the lever `type/excessive-word-spacing` proposes and the one that re-creates
+ * is markup; `type/excessive-word-spacing` names it with its risk, and it is the one that re-creates
  * a `layout/hyphen-across-page` finding. Each lever names the token both advice texts must contain
  * (a precedence about a lever an advice never mentions is not about that advice), the phrase the
  * rule pages render, and what the owning rule owns.
