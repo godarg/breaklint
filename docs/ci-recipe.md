@@ -1,13 +1,12 @@
 # breaklint as a CI gate in GitHub Actions
 
-For projects that build a printed product from HTML and want every pull request checked before
-the PDF is made: the composite Action in `action.yml`, and a workflow to copy.
+The composite Action in `action.yml` checks print HTML on every pull request; a workflow to copy follows.
 
 What the Action does, in one run:
 
 1. installs breaklint at the version its own ref pins, with the renderer peers
    `puppeteer-core@25.16.0`, `pagedjs@0.4.3` and `pdfjs-dist@6.2.108`, into the runner's temporary
-   directory — or uses your project's own install;
+   directory, or uses your project's own install;
 2. runs breaklint once over the HTML paths you give it with the runner's Chrome, and writes the
    canonical JSON report;
 3. renders SARIF, JUnit and Markdown from that report, appends the Markdown to the job summary,
@@ -19,7 +18,7 @@ Two rules fail a build by default; the others warn, and gate only with `fail-on:
 ## The workflow
 
 Copy this to `.github/workflows/print-qa.yml`, replace the build step and the `paths`, and pin the
-breaklint Action to a release tag or its commit SHA.
+Action to a release tag or its commit SHA.
 
 **Which breaklint a ref runs.** The Action installs the npm version named in that ref's
 `package.json`, not the ref's code; before a release is on npm its tag fails with exit 3. To gate
@@ -103,9 +102,8 @@ Security for code scanning.
 | 3 | infrastructure: no browser, a font that did not load, a crash | always fails |
 | 4 | too little was judged: coverage below its floor | always fails |
 
-`fail-on-exit: 2,3,4` reports findings without failing the build while you adopt the tool (the
-step passes on exit 1 with a warning). `fail-on: never` instead changes breaklint's own gate, so
-the exit code no longer shows findings.
+`fail-on-exit: 2,3,4` reports findings without failing the build while you adopt the tool.
+`fail-on: never` instead changes breaklint's own gate, so the exit code no longer shows findings.
 
 Path expansion needs Bash 4 or newer with globstar (macOS `/bin/bash` 3.2 lacks it). Without it, a
 failed install, an unsupported runner or a missing report ends with exit 3; an invalid input, 2.
@@ -141,8 +139,12 @@ failed install, an unsupported runner or a missing report ends with exit 3; an i
 | `output-dir` | the directory all of the above are in |
 | `breaklint-version`, `chrome-path` | what ran, and with which browser |
 
-Earlier report files in `output-dir` are deleted before each run, and a report output is empty
-when no report was written. JSON is canonical ([reporting](reporting.md)).
+A report output is empty when no report was written. JSON is canonical ([reporting](reporting.md)).
+
+Each run records its files in `output-dir/.breaklint-action-manifest.json`, and the next run
+removes only those. A report file or `evidence/` without that record (0.12.0 kept none), or changed
+since, ends with exit 2: delete or move it. So does a document or config lying where the Action
+writes. When the setup fails, an earlier run's files move to `breaklint-previous/`.
 
 ## Several documents
 
@@ -151,16 +153,15 @@ JUnit keep each document apart. For one report per document, run the Action in a
 code-scanning `category` and an artifact name per entry. A job that calls the Action more than
 once needs a separate `output-dir` per call.
 
-## Summaries, comments and JUnit
+## Comments and JUnit
 
-The Markdown report goes into the step summary on every run, cut below GitHub's 1 MiB limit. A
-pull-request comment needs `pull-requests: write`; post `breaklint.md` from a separate job. JUnit
+A pull-request comment needs `pull-requests: write`; post `breaklint.md` from a separate job. JUnit
 marks a rule that could not measure as `skipped`.
 
 ## Caching and your own install
 
-Chrome comes with the runner. Across runs, cache npm's download cache: with a
-`package-lock.json`, `actions/setup-node` with `cache: npm` does it; otherwise:
+Across runs, cache npm's download cache: with a `package-lock.json`, `actions/setup-node` with
+`cache: npm` does it; otherwise:
 
 ```yaml
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
