@@ -20,6 +20,7 @@ import { buildReport } from "../../src/core/build-report.ts";
 import { runDocument, type DocumentInput } from "../../src/core/engine.ts";
 import { resolveConfig, toReportConfig } from "../../src/config/resolve.ts";
 import { NON_FATAL_INFRA_EVENT_KINDS } from "../../src/core/enums.ts";
+import { computeExitReasons } from "../../src/core/exit-reasons.ts";
 import {
   closeBrowserBounded,
   collisionSources,
@@ -1159,6 +1160,10 @@ describe("the live path fails closed at its process boundary", () => {
       assert.equal(report.verdict, verdict);
       assert.ok(report.notMeasured.some((entry) => entry.reason === "env/image-not-loaded"));
       if (verdict === "insufficient-coverage") assert.equal(report.exitReason, "env/image-not-loaded");
+      // The image is missing whatever else failed: named behind the crash, not dropped with the snapshot.
+      const codes = computeExitReasons({ inputsFound: 1, failOn: "error", documents: [report] }).map((reason) => reason.code);
+      assert.deepEqual(codes.filter((code) => code !== "coverage/no-rule-measured"),
+        [...(verdict === "infrastructure" ? ["infrastructure/checker-crashed"] : []), "coverage/image-not-loaded"]);
     }
   });
 

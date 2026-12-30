@@ -153,20 +153,21 @@ export function computeExitReasons(input: ExitReasonInput): ExitReason[] {
         detail: document.exitReason ?? "the document verdict is infrastructure", hint: infraHint({ kind: "renderer-missing", detail: "", measured: null }) }));
     }
 
+    const coverageReasonsBefore = out.length;
+    // Stated beside an infrastructure reason too, with a snapshot or without: content that printed
+    // nowhere or an image that did not load is established whatever else failed, and precedence
+    // decides the exit code.
+    for (const decline of documentDeclines(Array.isArray(document.notMeasured) ? document.notMeasured : [])) {
+      const name = decline.reason.slice("env/".length);
+      out.push(reason("insufficient-coverage", { code: `coverage/${name}`, ruleId: null, document: document.path,
+        count: decline.rows.reduce((sum, row) => sum + row.count, 0),
+        detail: decline.rows.flatMap((row) => row.detail ?? []).join("; ") || DECLINE_DETAILS[decline.reason],
+        hint: declineHint(decline.reason, document) }));
+    }
     // A document that never produced a snapshot has no coverage of its own; its gaps are the
     // infrastructure failure's consequence and are stated by it.
-    const coverageReasonsBefore = out.length;
     const unmeasuredBecauseBroken = fatal.length > 0 && document.pages === 0;
     if (!unmeasuredBecauseBroken) {
-      // Stated beside an infrastructure reason too: content that printed nowhere is established
-      // whatever else failed, and precedence decides the exit code.
-      for (const decline of documentDeclines(Array.isArray(document.notMeasured) ? document.notMeasured : [])) {
-        const name = decline.reason.slice("env/".length);
-        out.push(reason("insufficient-coverage", { code: `coverage/${name}`, ruleId: null, document: document.path,
-          count: decline.rows.reduce((sum, row) => sum + row.count, 0),
-          detail: decline.rows.flatMap((row) => row.detail ?? []).join("; ") || DECLINE_DETAILS[decline.reason],
-          hint: declineHint(decline.reason, document) }));
-      }
       const evidence = document.evidenceCoverage;
       if (evidence?.required && evidence.status !== "complete") {
         out.push(reason("insufficient-coverage", { code: "coverage/evidence-incomplete", ruleId: null, document: document.path,

@@ -137,11 +137,26 @@ describe("stated exit reasons (since Report 6)", () => {
       assert.equal(report.documents[0]!.exitReason, "env/content-not-printed");
       assert.equal(run([row("env/text-comparison-unavailable"), row("env/image-not-loaded")]).documents[0]!.exitReason, "env/image-not-loaded");
       assert.deepEqual(report.summary.exitReasons!.map((reason) => reason.code).sort(), DECLINES.map(([id]) => id.replace("env/", "coverage/")).sort());
+      for (let i = 1; i < DECLINES.length; i += 1) {
+        const [earlier, later] = [DECLINES[i - 1]![0], DECLINES[i]![0]];
+        assert.equal(run([row(later), row(earlier)]).documents[0]!.exitReason, earlier, `${earlier} goes before ${later}`);
+      }
+    });
+
+    it("several rows of one reason are one cause: their counts add up and every detail is kept", () => {
+      const rows = [row("env/image-not-loaded", { count: 2, detail: "/a.png (404)" }), row("env/image-not-loaded", { count: 3, detail: "/b.png (403)" })];
+      const report = run(rows);
+      // The engine merges such rows; a document that lists them one by one must say the same.
+      const unmerged = computeExitReasons({ inputsFound: 1, failOn: "error", documents: [{ ...report.documents[0]!, notMeasured: rows }] });
+      for (const reasons of [report.summary.exitReasons!, unmerged]) {
+        assert.deepEqual(reasons.map((reason) => [reason.code, reason.count, reason.detail]), [["coverage/image-not-loaded", 5, "/a.png (404); /b.png (403)"]]);
+      }
     });
 
     it("a rule's own row, and a reason outside the list, decide nothing here", () => {
       assert.equal(run([row("env/text-comparison-unavailable", { ruleId: "layout/widow" })]).exitCode, 0);
       assert.equal(run([row("env/evidence-overlay-removed")]).exitCode, 0);
+      for (const scope of ["page", "block"] as const) assert.equal(run([row("env/image-not-loaded", { scope })]).exitCode, 0, `scope ${scope}`);
     });
 
     it("lost text and a missing comparison say what to do about that cause", () => {
