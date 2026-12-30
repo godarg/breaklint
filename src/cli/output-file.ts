@@ -7,11 +7,11 @@
 
 import { randomBytes } from "node:crypto";
 import {
-  accessSync, closeSync, constants, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
+  accessSync, closeSync, constants, fchmodSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
 } from "node:fs";
-import { dirname, extname, join } from "node:path";
+import { basename, dirname, extname, join, sep } from "node:path";
 
-import { physicalPath, shownPath } from "../api/output-path.ts";
+import { outputPath, shownPath } from "../api/output-path.ts";
 import { UsageError } from "../config/resolve.ts";
 import { notice, out } from "./out.ts";
 
@@ -43,7 +43,12 @@ function fileIdentity(path: string): FileIdentity | null {
  */
 export function assertOutputDestroysNothing(outFile: string, inputs: readonly NamedInput[], format: string): void {
   // The same resolution the writer uses, so the check and the write name one file.
-  const destination = physicalPath(outFile);
+  let destination: string;
+  try {
+    destination = outputPath(outFile);
+  } catch {
+    return; // Such a path names no file. The writer resolves it the same way and reports the error.
+  }
   const output = fileIdentity(destination);
   if (!output) return;
   for (const input of inputs) {
@@ -107,23 +112,24 @@ const NO_REPLACE = new Set(["EACCES", "EPERM", "EBUSY", "EROFS"]);
  * Writes the whole output to a temporary file next to the target and renames it into place, so a
  * failed write (disk full, file-size limit, I/O error) leaves the previous file intact instead of
  * truncated. A symlinked target is written through to the file it names. The target is resolved by
- * `physicalPath()`, the resolution the collision check used: a lexical `..` after a symlinked
+ * `outputPath()`, the resolution the collision check used: a lexical `..` after a symlinked
  * directory once sent the write to a different file than the one the check had looked at.
  *
  * Written directly instead, because a rename cannot replace it: a target that is not a regular
  * file (a device such as /dev/stdout, a FIFO), a link whose target does not exist yet, and an
  * existing file whose directory is read-only or whose name is a mount point (one file mounted into
- * a container).
+ * a container). In the last case `overwriteInPlace()` keeps the previous content of a failed write.
  */
 export function writeOutputFile(outFile: string, content: string): void {
-  const destination = physicalPath(outFile);
+  const destination = outputPath(outFile);
   let existing: Stats | null = null;
   try {
     existing = statSync(destination);
   } catch {
     existing = null;
   }
-  if (existing?.isDirectory()) {
+  // `outputPath()` drops a final separator or dot, and `report/` would become a file `report`.
+  if (existing?.isDirectory() || outFile.endsWith("/") || outFile.endsWith(sep) || [".", ".."].includes(basename(outFile))) {
     throw Object.assign(new Error(`--out names a directory: ${outFile}`), { code: "EISDIR" });
   }
   // Where the target does not exist, a name may: a link that points nowhere yet, or a redirected
@@ -153,7 +159,48 @@ export function writeOutputFile(outFile: string, content: string): void {
   } catch (error) {
     rmSync(temporary, { force: true });
     if (!existing || !NO_REPLACE.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
-    writeFileSync(destination, content);
+    overwriteInPlace(destination, Buffer.from(content, "utf8"));
+  }
+}
+
+/**
+ * Writes over an existing file that no rename can replace, and puts the previous bytes back when
+ * the write fails. The file is never truncated first: its blocks stay allocated, so a full disk or
+ * a size limit that stopped the new content does not stop the old. A file that cannot be read
+ * cannot be kept, and is left alone.
+ *
+ * What this cannot cover: a process or machine that stops in the middle of the write, and a device
+ * that fails the second write as well. In the second case the error says that the file may be damaged.
+ */
+function overwriteInPlace(path: string, content: Buffer): void {
+  const previous = readFileSync(path);
+  try {
+    writeOver(path, content);
+  } catch (error) {
+    let kept = false;
+    try {
+      writeOver(path, previous);
+    } catch {
+      // A size limit below the previous length ends here with every byte in place; so compare.
+    }
+    try {
+      kept = readFileSync(path).equals(previous);
+    } catch {
+      // Not readable any more: nothing shows that it was kept.
+    }
+    if (kept) throw error;
+    const { code, message } = error as NodeJS.ErrnoException;
+    throw Object.assign(new Error(`${message}. The earlier content of ${path} could not be restored; the file may be damaged`), { code });
+  }
+}
+
+function writeOver(path: string, bytes: Buffer): void {
+  const fd = openSync(path, constants.O_WRONLY);
+  try {
+    writeFileSync(fd, bytes);
+    ftruncateSync(fd, bytes.length);
+  } finally {
+    closeSync(fd);
   }
 }
 
