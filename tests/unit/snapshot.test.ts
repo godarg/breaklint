@@ -453,4 +453,40 @@ describe("the engine honors its explicit snapshot reader contract", () => {
       assert.notEqual(report.verdict, "infrastructure", `painted ${String(painted)} was refused`);
     }
   });
+
+  it("refuses a snapshot whose inventories contradict each other or miss a part the engine walks: exit 3, never clean and never a throw", () => {
+    // Read before the rules run and outside their try/catch, so a gap here threw, or was judged as if nothing were there.
+    const config = resolveConfig({ file: {}, cli: {} });
+    const engine = { failOn: config.failOn, activeRules: config.activeRules, optionsByRule: config.optionsByRule, coverageFloors: coverageFloorMap(config) };
+    const find = (test: (snapshot: Snapshot) => boolean) => loadCorpus().find((item) => test(item.snapshot))!.snapshot;
+    const plain = find((snapshot) => snapshot.pages.length > 1 && snapshot.blocks.length > 0);
+    const drawn = find((snapshot) => snapshot.svg.some((svg) => svg.texts.length > 0));
+    const judge = (snapshot: Snapshot, extra: Partial<Parameters<typeof runDocument>[0]> = {}) => runDocument({ path: "doc.html", snapshot, infrastructure: [], ...extra }, engine).report;
+    for (const complete of [plain, drawn]) assert.equal(judge(structuredClone(complete)).infrastructure.length, 0, "premise: the complete snapshot is judged");
+    const damaged: [field: string, from: Snapshot, damage: (snapshot: any) => void][] = [
+      ["BlockRecord.page", plain, (s) => { s.pages = []; }],
+      ["BlockRecord.page", plain, (s) => { s.blocks[0].page = 99; }],
+      ["BlockRecord.page", plain, (s) => { delete s.blocks[0].page; }],
+      ["PageRecord.pageNumber", plain, (s) => { s.pages[1].pageNumber = s.pages[0].pageNumber; }],
+      ["PageRecord.pageNumber", plain, (s) => { delete s.pages[0].pageNumber; }],
+      ["SvgRecord.page", drawn, (s) => { s.svg[0].page = 0; }],
+      ["Snapshot.source", plain, (s) => { delete s.source; }],
+      ["Snapshot.source", plain, (s) => { s.source = null; }],
+      ["Snapshot.source", plain, (s) => { s.source = []; }],
+      ["SvgRecord.texts", drawn, (s) => { s.svg = [{ texts: null }]; }],
+      ["SvgRecord.texts", drawn, (s) => { s.svg[0].texts = null; s.svg[0].textTargetsCapped = true; }],
+      ["SvgRecord.texts", drawn, (s) => { s.svg[0].texts = [null]; }],
+      ["SvgRecord.texts", drawn, (s) => { delete s.svg[0].texts; }],
+      ["BlockRecord.marginCopies", plain, (s) => { s.blocks[0].marginCopies = -1; }],
+    ];
+    for (const [index, [field, from, damage]] of damaged.entries()) {
+      for (const extra of [{}, { sourceIdentity: { bySid: {}, inventory: { complete: true, omittedCount: 0, reason: null } } }]) {
+        const snapshot = structuredClone(from);
+        damage(snapshot);
+        const report = judge(snapshot, extra);
+        assert.deepEqual([report.verdict, report.findings], ["infrastructure", []], `case ${index}: ${field}`);
+        assert.ok(report.infrastructure.some((event) => event.kind === "checker-crashed" && event.detail.includes(field)), `case ${index}: ${field}: ${JSON.stringify(report.infrastructure)}`);
+      }
+    }
+  });
 });

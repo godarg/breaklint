@@ -151,8 +151,9 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
 
   const snapshot = input.snapshot;
   // Read before validation: a malformed entry is refused below, never dereferenced here.
-  const svgs = Array.isArray(snapshot.svg) ? snapshot.svg.filter((svg) => !!svg && typeof svg === "object") : [];
-  if (input.sourceIdentity && (!snapshot.source.complete || svgs.some(svg => svg.textTargetsCapped))) {
+  const svgs = Array.isArray(snapshot.svg) ? snapshot.svg.filter((svg) => Array.isArray(svg?.texts)) : [];
+  const source: Partial<Snapshot["source"]> = snapshot.source ?? {};
+  if (input.sourceIdentity && (!source.complete || svgs.some(svg => svg.textTargetsCapped))) {
     input.sourceIdentity = { bySid: {}, inventory: { complete: false, omittedCount: svgs.reduce((n, svg) => n + (svg.textTargetsCapped ? Math.max(1, svg.textTargetCount - svg.texts.length) : 0), 0), reason: "identity/target-enumeration-incomplete" } };
   }
 
@@ -396,15 +397,15 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
       inputIdentity: snapshot.meta?.inputIdentity ?? null,
       ...(config.locale !== undefined ? { locale: documentLocale } : {}),
       sourceBinding: {
-        input: snapshot.source.input ?? {
+        input: source.input ?? {
           identityStatus: "unknown", rawBytesSha256: null, byteLength: null, encoding: null, complete: false,
         },
-        provenance: snapshot.source.provenance ?? {
+        provenance: source.provenance ?? {
           binding: "unavailable", copyIntegrity: "unavailable", sourceRole: "unknown",
           producerId: null, receiptHash: null,
           diagnostics: ["snapshot did not carry source provenance"],
         },
-        files: snapshot.source.files ?? [],
+        files: source.files ?? [],
       },
       verdict,
       exitReason: declines.length > 0 && verdict === "insufficient-coverage" ? declines[0]!.reason
@@ -594,14 +595,20 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
   const meta = snapshot.meta as unknown;
   // Every stamp has `meta`; one that lost it is damaged, whatever its stamp demands inside.
   if (!record(meta)) missing.add("Snapshot.meta");
+  if (!record(snapshot.source)) missing.add("Snapshot.source");
   const layoutSource = record(meta) ? meta.layoutSource : undefined;
   if ((snapshot.schemaVersion >= 9 || layoutSource !== undefined) && !isLayoutSource(layoutSource)) missing.add("SnapshotMeta.layoutSource");
   // Optional (Snapshot 9): absent is "not compared" and claims nothing; present, its numbers add up.
   if (snapshot.textComparison !== undefined && textComparisonIssue(snapshot.textComparison) !== null) missing.add("Snapshot.textComparison");
+  // A record on a page that is not listed was measured on a page nobody accounts for: the page rules
+  // never see it, and a snapshot that lost its pages passed as clean.
+  const pageNumbers = new Set<unknown>(snapshot.pages.map((page) => page.pageNumber));
+  if (pageNumbers.size !== snapshot.pages.length || ![...pageNumbers].every((n) => Number.isSafeInteger(n) && Number(n) >= 1)) missing.add("PageRecord.pageNumber");
   for (const block of snapshot.blocks ?? []) {
     const b = block as unknown as Record<string, unknown>;
+    if (!pageNumbers.has(b.page)) missing.add("BlockRecord.page");
     if (typeof b.display !== "string" || b.display === "") missing.add("BlockRecord.display");
-    if (!Number.isSafeInteger(b.marginCopies)) missing.add("BlockRecord.marginCopies");
+    if (!Number.isSafeInteger(b.marginCopies) || Number(b.marginCopies) < 0) missing.add("BlockRecord.marginCopies");
     if (typeof b.float !== "string" || b.float === "") missing.add("BlockRecord.float");
     if (typeof b.position !== "string" || b.position === "") missing.add("BlockRecord.position");
     if (typeof b.boundaryHyphen !== "boolean") missing.add("BlockRecord.boundaryHyphen");
@@ -628,9 +635,11 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
     if (l.outOfFlow !== undefined && typeof l.outOfFlow !== "boolean") missing.add("TextLine.outOfFlow");
     if (l.clipped !== undefined && typeof l.clipped !== "boolean") missing.add("TextLine.clipped");
   }
-  // Optional (Snapshot 8): absent is none; present, a boolean.
   for (const svg of Array.isArray(snapshot.svg) ? snapshot.svg : []) {
     const v = svg as unknown as Record<string, unknown>;
+    if (!pageNumbers.has(v.page)) missing.add("SvgRecord.page");
+    if (!Array.isArray(v.texts) || !v.texts.every(record)) missing.add("SvgRecord.texts");
+    // Optional (Snapshot 8): absent is none; present, a boolean.
     if (v.outOfFlowAncestor !== undefined && typeof v.outOfFlowAncestor !== "boolean") missing.add("SvgRecord.outOfFlowAncestor");
     if (v.clipped !== undefined && typeof v.clipped !== "boolean") missing.add("SvgRecord.clipped");
     // Optional (Snapshot 9): absent is unknown; null says that nothing clips the SVG.
