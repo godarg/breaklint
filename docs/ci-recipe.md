@@ -1,8 +1,8 @@
 # breaklint as a CI gate in GitHub Actions
 
-The composite Action in `action.yml` checks print HTML on every pull request; a workflow to copy follows.
+The composite Action in `action.yml` checks print HTML on every pull request; copy the workflow.
 
-What the Action does, in one run:
+In one run it:
 
 1. installs breaklint at the version its own ref pins, with the renderer peers
    `puppeteer-core@25.16.0`, `pagedjs@0.4.3` and `pdfjs-dist@6.2.108`, into the runner's temporary
@@ -144,7 +144,8 @@ A report output is empty when no report was written. JSON is canonical ([reporti
 Each run records its files in `output-dir/.breaklint-action-manifest.json`, and the next run
 removes only those. A report file or `evidence/` without that record (0.12.0 kept none), or changed
 since, ends with exit 2: delete or move it. So does a document or config lying where the Action
-writes. When the setup fails, an earlier run's files move to `breaklint-previous/<name>.previous`.
+writes. When the setup fails, an earlier run's files move to `breaklint-previous/<name>.previous`
+if that place is free.
 
 ## Several documents
 

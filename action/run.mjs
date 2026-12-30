@@ -53,6 +53,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmdirSync,
   rmSync,
   statSync,
@@ -660,11 +661,26 @@ function sameObject(a, b) {
   return a.dev === b.dev && a.ino === b.ino;
 }
 
+/** The change time also tells a write that put the modification time back. */
+function sameState(a, b) {
+  return sameObject(a, b) && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
+}
+
+/** `output-dir` as this run first saw it, itself and not what it links to. */
+let root = null;
+
+/** False once another process has put something else in the place of `output-dir`. */
+function sameRoot(outputDir) {
+  const now = entryAt(outputDir);
+  root ??= now;
+  return now !== null && sameObject(now, root);
+}
+
 /**
  * Delete a file only while it is still the one that was inspected, in the directories it was
- * inspected in (`within`); false when it is not. The change time also tells a write that put the
- * modification time back. This narrows the time in which another process can put its own file there
- * to the calls below. It does not close it: Node has no call that compares and deletes in one step.
+ * inspected in (`within`); false when it is not. This narrows the time in which another process can
+ * put its own file there to the calls below. It does not close it: Node has no call that compares
+ * and deletes in one step.
  */
 function removeInspected(path, seen, within = []) {
   for (const directory of within) {
@@ -673,7 +689,7 @@ function removeInspected(path, seen, within = []) {
   }
   const now = entryAt(path);
   if (now === null) return true;
-  if (seen === null || !sameObject(now, seen) || now.size !== seen.size || now.mtimeNs !== seen.mtimeNs || now.ctimeNs !== seen.ctimeNs) return false;
+  if (seen === null || !sameState(now, seen)) return false;
   unlinkSync(path);
   return true;
 }
@@ -742,15 +758,22 @@ function readManifest(outputDir) {
   return files ? { state: "read", files, record } : { state: "unreadable", files: new Map(), record };
 }
 
-function writeManifest(outputDir, files) {
-  const text = `${JSON.stringify({ format: MANIFEST_FORMAT, files: Object.fromEntries(files) }, null, 2)}\n`;
-  return createFile(join(outputDir, MANIFEST_FILE), text);
+function manifestText(files) {
+  return `${JSON.stringify({ format: MANIFEST_FORMAT, files: Object.fromEntries(files) }, null, 2)}\n`;
 }
 
+/** Through a temporary file, so that a run killed here leaves the old record or the new one, never none. */
 function replaceManifest(outputDir, seen, files) {
   const path = join(outputDir, MANIFEST_FILE);
-  if (!removeInspected(path, seen)) throw new Error(`${path} was changed by another process`);
-  return writeManifest(outputDir, files);
+  const next = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  createFile(next, manifestText(files));
+  const now = entryAt(path);
+  if (!sameRoot(outputDir) || now === null || !sameState(now, seen)) {
+    unlinkSync(next);
+    throw new Error(`${path} was changed by another process`);
+  }
+  renameSync(next, path);
+  return entryAt(path);
 }
 
 function appeared(path) {
@@ -814,11 +837,13 @@ function removeStaging() {
  * `breaklint-previous/` are not in the way of a run.
  */
 function inspectOutput(outputDir) {
+  if (!sameRoot(outputDir)) throw new Error(`${outputDir} was replaced by another process`);
+  const outermost = [{ path: outputDir, seen: root }];
   const { state, files, record } = readManifest(outputDir);
   const own = [];
   const directories = [];
   const foreign = state === "unreadable" ? [{ path: MANIFEST_FILE, why: "is not a record this Action can read" }] : [];
-  const visit = (path, within = []) => {
+  const visit = (path, within) => {
     const absolute = join(outputDir, path);
     const stat = entryAt(absolute);
     if (!stat) return;
@@ -837,7 +862,7 @@ function inspectOutput(outputDir) {
       foreign.push({ path, why });
     }
   };
-  for (const name of [...Object.values(REPORT_FILES), EVIDENCE_DIR, PREVIOUS_DIR]) visit(name);
+  for (const name of [...Object.values(REPORT_FILES), EVIDENCE_DIR, PREVIOUS_DIR]) visit(name, outermost);
   return { files, record, own, directories, foreign };
 }
 
@@ -893,7 +918,7 @@ function removeEarlierRun(outputDir) {
   own.forEach(remove);
   removeEmptyDirectories(outputDir, directories);
   // Last: an interrupted removal still finds its record.
-  remove({ path: MANIFEST_FILE, seen: record });
+  remove({ path: MANIFEST_FILE, seen: record, within: [{ path: outputDir, seen: root }] });
 }
 
 function removeEmptyDirectories(outputDir, directories) {
@@ -950,6 +975,8 @@ function moveInspected(outputDir, { path, seen, within, target }, files, keepRec
   const digest = files.get(path);
   const data = readFileSync(from);
   if (sha256(data) !== digest) return false;
+  // Again, now that the file was read: its new place may have become a link.
+  if (!sameRoot(outputDir) || !ensureRealDirectory(outputDir, dirname(target))) return false;
   try {
     createFile(join(outputDir, target), data, Number(seen.mode & 0o777n));
   } catch (error) {
@@ -1047,7 +1074,7 @@ export async function main() {
   removeStaging();
   if (!breaklintStarted) return;
   try {
-    writeManifest(outputDir, published);
+    createFile(join(outputDir, MANIFEST_FILE), manifestText(published));
   } catch (error) {
     // The verdict stands; only the next run's clean-up is affected.
     annotate(

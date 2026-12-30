@@ -873,6 +873,30 @@ require("node:module").syncBuiltinESMExports();
     assert.deepEqual(readdirSync(kept).sort(), ["doc-page-001.png", "doc-page-002.png"], "files outside output-dir were deleted through the link");
   });
 
+  it("deletes nothing through a link that replaced output-dir, and moves nothing through one that replaced breaklint-previous/", BASH_GLOBSTAR_REQUIRED, () => {
+    const swap = (path: string, kept: string) =>
+      `renameSync(${JSON.stringify(path)}, ${JSON.stringify(kept)}); fs.symlinkSync(${JSON.stringify(kept)}, ${JSON.stringify(path)});`;
+    for (const inputs of [{}, { "chrome-path": "/no/such/chrome" }]) {
+      const at = place();
+      assert.equal(run(at).status, 0);
+      const before = tree(at.out);
+      const kept = join(at.workspace, "kept");
+      const result = run(at, inputs, meanwhile("evidence/doc-page-002.png", 1, swap(at.out, kept)));
+      assert.equal(result.status, 2, result.stdout);
+      const after = tree(kept);
+      for (const path of Object.keys(before)) assert.equal(after[path], before[path], `${path} was changed or deleted through the link`);
+    }
+
+    const at = place();
+    assert.equal(run(at).status, 0);
+    const outside = join(at.workspace, "outside");
+    // breaklint.json is read a second time for its copy, when its place was already found free.
+    const result = run(at, { "chrome-path": "/no/such/chrome" }, meanwhile("/out/breaklint.json", 2, swap(join(at.out, PREVIOUS_DIR), outside)));
+    refused(result, 2, /are not from this run: [^:]*breaklint\.json/u);
+    assert.deepEqual(Object.keys(tree(outside)).filter((path) => !path.endsWith("/")), [], "a file was written outside output-dir");
+    assert.ok(existsSync(join(at.out, "breaklint.json")), "the original was deleted");
+  });
+
   it("moves no file aside that was replaced after it was inspected, and records only what it moved", () => {
     const at = place();
     earlier(at.out);
