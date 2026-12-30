@@ -590,6 +590,8 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
   // Required since Snapshot 9: without it nobody can say which engine's pages were judged. An
   // earlier stamp names Paged.js in `pagedjsVersion`, which `layoutSourceOf` reads.
   const meta = snapshot.meta as unknown;
+  // Every stamp has `meta`; one that lost it is damaged, whatever its stamp demands inside.
+  if (!record(meta)) missing.add("Snapshot.meta");
   const layoutSource = record(meta) ? meta.layoutSource : undefined;
   if ((snapshot.schemaVersion >= 9 || layoutSource !== undefined) && !isLayoutSource(layoutSource)) missing.add("SnapshotMeta.layoutSource");
   // Optional (Snapshot 9): absent is "not compared" and claims nothing; present, its numbers add up.
@@ -640,8 +642,12 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
     const p = page as unknown as Record<string, unknown>;
     if (p.direction !== undefined && p.direction !== "ltr" && p.direction !== "rtl") missing.add("PageRecord.direction");
     // Optional (Snapshot 9): absent, `net` decides; a break cause says only that its origin does not print.
-    const occupied = record(p.fill) ? p.fill.occupied : undefined;
-    if (occupied !== undefined && !(typeof occupied === "number" && Number.isFinite(occupied) && occupied >= 0)) missing.add("PageFill.occupied");
+    // `occupied` is `net` with some gaps closed, so it lies between `net` and the whole page. Shares are
+    // rounded to 0.01, and one such step is allowed; the rest keeps the sum from failing on binary fractions.
+    const fill = record(p.fill) ? p.fill : {};
+    const step = 0.01 + 1e-9;
+    if (fill.occupied !== undefined && !(typeof fill.occupied === "number" && typeof fill.net === "number"
+      && fill.occupied >= 0 && fill.occupied >= fill.net - step && fill.occupied <= 1 + step)) missing.add("PageFill.occupied");
     for (const cause of [p.incomingBreakCause, p.outgoingBreakCause]) {
       if (record(cause) && cause.originRendered !== undefined && cause.originRendered !== false) missing.add("BreakCause.originRendered");
     }

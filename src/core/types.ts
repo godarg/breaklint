@@ -268,7 +268,7 @@ export interface PageFill {
   net: number;
   /**
    * Like `net`, with the gaps that ordinary line spacing leaves between bands closed (Snapshot 9,
-   * optional). Absent: `net` decides.
+   * optional). Never below `net`. Absent: `net` decides.
    */
   occupied?: number;
   /** Diagnostic only: the naive area union reads 1.000 on every single page, even a bare one. */
@@ -621,7 +621,7 @@ export interface TextComparison {
     lost: number;
     /** Positioned or SVG text that was not found: a warning, never called lost. */
     missing: number;
-    /** The readers disagree, or the source changed between the two loads. */
+    /** The readers disagree, or the source changed between the two loads. Every such place is a passage in `unclear`. */
     unclear: number;
     /** Vertical writing, or a font without Unicode values. */
     unread: number;

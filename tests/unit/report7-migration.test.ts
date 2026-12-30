@@ -34,11 +34,19 @@ function judge(snapshot: Snapshot, notMeasured: Parameters<typeof runDocument>[0
 
 const corpusSnapshot = (name: string): Snapshot => structuredClone(loadCorpus().find((item) => item.name === name)!.snapshot);
 
-/** The shape 0.12.x wrote: the paginator in `meta.pagedjsVersion`, no Snapshot 9 field. */
-function asStoredSnapshot8(snapshot: Snapshot): Snapshot {
-  const old = structuredClone(snapshot);
+/** The inventories a stamp did not have yet: figures came with Snapshot 6, tables with Snapshot 7. */
+function withInventoriesOf(stamp: number, snapshot: Snapshot): Snapshot {
+  const copy = structuredClone(snapshot);
+  if (stamp < 6) delete copy.figureIndex;
+  if (stamp < 7) delete copy.tableIndex;
+  return copy;
+}
+
+/** The shape every earlier version wrote: the paginator in `meta.pagedjsVersion`, no Snapshot 9 field. */
+function asStoredSnapshot(stamp: number, snapshot: Snapshot): Snapshot {
+  const old = withInventoriesOf(stamp, snapshot);
   const { layoutSource, ...meta } = old.meta;
-  return { ...old, schemaVersion: 8, meta: { ...meta, pagedjsVersion: layoutSource.version } } as unknown as Snapshot;
+  return { ...old, schemaVersion: stamp, meta: { ...meta, pagedjsVersion: layoutSource.version } } as unknown as Snapshot;
 }
 
 describe("Report 7", () => {
@@ -87,16 +95,29 @@ describe("Snapshot 9", () => {
     assert.deepEqual([...READABLE_SNAPSHOT_SCHEMA_VERSIONS], [5, 6, 7, 8, 9]);
   });
 
-  it("a Snapshot 8 is judged like the Snapshot 9 it corresponds to", () => {
-    const corpus = loadCorpus();
-    assert.ok(corpus.length > 20, "premise: the corpus was read");
-    for (const { name, snapshot } of corpus) {
-      const now = judge(structuredClone(snapshot));
-      const then = judge(asStoredSnapshot8(snapshot));
-      assert.deepEqual(then, now, name);
-      assert.equal(now.infrastructure.length, 0, name);
-    }
-  });
+  for (const stamp of [5, 6, 7, 8]) {
+    it(`a Snapshot ${stamp} is judged like the Snapshot 9 it corresponds to`, () => {
+      const corpus = loadCorpus();
+      assert.ok(corpus.length > 20, "premise: the corpus was read");
+      for (const { name, snapshot } of corpus) {
+        const now = judge(withInventoriesOf(stamp, snapshot));
+        assert.deepEqual(judge(asStoredSnapshot(stamp, snapshot)), now, name);
+        assert.equal(now.infrastructure.length, 0, name);
+      }
+    });
+
+    it(`a damaged Snapshot ${stamp} is refused: no meta, or a layoutSource that names nothing`, () => {
+      const stored = asStoredSnapshot(stamp, corpusSnapshot("spaced-hyphen-clean-formula")) as any;
+      assert.equal(judge(stored).verdict, "clean", "premise: the complete snapshot is clean");
+      const broken: [field: string, meta: unknown][] = [["Snapshot.meta", undefined], ["Snapshot.meta", null], ["Snapshot.meta", []],
+        ["SnapshotMeta.layoutSource", { ...stored.meta, layoutSource: { engine: "prince", version: "16" } }]];
+      for (const [field, meta] of broken) {
+        const report = judge({ ...stored, meta });
+        assert.equal(report.verdict, "infrastructure", JSON.stringify(meta));
+        assert.ok(report.infrastructure.some((event) => event.kind === "checker-crashed" && event.detail.includes(field)), JSON.stringify(report.infrastructure));
+      }
+    });
+  }
 
   it("optional fields that are present and malformed are refused, not judged", () => {
     const base = corpusSnapshot("too-tall-trigger");
@@ -111,20 +132,39 @@ describe("Snapshot 9", () => {
       unclear: [{ sid: null, text: "12:04", characters: 4, before: null, pageBefore: null, pageAfter: null }], unclearTotal: 1,
       boxed: [], positioned: [], reference: { pages: 1, fontScale: 1 },
     };
+    const passage = comparison.lost[0]!;
+    const fact = { sid: "s2", nodeKey: "p:2", page: 1, pageBefore: null, cut: "box", characters: 5, missing: 5, text: "aside" };
     const none = { visible: 0, flow: 0, matched: 0, lost: 0, missing: 0, unclear: 0, unread: 0 };
     const unavailable: TextComparison = { ...comparison, status: "unavailable", reason: "no-pdf-reader", detail: "pdfjs-dist is not installed",
       characters: none, excluded: [], lost: [], lostTotal: 0, unclear: [], unclearTotal: 0, reference: null };
+    assert.equal(base.pages[0]!.fill.net, 0.66, "premise: the bounds of PageFill.occupied below");
     type Case = [field: string, from: Snapshot, set: (snapshot: any, value: unknown) => void, good: unknown[], bad: unknown[]];
     const cases: Case[] = [
       ["Snapshot.textComparison", base, (s, v) => { s.textComparison = v; },
-        [comparison, unavailable, { ...comparison, status: "complete", characters: { ...none, visible: 5, flow: 5, matched: 5 }, lost: [], lostTotal: 0, unclear: [], unclearTotal: 0 }],
+        [comparison, unavailable, { ...comparison, boxed: [fact], positioned: [{ ...fact, cut: null }] },
+          { ...comparison, lost: [{ ...passage, text: "\u{1F600}".repeat(80), before: "b".repeat(30) }] },
+          { ...comparison, status: "complete", characters: { ...none, visible: 5, flow: 5, matched: 5 }, lost: [], lostTotal: 0, unclear: [], unclearTotal: 0 }],
         [null, {}, { ...comparison, status: "complete" }, { ...comparison, characters: { ...comparison.characters, matched: 91 } }, { ...comparison, lostTotal: 2 },
           { ...comparison, lost: [], lostTotal: 0 }, { ...comparison, reason: "text-changed" }, { ...unavailable, reason: null }, { ...unavailable, reason: "tired" },
           { ...comparison, status: "unavailable", reason: "no-pdf-reader" }, { ...comparison, excluded: [{ reason: "bored", characters: 1 }] },
-          { ...comparison, positioned: [{}] }]],
+          { ...comparison, positioned: [{}] }, { ...comparison, positioned: [{ ...fact, missing: 6 }] }, { ...comparison, detail: 7 },
+          // A reason is compared as it stands: an array of one name is not that name, and nothing is called on it.
+          { ...comparison, excluded: [{ reason: ["generated"], characters: 1 }] }, { ...comparison, excluded: [{ reason: { toString: null }, characters: 1 }] },
+          { ...comparison, lost: [{ ...passage, characters: 0 }] }, { ...comparison, lost: [{ ...passage, text: "t".repeat(81) }] },
+          { ...comparison, lost: [{ ...passage, before: "b".repeat(31) }] },
+          // More in the flow than is visible; lost beyond the flow; missing inside it.
+          { ...comparison, characters: { ...comparison.characters, flow: 101 } }, { ...comparison, characters: { ...comparison.characters, flow: 5 } },
+          { ...comparison, characters: { ...comparison.characters, flow: 100, matched: 89, missing: 1 } },
+          // Unclear text is counted and listed: neither goes without the other.
+          { ...comparison, unclear: [], unclearTotal: 0 },
+          { ...comparison, status: "complete", characters: { ...comparison.characters, matched: 94, unclear: 0 } },
+          // Without a comparison there is nothing to count or list.
+          { ...unavailable, excluded: [{ reason: "generated", characters: 9 }] }, { ...unavailable, boxed: [fact] }, { ...unavailable, positioned: [fact] }]],
       ["SvgRecord.clipScreen", withSvg, (s, v) => { s.svg[0].clipScreen = v; }, [null, box, { ...box, width: 0 }], [false, {}, { ...box, height: -1 }]],
       ["SvgTextTarget.inkScreen", withSvg, (s, v) => { s.svg.find((svg: any) => svg.texts.length > 0).texts[0].inkScreen = v; }, [box], [null, { ...box, x: "0" }]],
-      ["PageFill.occupied", base, (s, v) => { s.pages[0].fill.occupied = v; }, [0, 0.4], [-0.1, "0.4", null]],
+      ["PageFill.occupied", base, (s, v) => { s.pages[0].fill.occupied = v; },
+        // `net` with some gaps closed: never below it, never more than the page. One step of rounding is allowed.
+        [0.65, 0.66, 0.9, 1, 1.01], [0.4, 0.64, 1.02, 2, -0.1, "0.7", null]],
       ["BreakCause.originRendered", base, (s, v) => { s.pages[0].incomingBreakCause.originRendered = v; }, [false], [true, null, 0]],
     ];
     for (const [field, from, set, good, bad] of cases) {
