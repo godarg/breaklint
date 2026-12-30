@@ -175,9 +175,9 @@ control. Check untrusted HTML in a container without network; see [SECURITY.md](
 
 - **Uncalibrated.** No threshold is backed by a labelled corpus of real documents.
 - **Paged.js 0.4.3 is the measured paginator.** Any other installed version ends with exit 3.
-- **Footnotes.** A document using Paged.js footnotes ends with exit 3.
-- **macOS and Linux.** Live runs do not work on Windows.
-- **Fonts must load.** A failed font stops the run instead of producing phantom findings.
+- **Footnotes.** Paged.js footnotes end with exit 3.
+- **Exit 0 does not prove the PDF is complete.** Paged.js 0.4.3 can drop text at a page break.
+- **Fonts must load.** A failed font stops the run.
 
 Not a PDF validator, visual diff or prose linter (see veraPDF, BackstopJS, vale). More
 limits: [known limits](https://github.com/godarg/breaklint/blob/v0.12.0/docs/known-limits.md).

@@ -428,3 +428,47 @@ A failure diagnostic can name the observed logical resource route and status. It
 directories and URL credentials, query strings and fragments; canonical resource provenance
 remains a separate record. This is not a universal anonymous-path promise for arbitrary authored
 filenames.
+
+## 0.12.1: losses a clean run can hide
+
+Measured on 2026-12-30 with the 0.12.0 rules, Paged.js 0.4.3 and Chrome 159 on macOS. "Lost" means
+text of the source that the printed PDF lacks.
+
+**Hyphenation at a page break.** 40 generated German reports (EU law text; four font sizes, four line
+heights, five fonts, three page sizes, left aligned and justified), each in these variants:
+
+| variant | reports that lost text | losses | characters |
+|---|---|---|---|
+| `hyphens: auto` | 14 | 21 | 640 |
+| `hyphens: manual`, `&shy;` at every position of the browser's own dictionary | 14 | 21 | 584 |
+| the same, `&shy;` only in words of 12 or more letters | 8 | 8 | 249 |
+| `hyphens: auto` and `&shy;` | 14 | 21 | 590 |
+| `hyphens: manual`, no `&shy;` | 0 | 0 | 0 |
+
+The table counts a Paged.js 0.4.3 print of each document outside breaklint. The CLI itself was run on
+the first two variants: in each, 13 of the 40 runs ended with exit 0 and a PDF that lacks the text,
+and one ended with exit 3 (`geometry-cross-check-failed`). With `hyphens: auto`,
+`layout/hyphen-across-page` reported 57 pages; 18 of the 20 pages with a loss were among them.
+
+Cause: `textBreak` (`src/chunker/layout.js` in Paged.js) looks for the first letter past the page
+edge by its bounding box. The box of the first letter after an inserted hyphen also covers the end
+of the line before, so the page is cut one letter too late ("Infor-mationen" becomes "Inform-" and
+"ationen"). If that letter no longer fits on the line, it wraps past the page end and prints nowhere:
+with `hyphens: auto` the start of the word goes with it, and `widows` can take a whole line. In the
+one report where it was tried, `hyphens: none` or `white-space: nowrap` on the boundary word brought
+the text back, in both variants.
+
+**Other cases, the CLI on one document each, all exit 0:** a 30-line highlighted `<pre>` (16 lines printed
+with `break-inside: avoid`, 15 without), a code manual with two lines missing and no hyphenation, a
+`<pre>` line past the paper edge, a fixed-height box with `overflow: hidden`, a canvas drawn by a
+script, a missing `/assets/app.css` and `/assets/app.js`, an existing JSON file read with `fetch()`,
+and a missing CSS background, mask, `content` image and SVG `<image>`. A table column that lies wholly
+beyond the paper edge does end with exit 4 (`env/content-not-printed`).
+
+**Word spacing.** On two of the reports, justified in a column of 230 px, 52 and 49 blocks were
+reported; at 640 px 2 and 6; left aligned none. So the advice promises a cure only for left
+alignment.
+
+**Table advice.** Paged.js rebuilds only the ancestors of the next row on the next page, so neither a
+`colgroup` nor the header row is there to set the widths. The figures are on the
+[rule page](../docs/rules/layout-table-column-drift.md).
