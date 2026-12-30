@@ -470,5 +470,24 @@ reported; at 640 px 2 and 6; left aligned none. So the advice promises a cure on
 alignment.
 
 **Table advice.** Paged.js rebuilds only the ancestors of the next row on the next page, so neither a
-`colgroup` nor the header row is there to set the widths. The figures are on the
-[rule page](../docs/rules/layout-table-column-drift.md).
+`colgroup` nor the header row is there to set the widths. Four plain tables were run, not three: on
+the parts list as first written, every variant with widths split a row across pages, the check
+declined all fragments (`env/table-structure-unsupported`) and the finding vanished unmeasured. The
+published parts figures come from the same list with `tr { break-inside: avoid; }`. The first
+wording (`th:nth-child(n), td:nth-child(n)` with `table-layout: fixed`) was withdrawn before release:
+the first row on a page sets a fixed layout, and in a row with `colspan` the column number hits the
+wrong cell.
+
+| `colspan` table | no change | withdrawn wording | the same, `auto` layout | published advice |
+|---|---|---|---|---|
+| totals open page 2, 22 items | 265 px | 489 px | 485 px | 0 |
+| the same, 23 items | 273 px | 489 px | 465 px | 0 |
+| a subtotal after each item | 12 px | declined, cells overprinted | 0 | 0 |
+| a group row before each item | 11 px | declined | 0 | 0 |
+| grouped header | 12 px | 325 px, cells overprinted | 0 | 0 |
+| German offer, `colspan` 2, 3 and 4 | 39 px | 0 | not run | 0 |
+| the same, grouped header | 39 px | 166 px, cells overprinted | not run | 0 |
+
+Every run ended with exit 0. The price of the `auto` layout: on a plain table with one text wider than
+its column, 51 px of drift remained (116 px before, 0 with `table-layout: fixed`, where the text
+leaves its cell). That remainder is reported; an overprinted, declined table is not.

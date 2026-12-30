@@ -584,17 +584,24 @@ describe("rule registry", () => {
   });
 
   /**
-   * Measured with the CLI on three tables (2026-12-30). A `colgroup`, which this advice recommended
-   * until 0.12.1, and widths on `th` alone raised the drift on each (11 to 118 px, 30 to 50 px, 18
-   * to 158 px): Paged.js 0.4.3 rebuilds only the ancestors of the next row on the next page, so neither
-   * the `colgroup` nor the header is there. The same widths on every `th` and `td` left no drift, and
-   * `display: table-header-group` changed neither table finding.
+   * Measured with the CLI (2026-12-30). A `colgroup`, which this advice recommended until 0.12.1, and
+   * widths on `th` alone raised the drift on three tables: Paged.js 0.4.3 rebuilds only the ancestors
+   * of the next row on the next page, so neither the `colgroup` nor the header is there. Widths by
+   * column number with `table-layout: fixed` left no drift there, but where a row with a `colspan`
+   * cell comes first on a page they printed cells on top of each other, and the check, declined,
+   * reported nothing. So the advice leaves such rows out, warns of the fixed layout and says how to
+   * tell a repaired table from one that is no longer measured. A `display: table-header-group`
+   * changed neither table finding.
    */
-  it("the table advice proposes widths on th and td, not a colgroup or table-header-group", () => {
-    const advice = RULES_BY_ID.get("layout/table-column-drift")!.remediation!.advice;
-    assert.match(advice, /'table-layout: fixed'/u);
-    assert.match(advice, /both the 'th' and the 'td'/u);
+  it("the table advice proposes widths that survive colspan rows, and no colgroup or table-header-group", () => {
+    const { advice } = RULES_BY_ID.get("layout/table-column-drift")!.remediation!;
+    const selectors = advice.match(/'[^']*:nth-child\([^']*\{[^']*'/gu) ?? [];
+    assert.ok(selectors.length > 0, "the advice shows no column selector; this guard has lost its subject");
+    for (const selector of selectors) assert.match(selector, /^'tr:not\(:has\(> \[colspan\]\)\) > :nth-child/u, "a column selector also matches rows with a colspan cell");
+    assert.match(advice, /spanning cell the sum of its columns/u);
+    assert.match(advice, /Do not add 'table-layout: fixed' to a table with 'colspan' cells/u);
     assert.match(advice, /Do not rely on a 'colgroup'/u);
+    assert.match(advice, /no longer measured.*'Declined candidates'.*'documents\[\]\.notMeasured'/u);
     const header = RULES_BY_ID.get("layout/table-header-not-repeated")!.remediation!.advice;
     assert.match(header, /'display: table-header-group' does not change that/u);
   });
