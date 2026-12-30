@@ -85,13 +85,98 @@ export function captureBoundedSourceFile(root: string, relativePath: string, max
   } finally { closeSync(fd); }
 }
 
+interface TextPosition {
+  utf16: number;
+  byte: number;
+  line: number;
+  column: number;
+  previousWasCr: boolean;
+}
+
+/** Moves over one codepoint. A lone surrogate is one, and counts the 3 bytes of the U+FFFD it is encoded as. */
+function step(text: string, at: TextPosition): void {
+  const codePoint = text.codePointAt(at.utf16)!;
+  at.utf16 += codePoint > 0xffff ? 2 : 1;
+  at.byte += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
+  if (codePoint === 0x0a) {
+    if (!at.previousWasCr) { at.line += 1; at.column = 1; }
+    at.previousWasCr = false;
+  } else if (codePoint === 0x0d) { at.line += 1; at.column = 1; at.previousWasCr = true; }
+  else { at.column += 1; at.previousWasCr = false; }
+}
+
+/** One known position per this many UTF-16 units: a lookup walks at most that far, plus one unit. */
+const CHECKPOINT_UNITS = 1_024;
+
+/**
+ * Known positions of one text. Columns of numbers, because a source may be as large as
+ * `MAX_RESOURCE_BYTES`; every 1,024 units rather than every line, because a minified file is one line.
+ */
+interface TextIndex {
+  text: string;
+  utf16: Float64Array;
+  byte: Float64Array;
+  line: Float64Array;
+  column: Float64Array;
+  previousWasCr: Uint8Array;
+  byteLength: number;
+}
+
+function buildTextIndex(text: string): TextIndex {
+  const checkpoints = Math.floor(text.length / CHECKPOINT_UNITS) + 1;
+  const index: TextIndex = {
+    text,
+    utf16: new Float64Array(checkpoints), byte: new Float64Array(checkpoints),
+    line: new Float64Array(checkpoints), column: new Float64Array(checkpoints),
+    previousWasCr: new Uint8Array(checkpoints), byteLength: 0,
+  };
+  const at: TextPosition = { utf16: 0, byte: 0, line: 1, column: 1, previousWasCr: false };
+  for (let n = 0; n < checkpoints; n++) {
+    // One unit later where a surrogate pair lies across the mark.
+    while (at.utf16 < n * CHECKPOINT_UNITS) step(text, at);
+    index.utf16[n] = at.utf16; index.byte[n] = at.byte;
+    index.line[n] = at.line; index.column[n] = at.column;
+    index.previousWasCr[n] = at.previousWasCr ? 1 : 0;
+  }
+  while (at.utf16 < text.length) step(text, at);
+  index.byteLength = at.byte;
+  return index;
+}
+
+/** The last texts asked about, newest first. More than one, because a producer alternates between sources. */
+const MAX_CACHED_INDEXES = 4;
+const cachedIndexes: TextIndex[] = [];
+
+function textIndex(text: string): TextIndex {
+  const found = cachedIndexes.findIndex((entry) => entry.text === text);
+  if (found === 0) return cachedIndexes[0]!;
+  const index = found > 0 ? cachedIndexes.splice(found, 1)[0]! : buildTextIndex(text);
+  cachedIndexes.unshift(index);
+  if (cachedIndexes.length > MAX_CACHED_INDEXES) cachedIndexes.pop();
+  return index;
+}
+
+/** The last checkpoint at or before `offset`, counted in the unit of `offsets`. */
+function checkpointBefore(index: TextIndex, offsets: Float64Array, offset: number): TextPosition {
+  let low = 0; let high = offsets.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (offsets[middle]! <= offset) low = middle; else high = middle - 1;
+  }
+  return {
+    utf16: index.utf16[low]!, byte: index.byte[low]!, line: index.line[low]!, column: index.column[low]!,
+    previousWasCr: index.previousWasCr[low] === 1,
+  };
+}
+
 /** Converts a parse5 UTF-16 text offset into the matching raw UTF-8 byte offset. */
 export function utf16OffsetToUtf8Byte(text: string, utf16Offset: number): number {
   if (!Number.isSafeInteger(utf16Offset) || utf16Offset < 0 || utf16Offset > text.length) throw new RangeError("invalid UTF-16 offset");
-  if (utf16Offset > 0 && utf16Offset < text.length && /[\uD800-\uDBFF]/u.test(text[utf16Offset - 1]!) && /[\uDC00-\uDFFF]/u.test(text[utf16Offset]!)) {
-    throw new RangeError("UTF-16 offset splits a surrogate pair");
-  }
-  return Buffer.byteLength(text.slice(0, utf16Offset), "utf8");
+  const index = textIndex(text);
+  const at = checkpointBefore(index, index.utf16, utf16Offset);
+  while (at.utf16 < utf16Offset) step(text, at);
+  if (at.utf16 !== utf16Offset) throw new RangeError("UTF-16 offset splits a surrogate pair");
+  return at.byte;
 }
 
 export interface SourceCoordinate {
@@ -102,19 +187,11 @@ export interface SourceCoordinate {
 
 /** 1-based Unicode-codepoint positions. CRLF is a single newline and a UTF-8 BOM is a codepoint. */
 export function coordinateAtUtf8Byte(text: string, byteOffset: number): SourceCoordinate {
-  if (!Number.isSafeInteger(byteOffset) || byteOffset < 0 || byteOffset > Buffer.byteLength(text, "utf8")) throw new RangeError("invalid byte offset");
-  let seen = 0; let line = 1; let column = 1; let previousWasCr = false;
-  for (const codePoint of text) {
-    if (seen === byteOffset) return { byteOffset, line, column };
-    const length = Buffer.byteLength(codePoint, "utf8");
-    if (seen + length > byteOffset) throw new RangeError("byte offset splits a UTF-8 codepoint");
-    seen += length;
-    if (codePoint === "\n") {
-      if (!previousWasCr) { line += 1; column = 1; }
-      previousWasCr = false;
-    } else if (codePoint === "\r") { line += 1; column = 1; previousWasCr = true; }
-    else { column += 1; previousWasCr = false; }
-  }
-  if (seen !== byteOffset) throw new RangeError("byte offset is outside text");
-  return { byteOffset, line, column };
+  if (!Number.isSafeInteger(byteOffset) || byteOffset < 0) throw new RangeError("invalid byte offset");
+  const index = textIndex(text);
+  if (byteOffset > index.byteLength) throw new RangeError("invalid byte offset");
+  const at = checkpointBefore(index, index.byte, byteOffset);
+  while (at.byte < byteOffset) step(text, at);
+  if (at.byte !== byteOffset) throw new RangeError("byte offset splits a UTF-8 codepoint");
+  return { byteOffset, line: at.line, column: at.column };
 }
