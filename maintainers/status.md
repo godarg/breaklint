@@ -17,6 +17,12 @@ The advice of `type/excessive-word-spacing`, `layout/hyphen-across-page`,
 2026-12-30 (`maintainers/limitations-history.md`): text lost at hyphenated page breaks, and the
 effect of `colgroup`, cell widths and `table-layout: fixed` on column drift.
 
+The report surfaces passed delegated AI sight review in ledger round 13 (2026-12-30): four fresh
+`claude-opus-5-6` sessions passed all 32 cells with 270 verified native image reads (0 blocker,
+0 high, 10 medium, 30 low). Second opinions from `gpt-6.3-astra` (54 images) and
+`gemini-4-neon-high` (52 images) found no blocker or high either. This is delegated AI local-image
+evidence on macOS arm64, not a human review and not an Ubuntu visual review.
+
 What a clean run still cannot exclude is the first section of `docs/known-limits.md`: text Paged.js
 0.4.3 drops at a page break leaves no box outside a page, so `env/content-not-printed` does not see
 it. Resources a run never read are not protected from `--out`.
