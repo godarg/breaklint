@@ -161,7 +161,10 @@ function documentReport(report: Rec): void {
     array(report.evaluations, "evaluations").forEach((evaluation, index) => documentEvaluation(evaluation, `evaluations[${index}]`));
   } else {
     if (report.evaluations !== undefined) throw new ShapeError("evaluations: since Report 6 evaluations stand only in documents[].evaluations");
-    array(record(report.summary, "summary").exitReasons, "summary.exitReasons").forEach((item, index) => {
+    const reasons = array(record(report.summary, "summary").exitReasons, "summary.exitReasons");
+    // Every writer names at least one cause for an exit code other than 0; without one the report was cut.
+    if (reasons.length === 0 && report.runVerdict !== "clean") fail("summary.exitReasons", `names no cause for the verdict ${JSON.stringify(report.runVerdict)}`);
+    reasons.forEach((item, index) => {
       const path = `summary.exitReasons[${index}]`;
       const reason = record(item, path);
       for (const key of ["code", "detail", "hint"]) text(reason[key], `${path}.${key}`);
