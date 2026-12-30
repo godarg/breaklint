@@ -15,7 +15,7 @@
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -90,6 +90,60 @@ describe("--out never replaces what the run reads", () => {
     assertRefused(join(dir, "docs"), ["--format", "json", "--out", "../breaklint.config.json", "in.html"], message, discovered, config);
     assertRefused(dir, ["--config", "print.json", "--format", "json", "--out", "./print.json", "docs/in.html"], message, named, config);
     assertRefused(dir, ["--demo", "--format", "json", "--out", "breaklint.config.json"], message, discovered, config);
+  });
+});
+
+describe("--out through a directory that does not exist yet and ..", () => {
+  // Such a path named nothing while it was checked, and the user's file once the writer had created
+  // the directory.
+  it("is refused when it comes back to a document, the configuration, an input report or an HTML file", () => {
+    const dir = caseDir();
+    const config = '{"failOn":"warn"}\n', report = readFileSync(REPORT, "utf8");
+    const files: Record<string, string> = { "in.html": DOCUMENT, "in2.html": DOCUMENT, "breaklint.config.json": config, "r.json": report };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    mkdirSync(join(dir, "a/b"), { recursive: true });
+    symlinkSync("a/b", join(dir, "link"));
+    writeFileSync(join(dir, "a/other.html"), DOCUMENT);
+    const input = /--out would overwrite an input/u, html = /not a breaklint report/u;
+    const check = ["--format", "json", "in.html"], demo = ["--demo", "--format", "json"];
+    for (const [args, out, message, survivor] of [
+      [check, "new/../in.html", input, "in.html"],
+      [check, join(dir, "new/deep/../../in.html"), input, "in.html"],
+      [check, "new/../in2.html", html, "in2.html"],
+      // The file system leaves `link` upwards from where it points.
+      [demo, "new/../link/../other.html", html, "a/other.html"],
+      [demo, "new/../breaklint.config.json", input, "breaklint.config.json"],
+      [["context", "r.json"], "new/../r.json", input, "r.json"],
+      [["render", REPORT, "--format", "html"], "new/../in.html", html, "in.html"],
+    ] as [string[], string, RegExp, string][]) {
+      assertRefused(dir, [...args, "--out", out], message, join(dir, survivor), files[survivor] ?? DOCUMENT);
+      assert.equal(existsSync(join(dir, "new")), false, `${out}: a refusal created a directory`);
+    }
+  });
+
+  it("writes the file it names, and fails where a file or a dangling link is no directory", () => {
+    const dir = caseDir();
+    const target = join(dir, "in.html");
+    writeFileSync(target, DOCUMENT);
+    symlinkSync("nowhere", join(dir, "dangling"));
+    const args = ["--demo", "--format", "json", "--out"];
+    const run = cli(dir, [...args, "new/../report.json"]);
+    assert.equal(run.code, DEMO_EXIT, run.stderr);
+    JSON.parse(readFileSync(join(dir, "report.json"), "utf8"));
+    for (const out of ["dangling/../in.html", "dangling/../other.json", "report.json/../other.json"]) {
+      const failed = cli(dir, [...args, out]);
+      assert.equal(failed.code, 3, `${out}: ${failed.stderr}`);
+      assert.match(failed.stderr, /^breaklint: the report could not be written: E[A-Z]+/u);
+      assert.equal(readFileSync(target, "utf8"), DOCUMENT, out);
+    }
+    // macOS resolves `file/..` and refuses the HTML file (2); Linux does not and cannot write (3).
+    assert.ok([2, 3].includes(cli(dir, [...args, "report.json/../in.html"]).code ?? -1));
+    assert.equal(readFileSync(target, "utf8"), DOCUMENT);
+    // A link that points nowhere yet stays a link, whatever path leads to it.
+    symlinkSync("today.json", join(dir, "latest.json"));
+    assert.equal(cli(dir, [...args, "new/../latest.json"]).code, DEMO_EXIT);
+    assert.ok(lstatSync(join(dir, "latest.json")).isSymbolicLink(), "the link was replaced by the report");
+    JSON.parse(readFileSync(join(dir, "today.json"), "utf8"));
   });
 });
 
@@ -194,6 +248,39 @@ describe("--out keeps writing where it always wrote", () => {
 
   // root may write anywhere, so the permission cases prove nothing there.
   const skip = process.getuid?.() === 0 || process.platform === "win32";
+  it("an updated report keeps its permissions, whatever the umask", { skip }, () => {
+    const dir = caseDir();
+    const target = join(dir, "report.json");
+    writeFileSync(target, "{}\n");
+    chmodSync(target, 0o666);
+    const run = cli(dir, ["--demo", "--format", "json", "--out", "report.json"]);
+    assert.equal(run.code, DEMO_EXIT, run.stderr);
+    assert.match(readFileSync(target, "utf8"), /"schemaVersion"/u);
+    assert.equal(statSync(target).mode & 0o777, 0o666);
+  });
+
+  it("a file name as long as the file system allows", () => {
+    const dir = caseDir();
+    const name = `${"a".repeat(250)}.json`;
+    const run = cli(dir, ["--demo", "--format", "json", "--out", name]);
+    assert.equal(run.code, DEMO_EXIT, run.stderr);
+    JSON.parse(readFileSync(join(dir, name), "utf8"));
+  });
+
+  it("an HTML file that cannot be read is refused in one sentence, not with a stack trace", { skip }, () => {
+    const dir = caseDir();
+    const target = join(dir, "locked.html");
+    writeFileSync(target, DOCUMENT);
+    for (const args of [["--demo"], ["render", REPORT]]) {
+      chmodSync(target, 0o200);
+      const run = cli(dir, [...args, "--format", "html", "--out", "locked.html"]);
+      chmodSync(target, 0o644);
+      assert.equal(run.code, 2, run.stderr);
+      assert.match(run.stderr, /^breaklint: --out names an existing HTML file that cannot be read \(EACCES\).*Choose a different file\.\n$/u);
+      assert.equal(readFileSync(target, "utf8"), DOCUMENT);
+    }
+  });
+
   it("an existing file in a directory that takes no new files is still written", { skip }, () => {
     const dir = caseDir();
     mkdirSync(join(dir, "locked"));

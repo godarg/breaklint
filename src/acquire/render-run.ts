@@ -112,9 +112,10 @@ export interface RenderResult {
   fatal: { message: string; exitCode: 2 | 3 } | null;
   environment: RenderEnvironment | null;
   /**
-   * Absolute path of every local file the documents refer to and acquisition looked for, whether it
-   * was read, refused or absent, and whatever became of the run. Empty for captured inputs, whose
-   * paths are logical. The CLI keeps `--out` away from them.
+   * Absolute path of every local file that a document or stylesheet the run read refers to, whether
+   * that file was itself read, refused, outside the document root or absent. A document or
+   * stylesheet the run did not get to read adds nothing. Empty for captured inputs, whose paths are
+   * logical. The CLI keeps `--out` away from them.
    */
   localResources: readonly string[];
 }
@@ -484,6 +485,24 @@ function resolveLocalReference(realRoot: string, raw: string, from: string): { r
   return { real: candidate, route: `/${lexicalRel.split(sep).join("/")}` };
 }
 
+/**
+ * Every file a reference can mean to its author, for `--out` to keep away from. Wider than
+ * `resolveLocalReference()`, which decides what is served: a file outside the root, a
+ * percent-encoded name and a `file:` URL are not read, and still are the user's files.
+ */
+function filesNamedBy(realRoot: string, raw: string, from: string): string[] {
+  const ref = raw.trim().split(/[?#]/u, 1)[0] ?? "";
+  if (/^file:/iu.test(ref)) {
+    try { return [fileURLToPath(ref)]; } catch { return []; }
+  }
+  if (!localReference(ref)) return [];
+  const names = [ref];
+  try { names.push(decodeURIComponent(ref)); } catch { /* a bare % is part of the name */ }
+  return names.flatMap((name) => name.startsWith("/")
+    ? [resolve(realRoot, `.${name}`), resolve(name)]
+    : [resolve(dirname(from), name)]);
+}
+
 type ParsedNode = DefaultTreeAdapterMap["node"];
 type ParsedElement = DefaultTreeAdapterMap["element"];
 
@@ -657,6 +676,12 @@ function discoverLocalAssetClosure(
   const visitedCss = new Set<string>();
   const sized = new Set<string>();
   let totalBytes = 0;
+  // All references of one file, then their reads: a read that throws ends the discovery, and the
+  // files named after it are the user's all the same.
+  const addAll = (references: readonly HtmlResourceReference[], from: string): void => {
+    for (const { raw } of references) for (const path of filesNamedBy(root, raw, from)) onReference(path);
+    for (const reference of references) add(reference, from);
+  };
   const add = (reference: HtmlResourceReference, from: string): void => {
     const { raw, requiredStylesheet } = reference;
     const resolved = resolveLocalReference(root, raw, from);
@@ -666,8 +691,6 @@ function discoverLocalAssetClosure(
       }
       return;
     }
-    // Before the read, so that a file the read refuses is named too.
-    onReference(resolved.real);
     let captured = [...assets.values()].find((asset) => asset.real === resolved.real);
     if (!sized.has(resolved.real)) {
       let bytes: Buffer;
@@ -711,13 +734,13 @@ function discoverLocalAssetClosure(
     visitedCss.add(resolved.real);
     const css = captured.text;
     if (css === null) return;
-    for (const ref of cssReferences(css)) add({ raw: ref, requiredStylesheet: false, deploymentRequiredRole: null }, resolved.real);
+    addAll(cssReferences(css).map((ref) => ({ raw: ref, requiredStylesheet: false, deploymentRequiredRole: null })), resolved.real);
   };
   // `root` is canonical (macOS commonly exposes both /var and /private/var). Resolve the
   // document base beneath that same root so an alias does not look like an escape, while asset
   // components themselves remain lexical until the bounded reader validates them.
   const documentBase = join(root, basename(resolve(file)));
-  for (const reference of htmlResourceReferences(html)) add(reference, documentBase);
+  addAll(htmlResourceReferences(html), documentBase);
   return { assets, externalDeploymentRequiredRoutes };
 }
 

@@ -19,7 +19,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { resolveBrowser, resolvePackageRoot } from "../../src/acquire/browser.ts";
 
@@ -102,6 +102,7 @@ describe("the CLI evidence directory, live", () => {
       "logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="navy"/></svg>\n',
       // Named by the document, never requested by the browser: read all the same.
       "logo-2x.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="navy"/></svg>\n',
+      "my logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"/>\n',
       "unrelated.css": "body { color: red; }\n",
     };
     for (const [name, text] of Object.entries(files)) writeFileSync(join(cwd, name), text);
@@ -109,14 +110,23 @@ describe("the CLI evidence directory, live", () => {
     writeFileSync(join(cwd, "doc.html"), DOCUMENT
       .replace("</head>", '<link rel="stylesheet" href="style.css"><script src="print.js"></script></head>')
       .replace("</body>", '<img src="logo.svg" srcset="logo.svg 1x, logo-2x.svg 9x" width="40" height="40" alt=""></body>'));
-    writeFileSync(join(cwd, "broken.html"), DOCUMENT.replace("</head>", '<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="missing.css"></head>'));
+    // A stylesheet that is missing or outside the folder of the document ends the run (exit 3), and
+    // the report is written all the same. Files the run then did not read are the user's too.
+    const broken = (name: string, hrefs: string[]) => writeFileSync(join(cwd, name), DOCUMENT.replace("</head>", `${hrefs.map((href) => `<link rel="stylesheet" href="${href}">`).join("")}</head>`));
+    mkdirSync(join(cwd, "sub"));
+    broken("broken.html", ["missing.css", "style.css"]);
+    broken("sub/outside.html", ["../style.css"]);
+    broken("file-url.html", ["missing.css", pathToFileURL(join(cwd, "style.css")).href]);
+    writeFileSync(join(cwd, "encoded.html"), DOCUMENT.replace("</body>", '<img src="my%20logo.svg" width="40" height="40" alt=""></body>'));
     const check = (out: string, doc = "doc.html") => spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--no-evidence-binding", "--format", "json", "--out", out, doc], {
       cwd, encoding: "utf8", timeout: 300_000,
     });
-    // The last case cannot be measured (exit 3) and would still write its report.
-    for (const [out, doc] of [["style.css"], ["base.css"], ["print.js"], ["logo.svg"], ["logo-2x.svg"], ["hard.json"], ["style.css", "broken.html"]] as const) {
+    for (const [out, doc] of [
+      ["style.css"], ["base.css"], ["print.js"], ["logo.svg"], ["logo-2x.svg"], ["hard.json"], ["new/../style.css"],
+      ["style.css", "broken.html"], ["style.css", "sub/outside.html"], ["style.css", "file-url.html"], ["my logo.svg", "encoded.html"],
+    ] as const) {
       const run = check(out, doc);
-      const file = out === "hard.json" ? "style.css" : out;
+      const file = out === "hard.json" || out === "new/../style.css" ? "style.css" : out;
       assert.equal(readFileSync(join(cwd, file), "utf8"), files[file], `--out ${out} replaced a file the document uses`);
       assert.equal(run.status, 2, `--out ${out}: ${run.stdout}${run.stderr}`);
       assert.match(run.stderr, /--out would overwrite an input \(a file the document uses, /u);

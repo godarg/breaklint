@@ -24,9 +24,11 @@ export function loadConfigFile(path: string | undefined, cwd: string = process.c
   // up from the link's target. `shownPath` keeps the caller's spelling unless that names another
   // file, so the record names the file actually read. A relative path is joined to `cwd` by
   // concatenation, not `resolve()`, which would normalise that `..` lexically first.
-  const candidate = path === undefined ? discoverConfigFile(cwd) : shownPath(isAbsolute(path) ? path : `${cwd}${sep}${path}`);
+  const named = path === undefined || isAbsolute(path) ? path : `${cwd}${sep}${path}`;
+  // Asked of the spelling: `shownPath` resolves `absent/../x` to the `x` a writer would create.
+  if (named !== undefined && !existsSync(named)) throw new UsageError(`--config ${path}: file not found.`);
+  const candidate = named === undefined ? discoverConfigFile(cwd) : shownPath(named);
   if (candidate === null) return undefined;
-  if (path !== undefined && !existsSync(candidate)) throw new UsageError(`--config ${path}: file not found.`);
   const record = configFileRecord(candidate, path === undefined ? "discovered" : "cli", cwd);
   const label = path ?? record.path;
   let text: string;

@@ -1,5 +1,5 @@
-import { readdirSync, realpathSync, statSync, type Stats } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { lstatSync, readdirSync, realpathSync, statSync, type Stats } from "node:fs";
+import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
 
 /**
  * The absolute path an output is written to, resolved the way the file system resolves it.
@@ -13,9 +13,11 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
  * `realpathSync.native` is the operating system's realpath(3). The JavaScript `realpathSync` calls
  * `path.resolve()` first and so repeats the lexical normalisation this function exists to avoid.
  *
- * An existing path resolves completely (every symlink, `..` after it). An absent leaf resolves its
- * parent directory and keeps its own name; an absent parent is left to the file system, unchanged,
- * because no `..` in it is normalised anywhere. A dangling symlink at the leaf stays the link.
+ * An existing path resolves completely (every symlink, `..` after it). In any other path the
+ * directories that exist resolve the same way, and the absent ones are taken as the directories the
+ * writer creates: `new/../in.html` is `in.html`. Left unresolved, such a path names nothing while
+ * the check looks at it, and an input once the writer has created `new`. A dangling symlink at the
+ * leaf stays the link.
  */
 export function physicalPath(path: string): string {
   // Concatenated, not joined: `join` would normalise the `..` this function exists to keep.
@@ -23,13 +25,37 @@ export function physicalPath(path: string): string {
   try {
     return realpathSync.native(absolute);
   } catch {
-    // Absent leaf (or a dangling link): resolve where it would be created.
+    // Something in the path is absent: resolve what it will name once it is created.
   }
-  try {
-    return join(realpathSync.native(dirname(absolute)), basename(absolute));
-  } catch {
-    return absolute;
+  return pathOnceCreated(absolute) ?? absolute;
+}
+
+/**
+ * Null when creating directories cannot make the path exist: a file, a dangling link or an
+ * unreadable directory stands where a directory is needed. The write then fails on it as well.
+ */
+function pathOnceCreated(absolute: string): string | null {
+  const { root } = parse(absolute);
+  const parts = absolute.slice(root.length).split(sep === "/" ? "/" : /[\\/]/u).filter((part) => part !== "" && part !== ".");
+  let current = root;
+  for (const [index, part] of parts.entries()) {
+    if (part === "..") {
+      // `current` is a resolved directory or one still to be created, so its parent is lexical.
+      current = dirname(current);
+      continue;
+    }
+    const next = join(current, part);
+    const last = index === parts.length - 1;
+    try {
+      current = realpathSync.native(next);
+      if (!last && !statSync(current).isDirectory()) return null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return null;
+      if (!last && lstatSync(next, { throwIfNoEntry: false })) return null;
+      current = next;
+    }
   }
+  return current;
 }
 
 /**

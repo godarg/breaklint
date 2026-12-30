@@ -293,6 +293,11 @@ describe("C2/C3: an output never replaces an input, and a bundle directory start
     // A used directory reached through the link is refused, not written into.
     const used = run(["bundle", "report.json", "--out-dir", "link/.."], dir);
     assert.equal(used.status, 2, show(used));
+    // So is one reached through a directory that does not exist yet.
+    writeFileSync(join(dir, "elsewhere/report.html"), "mine");
+    const absent = run(["bundle", "report.json", "--out-dir", "absent/../elsewhere"], dir);
+    assert.equal(absent.status, 2, show(absent));
+    assert.equal(readFileSync(join(dir, "elsewhere/report.html"), "utf8"), "mine");
     assert.deepEqual(readFileSync(reportPath), original);
   });
 

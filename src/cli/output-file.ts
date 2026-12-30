@@ -7,9 +7,9 @@
 
 import { randomBytes } from "node:crypto";
 import {
-  accessSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
+  accessSync, closeSync, constants, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
 } from "node:fs";
-import { basename, dirname, extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 
 import { physicalPath, shownPath } from "../api/output-path.ts";
 import { UsageError } from "../config/resolve.ts";
@@ -57,7 +57,16 @@ export function assertOutputDestroysNothing(outFile: string, inputs: readonly Na
   const existing = statSync(destination);
   // A device cannot be replaced, and an empty file (`mktemp`, a shell redirect) holds nothing to lose.
   if (!existing.isFile() || existing.size === 0) return;
-  if (!isHtmlReport(readFileSync(destination, "utf8"))) {
+  let html: string;
+  try {
+    html = readFileSync(destination, "utf8");
+  } catch (error) {
+    throw new UsageError(
+      `--out names an existing HTML file that cannot be read (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}), ` +
+      `so breaklint cannot tell whether it is one of its reports: ${outFile}. It was not changed. Choose a different file.`,
+    );
+  }
+  if (!isHtmlReport(html)) {
     throw new UsageError(
       `--out names an existing HTML file that is not a breaklint report: ${outFile}. It was not changed. ` +
       "If it is the document to check, --out needs a file name of its own before it, such as --out report.json; " +
@@ -117,17 +126,25 @@ export function writeOutputFile(outFile: string, content: string): void {
   if (existing?.isDirectory()) {
     throw Object.assign(new Error(`--out names a directory: ${outFile}`), { code: "EISDIR" });
   }
-  if (existing ? !existing.isFile() : existsOnlyAsSpelled(outFile)) {
-    writeFileSync(existing ? destination : outFile, content);
+  // Where the target does not exist, a name may: a link that points nowhere yet, or a redirected
+  // /dev/stdout, which macOS resolves to a path under /dev/fd that is not there.
+  const direct = existing
+    ? (existing.isFile() ? undefined : destination)
+    : [outFile, destination].find((path) => lstatSync(path, { throwIfNoEntry: false }));
+  if (direct !== undefined) {
+    writeFileSync(direct, content);
     return;
   }
   // A rename replaces a write-protected file without asking; the protection is the user's word.
   if (existing) accessSync(destination, constants.W_OK);
   mkdirSync(dirname(destination), { recursive: true });
-  const temporary = join(dirname(destination), `.${basename(destination)}.${process.pid}-${randomBytes(6).toString("hex")}.breaklint-tmp`);
+  // Without the target's name: that name may already be as long as the file system allows.
+  const temporary = join(dirname(destination), `.breaklint-${randomBytes(6).toString("hex")}.tmp`);
   try {
     const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, existing ? existing.mode & 0o777 : 0o666);
     try {
+      // The umask reduced the mode above; an updated report keeps the one it had.
+      if (existing) fchmodSync(fd, existing.mode & 0o777);
       writeFileSync(fd, content, "utf8");
     } finally {
       closeSync(fd);
@@ -137,19 +154,6 @@ export function writeOutputFile(outFile: string, content: string): void {
     rmSync(temporary, { force: true });
     if (!existing || !NO_REPLACE.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
     writeFileSync(destination, content);
-  }
-}
-
-/**
- * For a target whose resolved path does not exist: a link that points nowhere yet, or a redirected
- * /dev/stdout, which macOS resolves to a path under /dev/fd that is not there.
- */
-function existsOnlyAsSpelled(outFile: string): boolean {
-  try {
-    lstatSync(outFile);
-    return true;
-  } catch {
-    return false;
   }
 }
 

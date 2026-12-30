@@ -85,7 +85,8 @@ describe("writeReportBundle({ overwrite: false }) writes only into a new or empt
     mkdirSync(outDir, { recursive: true });
     writeFileSync(join(outDir, "report.html"), own);
     symlinkSync(outDir, join(dir, "link"));
-    for (const target of [outDir, join(dir, "link"), join(outDir, "report.html")]) {
+    // The last one names the directory through one that does not exist yet.
+    for (const target of [outDir, join(dir, "link"), join(outDir, "report.html"), `${dir}/absent/../site`]) {
       assert.throws(() => writeReportBundle(documentFixture() as never, { outDir: target, overwrite: false }), (error: unknown) => {
         assert.ok(error instanceof TypeError, String(error));
         assert.match(error.message, /overwrite is false, but .* (?:is not empty|is not a directory)/u);
