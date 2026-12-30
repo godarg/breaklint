@@ -22,8 +22,8 @@ Detected by the paginator's own class, never by comparing characters. The hyphen
   soft hyphens, so a word split next to `ü` or `ß` is not reported.
 - A split inside an inline element (`<em>`, `<a>`, `<span>`) is reported on the block that holds
   it. An author's own `pagedjs_hyphen` class on an element without a cut word is not a finding.
-- The finding establishes a paginator-introduced word split, not its severity for a reader.
-  Inspect the neighbouring lines and pages before changing word wrapping.
+- **Text can be missing here.** Paged.js 0.4.3 cuts one letter too late in a hyphenated word. In 40
+  generated German reports with `hyphens: auto`, 57 pages had this finding; 18 of them lost text.
 
 ## Model panel
 
@@ -34,7 +34,7 @@ Detected by the paginator's own class, never by comparing characters. The hyphen
 ## Remediation
 
 <!-- begin generated remediation: layout/hyphen-across-page -->
-The last text line on a page ends in a hyphen that breaks a word across the page boundary. The rule reads the paginator's own hyphenation class, so it only reports a hyphen Paged.js introduced — a hard hyphen you typed is not reported. Paged.js marks a page split that falls inside a word, and a split right after a soft hyphen counts as one: do not insert soft hyphens ('&shy;') to cure this finding, and do not rely on 'hyphens: manual', under which soft hyphens still break. In justified text 'type/excessive-word-spacing' owns the block-level 'hyphens' setting and where soft hyphens go, so change only the boundary word there: wrap it in '<span style="hyphens: none">' or 'white-space: nowrap', or reword slightly. In a block that is not justified, 'hyphens: none' on the paragraph is the direct fix.
+The last text line on a page ends in a hyphen that breaks a word across the page boundary. The rule reads the paginator's own hyphenation class, so it only reports a hyphen Paged.js introduced — a hard hyphen you typed is not reported. Paged.js 0.4.3 can drop text at such a break — a letter, the start of the word or a whole line — so compare the printed text on both sides of it with the source first. Paged.js marks a page split that falls inside a word, and a split right after a soft hyphen counts as one: do not insert soft hyphens ('&shy;') to cure this finding, and do not rely on 'hyphens: manual', under which soft hyphens still break. In justified text 'type/excessive-word-spacing' owns the block-level 'hyphens' setting and where soft hyphens go, so change only the boundary word there: wrap it in '<span style="hyphens: none">' or 'white-space: nowrap', or reword slightly. In a block that is not justified, 'hyphens: none' on the paragraph is the direct fix.
 
 **Precedence.** `hyphens` in justified blocks: [`type/excessive-word-spacing`](type-excessive-word-spacing.md) owns the block-level setting, and this rule defers to it, acting only on the affected word.
 
@@ -64,8 +64,8 @@ The last text line on a page ends in a hyphen that breaks a word across the page
 ### Non-firing case (remedied), a justified block
 
 ```html
-<!-- Justified: the block's hyphens setting belongs to type/excessive-word-spacing, so only the
-     boundary word changes -->
+<!-- Justified: only the boundary word changes. Other page breaks can still fall inside a
+     hyphenated word and lose text -->
 <p style="text-align: justify; hyphens: auto;">
   ...text ending page 1 with <span style="hyphens: none">boundaryword</span> and more text...
 </p>

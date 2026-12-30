@@ -553,6 +553,52 @@ describe("rule registry", () => {
     }
   });
 
+  /**
+   * Until 0.12.1 `type/excessive-word-spacing` recommended `hyphens: auto` and soft hyphens as plain
+   * fixes, and its finding message said "Hyphenation usually fixes this". Paged.js 0.4.3 drops text
+   * where a page ends inside a hyphenated word: in 40 generated German reports, 14 lost text with
+   * `hyphens: auto`, 14 with `&shy;` at the same positions, none with neither. So no text a reader
+   * or an agent gets may name either lever as a fix without that risk beside it.
+   */
+  it("no advice offers hyphenation, automatic or soft, without the Paged.js 0.4.3 text loss beside it", () => {
+    const spacing = RULES_BY_ID.get("type/excessive-word-spacing")!.remediation!.advice;
+    const boundary = RULES_BY_ID.get("layout/hyphen-across-page")!.remediation!.advice;
+    const risk = /Paged\.js 0\.4\.3 can (?:drop|lose) text/u;
+    const riskAt = spacing.search(risk);
+    assert.ok(riskAt !== -1, "the word-spacing advice does not name the text loss");
+    for (const lever of ["hyphens: auto", "&shy;"]) {
+      const at = spacing.indexOf(lever);
+      assert.ok(at > spacing.indexOf("text-align: left"), `${lever} is offered before left alignment`);
+      assert.ok(at > riskAt, `${lever} is named before the risk it carries`);
+    }
+    assert.deepEqual([...positiveLevers(spacing)], ["text-align"], "left alignment is the only CSS lever the advice proposes as a fix");
+    for (const [id, advice] of [["type/excessive-word-spacing", spacing], ["layout/hyphen-across-page", boundary]] as const) {
+      assert.match(advice, risk, `${id} does not name the text loss`);
+      assert.match(advice, /compare the printed text/iu, `${id} does not say how to find the loss`);
+    }
+
+    const place = placeLabel({ ruleId: "type/excessive-word-spacing", field: "message" });
+    const messages = guardedUnits(ALL_RULES, REPO_ROOT).filter((unit) => unit.place === place).map((unit) => unit.text);
+    assert.ok(messages.length > 0, "no finding message was sampled; this guard has lost its subject");
+    for (const message of messages) assert.doesNotMatch(message, /hyphenat/iu, "the finding message offers hyphenation as a fix");
+  });
+
+  /**
+   * Measured with the CLI on three tables (2026-12-30). A `colgroup`, which this advice recommended
+   * until 0.12.1, and widths on `th` alone raised the drift on each (11 to 118 px, 30 to 50 px, 18
+   * to 158 px): Paged.js 0.4.3 rebuilds only the ancestors of the next row on the next page, so neither
+   * the `colgroup` nor the header is there. The same widths on every `th` and `td` left no drift, and
+   * `display: table-header-group` changed neither table finding.
+   */
+  it("the table advice proposes widths on th and td, not a colgroup or table-header-group", () => {
+    const advice = RULES_BY_ID.get("layout/table-column-drift")!.remediation!.advice;
+    assert.match(advice, /'table-layout: fixed'/u);
+    assert.match(advice, /both the 'th' and the 'td'/u);
+    assert.match(advice, /Do not rely on a 'colgroup'/u);
+    const header = RULES_BY_ID.get("layout/table-header-not-repeated")!.remediation!.advice;
+    assert.match(header, /'display: table-header-group' does not change that/u);
+  });
+
   it("no advice and no rule page recommends block-level 'hyphens: none' for justified text", () => {
     const dir = new URL("../../docs/rules/", import.meta.url);
     const problems = [
