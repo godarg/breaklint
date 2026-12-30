@@ -3,7 +3,7 @@ import type { Finding, Report } from "../core/types.ts";
 import { summaryLine } from "./mandatory.ts";
 import { emptyStateSentence, infraLines } from "./infra.ts";
 import { VALIDATION_RULES_BY_ID } from "../rules/index.ts";
-import { COVERAGE_COUNT_NOTICE, coverageAccounting, coverageAccountingText, projectDecisions } from "./decisions.ts";
+import { COVERAGE_COUNT_NOTICE, coverageAccounting, coverageAccountingText, coverageRequirement, projectDecisions } from "./decisions.ts";
 import { firstIssueLine, whyExitLine } from "./exit.ts";
 
 const ESC = "\u001b[";
@@ -196,7 +196,7 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
           const ratioPct = cov.coverage === null ? "not applicable" : `${(cov.coverage * 100).toFixed(0)}%`;
           const floorPct = `${(cov.floor * 100).toFixed(0)}%`;
           out.push(`  rule       ${ruleId} in ${doc.path}`);
-          out.push(`  measured   ${coverageAccountingText(coverageAccounting([cov]))}; coverage ${ratioPct}; required floor ${floorPct}`);
+          out.push(`  measured   ${coverageAccountingText(coverageAccounting([cov]))}; coverage ${ratioPct}; ${coverageRequirement(cov, floorPct)}`);
           out.push(`  reason     ${reasonStr}`);
           out.push(`  options    - Inspect the document for unsupported constructs or environment limits`);
           out.push(`             - If this document intentionally uses unsupported elements, disable the check with:`);

@@ -14,7 +14,7 @@
 
 import { EXIT_CODE_BY_VERDICT, IS, SUPPORTED_PDFJS_VERSION, VERDICT_PRECEDENCE } from "./enums.ts";
 import type { DocumentDeclineEnvId, FailOn, RunVerdict, TextUnavailableReason } from "./enums.ts";
-import { documentDeclines, isGatingFinding } from "./engine.ts";
+import { documentDeclines, isGatingFinding, requestedButUnmeasured, requestedRuleGap } from "./engine.ts";
 import type { DocumentReport, ExitReason, Finding, InfraEvent, Report, TargetEvaluation } from "./types.ts";
 
 /** The subset of a report this derivation reads. */
@@ -185,12 +185,18 @@ export function computeExitReasons(input: ExitReasonInput): ExitReason[] {
       }
       const rows = Object.entries(document.coverage ?? {}).sort(([a], [b]) => compareText(a, b));
       if (fatal.length === 0 && !infrastructure.some((event) => event.kind === "empty-input") &&
-        !rows.some(([, coverage]) => coverage.measured > 0)) {
+        !rows.some(([, coverage]) => coverage.measured > 0 || requestedButUnmeasured(coverage))) {
         out.push(reason("insufficient-coverage", { code: "coverage/no-rule-measured", ruleId: null, document: document.path, count: 0,
           detail: "no rule measured a single candidate", hint: "check --only/--disable and that the input is the paginated document" }));
       }
       for (const [ruleId, coverage] of rows) {
         if (coverage.ok) continue;
+        if (requestedButUnmeasured(coverage)) {
+          const { places, detail } = requestedRuleGap(ruleId, coverage);
+          out.push(reason("insufficient-coverage", { code: "coverage/requested-rule-not-measured", ruleId, document: document.path, count: places, detail,
+            hint: "read documents[].notMeasured for this rule; it was asked for and could not judge any place" }));
+          continue;
+        }
         const ratio = coverage.coverage === null ? "no applicable base" : `${Math.floor(coverage.coverage * 1000) / 10}%`;
         out.push(reason("insufficient-coverage", { code: "coverage/below-floor", ruleId, document: document.path,
           count: Math.max(0, coverage.candidates - coverage.measured),

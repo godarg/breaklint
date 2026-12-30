@@ -85,6 +85,8 @@ export interface EngineConfig {
   activeRules: readonly Rule[];
   optionsByRule: Readonly<Record<string, RuleOptions>>;
   coverageFloors: Readonly<Record<string, number>>;
+  /** Rules the user asked for by name (`ResolvedConfig.requestedRuleIds`). */
+  requestedRuleIds?: readonly string[];
   /**
    * The effective configuration locale (`auto` or a language tag). When given, each document
    * report carries `locale`, the language its text was checked in. Rule options that still say
@@ -250,7 +252,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
     const candidates = Math.max(0, result.candidates - outsideCoverage);
     const ratio = candidates === 0 ? null : result.measured / candidates;
 
-    coverage[rule.id] = {
+    const row: RuleCoverage = {
       candidates,
       measured: result.measured,
       notMeasured,
@@ -260,7 +262,11 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
       // A rule with no candidates has nothing to be short of. Treating `null` as a failure
       // would flag every document that simply contains no SVG.
       ok: ratio === null ? true : ratio >= floor,
+      ...(config.requestedRuleIds?.includes(rule.id) ? { requested: true as const } : {}),
     };
+    // No floor covers this case: three rules start at 0, and a ratio of 0 meets it.
+    if (requestedButUnmeasured(row)) row.ok = false;
+    coverage[rule.id] = row;
     documentNotMeasured.push(...notMeasured);
     if (rule.remediation) {
       for (const finding of result.findings) {
@@ -455,6 +461,25 @@ export function documentDeclines(rows: readonly NotMeasured[]): { reason: Docume
     .filter((decline) => decline.rows.length > 0);
 }
 
+/**
+ * Where a rule's question arises: its candidates, and the places this build cannot measure. They
+ * are outside the coverage base, but a user who asked for the rule by name was told nothing about them.
+ */
+function applicablePlaces(row: Pick<RuleCoverage, "candidates" | "notMeasured">): number {
+  return row.candidates + row.notMeasured.filter((n) => IS.toolCapabilityEnvId.has(n.reason)).reduce((sum, n) => sum + n.count, 0);
+}
+
+/** The user asked for this rule by name, the document has places for it, and none was measured. */
+export function requestedButUnmeasured(row: RuleCoverage): boolean {
+  return row.requested === true && row.measured === 0 && applicablePlaces(row) > 0;
+}
+
+/** That case in words, for the document's exit reason and for `summary.exitReasons`. */
+export function requestedRuleGap(ruleId: string, row: RuleCoverage): { places: number; detail: string } {
+  const places = applicablePlaces(row);
+  return { places, detail: `${ruleId} was requested, ${places} place${places === 1 ? " applies" : "s apply"}, none could be measured` };
+}
+
 /** The document-level decline for content that printed nowhere, with where it lies and on which pages. */
 function contentNotPrinted(lost: readonly LostContent[]): NotMeasured {
   const pages = [...new Set(lost.map((item) => item.block.page))].sort((a, b) => a - b);
@@ -503,6 +528,8 @@ function exitReasonFor(
   if (verdict === "insufficient-coverage") {
     if (evidenceCoverage?.reason) return evidenceCoverage.reason;
     if (infrastructure.some((e) => e.kind === "empty-input")) return "empty-input";
+    const requested = Object.entries(coverage).find(([, row]) => requestedButUnmeasured(row));
+    if (requested) return requestedRuleGap(...requested).detail;
     if (measuredRuleCount === 0) return "no rule measured a single candidate";
     const short = Object.entries(coverage).find(([, c]) => !c.ok);
     return short ? `${short[0]} below its coverage floor` : null;

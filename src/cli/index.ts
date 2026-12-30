@@ -154,6 +154,7 @@ export async function main(argv: string[]): Promise<number> {
       activeRules: config.activeRules,
       optionsByRule: config.optionsByRule,
       coverageFloors: coverageFloorMap(config),
+      requestedRuleIds: config.requestedRuleIds,
       locale: config.locale,
     }),
   );
