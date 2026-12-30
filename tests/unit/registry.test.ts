@@ -8,6 +8,7 @@ import { resolveConfig } from "../../src/config/resolve.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
 import { generatedBlock, markerPairCount, pageNameFor, precedenceLines } from "../../tools/rule-docs.ts";
 import { IS, SEVERITIES } from "../../src/core/enums.ts";
+import { fixHint } from "../../src/report/agent.ts";
 import {
   defineRule, interactionProblems, type InteractionRelation, type InteractionScope, type RemediationInteraction,
   type RuleMeta,
@@ -576,6 +577,7 @@ describe("rule registry", () => {
       assert.match(advice, risk, `${id} does not name the text loss`);
       assert.match(advice, /compare the printed text/iu, `${id} does not say how to find the loss`);
     }
+    assert.match(fixHint(boundary), /Paged\.js 0\.4\.3 can drop text.*compare the printed text/u, "the agent hint omits the loss at the reported break");
 
     const place = placeLabel({ ruleId: "type/excessive-word-spacing", field: "message" });
     const messages = guardedUnits(ALL_RULES, REPO_ROOT).filter((unit) => unit.place === place).map((unit) => unit.text);
@@ -602,6 +604,9 @@ describe("rule registry", () => {
     assert.match(advice, /Do not add 'table-layout: fixed' to a table with 'colspan' cells/u);
     assert.match(advice, /Do not rely on a 'colgroup'/u);
     assert.match(advice, /no longer measured.*'Declined candidates'.*'documents\[\]\.notMeasured'/u);
+    // `--format agent` prints a cut of the advice: it must open with the column widths, not with
+    // the exception for spanning cells, which alone repairs nothing.
+    assert.match(fixHint(advice), /^Set one percentage width per column in every row without a 'colspan' cell: 'tr:not/u);
     const header = RULES_BY_ID.get("layout/table-header-not-repeated")!.remediation!.advice;
     assert.match(header, /'display: table-header-group' does not change that/u);
   });

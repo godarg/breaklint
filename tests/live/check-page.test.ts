@@ -4,13 +4,14 @@ import { mkdtempSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { launchBrowser, resolveBrowser, type BrowserLike, type PageLike } from "../../src/acquire/browser.ts";
 import { cleanupBrowserProfile, closeBrowserBounded } from "../../src/acquire/render-run.ts";
 import { checkPage, parseCssColorAlpha, samplePage } from "../../src/api/check-page.ts";
 import type { StructuralPage } from "../../src/web/types.ts";
 
-const REPO = new URL("../..", import.meta.url).pathname;
+const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missingBrowser = resolveBrowser().path === null;
 

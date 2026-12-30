@@ -2,8 +2,9 @@
 
 ## 0.12.1 — TBD-at-tag
 
-A patch release for data safety and correct advice. Rules, thresholds, fingerprints, findings and
-report schemas are the same as in 0.12.0; the text of four rules' advice changed.
+A patch release for data safety and correct advice. What the rules detect, their thresholds,
+fingerprints and the report schemas are the same as in 0.12.0; the advice of four rules and the
+message of `type/excessive-word-spacing` changed.
 
 ### Fixed
 

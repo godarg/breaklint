@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
 import {
@@ -1022,7 +1023,7 @@ describe("M3-1 additive public-pilot infrastructure", () => {
     assert.equal(validatePolicy({ ...PINNED_M3_1_TRUST_POLICY, allowedWorkflowIdentities: [{ ...PINNED_M3_1_TRUST_POLICY.allowedWorkflowIdentities[0]!, trustRootProvider: "caller-root" }] }), false);
 
     const omittedCliInput = join(root, "omitted-baseline-input.json");
-    writeFileSync(omittedCliInput, JSON.stringify({ subjectPath, expectedSubjectSha256: subjectSha256, receiptPath: new URL("../fixtures/calibration/m3-1/untrusted-holdout-freeze-receipt.json", import.meta.url).pathname, proofPath: new URL("../fixtures/calibration/m3-1/untrusted-external-attestation-proof.json", import.meta.url).pathname }));
+    writeFileSync(omittedCliInput, JSON.stringify({ subjectPath, expectedSubjectSha256: subjectSha256, receiptPath: fileURLToPath(new URL("../fixtures/calibration/m3-1/untrusted-holdout-freeze-receipt.json", import.meta.url)), proofPath: fileURLToPath(new URL("../fixtures/calibration/m3-1/untrusted-external-attestation-proof.json", import.meta.url)) }));
     const omittedCli = spawnSync(process.execPath, ["--experimental-strip-types", "tests/tools/calibration/m3-1-pilot-cli.ts", "trust-check", omittedCliInput], { cwd: new URL("../../", import.meta.url), encoding: "utf8" });
     assert.equal(omittedCli.status, 2);
     assert.match(omittedCli.stderr, /previousAccepted must be present/u);
