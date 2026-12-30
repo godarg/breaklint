@@ -364,6 +364,22 @@ describe("--out keeps writing where it always wrote", () => {
     }
   });
 
+  it("a report that no rename can replace and breaklint may not read is left alone (exit 3)", { skip }, () => {
+    // Its content could not be put back if the write failed. Writable, so 0.12.0 wrote over it.
+    const dir = caseDir();
+    const target = join(dir, "sub/report.json");
+    mkdirSync(join(dir, "sub"));
+    writeFileSync(target, "earlier\n");
+    chmodSync(target, 0o200);
+    chmodSync(join(dir, "sub"), 0o555);
+    const run = cli(dir, ["--demo", "--format", "json", "--out", "sub/report.json"]);
+    chmodSync(join(dir, "sub"), 0o755);
+    chmodSync(target, 0o600);
+    assert.equal(readFileSync(target, "utf8"), "earlier\n");
+    assert.equal(run.code, 3, run.stderr);
+    assert.match(run.stderr, /^breaklint: the report could not be written: EACCES[^\n]*\n$/u);
+  });
+
   it("a write-protected file is not replaced (exit 3)", { skip }, () => {
     const dir = caseDir();
     const target = join(dir, "kept.json");
