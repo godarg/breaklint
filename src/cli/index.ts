@@ -142,7 +142,8 @@ export async function main(argv: string[]): Promise<number> {
     }
     inputs = rendered.documents;
     // Which stylesheets, images and scripts a document uses is known only now.
-    readFiles.push(...rendered.localResources.map((path) => ({ label: "a file the document uses,", path })));
+    // One at a time: a list of 150 000 files is more than one call takes as arguments.
+    if (args.outFile) for (const path of rendered.localResources) readFiles.push({ label: "a file the document uses,", path });
     liveEnvironment = rendered.environment;
   }
 

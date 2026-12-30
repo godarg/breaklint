@@ -103,6 +103,9 @@ describe("the CLI evidence directory, live", () => {
       // Named by the document, never requested by the browser: read all the same.
       "logo-2x.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="navy"/></svg>\n',
       "my logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"/>\n',
+      // Blocked while rendering, and the author's all the same: known from the CSS, and from the request.
+      "tight.css": "h2 { color: navy; }\n",
+      "data.json": '{"chapters":3}\n',
       "unrelated.css": "body { color: red; }\n",
     };
     for (const [name, text] of Object.entries(files)) writeFileSync(join(cwd, name), text);
@@ -118,12 +121,15 @@ describe("the CLI evidence directory, live", () => {
     broken("sub/outside.html", ["../style.css"]);
     broken("file-url.html", ["missing.css", pathToFileURL(join(cwd, "style.css")).href]);
     writeFileSync(join(cwd, "encoded.html"), DOCUMENT.replace("</body>", '<img src="my%20logo.svg" width="40" height="40" alt=""></body>'));
+    writeFileSync(join(cwd, "tight.html"), DOCUMENT.replace("</head>", '<style>@import"tight.css";</style></head>'));
+    writeFileSync(join(cwd, "script.html"), DOCUMENT.replace("</head>", '<script>fetch("data" + ".json").catch(() => {});</script></head>'));
     const check = (out: string, doc = "doc.html") => spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--no-evidence-binding", "--format", "json", "--out", out, doc], {
       cwd, encoding: "utf8", timeout: 300_000,
     });
     for (const [out, doc] of [
       ["style.css"], ["base.css"], ["print.js"], ["logo.svg"], ["logo-2x.svg"], ["hard.json"], ["new/../style.css"],
       ["style.css", "broken.html"], ["style.css", "sub/outside.html"], ["style.css", "file-url.html"], ["my logo.svg", "encoded.html"],
+      ["tight.css", "tight.html"], ["data.json", "script.html"],
     ] as const) {
       const run = check(out, doc);
       const file = out === "hard.json" || out === "new/../style.css" ? "style.css" : out;
@@ -136,5 +142,24 @@ describe("the CLI evidence directory, live", () => {
     const control = check("unrelated.css");
     assert.ok(control.status === 0 || control.status === 1, `${control.stdout}${control.stderr}`);
     assert.match(readFileSync(join(cwd, "unrelated.css"), "utf8"), /"schemaVersion"/u);
+  });
+
+  it("a document that names 200 000 files still gets its report", () => {
+    // More than one function call takes as arguments: collecting them ended the run with a stack
+    // trace instead of the report. The missing stylesheet ends the document before any of them loads.
+    const cwd = join(root, "many");
+    mkdirSync(cwd);
+    symlinkSync(join(REPO, "node_modules"), join(cwd, "node_modules"));
+    const images = Array.from({ length: 200_000 }, (_, index) => `<img src="${index}.png">`).join("");
+    writeFileSync(join(cwd, "doc.html"), DOCUMENT.replace("</head>", '<link rel="stylesheet" href="missing.css"></head>').replace("</body>", `${images}</body>`));
+    for (const out of [[], ["--out", "report.json"]]) {
+      const run = spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--format", "json", ...out, "doc.html"], {
+        cwd, encoding: "utf8", timeout: 300_000,
+      });
+      assert.equal(run.status, 3, run.stderr.slice(0, 500));
+      assert.doesNotMatch(run.stderr, /Maximum call stack/u);
+      const report = JSON.parse(out.length === 0 ? run.stdout : readFileSync(join(cwd, "report.json"), "utf8")) as { runVerdict: string };
+      assert.equal(report.runVerdict, "infrastructure");
+    }
   });
 });

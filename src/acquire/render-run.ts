@@ -112,10 +112,12 @@ export interface RenderResult {
   fatal: { message: string; exitCode: 2 | 3 } | null;
   environment: RenderEnvironment | null;
   /**
-   * Absolute path of every local file that a document or stylesheet the run read refers to, whether
-   * that file was itself read, refused, outside the document root or absent. A document or
-   * stylesheet the run did not get to read adds nothing. Empty for captured inputs, whose paths are
-   * logical. The CLI keeps `--out` away from them.
+   * Absolute paths of the local files the run recognised as used by its documents, whether they
+   * were read, refused, outside the document root or absent: the references found in each document
+   * and stylesheet it read, and the local requests the browser made. Wider than what is served, and
+   * not complete: a name written with CSS escapes, or one a script would have requested after the
+   * run ended, is missing. Empty for captured inputs, whose paths are logical. The CLI keeps `--out`
+   * away from them.
    */
   localResources: readonly string[];
 }
@@ -529,6 +531,21 @@ function cssReferences(text: string): string[] {
   return refs;
 }
 
+/**
+ * CSS references for `--out` to keep away from: those above, and an `@import` whose quoted name
+ * follows without whitespace, which the asset closure does not serve.
+ */
+function cssNames(text: string): string[] {
+  const names = cssReferences(text);
+  for (const match of text.matchAll(/@import(?:\s|\/\*[\s\S]*?\*\/)*(?:"([^"]+)"|'([^']+)')/giu)) names.push(match[1] ?? match[2]!);
+  return names;
+}
+
+/** The URLs of a `srcset` as HTML separates them: a comma inside a URL is part of its name. */
+function srcsetNames(value: string): string[] {
+  return [...value.matchAll(/([^\s,]\S*)(?:(?<!,)(?:[^(,]|\([^)]*\)?)*)/gu)].map((match) => match[1]!);
+}
+
 /** References which cause a browser resource fetch, deliberately excluding navigation anchors. */
 type HtmlResourceReference = {
   raw: string;
@@ -537,12 +554,11 @@ type HtmlResourceReference = {
   deploymentRequiredRole: "stylesheet" | "script" | null;
 };
 
-function htmlResourceReferences(html: string): HtmlResourceReference[] {
+function htmlResourceReferences(html: string, document: ParsedNode = parse(html)): HtmlResourceReference[] {
   const references: HtmlResourceReference[] = [];
   const add = (raw: string, requiredStylesheet = false, deploymentRequiredRole: "stylesheet" | "script" | null = null): void => {
     references.push({ raw, requiredStylesheet, deploymentRequiredRole });
   };
-  const document = parse(html);
   const walk = (node: ParsedNode): void => {
     if (parsedElement(node)) {
       const tag = node.tagName.toLowerCase();
@@ -573,6 +589,36 @@ function htmlResourceReferences(html: string): HtmlResourceReference[] {
   };
   walk(document);
   return references;
+}
+
+/**
+ * What `htmlResourceReferences()` leaves out or resolves differently from the browser, for `--out`
+ * only: serving these would change what is loaded and so what is measured. `base` is the first
+ * `<base href>`, which applies to the names in the document, not to those in its stylesheets.
+ */
+function htmlNames(document: ParsedNode): { names: string[]; base: string | null } {
+  const names: string[] = [];
+  let base: string | null = null;
+  const walk = (node: ParsedNode): void => {
+    if (parsedElement(node)) {
+      const tag = node.tagName.toLowerCase();
+      for (const { name, value } of node.attrs) {
+        if (tag === "base" && name === "href") base ??= value;
+        const found = name === "srcset" || name === "imagesrcset" ? srcsetNames(value) : name === "style" ? cssNames(value) : [];
+        for (const reference of found) names.push(reference);
+      }
+      if (tag === "style") for (const reference of cssNames(parsedText(node))) names.push(reference);
+    }
+    for (const child of (node as { childNodes?: ParsedNode[] }).childNodes ?? []) walk(child);
+  };
+  walk(document);
+  return { names, base };
+}
+
+/** A file in each folder that `<base href>` can mean, so that names resolve beside it. */
+function filesInBase(realRoot: string, base: string, from: string): string[] {
+  const folder = base.trim().split(/[?#]/u, 1)[0] ?? "";
+  return filesNamedBy(realRoot, folder + (folder.endsWith("/") ? "_" : /(?:^|\/)\.{1,2}$/u.test(folder) ? "/_" : ""), from);
 }
 
 interface LocalAssetDiscovery {
@@ -668,7 +714,7 @@ function discoverLocalAssetClosure(
   html: string,
   file: string,
   maxBytes = MAX_RESOURCE_BYTES,
-  onReference: (path: string) => void = () => {},
+  onReference?: (path: string) => void,
 ): LocalAssetDiscovery {
   const root = realpathSync(dirname(resolve(file)));
   const assets = new Map<string, CapturedAsset>();
@@ -676,11 +722,10 @@ function discoverLocalAssetClosure(
   const visitedCss = new Set<string>();
   const sized = new Set<string>();
   let totalBytes = 0;
-  // All references of one file, then their reads: a read that throws ends the discovery, and the
-  // files named after it are the user's all the same.
-  const addAll = (references: readonly HtmlResourceReference[], from: string): void => {
-    for (const { raw } of references) for (const path of filesNamedBy(root, raw, from)) onReference(path);
-    for (const reference of references) add(reference, from);
+  // Called for all names of one file before the first of them is read: a read that throws ends the
+  // discovery, and the files named after it are the user's all the same.
+  const report = (raw: string, from: string): void => {
+    if (onReference) for (const path of filesNamedBy(root, raw, from)) onReference(path);
   };
   const add = (reference: HtmlResourceReference, from: string): void => {
     const { raw, requiredStylesheet } = reference;
@@ -734,13 +779,23 @@ function discoverLocalAssetClosure(
     visitedCss.add(resolved.real);
     const css = captured.text;
     if (css === null) return;
-    addAll(cssReferences(css).map((ref) => ({ raw: ref, requiredStylesheet: false, deploymentRequiredRole: null })), resolved.real);
+    if (onReference) for (const raw of cssNames(css)) report(raw, resolved.real);
+    for (const raw of cssReferences(css)) add({ raw, requiredStylesheet: false, deploymentRequiredRole: null }, resolved.real);
   };
   // `root` is canonical (macOS commonly exposes both /var and /private/var). Resolve the
   // document base beneath that same root so an alias does not look like an escape, while asset
   // components themselves remain lexical until the bounded reader validates them.
   const documentBase = join(root, basename(resolve(file)));
-  addAll(htmlResourceReferences(html), documentBase);
+  const document = parse(html);
+  const references = htmlResourceReferences(html, document);
+  if (onReference) {
+    const { names, base } = htmlNames(document);
+    for (const from of [documentBase, ...(base === null ? [] : filesInBase(root, base, documentBase))]) {
+      for (const { raw } of references) report(raw, from);
+      for (const raw of names) report(raw, from);
+    }
+  }
+  for (const reference of references) add(reference, documentBase);
   return { assets, externalDeploymentRequiredRoutes };
 }
 
@@ -2940,6 +2995,9 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     };
   } finally {
     const cleanupResults = await Promise.allSettled([closePage(), served.close()]);
+    // Scripts and forms of reference the discovery does not know: what the browser asked for, served
+    // or blocked, is a file of the document too.
+    if (!captured) for (const { requestedUri } of served.resources) context.localResources.add(fileURLToPath(requestedUri));
     const cleanupErrors = cleanupResults.flatMap((result) =>
       result.status === "rejected"
         ? [result.reason instanceof Error ? result.reason.message : String(result.reason)]
