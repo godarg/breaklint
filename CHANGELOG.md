@@ -11,8 +11,12 @@
   exported type `Report` no longer has the old field. The console footer reads
   `layout: Paged.js 0.4.3`. Reports 4 to 6 and Snapshots 5 to 8 stay readable; `compare` confirms
   nothing between a Report 7 and an older one, whose environment has another shape. Both formats
-  also define optional fields that no run writes yet. Rules, thresholds, fingerprints, findings and
-  exit codes are unchanged.
+  also define optional fields that no run writes yet. The exported type `Report` allows four values
+  that no run writes yet: the infrastructure kind `document-not-attempted` and, in `notMeasured`,
+  the reasons `env/image-not-loaded`, `env/local-data-blocked` and
+  `env/text-comparison-unavailable`. TypeScript code that handles every value of these fields one by
+  one compiles again with the new values or a default case. Rules, thresholds, fingerprints, findings
+  and exit codes are unchanged.
 
 ## 0.12.1 — TBD-at-tag
 
