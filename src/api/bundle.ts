@@ -8,7 +8,7 @@ import { captureBoundedSourceFile, sha256Bytes } from "../source/bytes.ts";
 import { createContextPack, type ContextFinding, type CreateContextPackOptions } from "./context.ts";
 import { READABLE_REPORT_SCHEMA_VERSIONS } from "../core/enums.ts";
 import { bundleColor, bundleToken, bundleTokenDeclarations } from "../report/html-tokens.ts";
-import { newOrEmptyDirectoryProblem, physicalPath } from "./output-path.ts";
+import { newOrEmptyDirectoryProblem, outputPath, physicalPath } from "./output-path.ts";
 
 export interface RenderReportOptions extends CreateContextPackOptions { title?: string; theme?: "light" | "dark"; comparison?: ReportComparison; }
 export interface WriteReportBundleOptions extends RenderReportOptions {
@@ -260,13 +260,14 @@ export function writeReportBundle(report: Report | ReadableScreenReport, options
   if (report === null || typeof report !== "object" || Array.isArray(report)) throw new TypeError("writeReportBundle requires a report object");
   // Read as given, "false" from an environment variable would permit what the caller ruled out.
   if (options.overwrite !== undefined && typeof options.overwrite !== "boolean") throw new TypeError("writeReportBundle: overwrite must be true or false");
+  // Resolved once, as the file system resolves it: `link/../dir` is the directory beside the link's
+  // target, and the check below and every write use the same one. Throws for a path that cannot
+  // exist, such as one through a dangling link, whatever `overwrite` says.
+  const root = outputPath(options.outDir);
   if (options.overwrite === false) {
-    const problem = newOrEmptyDirectoryProblem(options.outDir);
+    const problem = newOrEmptyDirectoryProblem(options.outDir, root);
     if (problem) throw new TypeError(`writeReportBundle: overwrite is false, but ${problem}`);
   }
-  // Resolved as the file system resolves it, so `link/../dir` is the directory beside the link's
-  // target that a caller's own check (and the CLI's empty-directory check) looked at.
-  const root = physicalPath(options.outDir);
   if (options.comparison) {
     if (options.comparison.afterRunId !== report.runId) throw new Error("comparison does not refer to this current report");
   }

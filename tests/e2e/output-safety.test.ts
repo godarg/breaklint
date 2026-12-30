@@ -108,7 +108,8 @@ describe("--out through a directory that does not exist yet and ..", () => {
     const check = ["--format", "json", "in.html"], demo = ["--demo", "--format", "json"];
     for (const [args, out, message, survivor] of [
       [check, "new/../in.html", input, "in.html"],
-      [check, join(dir, "new/deep/../../in.html"), input, "in.html"],
+      // Concatenated: `join` would fold the `..` before breaklint sees it.
+      [check, `${dir}/new/deep/../../in.html`, input, "in.html"],
       [check, "new/../in2.html", html, "in2.html"],
       // The file system leaves `link` upwards from where it points.
       [demo, "new/../link/../other.html", html, "a/other.html"],
@@ -136,7 +137,7 @@ describe("--out through a directory that does not exist yet and ..", () => {
       assert.match(failed.stderr, /^breaklint: the report could not be written: E[A-Z]+/u);
       assert.equal(readFileSync(target, "utf8"), DOCUMENT, out);
     }
-    // macOS resolves `file/..` and refuses the HTML file (2); Linux does not and cannot write (3).
+    // On macOS, realpath alone would resolve `file/..`; no other call on that path does.
     assert.ok([2, 3].includes(cli(dir, [...args, "report.json/../in.html"]).code ?? -1));
     assert.equal(readFileSync(target, "utf8"), DOCUMENT);
     // A link that points nowhere yet stays a link, whatever path leads to it.
@@ -144,6 +145,44 @@ describe("--out through a directory that does not exist yet and ..", () => {
     assert.equal(cli(dir, [...args, "new/../latest.json"]).code, DEMO_EXIT);
     assert.ok(lstatSync(join(dir, "latest.json")).isSymbolicLink(), "the link was replaced by the report");
     JSON.parse(readFileSync(join(dir, "today.json"), "utf8"));
+  });
+});
+
+describe("an output path that no file can have", () => {
+  // 0.12.0 failed on these. Resolving them drops the final separator or dot, and macOS also goes up
+  // from a file: the write then replaced README.md, or the file beside it.
+  it("a file used as a directory is not replaced, and neither is the file beside it (exit 3)", () => {
+    const dir = caseDir();
+    const files = { "README.md": "# My project\n", "other": "mine\n" };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    const before = readdirSync(dir).sort();
+    for (const args of [["--demo", "--format", "json"], ["context", REPORT], ["render", REPORT, "--format", "json"]]) {
+      for (const out of ["README.md/", "README.md/.", "README.md/../other", `${dir}/README.md/../other`, "new/../README.md/", "new/../README.md/../other", "new/", "new/."]) {
+        const run = cli(dir, [...args, "--out", out]);
+        for (const [name, text] of Object.entries(files)) assert.equal(readFileSync(join(dir, name), "utf8"), text, `--out ${out} replaced ${name}`);
+        assert.equal(run.code, 3, `--out ${out}: ${run.stdout}${run.stderr}`);
+        assert.match(run.stderr, /^breaklint: [^\n]*(?:ENOTDIR|names a directory)[^\n]*\n$/u);
+        assert.equal(run.stdout, "");
+        assert.deepEqual(readdirSync(dir).sort(), before, `--out ${out} created something`);
+      }
+    }
+  });
+
+  it("bundle does not reach a used directory through a dangling link (exit 3)", () => {
+    const dir = caseDir();
+    mkdirSync(join(dir, "site"));
+    writeFileSync(join(dir, "site/report.html"), DOCUMENT);
+    symlinkSync("nonexistent", join(dir, "dangling"));
+    for (const out of ["dangling/../site", `${dir}/dangling/../site`, "new/../dangling/../site", "site/report.html/../../site"]) {
+      const run = cli(dir, ["bundle", REPORT, "--out-dir", out]);
+      assert.deepEqual(readdirSync(join(dir, "site")), ["report.html"], `--out-dir ${out} wrote into the used directory`);
+      assert.equal(readFileSync(join(dir, "site/report.html"), "utf8"), DOCUMENT);
+      assert.equal(run.code, 3, `--out-dir ${out}: ${run.stdout}${run.stderr}`);
+      assert.match(run.stderr, /^breaklint: (?:ENOENT|ENOTDIR)[^\n]*\n$/u);
+    }
+    // A trailing separator is the ordinary spelling of a directory.
+    assert.equal(cli(dir, ["bundle", REPORT, "--out-dir", "fresh/"]).code, 0);
+    assert.ok(existsSync(join(dir, "fresh/report.html")));
   });
 });
 
@@ -293,6 +332,52 @@ describe("--out keeps writing where it always wrote", () => {
     } finally {
       chmodSync(join(dir, "locked"), 0o755);
     }
+  });
+
+  it("a write that fails keeps the earlier report, also where it cannot be replaced by a rename (exit 3)", { skip }, () => {
+    // The size limit of the shell ends the write part-way, as a full disk does.
+    const limited = (dir: string, blocks: number) => spawnSync("/bin/sh", [
+      "-c", `ulimit -f ${blocks} && exec "$0" "$@"`, process.execPath, "--experimental-strip-types", CLI, "--demo", "--format", "json", "--out", "sub/report.json",
+    ], { cwd: dir, encoding: "utf8", timeout: 60_000 });
+    for (const [name, earlier] of [["shorter", '{"earlier":true}\n'], ["longer than the limit", `${"earlier report\n".repeat(20_000)}`]] as const) {
+      for (const locked of [false, true]) {
+        const dir = caseDir();
+        const target = join(dir, "sub/report.json");
+        mkdirSync(join(dir, "sub"));
+        writeFileSync(target, earlier);
+        // A directory that takes no temporary file forces the write into the file itself.
+        if (locked) chmodSync(join(dir, "sub"), 0o555);
+        try {
+          const run = limited(dir, 4);
+          assert.ok(readFileSync(target, "utf8") === earlier, `${name}, locked ${locked}: the earlier report was lost`);
+          assert.equal(run.status, 3, run.stderr);
+          assert.match(run.stderr, /^breaklint: the report could not be written: EFBIG[^\n]*\n$/u);
+          assert.doesNotMatch(run.stderr, /damaged/u);
+          assert.deepEqual(readdirSync(join(dir, "sub")), ["report.json"]);
+          // Without the limit the same target is updated, to the last byte and no further.
+          assert.equal(cli(dir, ["--demo", "--format", "json", "--out", "sub/report.json"]).code, DEMO_EXIT);
+          JSON.parse(readFileSync(target, "utf8"));
+        } finally {
+          chmodSync(join(dir, "sub"), 0o755);
+        }
+      }
+    }
+  });
+
+  it("a report that no rename can replace and breaklint may not read is left alone (exit 3)", { skip }, () => {
+    // Its content could not be put back if the write failed. Writable, so 0.12.0 wrote over it.
+    const dir = caseDir();
+    const target = join(dir, "sub/report.json");
+    mkdirSync(join(dir, "sub"));
+    writeFileSync(target, "earlier\n");
+    chmodSync(target, 0o200);
+    chmodSync(join(dir, "sub"), 0o555);
+    const run = cli(dir, ["--demo", "--format", "json", "--out", "sub/report.json"]);
+    chmodSync(join(dir, "sub"), 0o755);
+    chmodSync(target, 0o600);
+    assert.equal(readFileSync(target, "utf8"), "earlier\n");
+    assert.equal(run.code, 3, run.stderr);
+    assert.match(run.stderr, /^breaklint: the report could not be written: EACCES[^\n]*\n$/u);
   });
 
   it("a write-protected file is not replaced (exit 3)", { skip }, () => {

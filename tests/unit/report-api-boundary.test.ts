@@ -97,6 +97,20 @@ describe("writeReportBundle({ overwrite: false }) writes only into a new or empt
     }
   });
 
+  it("throws for a path through a dangling link or a file, with and without the option", () => {
+    const dir = join(work, "dangling");
+    mkdirSync(join(dir, "site"), { recursive: true });
+    writeFileSync(join(dir, "site/report.html"), own);
+    symlinkSync("nonexistent", join(dir, "link"));
+    for (const outDir of [`${dir}/link/../site`, `${dir}/absent/../link/../site`, `${dir}/site/report.html/../../site`]) {
+      for (const options of [{ outDir }, { outDir, overwrite: true }, { outDir, overwrite: false }]) {
+        assert.throws(() => writeReportBundle(documentFixture() as never, options), /ENOENT|ENOTDIR/u, outDir);
+        assert.deepEqual(readdirSync(join(dir, "site")), ["report.html"], `${outDir} led into the used directory`);
+        assert.equal(readFileSync(join(dir, "site/report.html"), "utf8"), own);
+      }
+    }
+  });
+
   it("writes into an absent and into an empty directory", () => {
     const dir = join(work, "fresh");
     mkdirSync(join(dir, "empty"), { recursive: true });
