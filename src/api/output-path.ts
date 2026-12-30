@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { readdirSync, realpathSync, statSync, type Stats } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 /**
@@ -44,4 +44,26 @@ export function shownPath(path: string): string {
   const physical = physicalPath(path);
   const lexical = resolve(path);
   return physicalPath(lexical) === physical ? lexical : physical;
+}
+
+/**
+ * Why `outDir` cannot take a new bundle, or null when it does not exist yet or is empty.
+ *
+ * A bundle directory holds one bundle. Writing into a used one leaves files of the earlier run
+ * beside the new ones, among them a comparison.json that belongs to a different report, and
+ * replaces a report.html that may not be breaklint's. The CLI always asks; `writeReportBundle()`
+ * asks with `overwrite: false`.
+ */
+export function newOrEmptyDirectoryProblem(outDir: string): string | null {
+  // writeReportBundle() writes to physicalPath(outDir); the check reads the same directory.
+  const directory = physicalPath(outDir);
+  let stat: Stats;
+  try {
+    stat = statSync(directory);
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "ENOENT") return null;
+    throw error;
+  }
+  if (!stat.isDirectory()) return `${outDir} exists and is not a directory.`;
+  return readdirSync(directory).length === 0 ? null : `${outDir} is not empty. Choose a new directory or empty this one.`;
 }

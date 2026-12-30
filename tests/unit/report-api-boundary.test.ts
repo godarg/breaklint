@@ -3,8 +3,9 @@
  * did not create (C2/C3), and how it reads a report that carries a readable schema stamp but not
  * the parts its projections consume (C1).
  *
- * `writeReportBundle()` is public. The CLI refuses a used `--out-dir`; the API does not, because
- * updating a bundle in place is a legitimate use. A file in that directory can be a hard link to a
+ * `writeReportBundle()` is public. The CLI refuses a used `--out-dir`; the API does so only when
+ * the caller asks with `overwrite: false`, because updating a bundle in place is a legitimate use
+ * and stays the default. A file in that directory can be a hard link to a
  * file elsewhere, and opening it with O_TRUNC wrote through the link into that other file. The
  * oracle is the byte content of the outside file, which the bundle has no business changing.
  *
@@ -13,7 +14,7 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -72,6 +73,53 @@ describe("C2/C3: writeReportBundle() replaces its own files and never writes thr
     // Without a `..` after a symlink the result keeps the caller's spelling.
     const plain = writeReportBundle(documentFixture() as never, { outDir: join(dir, "plain") });
     assert.equal(plain.outDir, join(dir, "plain"));
+  });
+});
+
+describe("writeReportBundle({ overwrite: false }) writes only into a new or empty directory", () => {
+  const own = "<!doctype html><title>My page</title>\n";
+
+  it("throws a TypeError for a used directory or a file, and changes nothing", () => {
+    const dir = join(work, "used");
+    const outDir = join(dir, "site");
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(join(outDir, "report.html"), own);
+    symlinkSync(outDir, join(dir, "link"));
+    for (const target of [outDir, join(dir, "link"), join(outDir, "report.html")]) {
+      assert.throws(() => writeReportBundle(documentFixture() as never, { outDir: target, overwrite: false }), (error: unknown) => {
+        assert.ok(error instanceof TypeError, String(error));
+        assert.match(error.message, /overwrite is false, but .* (?:is not empty|is not a directory)/u);
+        return true;
+      });
+      assert.deepEqual(readdirSync(outDir), ["report.html"], "the refused call left files behind");
+      assert.equal(readFileSync(join(outDir, "report.html"), "utf8"), own);
+    }
+  });
+
+  it("writes into an absent and into an empty directory", () => {
+    const dir = join(work, "fresh");
+    mkdirSync(join(dir, "empty"), { recursive: true });
+    for (const name of ["absent", "empty"]) {
+      const result = writeReportBundle(documentFixture() as never, { outDir: join(dir, name), overwrite: false });
+      assert.equal(existsSync(result.htmlPath), true, name);
+    }
+  });
+
+  it("without the option, or with true, a used directory is updated in place as before", () => {
+    const outDir = join(work, "update");
+    for (const options of [{ outDir }, { outDir }, { outDir, overwrite: true }]) {
+      if (existsSync(outDir)) writeFileSync(join(outDir, "report.html"), "stale");
+      const result = writeReportBundle(documentFixture() as never, options);
+      assert.match(readFileSync(result.htmlPath, "utf8"), /^<!doctype html>/u);
+    }
+  });
+
+  it("refuses a value that is not a boolean instead of overwriting", () => {
+    const outDir = join(work, "text-value");
+    for (const overwrite of ["false", 0, null]) {
+      assert.throws(() => writeReportBundle(documentFixture() as never, { outDir, overwrite: overwrite as never }), /overwrite must be true or false/u);
+    }
+    assert.equal(existsSync(outDir), false);
   });
 });
 

@@ -15,7 +15,7 @@
 
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -87,5 +87,44 @@ describe("the CLI evidence directory, live", () => {
 
     const second = liveRun(implicit, []);
     assertEvidenceIn(join(implicit, "breaklint-report"), second.report);
+  });
+
+  it("--out never replaces a stylesheet, image or script the document uses", () => {
+    // Which local files a document uses is known only once it was read, so this refusal comes
+    // after rendering: exit 2, the file intact, no report. The document exits 0 or 1 otherwise.
+    const cwd = join(root, "resources");
+    mkdirSync(cwd);
+    symlinkSync(join(REPO, "node_modules"), join(cwd, "node_modules"));
+    const files: Record<string, string> = {
+      "base.css": "p { color: #222; }\n",
+      "style.css": '@import "base.css";\nh1 { color: navy; }\n',
+      "print.js": "document.title = document.title.trim();\n",
+      "logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="navy"/></svg>\n',
+      // Named by the document, never requested by the browser: read all the same.
+      "logo-2x.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="navy"/></svg>\n',
+      "unrelated.css": "body { color: red; }\n",
+    };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(cwd, name), text);
+    linkSync(join(cwd, "style.css"), join(cwd, "hard.json"));
+    writeFileSync(join(cwd, "doc.html"), DOCUMENT
+      .replace("</head>", '<link rel="stylesheet" href="style.css"><script src="print.js"></script></head>')
+      .replace("</body>", '<img src="logo.svg" srcset="logo.svg 1x, logo-2x.svg 9x" width="40" height="40" alt=""></body>'));
+    writeFileSync(join(cwd, "broken.html"), DOCUMENT.replace("</head>", '<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="missing.css"></head>'));
+    const check = (out: string, doc = "doc.html") => spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--no-evidence-binding", "--format", "json", "--out", out, doc], {
+      cwd, encoding: "utf8", timeout: 300_000,
+    });
+    // The last case cannot be measured (exit 3) and would still write its report.
+    for (const [out, doc] of [["style.css"], ["base.css"], ["print.js"], ["logo.svg"], ["logo-2x.svg"], ["hard.json"], ["style.css", "broken.html"]] as const) {
+      const run = check(out, doc);
+      const file = out === "hard.json" ? "style.css" : out;
+      assert.equal(readFileSync(join(cwd, file), "utf8"), files[file], `--out ${out} replaced a file the document uses`);
+      assert.equal(run.status, 2, `--out ${out}: ${run.stdout}${run.stderr}`);
+      assert.match(run.stderr, /--out would overwrite an input \(a file the document uses, /u);
+      assert.equal(run.stdout, "");
+    }
+    // A file the document does not use is an ordinary target, as it always was.
+    const control = check("unrelated.css");
+    assert.ok(control.status === 0 || control.status === 1, `${control.stdout}${control.stderr}`);
+    assert.match(readFileSync(join(cwd, "unrelated.css"), "utf8"), /"schemaVersion"/u);
   });
 });

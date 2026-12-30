@@ -9,7 +9,8 @@
  *   0  the requested output was written completely
  *   1  `compare --fail-on-new` and at least one comparison result is `new`
  *   2  invalid invocation or input: unknown option, a file that is not a breaklint report of a
- *      readable version, an output that would overwrite an input, a non-empty bundle directory
+ *      readable version, an output that would overwrite an input or an HTML file that is not a
+ *      breaklint report, a non-empty bundle directory
  *   3  the output could not be written (I/O), or `compare`'s after report is `infrastructure`
  *   4  `compare`'s after report is `insufficient-coverage`, or findings exist and none of them
  *      can be matched (no stable identity, or no document of the same comparison scope in the

@@ -111,6 +111,12 @@ export interface RenderResult {
   documents: DocumentInput[];
   fatal: { message: string; exitCode: 2 | 3 } | null;
   environment: RenderEnvironment | null;
+  /**
+   * Absolute path of every local file the documents refer to and acquisition looked for, whether it
+   * was read, refused or absent, and whatever became of the run. Empty for captured inputs, whose
+   * paths are logical. The CLI keeps `--out` away from them.
+   */
+  localResources: readonly string[];
 }
 
 /** Internal virtual input: every byte was captured by the producer before this renderer starts. */
@@ -639,7 +645,12 @@ export function capturedResourceClosure(
  * the document or by a reachable stylesheet are served; symlinks are resolved before the root
  * check, so a sibling link cannot turn an arbitrary outside file into an allowed resource.
  */
-function discoverLocalAssetClosure(html: string, file: string, maxBytes = MAX_RESOURCE_BYTES): LocalAssetDiscovery {
+function discoverLocalAssetClosure(
+  html: string,
+  file: string,
+  maxBytes = MAX_RESOURCE_BYTES,
+  onReference: (path: string) => void = () => {},
+): LocalAssetDiscovery {
   const root = realpathSync(dirname(resolve(file)));
   const assets = new Map<string, CapturedAsset>();
   const externalDeploymentRequiredRoutes = new Set<string>();
@@ -655,6 +666,8 @@ function discoverLocalAssetClosure(html: string, file: string, maxBytes = MAX_RE
       }
       return;
     }
+    // Before the read, so that a file the read refuses is named too.
+    onReference(resolved.real);
     let captured = [...assets.values()].find((asset) => asset.real === resolved.real);
     if (!sized.has(resolved.real)) {
       let bytes: Buffer;
@@ -1182,6 +1195,7 @@ interface AcquireContext {
   lateOwnershipCleanupFailed: boolean;
   lateOwnershipCleanupDetail: string | null;
   runId: string;
+  localResources: Set<string>;
 }
 
 interface OpenedContentPage {
@@ -2332,7 +2346,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         text: extname(asset.logicalPath).toLowerCase() === ".css" ? decodeUtf8Strict(asset.bytes, asset.logicalPath) : null,
       }]));
     } else {
-      const discovery = discoverLocalAssetClosure(original, path);
+      const discovery = discoverLocalAssetClosure(original, path, MAX_RESOURCE_BYTES, (file) => context.localResources.add(file));
       assets = discovery.assets;
       externalDeploymentRequiredRoutes = discovery.externalDeploymentRequiredRoutes;
     }
@@ -2923,7 +2937,7 @@ export async function renderDocuments(
 ): Promise<RenderResult> {
   const paged = resolvePagedjs(peerResolutionDir);
   if (!paged.ok || !paged.path) {
-    return { documents: [], fatal: { exitCode: 3, message: paged.detail }, environment: null };
+    return { documents: [], fatal: { exitCode: 3, message: paged.detail }, environment: null, localResources: [] };
   }
   let pagedjsSource: string;
   try {
@@ -2938,6 +2952,7 @@ export async function renderDocuments(
         message: `breaklint: the resolved Paged.js bundle is unreadable: ${error instanceof Error ? error.message : String(error)}`,
       },
       environment: null,
+      localResources: [],
     };
   }
   let launched: Awaited<ReturnType<typeof launchBrowser>>;
@@ -2951,10 +2966,11 @@ export async function renderDocuments(
         message: `breaklint: renderer startup failed at launch: ${error instanceof Error ? error.message : String(error)}`,
       },
       environment: null,
+      localResources: [],
     };
   }
   if (!launched.browser || !launched.executablePath) {
-    return { documents: [], fatal: { exitCode: 3, message: launched.detail }, environment: null };
+    return { documents: [], fatal: { exitCode: 3, message: launched.detail }, environment: null, localResources: [] };
   }
   const browser = launched.browser;
   const blocked = { count: 0 };
@@ -2987,6 +3003,7 @@ export async function renderDocuments(
           `${error instanceof Error ? error.message : String(error)}${cleanup}`,
       },
       environment: null,
+      localResources: [],
     };
   }
   const context: AcquireContext = {
@@ -3004,6 +3021,7 @@ export async function renderDocuments(
     lateOwnershipCleanupFailed: false,
     lateOwnershipCleanupDetail: null,
     runId: randomBytes(6).toString("hex"),
+    localResources: new Set(),
   };
   const documents: DocumentInput[] = [];
   const documentTimeoutMs = dependencies.documentTimeoutMs ?? options.documentTimeoutMs ?? DOCUMENT_TIMEOUT_MS;
@@ -3125,6 +3143,7 @@ export async function renderDocuments(
       locale: options.locale,
       networkBlocked: blocked.count,
     },
+    localResources: [...context.localResources].sort(),
   };
 }
 
@@ -3136,7 +3155,7 @@ export async function renderCapturedDocuments(
 ): Promise<RenderResult> {
   const paths = inputs.map((input) => input.path);
   if (new Set(paths).size !== paths.length) {
-    return { documents: [], fatal: { exitCode: 3, message: "captured producer outputs have duplicate logical paths" }, environment: null };
+    return { documents: [], fatal: { exitCode: 3, message: "captured producer outputs have duplicate logical paths" }, environment: null, localResources: [] };
   }
   // A public installed API must resolve optional peers from its own package, not from whichever
   // project happened to call it. The CLI retains its caller-CWD behavior through renderDocuments.

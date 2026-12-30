@@ -8,10 +8,19 @@ import { captureBoundedSourceFile, sha256Bytes } from "../source/bytes.ts";
 import { createContextPack, type ContextFinding, type CreateContextPackOptions } from "./context.ts";
 import { READABLE_REPORT_SCHEMA_VERSIONS } from "../core/enums.ts";
 import { bundleColor, bundleToken, bundleTokenDeclarations } from "../report/html-tokens.ts";
-import { physicalPath } from "./output-path.ts";
+import { newOrEmptyDirectoryProblem, physicalPath } from "./output-path.ts";
 
 export interface RenderReportOptions extends CreateContextPackOptions { title?: string; theme?: "light" | "dark"; comparison?: ReportComparison; }
-export interface WriteReportBundleOptions extends RenderReportOptions { outDir: string; evidenceDir?: string; }
+export interface WriteReportBundleOptions extends RenderReportOptions {
+  outDir: string;
+  evidenceDir?: string;
+  /**
+   * Whether files already in `outDir` may be replaced. Default true: a host may update a bundle in
+   * place. With false, an `outDir` that exists and is not an empty directory is a TypeError and
+   * nothing is written.
+   */
+  overwrite?: boolean;
+}
 export interface ReportBundleResult { outDir: string; reportPath: string; htmlPath: string; contextPath: string; assets: readonly string[]; }
 
 /**
@@ -249,6 +258,12 @@ export function renderReport(report: Report | unknown, options: RenderReportOpti
 export function writeReportBundle(report: Report | ReadableScreenReport, options: WriteReportBundleOptions): ReportBundleResult {
   // A non-object cannot be a report; it was once noticed only after the output directory existed.
   if (report === null || typeof report !== "object" || Array.isArray(report)) throw new TypeError("writeReportBundle requires a report object");
+  // Read as given, "false" from an environment variable would permit what the caller ruled out.
+  if (options.overwrite !== undefined && typeof options.overwrite !== "boolean") throw new TypeError("writeReportBundle: overwrite must be true or false");
+  if (options.overwrite === false) {
+    const problem = newOrEmptyDirectoryProblem(options.outDir);
+    if (problem) throw new TypeError(`writeReportBundle: overwrite is false, but ${problem}`);
+  }
   // Resolved as the file system resolves it, so `link/../dir` is the directory beside the link's
   // target that a caller's own check (and the CLI's empty-directory check) looked at.
   const root = physicalPath(options.outDir);

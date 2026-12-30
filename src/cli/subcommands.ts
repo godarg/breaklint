@@ -1,11 +1,9 @@
-import { randomBytes } from "node:crypto";
-import { closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
 
 import { compareReports, type ReportComparison } from "../api/compare.ts";
 import { CONTEXT_MAX_FINDINGS, CONTEXT_MAX_TEXT, CONTEXT_MIN_TEXT, createContextPack } from "../api/context.ts";
 import { writeReportBundle } from "../api/bundle.ts";
-import { physicalPath, shownPath } from "../api/output-path.ts";
+import { newOrEmptyDirectoryProblem } from "../api/output-path.ts";
 import { UsageError } from "../config/resolve.ts";
 import type { Report } from "../core/types.ts";
 import { READABLE_SCREEN_REPORT_SCHEMA_VERSIONS, type ReadableScreenReport } from "../web/types.ts";
@@ -14,6 +12,7 @@ import { formatReport } from "../api/format-report.ts";
 import { doctorHelp, runDoctor } from "./doctor.ts";
 import { rulesHelp, runRules } from "./rules-list.ts";
 import { err, notice, out } from "./out.ts";
+import { assertOutputDestroysNothing, emitText, isIoError } from "./output-file.ts";
 import { assertReadableReport, assertRenderableReport } from "./report-input.ts";
 
 export const CLI_SUBCOMMANDS = new Set(["compare", "context", "bundle", "render", "doctor", "rules"]);
@@ -28,7 +27,8 @@ export const CLI_SUBCOMMANDS = new Set(["compare", "context", "bundle", "render"
  */
 const WRITTEN = "the output was written completely";
 const BAD_INPUT = "invalid invocation or input: unknown option, a file that is not a breaklint report of a\n" +
-  "     readable version, an output that would overwrite an input";
+  "     readable version, an output that would overwrite an input or an HTML file\n" +
+  "     that is not a breaklint report";
 const NOT_WRITTEN = "the output could not be written";
 
 export const SUBCOMMAND_EXIT_CODES: Readonly<Record<string, readonly (readonly [code: number, meaning: string])[]>> = {
@@ -100,12 +100,6 @@ function requireTextValue(raw: string | undefined, flag: string): string {
   return raw;
 }
 
-function isIoError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const code = (error as { code?: unknown }).code;
-  return typeof code === "string" && /^(?:EACCES|EPERM|ENOENT|EISDIR|ENOTDIR|ENOSPC|EROFS|EBUSY|EMFILE|ENFILE|EIO|EEXIST|ENAMETOOLONG|EFBIG|EDQUOT|EXDEV)$/u.test(code);
-}
-
 function validateComparisonInput(raw: unknown, label: string): ReportComparison {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new UsageError(`${label} must be a JSON object.`);
@@ -160,112 +154,8 @@ function reportEffectiveLimits(maxFindings: number | undefined, maxText: number 
   }
 }
 
-interface NamedInput { label: string; path: string }
-
-function fileIdentity(path: string): { real: string; dev: number; ino: number } | null {
-  try {
-    const stat = statSync(path);
-    // The operating system's realpath: the JavaScript one normalises `..` lexically first.
-    return { real: realpathSync.native(path), dev: stat.dev, ino: stat.ino };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * An output must never replace an input. The same file can have several names: a relative alias
- * (`./x/../report.json`), a symlink, or a hard link, which has no common path at all. Path
- * equality after `realpath` covers the first two; device and inode equality covers the third.
- */
-function assertOutputIsNotAnInput(outFile: string, inputs: readonly NamedInput[]): void {
-  // The same resolution the writer uses, so the check and the write name one file.
-  const output = fileIdentity(physicalPath(outFile));
-  if (!output) return;
-  for (const input of inputs) {
-    const identity = fileIdentity(input.path);
-    if (identity && (identity.real === output.real || (identity.dev === output.dev && identity.ino === output.ino))) {
-      throw new UsageError(`--out would overwrite an input (${input.label} ${input.path}): ${outFile}. Write the output to a different file.`);
-    }
-  }
-}
-
-/**
- * Writes the whole output to a temporary file next to the target and renames it into place, so a
- * failed write (disk full, file-size limit, I/O error) leaves the previous file intact instead of
- * truncated. A symlinked target is written through to the file it names. A target that is not a
- * regular file and not absent (a device such as /dev/stdout, a FIFO) cannot be replaced by a
- * rename and is written directly, as before. The target is resolved by `physicalPath()`, the
- * resolution the collision check used: a lexical `..` after a symlinked directory once sent the
- * write to a different file than the one the check had looked at.
- */
-function writeOutputFile(outFile: string, content: string): void {
-  const destination = physicalPath(outFile);
-  let existing: Stats | null = null;
-  try {
-    existing = statSync(destination);
-  } catch {
-    existing = null;
-  }
-  if (existing?.isDirectory()) {
-    throw Object.assign(new Error(`--out names a directory: ${outFile}`), { code: "EISDIR" });
-  }
-  if (existing && !existing.isFile()) {
-    writeFileSync(destination, content);
-    return;
-  }
-  mkdirSync(dirname(destination), { recursive: true });
-  const temporary = join(dirname(destination), `.${basename(destination)}.${process.pid}-${randomBytes(6).toString("hex")}.breaklint-tmp`);
-  try {
-    const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, existing ? existing.mode & 0o777 : 0o666);
-    try {
-      writeFileSync(fd, content, "utf8");
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(temporary, destination);
-  } catch (error) {
-    rmSync(temporary, { force: true });
-    throw error;
-  }
-}
-
-/**
- * Writes the output to `--out` or stdout. The confirmation names the written file by its absolute
- * path (`shownPath()`), so a CI log says where it is whatever the step's working directory was.
- */
-function emitText(rendered: string, outFile: string | undefined, kind: string): void {
-  if (outFile) {
-    writeOutputFile(outFile, rendered);
-    notice(`breaklint: ${kind} written to ${shownPath(outFile)}\n`);
-  } else {
-    out(rendered);
-  }
-}
-
 function emitJson(payload: unknown, outFile: string | undefined, kind: string): void {
   emitText(`${JSON.stringify(payload, null, 2)}\n`, outFile, kind);
-}
-
-/**
- * A bundle directory holds one bundle. Writing into a used one left files of the earlier run
- * beside the new ones, among them a comparison.json that belongs to a different report. So the
- * directory must not exist yet or be empty; a report inside it is refused by the same rule.
- */
-function assertNewOrEmptyDirectory(outDir: string): void {
-  let stat: Stats;
-  try {
-    // writeReportBundle() writes to physicalPath(outDir); the check reads the same directory.
-    stat = statSync(physicalPath(outDir));
-  } catch (error) {
-    if ((error as { code?: unknown }).code === "ENOENT") return;
-    throw error;
-  }
-  if (!stat.isDirectory()) {
-    throw new UsageError(`--out-dir must be a new or empty directory: ${outDir} exists and is not a directory.`);
-  }
-  if (readdirSync(physicalPath(outDir)).length > 0) {
-    throw new UsageError(`--out-dir must be a new or empty directory: ${outDir} is not empty. Choose a new directory or empty this one.`);
-  }
 }
 
 function subcommandHelp(name: string): string {
@@ -358,7 +248,7 @@ async function runCompare(argv: readonly string[]): Promise<number> {
   }
   const before = readReportFile(files[0]!, "before report", "document");
   const after = readReportFile(files[1]!, "after report", "document");
-  if (outFile) assertOutputIsNotAnInput(outFile, [{ label: "before report", path: files[0]! }, { label: "after report", path: files[1]! }]);
+  if (outFile) assertOutputDestroysNothing(outFile, [{ label: "before report", path: files[0]! }, { label: "after report", path: files[1]! }], "json");
   let comparison: ReportComparison;
   try {
     comparison = await compareReports(before, after, repository === undefined ? {} : { revision: { repositoryRoot: repository } });
@@ -432,10 +322,10 @@ function runContext(argv: readonly string[]): number {
   const report = readReportFile(files[0]!, "report", "document-or-screen");
   const comparison = comparisonPath ? validateComparisonInput(readJsonFile(comparisonPath, "comparison"), "comparison") : undefined;
   if (outFile) {
-    assertOutputIsNotAnInput(outFile, [
+    assertOutputDestroysNothing(outFile, [
       { label: "report", path: files[0]! },
       ...(comparisonPath ? [{ label: "comparison", path: comparisonPath }] : []),
-    ]);
+    ], "json");
   }
   reportEffectiveLimits(maxFindings, maxTextPerField);
   let pack;
@@ -494,12 +384,14 @@ function runBundle(argv: readonly string[]): number {
   }
   const report = readReportFile(files[0]!, "report", "document-or-screen");
   const comparison = comparisonPath ? validateComparisonInput(readJsonFile(comparisonPath, "comparison"), "comparison") : undefined;
-  assertNewOrEmptyDirectory(outDir);
+  const problem = newOrEmptyDirectoryProblem(outDir);
+  if (problem) throw new UsageError(`--out-dir must be a new or empty directory: ${problem}`);
   reportEffectiveLimits(maxFindings, undefined);
   let result;
   try {
     result = writeReportBundle(report, {
       outDir,
+      overwrite: false,
       ...(evidenceDir === undefined ? {} : { evidenceDir }),
       ...(title === undefined ? {} : { title }),
       ...(theme === undefined ? {} : { theme }),
@@ -547,7 +439,7 @@ function runRender(argv: readonly string[]): number {
     throw new UsageError(`render requires --format <format> (${OUTPUT_FORMATS.join(" | ")}).`);
   }
   const report = readReportFile(files[0]!, "report", "renderable-document");
-  if (outFile) assertOutputIsNotAnInput(outFile, [{ label: "report", path: files[0]! }]);
+  if (outFile) assertOutputDestroysNothing(outFile, [{ label: "report", path: files[0]! }], format);
   const rendered = formatReport(report, format, { colour: outFile === undefined && process.stdout.isTTY === true });
   emitText(rendered, outFile, `${format} report`);
   return 0;
