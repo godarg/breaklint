@@ -99,12 +99,16 @@ const DECLINE_DETAILS: Readonly<Record<DocumentDeclineEnvId, string>> = {
 
 const LOST_TEXT_HINT = "compare the named passage with the PDF; with Paged.js 0.4.3, hyphens: manual avoided losses at page breaks in our tests";
 
-/** Causes a reader can remove; every other one keeps the general hint. */
-const TEXT_UNAVAILABLE_HINTS: Partial<Readonly<Record<TextUnavailableReason, string>>> = {
+/** The comparison prints the source a second time, on one large page. */
+const TEXT_UNAVAILABLE_HINTS: Readonly<Record<TextUnavailableReason, string>> = {
   "no-pdf-reader": `the PDF reader is not installed: npm i -D pdfjs-dist@${SUPPORTED_PDFJS_VERSION}`,
+  "reference-print-failed": "the second print that the comparison needs failed; if a stylesheet comes from another origin, put it beside the document, then rerun",
+  "reference-geometry": "Chrome printed the comparison page at another size than asked; look for content far wider than the page and make it fit, then rerun",
+  "reference-incomplete": "most of the visible text is missing from the comparison print; a CSS filter over the whole page, for example, prints text as an image",
   "text-changed": "the document's text differs between two loads; take out clocks, random values and scripts that rewrite text, then rerun",
   "resources-changed": "a file the document loads differs between two loads; make it stable, then rerun",
   "limit-exceeded": "the document exceeds a limit of the text comparison; split it and check the parts",
+  "reader-failed": "the PDF reader stopped on this document; rerun, and if it stops again keep the JSON report for the issue",
 };
 
 function declineHint(reason: DocumentDeclineEnvId, document: Partial<Pick<DocumentReport, "textComparison">>): string {

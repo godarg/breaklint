@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import { compareReports, createContextPack, renderReport } from "../../src/index.ts";
 import { runDocument } from "../../src/core/engine.ts";
 import { computeExitReasons, exitReasonsOf } from "../../src/core/exit-reasons.ts";
-import { REPORT_SCHEMA_VERSION } from "../../src/core/enums.ts";
+import { REPORT_SCHEMA_VERSION, TEXT_UNAVAILABLE_REASONS } from "../../src/core/enums.ts";
 import type { EnvId } from "../../src/core/enums.ts";
 import { buildReport } from "../../src/core/build-report.ts";
 import { resolveConfig } from "../../src/config/resolve.ts";
@@ -143,6 +143,21 @@ describe("stated exit reasons (since Report 6)", () => {
       }
     });
 
+    it("a document without a snapshot names its decline too; a fatal event still goes first", () => {
+      const outcome = (infrastructure: InfraEvent[], notMeasured: NotMeasured[]) => runDocument({ path: "doc.html", snapshot: null, infrastructure, notMeasured },
+        { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} }).report;
+      const rows = [row("env/canvas-content-lost"), row("env/image-not-loaded")];
+      const empty: InfraEvent = { kind: "empty-input", detail: "no content", measured: null };
+      const crashed: InfraEvent = { kind: "checker-crashed", detail: "boom", measured: null };
+      for (const events of [[], [empty]]) {
+        const report = outcome(events, rows);
+        assert.deepEqual([report.verdict, report.exitReason], ["insufficient-coverage", "env/image-not-loaded"], JSON.stringify(events));
+      }
+      assert.deepEqual([outcome([empty, crashed], rows).verdict, outcome([empty, crashed], rows).exitReason], ["infrastructure", "checker-crashed"]);
+      assert.equal(outcome([], []).exitReason, "empty-input");
+      assert.equal(outcome([empty], []).exitReason, "empty-input");
+    });
+
     it("several rows of one reason are one cause: their counts add up and every detail is kept", () => {
       const rows = [row("env/image-not-loaded", { count: 2, detail: "/a.png (404)" }), row("env/image-not-loaded", { count: 3, detail: "/b.png (403)" })];
       const report = run(rows);
@@ -165,7 +180,14 @@ describe("stated exit reasons (since Report 6)", () => {
         documents: [{ ...report.documents[0]!, textComparison: comparison as DocumentTextComparison }] }).map((reason) => reason.hint);
       assert.match(hints({ lostTotal: 1 })[0]!, /compare the named passage with the PDF/u);
       assert.match(hints({ lostTotal: 0, reason: "no-pdf-reader" })[1]!, /npm i -D pdfjs-dist@6\.2\.108/u);
-      assert.match(hints({ lostTotal: 0, reason: "reader-failed" })[1]!, /missing text could go unnoticed/u);
+      // Written out here, so that a reason added without advice of its own fails.
+      const reasons = ["no-pdf-reader", "reference-print-failed", "reference-geometry", "reference-incomplete", "text-changed", "resources-changed", "limit-exceeded", "reader-failed"] as const;
+      assert.deepEqual([...TEXT_UNAVAILABLE_REASONS], reasons);
+      const general = hints({ lostTotal: 0 })[1]!;
+      assert.match(general, /missing text could go unnoticed/u);
+      const own = reasons.map((reason) => hints({ lostTotal: 0, reason })[1]!);
+      assert.equal(new Set([general, ...own]).size, reasons.length + 1, "each reason has advice of its own");
+      assert.match(own[3]!, /CSS filter/u);
       const lost = structuredClone(report);
       lost.documents[0]!.textComparison = { lostTotal: 1 } as DocumentTextComparison;
       assert.match(render(lost, "console"), /why exit 4: 2 passages or blocks printed on no page/u);

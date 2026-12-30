@@ -112,6 +112,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   // caller has already recorded the reason as an infrastructure event — an empty document is
   // exit 4, an aborted pagination is exit 3, and the two must not be collapsed.
   if (!input.snapshot) {
+    const declined = documentDeclines(documentNotMeasured)[0];
     return {
       report: {
         path: input.path,
@@ -133,8 +134,9 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
         // Taking `infrastructure[0]` let a run exit 3 while naming a kind this file explicitly
         // classifies as non-fatal: `[mark-raster-diff, checker-crashed]` reported the raster diff
         // as the reason for an exit it cannot cause. `exitReasonFor` below already searched for
-        // the first fatal event; the two paths disagreed and only one of them was covered.
-        exitReason: (infrastructure.find((e) => isFatalInfra(e)) ?? infrastructure[0])?.kind ?? "empty-input",
+        // the first fatal event; the two paths disagreed and only one of them was covered. Without a
+        // fatal event a document decline decides, here as in a document that has a snapshot.
+        exitReason: infrastructure.find((e) => isFatalInfra(e))?.kind ?? declined?.reason ?? infrastructure[0]?.kind ?? "empty-input",
         pages: 0,
         coverage: {},
         findings: [],
