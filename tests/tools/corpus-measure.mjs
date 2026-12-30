@@ -45,6 +45,8 @@ const OUTCOMES = ["finished", "aborted", "comparisonUnavailable", "tooLittleJudg
 /** The document budget of the CLI when `--args` sets none, and what the process gets beyond it. */
 const DEFAULT_BUDGET_MS = 600_000;
 const EXIT_GRACE_MS = 60_000;
+/** Between two documents, so that others who wait for the shared lock get it. */
+const LOCK_PAUSE_MS = 5_000;
 
 export class Refusal extends Error {}
 
@@ -341,8 +343,11 @@ async function main() {
         writeFileSync(join(out, "reports", `${document.id}.${name}`), readFileSync(join(work, name)));
       }
     } finally {
-      unlock();
       rmSync(work, { recursive: true, force: true });
+      if (lock) {
+        unlock();
+        await sleep(LOCK_PAUSE_MS);
+      }
     }
   }
 
