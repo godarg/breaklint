@@ -308,6 +308,20 @@ describe("release-status sentences and peer install commands in the shipped docu
     }
   });
 
+  it("no page promises exit 4 for every text that prints nowhere", () => {
+    // Text Paged.js 0.4.3 drops at a page break is printed on no page, and the run can end with exit 0.
+    // `env/content-not-printed` sees only what lies beside the page.
+    const issues = (text: string) => text.replace(/\s+/gu, " ").split(/(?<=\.) (?=[A-Z])|;|,|: /u)
+      .filter((clause) => /printed on no page|prints on no page/u.test(clause) && !/beyond the page edge|beside the page/u.test(clause));
+    for (const shipped of [
+      "content printed\non no page is declined (`env/target-outside-page`); in the flow, exit 4 (`env/content-not-printed`).",
+      "says which: content printed on no page (`coverage/content-not-printed` in `summary.exitReasons`), a rule's",
+    ]) assert.equal(issues(shipped).length, 1, `negative control passed: ${shipped}`);
+    const pages = ["README.md", "docs/reporting.md", "docs/agent-contract.md", "docs/known-limits.md"];
+    assert.ok(pages.some((file) => readFileSync(join(ROOT, file), "utf8").includes("content-not-printed")), "no page names the reason; this guard has lost its subject");
+    for (const file of pages) assert.deepEqual(issues(readFileSync(join(ROOT, file), "utf8")), [], `${file} claims more than the check sees`);
+  });
+
   it("no shipped file, CHANGELOG.md included, names a review persona or calls a rostered pass human", () => {
     // The 0.7.0 and 0.8.0 entries said exactly this until 0.11.1.
     const shipped = [
