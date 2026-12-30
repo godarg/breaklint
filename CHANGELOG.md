@@ -12,19 +12,25 @@ message of `type/excessive-word-spacing` changed.
   document with its own report, and `--out in.html in2.html` (a forgotten value) replaced `in.html`
   without checking it. A run now ends with exit 2 and leaves the file as it is when `--out` names
   - a document it checks or the configuration file in use,
-  - a local file that a document or stylesheet it read refers to, or
+  - a local file it recognised as used by a document (best effort: some valid references, such as
+    CSS names written with escapes, can be missed), or
   - an existing `.html` file, unless that file is a breaklint report and the format is `html`.
 
   This also holds through relative paths, symlinks, hard links and directories that do not exist
   yet (`new/../book.html`). `compare`, `context` and `render` follow the same rule, and `bundle`
-  no longer reaches a used directory through such a path.
+  no longer reaches a used directory through such a path or through a dangling symlink.
 - **A failed write keeps the earlier report.** The report is written completely before it replaces
-  the old one, which keeps its permissions. A write-protected file is never replaced.
+  the old one, and keeps its permission bits. Where the old file cannot be replaced (a single file
+  mounted into a container, a directory that takes no new files), breaklint writes over it and puts
+  the old content back if that fails; a stop in the middle or a second failure can still damage it.
+  A report there that breaklint may not read is left alone (exit 3), as is any file it may not write.
 - **The GitHub Action deletes only its own files.** It used to remove `evidence/` and the report
   files in `output-dir` before any check, including files you had put there; a document in
   `evidence/` was deleted and left unchecked with a green step. Each run now records what it wrote
   in `.breaklint-action-manifest.json`, and the next run removes exactly those files, once its
-  setup has succeeded. Anything else at those names ends the step with exit 2.
+  setup has succeeded. Anything else at those names ends the step with exit 2. breaklint writes into
+  a temporary directory first, and the Action places the files without replacing any: a file another
+  process puts there during the run is left alone, and the step ends with exit 3 if it is in the way.
 - **An old report is not mistaken for a new one.** When the Action fails before breaklint starts,
   the files of an earlier run move to `breaklint-previous/<name>.previous`.
 - **The Action checks both documents** when a path such as `link/../x.html` crosses a symlink; it
@@ -57,7 +63,8 @@ message of `type/excessive-word-spacing` changed.
   exit 2 instead of replacing it.
 - **An Action `output-dir` kept between runs** (a self-hosted runner, for example): delete the
   reports of 0.12.0 once. They carry no record, so the first run ends with exit 2 and names them.
-  The default directory needs nothing. A cancelled run leaves no record either.
+  The default directory needs nothing. A run cancelled while the Action places the reports leaves
+  files without a record too.
 
 ## 0.12.0 — 2026-12-21
 
