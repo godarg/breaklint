@@ -120,11 +120,12 @@ if (process.env.FAKE_RECORD) {
     argv, cwd: process.cwd(), nodePath: process.env.NODE_PATH ?? null, chrome: process.env.BREAKLINT_CHROME ?? null,
   }) + "\\n");
 }
-// The names in FAKE_EVIDENCE are written into --out-dir, as a live run writes its page images.
+// The names in FAKE_EVIDENCE are written into --out-dir, as a live run writes its page images
+// and, readable by the owner only, its checked PDF.
 for (const name of (process.env.FAKE_EVIDENCE ?? "").split(",").filter(Boolean)) {
   const evidence = argv[argv.indexOf("--out-dir") + 1];
   mkdirSync(evidence, { recursive: true });
-  writeFileSync(evidence + "/" + name, "evidence " + name);
+  writeFileSync(evidence + "/" + name, "evidence " + name, { mode: name.endsWith(".pdf") ? 0o600 : 0o666 });
 }
 // Another process at work during the run: FAKE_PLANT appears in the Action's output-dir
 // (FAKE_PLANT_DIR), as a link to FAKE_PLANT_TARGET or, without one, as a file of its own.
@@ -862,6 +863,36 @@ require("node:module").syncBuiltinESMExports();
     const manifest = JSON.parse(readFileSync(join(at.out, MANIFEST_FILE), "utf8")) as { files: Record<string, string> };
     assert.equal(manifest.files[`${PREVIOUS_DIR}/breaklint.json.previous`], undefined);
     assert.ok(manifest.files[`${PREVIOUS_DIR}/breaklint.sarif.previous`]);
+
+    // Replaced later still: its bytes are already read for the copy, only the deletion is left.
+    const late = place();
+    earlier(late.out);
+    const saved = join(late.out, "breaklint.json");
+    refused(run(late, { "chrome-path": "/no/such/chrome" }, meanwhile("/out/breaklint.json", 2, save(saved))), 2, /are not from this run: breaklint\.json\./u);
+    assert.equal(existsSync(saved) && readFileSync(saved, "utf8"), "my words", "the user's file was deleted");
+  });
+
+  it("neither overwrites nor deletes a record that was replaced after it was read", BASH_GLOBSTAR_REQUIRED, () => {
+    for (const [inputs, message] of [
+      [{ "chrome-path": "/no/such/chrome" }, /breaklint-action-manifest\.json was changed by another process/u],
+      [{}, /breaklint-action-manifest\.json was changed while the Action was clearing earlier reports, so it was left alone/u],
+    ] as const) {
+      const at = place();
+      earlier(at.out);
+      const record = join(at.out, MANIFEST_FILE);
+      // The reports are hashed after the record is read, and before anything is moved or deleted.
+      refused(run(at, inputs, meanwhile("/out/breaklint.json", 1, save(record))), 2, message);
+      assert.equal(existsSync(record) && readFileSync(record, "utf8"), "my words", "the new file was lost");
+    }
+  });
+
+  it("keeps a file private that breaklint wrote for its owner only", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    const mode = (path: string) => (lstatSync(join(at.out, path)).mode & 0o777).toString(8);
+    assert.equal(run(at, {}, { FAKE_EVIDENCE: "doc-checked.pdf" }).status, 0);
+    assert.equal(mode("evidence/doc-checked.pdf"), "600", "published for others to read");
+    assert.equal(run(at, { "chrome-path": "/no/such/chrome" }).status, 2);
+    assert.equal(mode(`${PREVIOUS_DIR}/evidence/doc-checked.pdf.previous`), "600", "moved aside for others to read");
   });
 
   it("never records a backup that was already there as its own, even one with the same bytes", BASH_GLOBSTAR_REQUIRED, () => {
