@@ -16,16 +16,19 @@ export const DEFAULT_CONFIG_FILE = "breaklint.config.json";
  * `src/config/discover.ts`. Either way the file is parsed here and validated by the contract, so a
  * broken discovered file is exit 2 exactly like a named one. Shared by the check and
  * `breaklint doctor`, so both discover the same file. `cwd` is the working directory both the
- * search and a relative `--config` start from (`runDoctorChecks` passes its `cwd` option).
+ * search and a relative `--config` start from (`runDoctorChecks` passes its `cwd` option). `path` is the file read;
+ * `record.path` is what a report may show of it.
  */
-export function loadConfigFile(path: string | undefined, cwd: string = process.cwd()): { value: unknown; record: ConfigFileRecord } | undefined {
+export function loadConfigFile(path: string | undefined, cwd: string = process.cwd()): { value: unknown; record: ConfigFileRecord; path: string } | undefined {
   // A named file is resolved as the file system resolves it, as 0.11.1 read it: `link/../x` goes
   // up from the link's target. `shownPath` keeps the caller's spelling unless that names another
   // file, so the record names the file actually read. A relative path is joined to `cwd` by
   // concatenation, not `resolve()`, which would normalise that `..` lexically first.
-  const candidate = path === undefined ? discoverConfigFile(cwd) : shownPath(isAbsolute(path) ? path : `${cwd}${sep}${path}`);
+  const named = path === undefined || isAbsolute(path) ? path : `${cwd}${sep}${path}`;
+  // Asked of the spelling: `shownPath` resolves `absent/../x` to the `x` a writer would create.
+  if (named !== undefined && !existsSync(named)) throw new UsageError(`--config ${path}: file not found.`);
+  const candidate = named === undefined ? discoverConfigFile(cwd) : shownPath(named);
   if (candidate === null) return undefined;
-  if (path !== undefined && !existsSync(candidate)) throw new UsageError(`--config ${path}: file not found.`);
   const record = configFileRecord(candidate, path === undefined ? "discovered" : "cli", cwd);
   const label = path ?? record.path;
   let text: string;
@@ -35,7 +38,7 @@ export function loadConfigFile(path: string | undefined, cwd: string = process.c
     throw new UsageError(`--config ${label}: cannot be read (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}).`);
   }
   try {
-    return { value: JSON.parse(text) as unknown, record };
+    return { value: JSON.parse(text) as unknown, record, path: candidate };
   } catch (error) {
     throw new UsageError(`--config ${label}: not valid JSON (${(error as Error).message}).`);
   }

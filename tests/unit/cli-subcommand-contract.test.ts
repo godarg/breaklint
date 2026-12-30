@@ -9,7 +9,8 @@
  *   0  the requested output was written completely
  *   1  `compare --fail-on-new` and at least one comparison result is `new`
  *   2  invalid invocation or input: unknown option, a file that is not a breaklint report of a
- *      readable version, an output that would overwrite an input, a non-empty bundle directory
+ *      readable version, an output that would overwrite an input or an HTML file that is not a
+ *      breaklint report, a non-empty bundle directory
  *   3  the output could not be written (I/O), or `compare`'s after report is `infrastructure`
  *   4  `compare`'s after report is `insufficient-coverage`, or findings exist and none of them
  *      can be matched (no stable identity, or no document of the same comparison scope in the
@@ -292,6 +293,11 @@ describe("C2/C3: an output never replaces an input, and a bundle directory start
     // A used directory reached through the link is refused, not written into.
     const used = run(["bundle", "report.json", "--out-dir", "link/.."], dir);
     assert.equal(used.status, 2, show(used));
+    // So is one reached through a directory that does not exist yet.
+    writeFileSync(join(dir, "elsewhere/report.html"), "mine");
+    const absent = run(["bundle", "report.json", "--out-dir", "absent/../elsewhere"], dir);
+    assert.equal(absent.status, 2, show(absent));
+    assert.equal(readFileSync(join(dir, "elsewhere/report.html"), "utf8"), "mine");
     assert.deepEqual(readFileSync(reportPath), original);
   });
 

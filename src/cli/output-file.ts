@@ -1,0 +1,177 @@
+/**
+ * Every file the CLI writes at `--out`, and what it refuses to write over.
+ *
+ * One module for the check run and the subcommands. The guard used to sit in the subcommands only,
+ * and `breaklint --out book.html book.html` replaced the document with its own report.
+ */
+
+import { randomBytes } from "node:crypto";
+import {
+  accessSync, closeSync, constants, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
+} from "node:fs";
+import { dirname, extname, join } from "node:path";
+
+import { physicalPath, shownPath } from "../api/output-path.ts";
+import { UsageError } from "../config/resolve.ts";
+import { notice, out } from "./out.ts";
+
+export interface NamedInput { label: string; path: string }
+
+interface FileIdentity { real: string; dev: bigint; ino: bigint }
+
+function fileIdentity(path: string): FileIdentity | null {
+  try {
+    // As bigint: an inode number above 2^53 is rounded as a double, and two files then look like one.
+    const stat = statSync(path, { bigint: true });
+    // The operating system's realpath: the JavaScript one normalises `..` lexically first.
+    return { real: realpathSync.native(path), dev: stat.dev, ino: stat.ino };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Refuses, before anything is written, an `--out` that would destroy a file of the user.
+ *
+ * An input: the same file can have several names: a relative alias (`./x/../report.json`), a
+ * symlink, or a hard link, which has no common path at all. Path equality after `realpath` covers
+ * the first two; device and inode equality covers the third.
+ *
+ * An HTML file that is not a breaklint report: in `--out in.html in2.html` the value of `--out` was
+ * forgotten, so the first document becomes the target. It is no input of that run, and the input
+ * check cannot see it.
+ */
+export function assertOutputDestroysNothing(outFile: string, inputs: readonly NamedInput[], format: string): void {
+  // The same resolution the writer uses, so the check and the write name one file.
+  const destination = physicalPath(outFile);
+  const output = fileIdentity(destination);
+  if (!output) return;
+  for (const input of inputs) {
+    const identity = fileIdentity(input.path);
+    if (identity && (identity.real === output.real || (identity.dev === output.dev && identity.ino === output.ino))) {
+      throw new UsageError(`--out would overwrite an input (${input.label} ${input.path}): ${outFile}. Write the output to a different file.`);
+    }
+  }
+  // Both names count: a link called `latest` can point at a page, and a link `page.html` at any file.
+  if (![outFile, destination].some((path) => [".html", ".htm"].includes(extname(path).toLowerCase()))) return;
+  const existing = statSync(destination);
+  // A device cannot be replaced, and an empty file (`mktemp`, a shell redirect) holds nothing to lose.
+  if (!existing.isFile() || existing.size === 0) return;
+  let html: string;
+  try {
+    html = readFileSync(destination, "utf8");
+  } catch (error) {
+    throw new UsageError(
+      `--out names an existing HTML file that cannot be read (${(error as NodeJS.ErrnoException).code ?? (error as Error).message}), ` +
+      `so breaklint cannot tell whether it is one of its reports: ${outFile}. It was not changed. Choose a different file.`,
+    );
+  }
+  if (!isHtmlReport(html)) {
+    throw new UsageError(
+      `--out names an existing HTML file that is not a breaklint report: ${outFile}. It was not changed. ` +
+      "If it is the document to check, --out needs a file name of its own before it, such as --out report.json; " +
+      "otherwise choose a different file.",
+    );
+  }
+  if (format !== "html") {
+    throw new UsageError(
+      `--out names an existing HTML report, and this output is not HTML: ${outFile}. It was not changed. ` +
+      "Add --format html to update the report, or choose a different file.",
+    );
+  }
+}
+
+const HEAD = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n';
+const REPORT_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">\n`;
+
+/**
+ * Whether breaklint wrote this HTML. The files carry no marker of their own, so they are recognised
+ * by their fixed first lines, compared from the first character on: a document that only mentions
+ * breaklint does not begin like this. Three beginnings exist: `--format html` of 0.1.0, of every
+ * later release (`src/report/html.ts`), and `report.html` of a bundle (`src/api/bundle.ts`), whose
+ * title is the caller's. Whoever changes one of those templates adds its new beginning here;
+ * tests/e2e/output-safety.test.ts updates a report written by the current code and fails otherwise.
+ */
+function isHtmlReport(html: string): boolean {
+  const text = html.replace(/\r\n/gu, "\n");
+  return text.startsWith(`${HEAD}${REPORT_CSP}<title>breaklint report · `) ||
+    (text.startsWith(`${HEAD}<title>breaklint report — `) && /^[a-z-]+<\/title>\n<style>\n {2}:root \{ color-scheme: light dark; --fg: #14171a;/u.test(text.slice(`${HEAD}<title>breaklint report — `.length))) ||
+    (/^<!doctype html><html lang="en" data-theme="(?:light|dark)"><head><meta charset="utf-8">/u.test(text) &&
+      text.includes('</style></head><body><main><header><p class="eyebrow">Canonical JSON report '));
+}
+
+/** The target is there and writable, but its directory takes no new file or its name cannot be replaced. */
+const NO_REPLACE = new Set(["EACCES", "EPERM", "EBUSY", "EROFS"]);
+
+/**
+ * Writes the whole output to a temporary file next to the target and renames it into place, so a
+ * failed write (disk full, file-size limit, I/O error) leaves the previous file intact instead of
+ * truncated. A symlinked target is written through to the file it names. The target is resolved by
+ * `physicalPath()`, the resolution the collision check used: a lexical `..` after a symlinked
+ * directory once sent the write to a different file than the one the check had looked at.
+ *
+ * Written directly instead, because a rename cannot replace it: a target that is not a regular
+ * file (a device such as /dev/stdout, a FIFO), a link whose target does not exist yet, and an
+ * existing file whose directory is read-only or whose name is a mount point (one file mounted into
+ * a container).
+ */
+export function writeOutputFile(outFile: string, content: string): void {
+  const destination = physicalPath(outFile);
+  let existing: Stats | null = null;
+  try {
+    existing = statSync(destination);
+  } catch {
+    existing = null;
+  }
+  if (existing?.isDirectory()) {
+    throw Object.assign(new Error(`--out names a directory: ${outFile}`), { code: "EISDIR" });
+  }
+  // Where the target does not exist, a name may: a link that points nowhere yet, or a redirected
+  // /dev/stdout, which macOS resolves to a path under /dev/fd that is not there.
+  const direct = existing
+    ? (existing.isFile() ? undefined : destination)
+    : [outFile, destination].find((path) => lstatSync(path, { throwIfNoEntry: false }));
+  if (direct !== undefined) {
+    writeFileSync(direct, content);
+    return;
+  }
+  // A rename replaces a write-protected file without asking; the protection is the user's word.
+  if (existing) accessSync(destination, constants.W_OK);
+  mkdirSync(dirname(destination), { recursive: true });
+  // Without the target's name: that name may already be as long as the file system allows.
+  const temporary = join(dirname(destination), `.breaklint-${randomBytes(6).toString("hex")}.tmp`);
+  try {
+    const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, existing ? existing.mode & 0o777 : 0o666);
+    try {
+      // The umask reduced the mode above; an updated report keeps the one it had.
+      if (existing) fchmodSync(fd, existing.mode & 0o777);
+      writeFileSync(fd, content, "utf8");
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temporary, destination);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    if (!existing || !NO_REPLACE.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    writeFileSync(destination, content);
+  }
+}
+
+/**
+ * Writes the output to `--out` or stdout. The confirmation names the written file by its absolute
+ * path (`shownPath()`), so a CI log says where it is whatever the step's working directory was.
+ */
+export function emitText(rendered: string, outFile: string | undefined, kind: string): void {
+  if (outFile) {
+    writeOutputFile(outFile, rendered);
+    notice(`breaklint: ${kind} written to ${shownPath(outFile)}\n`);
+  } else {
+    out(rendered);
+  }
+}
+
+export function isIoError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" && /^(?:EACCES|EPERM|ENOENT|EISDIR|ENOTDIR|ENOSPC|EROFS|EBUSY|EMFILE|ENFILE|EIO|EEXIST|ENAMETOOLONG|EFBIG|EDQUOT|EXDEV)$/u.test(code);
+}
