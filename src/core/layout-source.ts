@@ -7,11 +7,14 @@ import { IS } from "./enums.ts";
 import type { LayoutEngine } from "./enums.ts";
 import type { LayoutSource } from "./types.ts";
 
+/** A blank version names none, as an empty one does. */
+const isVersion = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+
 /** Whether a value names an engine this build knows and a version. */
 export function isLayoutSource(value: unknown): value is LayoutSource {
   if (value === null || typeof value !== "object") return false;
   const { engine, version } = value as Record<string, unknown>;
-  return typeof engine === "string" && IS.layoutEngine.has(engine) && typeof version === "string" && version !== "";
+  return typeof engine === "string" && IS.layoutEngine.has(engine) && isVersion(version);
 }
 
 /**
@@ -21,7 +24,7 @@ export function isLayoutSource(value: unknown): value is LayoutSource {
 export function layoutSourceOf(holder: { layoutSource?: unknown; pagedjsVersion?: unknown }): LayoutSource | null {
   if (holder.layoutSource !== undefined) return isLayoutSource(holder.layoutSource) ? holder.layoutSource : null;
   const version = holder.pagedjsVersion;
-  return typeof version === "string" && version !== "" ? { engine: "pagedjs", version } : null;
+  return isVersion(version) ? { engine: "pagedjs", version } : null;
 }
 
 /** The same for a report of a known schema: since Report 7 only the new field names a layout source. */

@@ -8,6 +8,7 @@ import { READABLE_SCREEN_REPORT_SCHEMA_VERSIONS, type ReadableScreenReport, type
 import type { ReportComparison } from "./compare.ts";
 import { READABLE_REPORT_SCHEMA_VERSIONS, RUN_VERDICTS } from "../core/enums.ts";
 import { reportEvaluations } from "../core/exit-reasons.ts";
+import { isLayoutSource } from "../core/layout-source.ts";
 
 /**
  * Context-pack schema. 2 adds the required `whatWasNotMeasured` key and the `fingerprint`,
@@ -288,6 +289,8 @@ const legacyRootEvaluations = (raw: Record<string, unknown>): boolean => raw.sch
 
 function projectableDocument(raw: Record<string, unknown>): boolean {
   return verdictKnown(raw.runVerdict) &&
+    // Since Report 7 a report says what laid the document out, or it is not a report of that schema.
+    (Number(raw.schemaVersion) < 7 || isLayoutSource(asRecord(raw.environment)?.layoutSource)) &&
     records(raw.findings, (finding) => typeof finding.runFindingId === "string" &&
       [finding.stableIdentity, finding.evidence, finding.measurement, finding.target, finding.originalSource].every((part) => asRecord(part) !== null) &&
       Array.isArray(asRecord(finding.originalSource)?.candidates)) &&

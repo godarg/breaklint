@@ -22,6 +22,8 @@ import { fileURLToPath } from "node:url";
 
 import { renderReport, writeReportBundle } from "../../src/api/bundle.ts";
 import { createContextPack } from "../../src/api/context.ts";
+import { demoReport } from "../fixtures/exit-reason-reports.ts";
+import { asStoredReport6 } from "../fixtures/legacy-reports.ts";
 
 const FIXTURES = fileURLToPath(new URL("../fixtures/reports/", import.meta.url));
 const LEGACY = "legacy-or-invalid-report-cannot-establish-source-or-repair-claims";
@@ -158,6 +160,25 @@ describe("C1: a stamped report without the parts a projection reads is legacy or
     report.documents[0].coverage[first].notMeasuredCount = 1;
     assert.equal(createContextPack(report).selection.reason, LEGACY);
     assert.match(renderReport(report), /Legacy or invalid report/u);
+  });
+
+  it("a Report 7 that does not name its layout source is legacy or invalid in the pack, the page and the bundle", () => {
+    const current = demoReport();
+    assert.notEqual(createContextPack(current).selection.reason, LEGACY, "premise: the complete report is projected");
+    const { layoutSource: _, ...rest } = current.environment;
+    for (const [index, environment] of [rest, { ...rest, pagedjsVersion: "0.4.3" }, { ...rest, layoutSource: { engine: "prince", version: "16" } },
+      { ...rest, layoutSource: { engine: "pagedjs", version: " " } }, undefined].entries()) {
+      const report = { ...current, environment };
+      const pack = createContextPack(report);
+      assert.deepEqual([pack.selection.reason, pack.run.verdict, pack.findings.length], [LEGACY, null, 0], JSON.stringify(environment));
+      assert.match(renderReport(report), /Legacy or invalid report/u);
+      const bundle = writeReportBundle(report as never, { outDir: join(work, `no-layout-${index}`) });
+      assert.equal((JSON.parse(readFileSync(bundle.contextPath, "utf8")) as { selection: { reason: string } }).selection.reason, LEGACY);
+      assert.match(readFileSync(bundle.htmlPath, "utf8"), /Legacy or invalid report/u);
+    }
+    // Earlier reports are not held to it: their environment was never part of this projection.
+    const six = asStoredReport6(current) as unknown as { environment?: unknown };
+    for (const environment of [six.environment, undefined]) assert.notEqual(createContextPack({ ...six, environment }).selection.reason, LEGACY);
   });
 
   it("a complete real report is still projected", () => {
