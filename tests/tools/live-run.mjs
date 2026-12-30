@@ -39,6 +39,7 @@ const DEFAULT_SPECS = [
   { file: "tests/live/overflow-residue.test.ts", suite: "targets outside their page, live", leaves: 29 },
   { file: "tests/live/printed-lines.test.ts", suite: "printed text and empty fragments, live", leaves: 10 },
   { file: "tests/live/render-run.test.ts", suite: "the M2d live production chain", leaves: 38 },
+  { file: "tests/live/document-root.test.ts", suite: "the file and the folder of an input path, live", leaves: 1 },
   { file: "tests/live/cli-out-dir.test.ts", suite: "the CLI evidence directory, live", leaves: 3 },
   { file: "tests/live/locale-auto.test.ts", suite: "locale auto on rendered documents, live", leaves: 4 },
   { file: "tests/live/cli-compare-repository.test.ts", suite: "compare --repository and --fail-on-new on producer-bound reports, live", leaves: 2 },

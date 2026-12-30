@@ -2402,13 +2402,25 @@ async function openContentPage(
   }
 }
 
+/**
+ * The file an input path names. Resolved once, by the operating system: `path.resolve()` turns
+ * `link/../x.html` into `./x.html`, while the system follows `link` first. The file name itself is
+ * not resolved, so an input that is a symlink is still refused.
+ */
+function inputFile(path: string): string {
+  return join(realpathSync.native(dirname(path)), basename(path));
+}
+
 async function acquireOne(path: string, ordinal: number, context: AcquireContext, signal: AbortSignal, captured?: CapturedRenderInput): Promise<DocumentInput> {
   const infrastructure: InfraEvent[] = [];
   let original: string;
   let originalBytes: Buffer;
+  /** Where the input is read; `path` stays the user's spelling, for the report. */
+  let file = path;
   try {
+    if (!captured) file = inputFile(path);
     if (!captured && lstatSync(path).isSymbolicLink()) throw new Error("input symlink is not accepted");
-    originalBytes = captured ? Buffer.from(captured.html) : captureRegularFile(dirname(resolve(path)), basename(resolve(path)), MAX_RESOURCE_BYTES);
+    originalBytes = captured ? Buffer.from(captured.html) : captureRegularFile(dirname(file), basename(file), MAX_RESOURCE_BYTES);
     original = decodeUtf8Strict(originalBytes, path);
   } catch (error) {
     return { path, snapshot: null, infrastructure: [{
@@ -2427,7 +2439,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         text: extname(asset.logicalPath).toLowerCase() === ".css" ? decodeUtf8Strict(asset.bytes, asset.logicalPath) : null,
       }]));
     } else {
-      const discovery = discoverLocalAssetClosure(original, path, MAX_RESOURCE_BYTES, (file) => context.localResources.add(file));
+      const discovery = discoverLocalAssetClosure(original, file, MAX_RESOURCE_BYTES, (named) => context.localResources.add(named));
       assets = discovery.assets;
       externalDeploymentRequiredRoutes = discovery.externalDeploymentRequiredRoutes;
     }
@@ -2482,14 +2494,14 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     }
   }
   const additionalCss = sources.slice(1).map((source) => ({ origin: source.origin, text: source.text }));
-  const sourceModel = buildSourceModel(injected.html, path, additionalCss);
+  const sourceModel = buildSourceModel(injected.html, file, additionalCss);
   const served = await serveDocument({
     // The paginator is installed over the browser-driver boundary after navigation. Keep these
     // bytes identical to the authored/injected documents so their CSP remains authoritative.
     injectedHtml: injected.html,
     controlHtml: original,
     assets,
-    documentRoot: captured ? "/" : dirname(resolve(path)),
+    documentRoot: captured ? "/" : dirname(file),
     ...(captured ? { resourceScheme: "artifact" as const } : {}),
     ...(captured ? { documentRoute: `/${path}` } : {}),
     blocked: context.blocked,
