@@ -1,5 +1,63 @@
 # Changelog
 
+## 0.12.1 — TBD-at-tag
+
+A patch release for data safety and correct advice. Rules, thresholds, fingerprints, findings and
+report schemas are the same as in 0.12.0; the text of four rules' advice changed.
+
+### Fixed
+
+- **`--out` no longer destroys your files.** `breaklint --out book.html book.html` replaced the
+  document with its own report, and `--out in.html in2.html` (a forgotten value) replaced `in.html`
+  without checking it. A run now ends with exit 2 and leaves the file as it is when `--out` names
+  - a document it checks or the configuration file in use,
+  - a local file that a document or stylesheet it read refers to, or
+  - an existing `.html` file, unless that file is a breaklint report and the format is `html`.
+
+  This also holds through relative paths, symlinks, hard links and directories that do not exist
+  yet (`new/../book.html`). `compare`, `context` and `render` follow the same rule, and `bundle`
+  no longer reaches a used directory through such a path.
+- **A failed write keeps the earlier report.** The report is written completely before it replaces
+  the old one, which keeps its permissions. A write-protected file is never replaced.
+- **The GitHub Action deletes only its own files.** It used to remove `evidence/` and the report
+  files in `output-dir` before any check, including files you had put there; a document in
+  `evidence/` was deleted and left unchecked with a green step. Each run now records what it wrote
+  in `.breaklint-action-manifest.json`, and the next run removes exactly those files, once its
+  setup has succeeded. Anything else at those names ends the step with exit 2.
+- **An old report is not mistaken for a new one.** When the Action fails before breaklint starts,
+  the files of an earlier run move to `breaklint-previous/<name>.previous`.
+- **The Action checks both documents** when a path such as `link/../x.html` crosses a symlink; it
+  used to drop the second as a duplicate.
+- **`type/excessive-word-spacing` no longer recommends hyphenation as a plain fix.** With Paged.js
+  0.4.3, 14 of 40 generated German reports lost text at a page break with `hyphens: auto`, 14 with
+  soft hyphens, and none without hyphenation. The advice now puts left alignment first and names
+  the risk. `layout/hyphen-across-page` tells you to compare the text at the break with the source.
+- **`layout/table-column-drift` no longer recommends a `colgroup`,** which raised the drift on every
+  table tested. It gives cell widths that removed it, also where a subtotal row or a grouped header
+  with `colspan` opens a page, and says how to tell a repaired table from one no longer measured.
+- **`layout/table-header-not-repeated` no longer suggests `display: table-header-group`,** which
+  changed nothing in tests.
+
+### Added
+
+- `writeReportBundle()` accepts `overwrite: false` and then throws a `TypeError` before writing
+  when the output directory exists and is not empty. The default is unchanged.
+
+### Documentation
+
+- [Known limits](docs/known-limits.md) now starts with the content a clean run can miss: text lost
+  at page breaks, cut text, canvas drawings, missing root-relative stylesheets and scripts, blocked
+  local `fetch()` data, and missing CSS and SVG images. Exit 0 does not prove the PDF is complete.
+- [SECURITY.md](SECURITY.md): the Paged.js 0.4.3 dependency chain was reviewed again on 2026-12-30.
+
+### Upgrading from 0.12.0
+
+- **`--out report.html` needs `--format html`** when `report.html` exists; other formats end with
+  exit 2 instead of replacing it.
+- **An Action `output-dir` kept between runs** (a self-hosted runner, for example): delete the
+  reports of 0.12.0 once. They carry no record, so the first run ends with exit 2 and names them.
+  The default directory needs nothing. A cancelled run leaves no record either.
+
 ## 0.12.0 — 2026-12-21
 
 A blind panel of three AI models from three vendors (OpenAI, Google, Anthropic) re-read the

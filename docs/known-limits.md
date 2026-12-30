@@ -101,4 +101,4 @@ A repair is confirmed only for findings with a stable identity, which producer-b
 findings of a plain CLI run compare as `unmatchable`. System or fallback fonts cannot prove a
 repair, and reduced coverage is never a repair.
 
-Release records: [maintainers](https://github.com/godarg/breaklint/tree/v0.12.0/maintainers).
+Release records: [maintainers](https://github.com/godarg/breaklint/tree/v0.12.1/maintainers).
