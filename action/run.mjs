@@ -41,9 +41,11 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   appendFileSync,
+  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -111,6 +113,8 @@ export const MANIFEST_FILE = ".breaklint-action-manifest.json";
 const MANIFEST_FORMAT = "breaklint-action-manifest/1";
 /** Where a run that fails before breaklint starts puts an earlier run's files. */
 export const PREVIOUS_DIR = "breaklint-previous";
+/** Appended to each name in there, so that a search for `*.sarif` or `*.xml` does not find it. */
+const PREVIOUS_SUFFIX = ".previous";
 
 /**
  * The installed package's public projection function. From 0.12.0 the package entry exports
@@ -131,6 +135,8 @@ export const SUMMARY_LIMIT_BYTES = 900 * 1024;
 const INSTALL_MARKER = ".breaklint-action-install";
 /** Set once breaklint has been started, so a later failure is not reported as "never ran". */
 let breaklintStarted = false;
+/** The projections this run created. A file that another process put at such a name is not ours. */
+const projectionsWritten = [];
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/u;
 
 export class ActionFailure extends Error {
@@ -661,11 +667,31 @@ function readManifest(outputDir) {
   return { state: "unreadable", files: new Map() };
 }
 
+/** `wx`: neither through a link nor over a file that appeared since the output was inspected. */
 function writeManifest(outputDir, files) {
   const path = join(outputDir, MANIFEST_FILE);
-  rmSync(path, { force: true });
-  // `wx`: never through a link that appeared in the meantime.
   writeFileSync(path, `${JSON.stringify({ format: MANIFEST_FORMAT, files: Object.fromEntries(files) }, null, 2)}\n`, { flag: "wx" });
+}
+
+/** Write one projection under the same rule. An empty or cut file of a failed write is still ours. */
+function writeProjection(outputDir, name, text) {
+  const path = join(outputDir, name);
+  let file;
+  try {
+    file = openSync(path, "wx");
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    throw infrastructure(
+      `${path} appeared while breaklint was running, so it was left alone and this report was not written. ` +
+        "Move or delete it, and make sure that nothing else writes to 'output-dir' during the run.",
+    );
+  }
+  projectionsWritten.push(name);
+  try {
+    writeFileSync(file, text);
+  } finally {
+    closeSync(file);
+  }
 }
 
 /**
@@ -708,8 +734,9 @@ function listed(paths) {
 
 /**
  * A document or config inside a path this run replaces is refused, also when it is named through a
- * symlink. A config breaklint finds by itself needs no check of its own: inside `evidence/` it is
- * a file the manifest does not list.
+ * symlink. A path at which nothing exists is left to breaklint, which reports the missing input.
+ * A config breaklint finds by itself needs no check of its own: inside `evidence/` it is a file
+ * the manifest does not list.
  */
 function refuseInputsInOutput(outputDir, workspace, inputs, paths) {
   const base = physicalPath(outputDir);
@@ -718,7 +745,7 @@ function refuseInputsInOutput(outputDir, workspace, inputs, paths) {
     const named = absolutePath(path, workspace);
     for (const location of [physicalPath(named), physicalPath(resolve(named))]) {
       const hit = replaced.find((target) => location === target || location.startsWith(`${target}/`));
-      if (hit) {
+      if (hit && entryAt(location)) {
         throw usage(
           `${what} '${path}' is in the way: this Action replaces ${hit} on every run. ` +
             "Move the file, or set 'output-dir' to another directory.",
@@ -756,7 +783,7 @@ function removeEmptyDirectories(outputDir, directories) {
   }
 }
 
-/** Record what this run wrote. Nothing stood at these names when it started. */
+/** Record what this run wrote. Nothing stood at breaklint's two names when it started. */
 function recordRun(outputDir) {
   const files = new Map();
   const visit = (path) => {
@@ -765,7 +792,7 @@ function recordRun(outputDir) {
     if (stat?.isDirectory()) for (const name of readdirSync(absolute).sort()) visit(`${path}/${name}`);
     else if (stat?.isFile()) files.set(path, sha256File(absolute));
   };
-  for (const name of [...Object.values(REPORT_FILES), EVIDENCE_DIR]) visit(name);
+  for (const name of [REPORT_FILES.json, EVIDENCE_DIR, ...projectionsWritten]) visit(name);
   writeManifest(outputDir, files);
 }
 
@@ -773,7 +800,7 @@ function recordRun(outputDir) {
  * A run that fails before breaklint starts must not leave an earlier report where this run's would
  * be. Deleting is not allowed yet, so the files an earlier run is proven to have written move to
  * `breaklint-previous/`, and what cannot be proven is named, unless the failure already names it.
- * Returns the sentences to append to the failure message.
+ * Returns the sentences to add to the failure message.
  */
 function setAsideEarlierRun(outputDir, nameLeftovers) {
   if (!existsSync(outputDir) || !statSync(outputDir).isDirectory()) return "";
@@ -783,10 +810,12 @@ function setAsideEarlierRun(outputDir, nameLeftovers) {
   let moved = 0;
   if (current.length > 0) {
     // Both locations are on record before the first file moves, so an interruption loses no proof.
-    for (const path of current) files.set(`${PREVIOUS_DIR}/${path}`, files.get(path));
+    const targetOf = (path) => `${PREVIOUS_DIR}/${path}${PREVIOUS_SUFFIX}`;
+    for (const path of current) files.set(targetOf(path), files.get(path));
+    rmSync(join(outputDir, MANIFEST_FILE), { force: true });
     writeManifest(outputDir, files);
     for (const path of current) {
-      const target = `${PREVIOUS_DIR}/${path}`;
+      const target = targetOf(path);
       if (!ensureRealDirectory(outputDir, dirname(target)) || entryAt(join(outputDir, target))) {
         left.push(path);
         continue;
@@ -796,8 +825,10 @@ function setAsideEarlierRun(outputDir, nameLeftovers) {
     }
     removeEmptyDirectories(outputDir, directories.filter((path) => path.split("/")[0] === EVIDENCE_DIR));
   }
-  return (moved > 0 ? ` The files of an earlier run were moved to ${join(outputDir, PREVIOUS_DIR)}.` : "") +
-    (nameLeftovers && left.length > 0 ? ` These files in ${outputDir} are not from this run: ${listed(left)}.` : "");
+  return [
+    ...(moved > 0 ? [`The files of an earlier run were moved to ${join(outputDir, PREVIOUS_DIR)}.`] : []),
+    ...(nameLeftovers && left.length > 0 ? [`These files in ${outputDir} are not from this run: ${listed(left)}.`] : []),
+  ].join(" ");
 }
 
 /** Create `path` under `outputDir` one level at a time; false when a level is no real directory. */
@@ -832,7 +863,9 @@ function finish(exitCode, failOnExit, summary) {
 
 function actionError(failure, failOnExit, note) {
   const code = failure instanceof ActionFailure ? failure.exitCode : 3;
-  const message = `${failure instanceof Error ? failure.message : String(failure)}${note}`;
+  const reason = failure instanceof Error ? failure.message : String(failure);
+  // On its own line: a reason may end with a path, which must not run into the note.
+  const message = note ? `${reason}\n${note}` : reason;
   annotate("error", `breaklint Action: exit ${code}`, message);
   setOutput("verdict", breaklintStarted ? "infrastructure" : "not-run");
   const what = breaklintStarted
@@ -864,7 +897,7 @@ export async function main() {
       try {
         note = outputDir === null ? "" : setAsideEarlierRun(outputDir, !failure?.namesLeftovers);
       } catch (error) {
-        note = ` Files of an earlier run may still be in ${outputDir} (${error.message}); they are not from this run.`;
+        note = `Files of an earlier run may still be in ${outputDir} (${error.message}); they are not from this run.`;
       }
     }
     actionError(failure, failOnExit, note);
@@ -983,9 +1016,7 @@ async function runAction(inputs, workspace, outputDir) {
     summary: reporters.render(report, "markdown"),
   };
   JSON.parse(rendered.sarif);
-  writeFileSync(files.sarif, rendered.sarif);
-  writeFileSync(files.junit, rendered.junit);
-  writeFileSync(files.markdown, rendered.markdown);
+  for (const format of ["sarif", "junit", "markdown"]) writeProjection(outputDir, REPORT_FILES[format], rendered[format]);
   printUntrusted(reporters.render(report, "console", { colour: false }));
   // The Action's own annotation first: GitHub shows at most 10 error and 10 warning annotations
   // per step, and per-finding ones printed before it could push the gate statement out of view.

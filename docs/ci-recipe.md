@@ -144,7 +144,7 @@ A report output is empty when no report was written. JSON is canonical ([reporti
 Each run records its files in `output-dir/.breaklint-action-manifest.json`, and the next run
 removes only those. A report file or `evidence/` without that record (0.12.0 kept none), or changed
 since, ends with exit 2: delete or move it. So does a document or config lying where the Action
-writes. When the setup fails, an earlier run's files move to `breaklint-previous/`.
+writes. When the setup fails, an earlier run's files move to `breaklint-previous/<name>.previous`.
 
 ## Several documents
 
