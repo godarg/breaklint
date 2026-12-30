@@ -35,6 +35,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -853,6 +854,25 @@ require("node:module").syncBuiltinESMExports();
     }
   });
 
+  it("deletes no file whose change only its change time tells, and none through a link that replaced evidence/", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    assert.equal(run(at).status, 0);
+    const target = join(at.out, "breaklint.json");
+    // A whole second, so that the race can set exactly the same modification time again.
+    utimesSync(target, 1_700_000_000, 1_700_000_000);
+    const sameLengthAndTime = `const size = fs.statSync(${JSON.stringify(target)}).size; writeFileSync(${JSON.stringify(target)}, "my words".padEnd(size)); fs.utimesSync(${JSON.stringify(target)}, 1700000000, 1700000000);`;
+    refused(run(at, {}, meanwhile("evidence/doc-page-002.png", 1, sameLengthAndTime)), 2, /breaklint\.json was changed while the Action was clearing/u);
+    assert.equal(readFileSync(target, "utf8").trimEnd(), "my words");
+
+    const linked = place();
+    assert.equal(run(linked).status, 0);
+    const evidence = join(linked.out, "evidence");
+    const kept = join(linked.workspace, "kept");
+    const swap = `renameSync(${JSON.stringify(evidence)}, ${JSON.stringify(kept)}); fs.symlinkSync(${JSON.stringify(kept)}, ${JSON.stringify(evidence)});`;
+    refused(run(linked, {}, meanwhile("evidence/doc-page-002.png", 1, swap)), 2, /evidence\/doc-page-001\.png was changed while the Action was clearing/u);
+    assert.deepEqual(readdirSync(kept).sort(), ["doc-page-001.png", "doc-page-002.png"], "files outside output-dir were deleted through the link");
+  });
+
   it("moves no file aside that was replaced after it was inspected, and records only what it moved", () => {
     const at = place();
     earlier(at.out);
@@ -929,6 +949,32 @@ require("node:module").syncBuiltinESMExports();
     assert.equal(run(at).status, 0);
     assert.equal(existsSync(moved), false);
     assert.equal(readFileSync(copy, "utf8"), bytes, "the user's backup was deleted");
+  });
+
+  it("claims no place it was killed before it filled", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    assert.equal(run(at).status, 0);
+    const bytes = readFileSync(join(at.out, "breaklint.json"), "utf8");
+    const killed = run(at, { "chrome-path": "/no/such/chrome" }, meanwhile("/out/breaklint.json", 2, 'process.kill(process.pid, "SIGKILL");'));
+    assert.equal(killed.status, null);
+    const copy = join(at.out, PREVIOUS_DIR, "breaklint.json.previous");
+    assert.equal(existsSync(copy), false, "the run was killed too late for this test");
+    writeFileSync(copy, bytes);
+    assert.equal(run(at).status, 0);
+    assert.equal(readFileSync(copy, "utf8"), bytes, "the backup the user made was deleted");
+  });
+
+  it("moves the other files aside when one name is too long for its new place", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    // 250 bytes, which a file system takes; with `.previous` it is 259, which it does not.
+    const long = `${"x".repeat(246)}.png`;
+    assert.equal(run(at, {}, { FAKE_EVIDENCE: `${long},short.png` }).status, 0);
+    refused(run(at, { "chrome-path": "/no/such/chrome" }), 2, /are not from this run: evidence\/x+\.png\./u);
+    assert.ok(existsSync(join(at.out, "evidence", long)));
+    for (const moved of ["breaklint.json", "evidence/short.png"]) {
+      assert.ok(existsSync(join(at.out, PREVIOUS_DIR, `${moved}.previous`)), `${moved} was not moved`);
+    }
+    assert.equal(run(at).status, 0);
   });
 
   it("leaves no cut report when writing it fails, and does not get stuck on it", BASH_GLOBSTAR_REQUIRED, () => {

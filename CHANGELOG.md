@@ -14,13 +14,14 @@ message of `type/excessive-word-spacing` changed.
   - a document it checks or the configuration file in use,
   - a local file it recognised as used by a document (best effort: some valid references, such as
     CSS names written with escapes, can be missed), or
-  - an existing `.html` file, unless that file is a breaklint report and the format is `html`.
+  - an existing `.html` file that is not empty, unless it is a breaklint report and the format is
+    `html`.
 
   This also holds through relative paths, symlinks, hard links and directories that do not exist
   yet (`new/../book.html`). `compare`, `context` and `render` follow the same rule, and `bundle`
   no longer reaches a used directory through such a path or through a dangling symlink.
 - **A failed write keeps the earlier report.** The report is written completely before it replaces
-  the old one, and keeps its permission bits. Where the old file cannot be replaced (a single file
+  the old one, and keeps its ordinary permission bits (not its owner or access list). Where the old file cannot be replaced (a single file
   mounted into a container, a directory that takes no new files), breaklint writes over it and puts
   the old content back if that fails; a stop in the middle or a second failure can still damage it.
   A report there that breaklint may not read is left alone (exit 3), as is any file it may not write.
@@ -31,16 +32,19 @@ message of `type/excessive-word-spacing` changed.
   setup has succeeded. Anything else at those names ends the step with exit 2. breaklint writes into
   a temporary directory first, and the Action places the files without replacing any: a file another
   process puts there during the run is left alone, and the step ends with exit 3 if it is in the way.
+  The record is no protection against somebody who can write to `output-dir`: whoever can forge it
+  can delete the files.
 - **An old report is not mistaken for a new one.** When the Action fails before breaklint starts,
-  the files of an earlier run move to `breaklint-previous/<name>.previous`.
+  the files of an earlier run move to `breaklint-previous/<name>.previous`. One that cannot move,
+  because its place is taken or the name would be too long, stays and is named in the message.
 - **The Action checks both documents** when a path such as `link/../x.html` crosses a symlink; it
   used to drop the second as a duplicate.
 - **`type/excessive-word-spacing` no longer recommends hyphenation as a plain fix.** With Paged.js
   0.4.3, 14 of 40 generated German reports lost text at a page break with `hyphens: auto`, 14 with
   soft hyphens, and none without hyphenation. The advice now puts left alignment first and names
   the risk. `layout/hyphen-across-page` tells you to compare the text at the break with the source.
-- **`layout/table-column-drift` no longer recommends a `colgroup`,** which raised the drift on every
-  table tested. It gives cell widths that removed it, also where a subtotal row or a grouped header
+- **`layout/table-column-drift` no longer recommends a `colgroup`,** which raised the drift on
+  every table where drift could still be measured. It gives cell widths that removed it, also where a subtotal row or a grouped header
   with `colspan` opens a page, and says how to tell a repaired table from one no longer measured.
 - **`layout/table-header-not-repeated` no longer suggests `display: table-header-group`,** which
   changed nothing in tests.

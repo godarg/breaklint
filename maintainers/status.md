@@ -9,9 +9,13 @@ stated here rather than left to be inferred from a passing test suite.
 **Publication state:** 0.12.1 is the release candidate described here; until its tag is published,
 the installable version is 0.12.0.
 
-Version 0.12.1 changes no rule, threshold, fingerprint, finding or schema. The command line refuses
-an `--out` that names a file the run depends on or an HTML file that is not a breaklint report, and
-writes through a temporary file. The Action removes only files its own record proves it wrote.
+Version 0.12.1 changes nothing in what the rules detect, their thresholds and fingerprints, or a
+schema; the message of `type/excessive-word-spacing` and four advice texts changed. The command line
+refuses an `--out` that names a file it recognised as used by the run or a non-empty HTML file that
+is not a breaklint report. It writes through a temporary file, except where the target cannot be
+replaced (a mounted file, a directory that takes no new files): there it writes in place and restores
+the earlier bytes if that fails. The Action removes files its own record lists and whose bytes and
+identity still match; a forged record is out of scope.
 The advice of `type/excessive-word-spacing`, `layout/hyphen-across-page`,
 `layout/table-column-drift` and `layout/table-header-not-repeated` follows measurements of
 2026-12-30 (`maintainers/limitations-history.md`): text lost at hyphenated page breaks, and the
@@ -25,7 +29,8 @@ evidence on macOS arm64, not a human review and not an Ubuntu visual review.
 
 What a clean run still cannot exclude is the first section of `docs/known-limits.md`: text Paged.js
 0.4.3 drops at a page break leaves no box outside a page, so `env/content-not-printed` does not see
-it. Resources a run never read are not protected from `--out`.
+it. Resources a run did not recognise, for example those of a document it never reached, are not
+protected from `--out`.
 
 ## Version 0.12.0: model panel, printed-only judging, agent and CI output
 
@@ -817,7 +822,7 @@ exit 1 and `no measurement report was written`; with it, exit 0 with no promoted
 the machine-checked figures marker below; every scalar and every empty object or array counts as
 one leaf, and no path appears in one run and not the other.
 
-<!-- breaklint-status-figures-v1 unitTests=1217 aggregateTests=1426 liveTests=192 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
+<!-- breaklint-status-figures-v1 unitTests=1220 aggregateTests=1429 liveTests=192 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
 
 The number of leaves that DIFFER between two runs is not a constant of this tool, and saying "one"
 flatly was wrong. It is one when nothing outside the run changes: a wall-clock time (90 ms against

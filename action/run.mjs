@@ -661,14 +661,19 @@ function sameObject(a, b) {
 }
 
 /**
- * Delete a file only while it is still the one that was inspected; false when it is not. This
- * narrows the time in which another process can put its own file there to the two calls below. It
- * does not close it: Node has no call that compares and deletes in one step.
+ * Delete a file only while it is still the one that was inspected, in the directories it was
+ * inspected in (`within`); false when it is not. The change time also tells a write that put the
+ * modification time back. This narrows the time in which another process can put its own file there
+ * to the calls below. It does not close it: Node has no call that compares and deletes in one step.
  */
-function removeInspected(path, seen) {
+function removeInspected(path, seen, within = []) {
+  for (const directory of within) {
+    const now = entryAt(directory.path);
+    if (now && !sameObject(now, directory.seen)) return false;
+  }
   const now = entryAt(path);
   if (now === null) return true;
-  if (seen === null || !sameObject(now, seen) || now.size !== seen.size || now.mtimeNs !== seen.mtimeNs) return false;
+  if (seen === null || !sameObject(now, seen) || now.size !== seen.size || now.mtimeNs !== seen.mtimeNs || now.ctimeNs !== seen.ctimeNs) return false;
   unlinkSync(path);
   return true;
 }
@@ -803,7 +808,8 @@ function removeStaging() {
  * What stands where this run writes. `own`: files the manifest lists and whose bytes still match.
  * `directories`: the ones around them, innermost first. `foreign`: everything else, each with the
  * reason it is not removed. `seen` and `record` identify what was inspected; they are read before
- * the bytes, so a file changed while it was being hashed counts as changed. The walk covers only the
+ * the bytes, so a file changed while it was being hashed counts as changed; `within` does the same
+ * for the directories a file lies in, one of which may become a link. The walk covers only the
  * names the Action uses, so a manifest cannot point it at any other file. Unknown files in
  * `breaklint-previous/` are not in the way of a run.
  */
@@ -812,16 +818,16 @@ function inspectOutput(outputDir) {
   const own = [];
   const directories = [];
   const foreign = state === "unreadable" ? [{ path: MANIFEST_FILE, why: "is not a record this Action can read" }] : [];
-  const visit = (path) => {
+  const visit = (path, within = []) => {
     const absolute = join(outputDir, path);
     const stat = entryAt(absolute);
     if (!stat) return;
     const top = path.split("/")[0];
     if (state === "read" && stat.isDirectory() && (top === EVIDENCE_DIR || top === PREVIOUS_DIR)) {
-      for (const name of readdirSync(absolute).sort()) visit(`${path}/${name}`);
+      for (const name of readdirSync(absolute).sort()) visit(`${path}/${name}`, [...within, { path: absolute, seen: stat }]);
       directories.push({ path, seen: stat });
     } else if (stat.isFile() && files.has(path) && files.get(path) === sha256File(absolute)) {
-      own.push({ path, seen: stat });
+      own.push({ path, seen: stat, within });
     } else if (top !== PREVIOUS_DIR) {
       const why = files.has(path)
         ? "was changed after this Action wrote it"
@@ -879,8 +885,8 @@ function inTheWay(outputDir, { path, why }, others = []) {
 function removeEarlierRun(outputDir) {
   const { record, own, directories, foreign } = inspectOutput(outputDir);
   if (foreign.length > 0) throw inTheWay(outputDir, foreign[0], foreign.slice(1));
-  const remove = ({ path, seen }) => {
-    if (!removeInspected(join(outputDir, path), seen) && !path.startsWith(`${PREVIOUS_DIR}/`)) {
+  const remove = ({ path, seen, within }) => {
+    if (!removeInspected(join(outputDir, path), seen, within) && !path.startsWith(`${PREVIOUS_DIR}/`)) {
       throw inTheWay(outputDir, { path, why: "was changed while the Action was clearing earlier reports" });
     }
   };
@@ -909,26 +915,24 @@ function setAsideEarlierRun(outputDir, nameLeftovers) {
   const { files, record, own, directories, foreign } = inspectOutput(outputDir);
   const left = foreign.map(({ path }) => path).filter((path) => path !== MANIFEST_FILE);
   const moves = [];
-  for (const { path, seen } of own.filter((entry) => !entry.path.startsWith(`${PREVIOUS_DIR}/`))) {
+  for (const { path, seen, within } of own.filter((entry) => !entry.path.startsWith(`${PREVIOUS_DIR}/`))) {
     const target = `${PREVIOUS_DIR}/${path}${PREVIOUS_SUFFIX}`;
     // A place that is taken stays off the record: the file there may be the user's own backup.
-    if (!ensureRealDirectory(outputDir, dirname(target)) || entryAt(join(outputDir, target))) left.push(path);
-    else moves.push({ path, seen, target });
+    if (!ensureRealDirectory(outputDir, dirname(target)) || !isFree(join(outputDir, target))) left.push(path);
+    else moves.push({ path, seen, within, target });
   }
   let moved = 0;
   if (moves.length > 0) {
-    // Both locations are on record before the first file moves, so an interruption loses no proof;
-    // afterwards the record lists only what was moved.
-    const planned = new Map([...files, ...moves.map(({ path, target }) => [target, files.get(path)])]);
-    const seen = replaceManifest(outputDir, record, planned);
-    try {
-      for (const move of moves) {
-        if (moveInspected(outputDir, move, files)) moved += 1;
-        else left.push(move.path);
-      }
-    } finally {
-      replaceManifest(outputDir, seen, files);
+    // A new place goes on record once it is filled, and before the original is deleted. Killed in
+    // between, the Action leaves a copy without a record, which stays; never a claim on a place it
+    // did not fill, where the user may put a file of their own.
+    let seen = record;
+    const keepRecord = () => { seen = replaceManifest(outputDir, seen, files); };
+    for (const move of moves) {
+      if (moveInspected(outputDir, move, files, keepRecord)) moved += 1;
+      else left.push(move.path);
     }
+    keepRecord();
     removeEmptyDirectories(outputDir, directories.filter(({ path }) => path.split("/")[0] === EVIDENCE_DIR));
   }
   return [
@@ -941,7 +945,7 @@ function setAsideEarlierRun(outputDir, nameLeftovers) {
  * Move one recorded file, and its entry in `files`, to `target`; false when something else stands at
  * either place by now. Not `rename`, which would replace a file that appeared at the target.
  */
-function moveInspected(outputDir, { path, seen, target }, files) {
+function moveInspected(outputDir, { path, seen, within, target }, files, keepRecord) {
   const from = join(outputDir, path);
   const digest = files.get(path);
   const data = readFileSync(from);
@@ -953,9 +957,20 @@ function moveInspected(outputDir, { path, seen, target }, files) {
     throw error;
   }
   files.set(target, digest);
-  if (!removeInspected(from, seen)) return false;
+  keepRecord();
+  if (!removeInspected(from, seen, within)) return false;
   files.delete(path);
   return true;
+}
+
+/** Whether a file can be created at `path`; a name the file system does not take is not free either. */
+function isFree(path) {
+  try {
+    return entryAt(path) === null;
+  } catch (error) {
+    if (error.code === "ENAMETOOLONG") return false;
+    throw error;
+  }
 }
 
 /** Create `path` under `outputDir` one level at a time; false when a level is no real directory. */
