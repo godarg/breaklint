@@ -304,6 +304,7 @@ describe("action.yml and the runner agree", () => {
     assert.match(yaml, /BREAKLINT_ACTION_INPUTS: \$\{\{ toJSON\(inputs\) \}\}/u);
     assert.doesNotMatch(yaml, /\$\{\{[^}]*\binputs\./u, "an input is interpolated somewhere in action.yml");
     assert.match(yaml, /using: composite/u);
+    assert.match(yaml, /^author: godarg$/mu);
   });
 
   it("maps every output the runner sets, and no other", () => {

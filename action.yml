@@ -9,6 +9,7 @@
 # `uses: godarg/breaklint@<ref>` works; package.json `files` keeps it (and `action/`) out of the
 # npm package.
 name: breaklint
+author: godarg
 description: Layout checks for HTML-to-PDF documents, as a CI gate with SARIF, JUnit and Markdown output.
 branding:
   icon: book-open
