@@ -16,8 +16,9 @@ or exit code changes.
 
 ## Version 0.12.1: data safety and corrected advice
 
-**Publication state:** 0.12.1 is the release candidate described here; until its tag is published,
-the installable version is 0.12.0.
+**Publication state:** 0.12.1 was published on 2026-12-31 (01:43 UTC) to npm by Trusted Publishing,
+with a GitHub Release and the Action `@v0.12.1`. The tarball on npm and the one in the GitHub
+Release are byte-identical (SHA-256 `f095da60…577766`).
 
 Version 0.12.1 changes nothing in what the rules detect, their thresholds and fingerprints, or a
 schema; the message of `type/excessive-word-spacing` and four advice texts changed. The command line
