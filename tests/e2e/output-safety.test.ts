@@ -509,9 +509,11 @@ describe("--out when an input could not be read", () => {
     const refused = (name: string, unlisted: string[]) => () => assertOutputDestroysNothing(join(dir, name), [], "json", unlisted);
     writeFileSync(join(dir, "late.css"), "p { color: red }");
     writeFileSync(join(dir, "daten.json"), '{"schemaVersion":7,"rows":[]}');
+    writeFileSync(join(dir, "index.json"), '{"schemaVersion":7,"runId":"library-index","documents":[{"title":"invoice"}]}');
+    writeFileSync(join(dir, "later.json"), '{"schemaVersion":999,"runId":"x","tool":{"name":"breaklint"},"documents":[]}');
     writeFileSync(join(dir, "empty.txt"), "");
     cpSync(REPORT, join(dir, "report.json"));
-    for (const name of ["late.css", "daten.json"]) {
+    for (const name of ["late.css", "daten.json", "index.json", "later.json"]) {
       assert.throws(refused(name, ["kapitel.html"]), /--out names an existing file, and kapitel\.html could not be read/u);
       refused(name, [])();
     }

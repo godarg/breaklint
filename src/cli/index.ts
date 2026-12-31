@@ -149,6 +149,7 @@ export async function main(argv: string[]): Promise<number> {
       locale: config.locale,
       documentTimeoutMs: config.documentTimeoutMs,
       ...(documentRoot === undefined ? {} : { documentRoot }),
+      nameLinkedFiles: args.outFile !== undefined,
     });
     if (rendered.fatal) {
       err(rendered.fatal.message + "\n");

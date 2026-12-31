@@ -110,6 +110,8 @@ export interface RenderOptions {
    * below it. Without it, each document's own folder. Never set for captured inputs.
    */
   documentRoot?: string;
+  /** False when nobody asks for `localResources`: inputs the run did not get to are then not read. */
+  nameLinkedFiles?: boolean;
 }
 
 export interface RenderEnvironment extends ReportEnvironment {
@@ -884,13 +886,19 @@ export function discoverLocalAssets(html: string, file: string, maxBytes = MAX_R
  * The files an input names, for one the run did not get to or refused: `--out` must not replace them
  * either. Tolerant where the discovery above refuses, because nothing is measured from it: a page in
  * another encoding and a missing stylesheet still name files. False when a file that may name more
- * could not be read.
+ * could not be read. `budget` is shared by all inputs of a run, as one input has it in the discovery.
  */
-function nameLocalFiles(file: string, onReference: (path: string) => void, siteRoot?: string): boolean {
+export function nameLocalFiles(file: string, onReference: (path: string) => void, budget: { bytes: number }, siteRoot?: string): boolean {
   let complete = true;
   const read = (path: string): string => {
-    if (statSync(path).size > MAX_RESOURCE_BYTES) throw new Error("too large");
+    const { size } = statSync(path);
+    if (size > budget.bytes) throw new Error("too large");
+    budget.bytes -= size;
     const bytes = readFileSync(path);
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+    // UTF-16 or UTF-32 without a mark, or no text at all: no name in it could be found.
+    if (bytes.includes(0)) throw new Error("not a text of single bytes");
     try { return decodeUtf8Strict(bytes, path); } catch { return new TextDecoder("windows-1252").decode(bytes); }
   };
   const visited = new Set<string>();
@@ -2845,7 +2853,8 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       }]));
     } else {
       const discovery = discoverLocalAssetClosure(original, file, MAX_RESOURCE_BYTES, (named) => context.localResources.add(named), siteRoot);
-      context.listed.add(ordinal);
+      // UTF-16 without a mark is valid UTF-8 full of NUL, and no name was found in it.
+      if (!originalBytes.includes(0)) context.listed.add(ordinal);
       ({ assets, absentRoutes, usedRoutes } = discovery);
     }
   } catch (error) {
@@ -3699,8 +3708,9 @@ export async function renderDocuments(
       }],
     });
   }
-  const unlistedInputs = capturedByPath ? [] : paths.filter((path, ordinal) =>
-    !context.listed.has(ordinal) && !nameLocalFiles(inputFileOr(path), (named) => context.localResources.add(named), options.documentRoot));
+  const budget = { bytes: MAX_RESOURCE_BYTES };
+  const unlistedInputs = capturedByPath || options.nameLinkedFiles === false ? [] : paths.filter((path, ordinal) =>
+    !context.listed.has(ordinal) && !nameLocalFiles(inputFileOr(path), (named) => context.localResources.add(named), budget, options.documentRoot));
   return {
     documents,
     fatal: null,

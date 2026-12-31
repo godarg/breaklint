@@ -13,6 +13,7 @@ import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
 
 import { outputPath, shownPath } from "../api/output-path.ts";
 import { UsageError } from "../config/resolve.ts";
+import { READABLE_REPORT_SCHEMA_VERSIONS } from "../core/enums.ts";
 import { notice, out } from "./out.ts";
 
 export interface NamedInput { label: string; path: string }
@@ -97,8 +98,8 @@ function assertReplacesOnlyAReport(outFile: string, destination: string, input: 
   try {
     const text = readFileSync(destination, "utf8");
     if (isHtmlReport(text)) return;
-    const { schemaVersion, runId, documents } = JSON.parse(text) as Record<string, unknown>;
-    if (typeof schemaVersion === "number" && typeof runId === "string" && Array.isArray(documents)) return;
+    const { schemaVersion, runId, documents, tool } = JSON.parse(text) as { [key: string]: unknown; tool?: { name?: unknown } };
+    if (tool?.name === "breaklint" && READABLE_REPORT_SCHEMA_VERSIONS.includes(schemaVersion as number) && typeof runId === "string" && Array.isArray(documents)) return;
   } catch { /* neither of the two reports that can be told for certain */ }
   throw new UsageError(
     `--out names an existing file, and ${input} could not be read, so breaklint cannot tell whether that document uses it: ${outFile}. ` +

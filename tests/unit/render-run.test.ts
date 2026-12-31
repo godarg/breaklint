@@ -8,7 +8,7 @@
 
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createConnection } from "node:net";
 import { once } from "node:events";
@@ -30,6 +30,7 @@ import {
   discoverLocalAssets,
   documentArtifactKey,
   finalizeEvidenceAcquisition,
+  nameLocalFiles,
   withdrawFatalCleanupDocuments,
   operationalLimitEvents,
   orderedSourceSids,
@@ -888,6 +889,21 @@ describe("the live path fails closed at its process boundary", () => {
       assert.ok(refused.localResources.includes(join(root, "tiefer.css")));
       const gone = join(root, "gone.html");
       assert.deepEqual((await renderDocuments([inputs[1]!, gone], OPTIONS, dependencies)).unlistedInputs, [gone]);
+      // UTF-16 with its mark is read; without one, no name could be found, and that is said.
+      const wide = (name: string, mark: string): string => { const path = join(root, name); writeFileSync(path, Buffer.from(`${mark}<link rel="stylesheet" href="weit.css">`, "utf16le")); return path; };
+      const marked = wide("bom.html", "\ufeff"), swapped = join(root, "be.html"), bare = wide("ohne.html", "");
+      writeFileSync(swapped, readFileSync(marked).swap16());
+      for (const input of [marked, swapped]) {
+        const { localResources, unlistedInputs } = await renderDocuments([input], OPTIONS, dependencies);
+        assert.deepEqual([localResources.includes(join(root, "weit.css")), unlistedInputs], [true, []], input);
+      }
+      assert.deepEqual((await renderDocuments([bare], OPTIONS, dependencies)).unlistedInputs, [bare]);
+      // One limit for all of them together, and nothing is read when nobody asks.
+      const budget = { bytes: 2 * statSync(inputs[0]!).size + 5 };
+      assert.deepEqual([0, 1, 2].map(() => nameLocalFiles(inputs[0]!, () => {}, budget)), [true, true, false]);
+      assert.equal(budget.bytes, 5);
+      const silent = await renderDocuments([marked, bare], { ...OPTIONS, nameLinkedFiles: false }, dependencies);
+      assert.deepEqual([silent.localResources, silent.unlistedInputs], [[], []]);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
