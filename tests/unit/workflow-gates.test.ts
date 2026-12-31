@@ -157,7 +157,7 @@ describe("workflow gates", () => {
         /readme-demo-contract\.mjs" --consumer "\$PWD"$/u,
         /docs-truth\.mjs" --package node_modules\/breaklint --pending "\$GITHUB_WORKSPACE\/tests\/tools\/docs-truth-pending\.jsonl" --maintainers "\$GITHUB_WORKSPACE\/maintainers"$/u,
       ]],
-      [".github/workflows/ci.yml", "node-floor", [/readme-demo-contract\.mjs" --consumer "\$PWD"$/u]],
+      [".github/workflows/ci.yml", "node-floor", [/readme-demo-contract\.mjs" --consumer "\$PWD"$/u, /installed-pdf-reader\.mjs"$/u]],
       [".github/workflows/release.yml", "clean-consumer", [
         /readme-demo-contract\.mjs" --consumer "\$consumer"$/u,
         /docs-truth\.mjs" --package "\$consumer\/node_modules\/breaklint" --pending "[^"]+docs-truth-pending\.jsonl" --release --maintainers "\$GITHUB_WORKSPACE\/maintainers"$/u,
