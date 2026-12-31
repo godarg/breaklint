@@ -4,7 +4,7 @@ What breaklint 0.12 does not measure.
 
 ## Content a clean run can miss
 
-breaklint does not compare the source's text with the PDF. These losses can still end with exit 0:
+breaklint does not compare the source's text with the PDF. These can end with exit 0:
 
 - **Text at a page break.** Paged.js 0.4.3 can drop text where a page ends inside a hyphenated word
   (`hyphens: auto` or `&shy;`) or a long `<pre>` block, with or without `break-inside: avoid`.
@@ -45,8 +45,8 @@ you do not trust in a container without egress ([SECURITY.md](../SECURITY.md)).
 
 ## Print documents
 
-- **Footnotes.** Rules about page breaks skip them (`rule/target-in-footnote`). Links to a note's
-  `id` break: Paged.js replaces it. Lost note text or `--no-source-map`: exit 3.
+- **Footnotes.** Rules about page breaks skip them (`rule/target-in-footnote`); line rules skip
+  inline ones. Links to a note's `id` break. Lost note text or `--no-source-map`: exit 3.
 - **Margin boxes and fixed elements.** Block, line and page rules do not measure page margin boxes
   or `position: fixed` elements.
 - **Multi-column `body` or `display: contents` headings with text** end with exit 3: Paged.js can
