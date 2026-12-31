@@ -221,16 +221,16 @@ export const useHoldout = (corpus, run, continuing, prepare) => exclusively(`${l
 
 /** Closes a holdout run: its lines become read-only, and the ledger gets their path and digest. */
 export function sealHoldout(corpus, run, lines, invalid) {
-  if (sealedLines(corpus, run)) return;
+  if (sealedLines(corpus, run.out)) return;
   chmodSync(lines, 0o400);
   enterInLedger(corpus, { event: "sealed", ...settingsOf(run), out: run.out, lines, linesSha256: sha256(readFileSync(lines)), valid: invalid === null, ...(invalid ? { reason: invalid } : {}) });
 }
 
-/** The lines of this run, if it was sealed already, or null. */
-export function sealedLines(corpus, run) {
-  const seal = readLedger(corpus).find((entry) => entry.event === "sealed" && entry.out === run.out && entry.package === run.package && entry.distSha256 === run.distSha256);
+/** The lines of a run that was sealed already, or null. */
+export function sealedLines(corpus, out) {
+  const seal = readLedger(corpus).find((entry) => entry.event === "sealed" && entry.out === out);
   if (!seal) return null;
-  if (!seal.valid) throw new Refusal(`the results in ${run.out} do not count: ${seal.reason}`);
+  if (!seal.valid) throw new Refusal(`the results in ${out} do not count: ${seal.reason}`);
   return unchangedLines(seal);
 }
 
@@ -556,7 +556,7 @@ async function main(options) {
   if (holdout) mayUseHoldout(corpus, run, started);
   const linesPath = join(out, "documents.jsonl");
   // A sealed run is over. Its lines are read again, never measured again.
-  const sealed = holdout && started ? sealedLines(corpus, run) : null;
+  const sealed = holdout && started ? sealedLines(corpus, out) : null;
   const lines = sealed ?? storedLines(linesPath, documents);
 
   if (!sealed) {
