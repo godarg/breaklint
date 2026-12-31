@@ -2033,6 +2033,64 @@ export function judgePostPdfOofDrift(input: { beforeBoxes: string; afterBoxes: s
   return true;
 }
 
+/** One page as the freeze sample counts it: how many `boxes` entries, and where its content begins. */
+export interface PageOrigin { boxes: number; x: number; y: number; height: number }
+
+const PAGE_ORIGINS_SOURCE = `(() => {
+  const P = window.__blPrimitives;
+  return P.all(document, ".pagedjs_page").map((page) => {
+    let boxes = 0;
+    for (const el of P.all(page, "*")) if (P.style(el, null).display !== "none") boxes += 1;
+    const content = P.rect(P.all(page, ".pagedjs_page_content")[0] || page);
+    return { boxes, x: content.x, y: content.y, height: P.rect(page).height };
+  });
+})()`;
+
+/**
+ * Has the browser lay the whole document out again. An adopted style sheet leaves no trace in the
+ * DOM, so the mutation counters stay as they are.
+ */
+const LAYOUT_AGAIN_SOURCE = `(() => {
+  const P = window.__blPrimitives;
+  const hidden = new CSSStyleSheet();
+  hidden.replaceSync(":root { display: none !important }");
+  const authored = [...document.adoptedStyleSheets];
+  document.adoptedStyleSheets = [...authored, hidden];
+  P.rect(document.documentElement);
+  document.adoptedStyleSheets = authored;
+  P.rect(document.documentElement);
+})()`;
+
+/** What a box that lost its page's offset takes along: its descendants, SVG shapes and images. */
+const POSITION_COMPONENTS: ReadonlySet<string> = new Set(["boxes", "svgGeometry", "replaced", "canvas"]);
+
+/**
+ * True when every box that moved kept its size and moved by exactly the offset of its page's
+ * content: the stale coordinates described at `judgePostPdfOofDrift()`, seen on the boxes alone, so
+ * it also covers a positioned `<footer>` with a source id and everything inside it. It says how the
+ * boxes moved, not why; the caller asks the browser for a new layout as well.
+ */
+export function movedByPageOffset(beforeBoxes: string, afterBoxes: string, pages: readonly PageOrigin[]): boolean {
+  const before = beforeBoxes === "" ? [] : beforeBoxes.split(";");
+  const after = afterBoxes === "" ? [] : afterBoxes.split(";");
+  if (before.length !== after.length || before.length !== pages.reduce((sum, page) => sum + page.boxes, 0)) return false;
+  const heights = pages.map((page) => page.height);
+  let index = 0;
+  let moved = 0;
+  for (const [pageIndex, page] of pages.entries()) {
+    for (const end = index + page.boxes; index < end; index += 1) {
+      if (before[index] === after[index]) continue;
+      const was = parseBoxEntry(before[index]!);
+      const is = parseBoxEntry(after[index]!);
+      if (!was || !is || was.tag !== is.tag || was.width !== is.width || was.height !== is.height) return false;
+      const allowance = printRoundingSum(heights, pageIndex) + OOF_ROUNDING_ALLOWANCE_PX;
+      if (Math.abs(was.x - is.x - page.x) > 1.5 || Math.abs(was.y - is.y - page.y) > allowance) return false;
+      moved += 1;
+    }
+  }
+  return moved > 0;
+}
+
 export function integrityStatusSource(capability: string): string {
   return `window.__blPrimitives.integrityStatus(${JSON.stringify(capability)})`;
 }
@@ -2732,7 +2790,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
   const observedNetworks: NetworkTracker[] = [];
   const observeNetwork = (network: NetworkTracker): void => { observedNetworks.push(network); };
   let acquisition: DocumentInput["acquisition"];
-  /** Local files the document asked for and did not get; stated on every way out from here on. */
+  /** Local files the document did not get and drawings that were not printed; stated on every way out from here on. */
   let declines: NotMeasured[] = [];
   const currentAcquisition = (): NonNullable<DocumentInput["acquisition"]> => {
     const resources = measuredResources([], served.origin, served.resources, observedNetworks.flatMap(network => network.resources));
@@ -3158,6 +3216,17 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
           drifted.length === 1 && drifted[0] === "boxes") {
         if (judgePostPdfOofDrift({ beforeBoxes: beforeParts.boxes, afterBoxes: afterParts.boxes, before: oofBefore, after: oofAfter })) {
           changed = false;
+        }
+      }
+      // Two conditions, each on its own evidence. The boxes moved by nothing but the offset of their
+      // page; and laid out again, from the same DOM and the same styles, everything stands where it was
+      // measured. A style, a script or a print layout that changed the document would still show. With
+      // content in an overflow column the print does lay it out elsewhere, so that is never excused.
+      if (changed && !nonBoxChanged && residueBefore.count === 0 && drifted.every((component) => POSITION_COMPONENTS.has(component))) {
+        const origins = await page.evaluate<PageOrigin[]>(PAGE_ORIGINS_SOURCE);
+        if (movedByPageOffset(beforeParts.boxes, afterParts.boxes, origins)) {
+          await page.evaluate<void>(LAYOUT_AGAIN_SOURCE);
+          changed = driftedComponents(beforeParts, await sampleParts(page)).length > 0;
         }
       }
       await verifyAnimationIntervention(page, `${stage}-pdf-after`);
