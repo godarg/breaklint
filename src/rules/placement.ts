@@ -468,13 +468,14 @@ const UNSEEN = new WeakMap<Snapshot, Set<string>>();
 /**
  * The targets known to be invisible although they lie on their page, by key type and node key: a
  * record that painted nothing (`blockPaint`), a record or an SVG that an ancestor of its author's
- * clips away whole. Indexed once per snapshot. Unknown is not listed.
+ * clips away whole. Indexed once per snapshot. Unknown is not listed, nor is a running element: it is
+ * hidden where it stands and prints in the margin boxes.
  */
 function unseenTargets(snapshot: Snapshot): Set<string> {
   let keys = UNSEEN.get(snapshot);
   if (keys === undefined) {
     keys = new Set([
-      ...snapshot.blocks.filter((block) => block.clipped === true || blockPaint(snapshot, block) === "unpainted").map((block) => `block\u0000${block.nodeKey}`),
+      ...snapshot.blocks.filter((block) => !(block.marginCopies > 0) && (block.clipped === true || blockPaint(snapshot, block) === "unpainted")).map((block) => `block\u0000${block.nodeKey}`),
       ...snapshot.svg.filter((svg) => svg.clipped === true).map((svg) => `svg-text\u0000${svg.nodeKey}`),
     ]);
     UNSEEN.set(snapshot, keys);

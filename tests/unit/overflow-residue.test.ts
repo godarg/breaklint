@@ -549,13 +549,15 @@ describe("rules read the printed records, not the copies beside the page", () =>
     // Hidden wrapper, visible line: it prints. A stored record that says nothing about paint: unknown.
     const wrapper = make("s-wrapper", 4, { effectiveStyle: style("hidden") }), unknown = make("s-unknown", 5);
     delete unknown.painted;
+    // A running element is hidden where it stands and prints in the margin boxes.
+    const running = make("s-running", 7, { painted: false, marginCopies: 2 });
     const away = make("s-away", 6, { box: box(-9000, top(1) + 400, 704, 60) });
     const charts = [chart("svg:shown", 1, 100, "bt1"), { ...chart("svg:clipped", 1, 100, "bt2"), clipped: true }, chart("svg:away", 1, -9000, "bt3")];
-    const snap = snapshot([page(1, { isLast: true })], [shown, faded, hidden, clipped, wrapper, unknown, away], [line(shown), line(wrapper), line(away)], charts);
+    const snap = snapshot([page(1, { isLast: true })], [shown, faded, hidden, clipped, wrapper, unknown, running, away], [line(shown), line(wrapper), line(away)], charts);
     const report = run(snap);
     const marked = (id: string) => report.evaluations.filter((e) => e.ruleId === id).map((e) => [e.targetRef.nodeKey, e.targetPainted]);
     assert.deepEqual(marked("layout/unbreakable-block-too-tall"), [["bl:s-shown:0", undefined], ["bl:s-faded:0", false], ["bl:s-hidden:0", false], ["bl:s-clipped:0", false],
-      ["bl:s-wrapper:0", undefined], ["bl:s-unknown:0", undefined], ["bl:s-away:0", false]]);
+      ["bl:s-wrapper:0", undefined], ["bl:s-unknown:0", undefined], ["bl:s-running:0", undefined], ["bl:s-away:0", false]]);
     assert.deepEqual(marked("svg/text-overflows-viewport"), [["svg:shown", undefined], ["svg:clipped", false], ["svg:away", false]]);
     // Without the target off the page nothing is declined, and the marks still stand.
     const onPage = run(snapshot([page(1, { isLast: true })], [shown, faded], [line(shown)]));
