@@ -112,8 +112,8 @@ describe("public CDP network lifecycle", () => {
   it("records the role of a request under the name the server looks up", async () => {
     const { page, tracker } = await setup();
     try {
-      for (const name of ["mein%20stil.css", "50%.css"]) page.emit("request", { ...request(`http://127.0.0.1:1234/${name}`), resourceType: () => "stylesheet" });
-      assert.deepEqual([...tracker.localRequestRoles.keys()], ["/mein stil.css", "/50%.css"]);
+      for (const name of ["mein%20stil.css", "50%.css", "50%%20neu.css"]) page.emit("request", { ...request(`http://127.0.0.1:1234/${name}`), resourceType: () => "stylesheet" });
+      assert.deepEqual([...tracker.localRequestRoles.keys()], ["/mein stil.css", "/50%.css", "/50% neu.css"]);
     } finally { await close(tracker); }
   });
   it("keeps other cancellation and resource failure cases fatal", async () => {

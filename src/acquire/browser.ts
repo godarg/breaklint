@@ -102,7 +102,7 @@ export function resolveDocumentUri(raw: string, file: string, distributionRoot: 
   if (existsSync(candidate)) candidate = realpathSync(candidate);
   else candidate = resolve(candidate);
   const rel = relative(root, candidate);
-  const inside = rel === "" || (!rel.startsWith("..") && !rel.includes(`..${sep}`));
+  const inside = rel !== ".." && !rel.startsWith(`..${sep}`);
   return { url: pathToFileURL(candidate), filePath: candidate, insideDistributionRoot: inside };
 }
 

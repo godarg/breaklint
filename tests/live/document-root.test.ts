@@ -108,15 +108,17 @@ describe("the file and the folder of an input path, live", { skip: optional && m
     assert.match(refused.documents[0]!.infrastructure[0]!.detail, /input symlink is not accepted/u);
   });
 
-  it("loads files whose names are written percent-encoded", () => {
+  it("loads files whose names are written percent-encoded, hold a bare %, or begin with two dots", () => {
     const { cwd } = twoFolders("encoded");
     writeFileSync(join(cwd, "mein stil.css"), "p { color: teal }");
     writeFileSync(join(cwd, "50%.css"), "p { margin: 0 }");
-    writeFileSync(join(cwd, "encoded.html"), page("encoded").replace("style.css", "mein%20stil.css").replace("</head>", '<link rel="stylesheet" href="50%.css"></head>'));
+    writeFileSync(join(cwd, "50% größer.css"), "p { padding: 0 }");
+    writeFileSync(join(cwd, "..thema.css"), "p { border: 0 }");
+    writeFileSync(join(cwd, "encoded.html"), page("encoded").replace("style.css", "mein%20stil.css").replace("</head>", '<link rel="stylesheet" href="50%.css"><link rel="stylesheet" href="50% größer.css"><link rel="stylesheet" href="..thema.css"></head>'));
     const run = check(cwd, "encoded.html");
     assert.equal(run.status, 0, run.shown);
     assert.deepEqual(run.documents[0]!.inputIdentity!.resources.filter(({ outcome }) => outcome === "loaded").map((resource) => resource.sha256).sort(),
-      [sha256("p { color: teal }"), sha256("p { margin: 0 }")].sort());
+      ["p { color: teal }", "p { margin: 0 }", "p { padding: 0 }", "p { border: 0 }"].map(sha256).sort());
   });
 
   it("--out-dir link/../proof fills the folder that the system means", () => {

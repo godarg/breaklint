@@ -93,6 +93,7 @@ import { figureBodyIdentity, figureIndexTreeFingerprint } from "../source/figure
 import { injectSourceIds } from "../source/inject.ts";
 import { physicalPath } from "../api/output-path.ts";
 import { captureBoundedSourceFile, decodeUtf8Strict, StrictUtf8Error } from "../source/bytes.ts";
+import { localRoute } from "../source/local-route.ts";
 import { closeRendererOwnedResourcesBounded } from "./renderer-cleanup.ts";
 
 export interface RenderOptions {
@@ -343,15 +344,6 @@ export function paginationBundleSource(pagedjs: string): string {
     `window.__blPrimitives.capturePaged(Paged);`;
 }
 
-/**
- * The one spelling of a loopback route: percent-decoded once. Discovery, the server and the request
- * roles all use it as their key; the browser asks for `mein%20stil.css` whether the document says
- * that or `mein stil.css`. A malformed escape is part of the name, as it is for the browser.
- */
-function localRoute(pathname: string): string {
-  try { return decodeURIComponent(pathname); } catch { return pathname; }
-}
-
 /** The reverse, for a URL: a name can hold `#`, `?` or a literal `%`. */
 function routeInUrl(route: string): string {
   return route.split("/").map(encodeURIComponent).join("/");
@@ -494,7 +486,8 @@ function resolveLocalReference(realRoot: string, raw: string, from: string): { r
     ? resolve(realRoot, `.${name}`)
     : resolve(dirname(from), name);
   const lexicalRel = relative(realRoot, candidate);
-  if (!lexicalRel || lexicalRel.startsWith("..") || lexicalRel.includes(`..${sep}`)) return null;
+  // Whole components, as in the bounded reader: `..theme.css` is an ordinary name.
+  if (!lexicalRel || lexicalRel === ".." || lexicalRel.startsWith(`..${sep}`)) return null;
   return { real: candidate, route: `/${lexicalRel.split(sep).join("/")}` };
 }
 
@@ -509,9 +502,7 @@ function filesNamedBy(realRoot: string, raw: string, from: string): string[] {
     try { return [fileURLToPath(ref)]; } catch { return []; }
   }
   if (!localReference(ref)) return [];
-  const names = [ref];
-  try { names.push(decodeURIComponent(ref)); } catch { /* a bare % is part of the name */ }
-  return names.flatMap((name) => name.startsWith("/")
+  return [ref, localRoute(ref)].flatMap((name) => name.startsWith("/")
     ? [resolve(realRoot, `.${name}`), resolve(name)]
     : [resolve(dirname(from), name)]);
 }
