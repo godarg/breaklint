@@ -197,7 +197,11 @@ describe("C1: a stamped report without the parts a projection reads is legacy or
       assert.equal(createContextPack(report).selection.reason, LEGACY, label);
       assert.match(renderReport(report), /Legacy or invalid report/u, label);
     }
-    const passed = { ...current, runVerdict: "clean" as const, exitCode: 0 as const, summary: summary([]), documents: current.documents.map((document) => ({ ...document, verdict: "clean" as const })) };
+    const said = { ...current, runVerdict: "clean" as const, exitCode: 0 as const, summary: summary([]), documents: current.documents.map((document) => ({ ...document, verdict: "clean" as const })) };
+    assert.equal(createContextPack(said).selection.reason, LEGACY, "clean above a finding that its run fails on");
+    // This demo runs with a raised coverage floor, which a clean one would have met.
+    const met = said.documents.map((document) => ({ ...document, coverage: Object.fromEntries(Object.entries(document.coverage).map(([id, row]) => [id, { ...row, ok: true }])) }));
+    const passed = { ...said, documents: met, config: { ...current.config, failOn: "never" as const } };
     assert.notEqual(createContextPack(passed).selection.reason, LEGACY, "a clean report names no cause");
     // Reports 4 and 5 have no exitReasons, and are held to the rest.
     for (const stored of [asStoredReport5, asStoredReport4]) {

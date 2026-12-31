@@ -19,8 +19,10 @@ with exit 4 (`coverage/requested-rule-not-measured`); `compare --fail-on-new` en
 finding cannot be classified; a document in a folder that is a symlink, a document or linked file whose
 name begins with two dots, and a document that names a local file percent-encoded or with a bare `%`
 are measured instead of ending with exit 3; `render`, `context` and `compare` refuse with exit 2 a
-report whose verdict, documents, causes and findings contradict each other (`verdictContradiction` in
-`src/core/exit-reasons.ts`, `src/cli/report-input.ts`).
+report whose verdict does not fit its exit code, its documents, its causes, or a finding, event,
+decline or coverage row that a document lists (`verdictContradiction` in `src/core/exit-reasons.ts`,
+`src/cli/report-input.ts`). A report from which such an entry was removed everywhere, or that calls a
+document clean in which no rule measured anything, is still read.
 
 The engine also refuses a snapshot, with exit 3, that has no page, whose records, lines or text runs
 belong to no listed page or block, whose blocks name lines that are gone, whose boxes lack a side, or

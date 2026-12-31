@@ -35,7 +35,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { cleanReportState, findingsReportState, infrastructureReportState, insufficientCoverageReportState } from "../fixtures/report-states.ts";
+import { cleanReportState, findingsReportState, infrastructureReportState, insufficientCoverageReportState, restate } from "../fixtures/report-states.ts";
 import { comparableReport, evaluationOf, identityOf, type FindingSpec } from "../fixtures/comparable-reports.ts";
 import type { Report } from "../../src/core/types.ts";
 
@@ -169,6 +169,7 @@ describe("C1: a subcommand reads only a breaklint report of a readable version",
 
   it("rejects a report whose consumed nested values have the wrong type, naming the field", () => {
     const dir = caseDir("c1-nested");
+    const passed = (r: Record<string, any>): void => { r.runVerdict = "clean"; r.exitCode = 0; r.summary.exitReasons = []; r.documents[0].verdict = "clean"; };
     const documentCases: [string, (r: Record<string, any>) => void, RegExp][] = [
       ["page-string", (r) => { r.findings[0].page = "2"; r.documents[0].findings[0].page = "2"; }, /findings\[0\]\.page/u],
       ["finding-null", (r) => { r.documents[0].findings[0] = null; }, /documents\[0\]\.findings\[0\]/u],
@@ -199,6 +200,12 @@ describe("C1: a subcommand reads only a breaklint report of a readable version",
       ["document-verdict-missing", (r) => { delete r.documents[0].verdict; }, /documents\[0\]\.verdict/u],
       ["clean-beside-its-causes", (r) => { r.runVerdict = "clean"; r.exitCode = 0; r.documents[0].verdict = "clean"; }, /summary\.exitReasons names a cause for exit code 1 beside the verdict "clean"/u],
       ["causes-of-another-verdict", (r) => { r.runVerdict = "infrastructure"; r.exitCode = 3; r.documents[0].verdict = "infrastructure"; }, /summary\.exitReasons names its strongest cause for another verdict than "infrastructure"/u],
+      // Every verdict and cause edited to a pass; what the document lists still says otherwise.
+      ["passed-with-a-gating-finding", passed, /documents\[0\] has the verdict "clean" and lists a finding of .+ that its run fails on/u],
+      ["passed-with-an-infrastructure-event", (r) => { passed(r); r.config.failOn = "never"; r.documents[0].infrastructure = [{ kind: "render-unstable", detail: "", measured: null }]; }, /lists the infrastructure event "render-unstable"/u],
+      ["passed-with-a-decline", (r) => { passed(r); r.config.failOn = "never"; r.documents[0].notMeasured.push({ scope: "document", ruleId: null, reason: "env/content-not-printed", target: null, count: 1 }); }, /lists the decline "env\/content-not-printed"/u],
+      ["passed-below-a-floor", (r) => { passed(r); r.config.failOn = "never"; (Object.values(r.documents[0].coverage)[0] as any).ok = false; }, /below its coverage floor/u],
+      ["passed-without-its-evidence", (r) => { passed(r); r.config.failOn = "never"; r.documents[0].evidenceCoverage = { ...r.documents[0].evidenceCoverage, required: true, status: "partial" }; }, /lists page evidence that is not complete/u],
       ["cause-with-another-exit-code", (r) => { r.summary.exitReasons[0].exitCode = 0; }, /summary\.exitReasons\[0\]\.exitCode/u],
       // `compare` reads the documents' lists, the other projections the root list.
       ["document-findings-lost", (r) => { r.documents[0].findings = []; }, /findings and documents\[\]\.findings do not hold the same findings/u],
@@ -506,6 +513,9 @@ describe("C4/C5: the exit contract of compare, context and bundle", () => {
     // The rule could not measure anything before: whatever it finds now may have been there.
     const unmeasured = comparableReport("b", [target]);
     unmeasured.documents[0]!.coverage["layout/unbreakable-block-too-tall"]!.ok = false;
+    unmeasured.documents[0]!.verdict = unmeasured.runVerdict = "insufficient-coverage";
+    unmeasured.exitCode = 4;
+    restate(unmeasured);
     cases.push(["a rule that measured too little before", unmeasured, comparableReport("a", [target, added]), 4, /0 new finding\(s\), 1 finding\(s\)/u]);
 
     for (const [index, [label, before, after, exit, message]] of cases.entries()) {
