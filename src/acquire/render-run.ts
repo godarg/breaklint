@@ -342,6 +342,20 @@ export function paginationBundleSource(pagedjs: string): string {
     `window.__blPrimitives.capturePaged(Paged);`;
 }
 
+/**
+ * The one spelling of a loopback route: percent-decoded once. Discovery, the server and the request
+ * roles all use it as their key; the browser asks for `mein%20stil.css` whether the document says
+ * that or `mein stil.css`. A malformed escape is part of the name, as it is for the browser.
+ */
+function localRoute(pathname: string): string {
+  try { return decodeURIComponent(pathname); } catch { return pathname; }
+}
+
+/** The reverse, for a URL: a name can hold `#`, `?` or a literal `%`. */
+function routeInUrl(route: string): string {
+  return route.split("/").map(encodeURIComponent).join("/");
+}
+
 async function serveDocument(input: {
   injectedHtml: string;
   controlHtml: string;
@@ -350,7 +364,7 @@ async function serveDocument(input: {
   blocked: { count: number };
   /** Captured producer inputs have logical artifact identities, never fictional host file URIs. */
   resourceScheme?: "artifact";
-  /** The public virtual route for the selected HTML. It preserves relative URL resolution. */
+  /** The public virtual route for the selected HTML, decoded. It preserves relative URL resolution. */
   documentRoute?: string;
 }): Promise<ServedDocument> {
   const resources: ResourceRecord[] = [];
@@ -389,18 +403,11 @@ async function serveDocument(input: {
     });
   };
   const server = createServer((req, res) => {
-    const raw = req.url?.split("?", 1)[0] ?? "/";
-    if (raw === (input.documentRoute ?? "/document.html")) {
+    const pathname = localRoute(req.url?.split("?", 1)[0] ?? "/");
+    if (pathname === (input.documentRoute ?? "/document.html")) {
       if (selected === null) { res.writeHead(503).end(); return; }
       const body = selected === "injected" ? input.injectedHtml : input.controlHtml;
       res.writeHead(200, { "content-type": MIME[".html"], "content-length": Buffer.byteLength(body) }).end(body);
-      return;
-    }
-    let pathname: string;
-    try {
-      pathname = decodeURIComponent(raw);
-    } catch {
-      res.writeHead(400).end();
       return;
     }
     const asset = input.assets.get(pathname);
@@ -476,12 +483,15 @@ class ResourceLimitError extends Error {
 function resolveLocalReference(realRoot: string, raw: string, from: string): { real: string; route: string } | null {
   const ref = raw.trim().split(/[?#]/u, 1)[0] ?? "";
   if (!localReference(ref)) return null;
+  const name = localRoute(ref);
+  // No file the bounded reader accepts, and the browser does not take either for a separator.
+  if (name !== ref && /[\\\0]/u.test(name)) return null;
   // Keep the lexical components until the bounded reader has lstat'ed every one. Calling
   // realpath here would collapse an in-root symlink before that check and turn it into an
   // apparently ordinary file.
   const candidate = ref.startsWith("/")
-    ? resolve(realRoot, `.${ref}`)
-    : resolve(dirname(from), ref);
+    ? resolve(realRoot, `.${name}`)
+    : resolve(dirname(from), name);
   const lexicalRel = relative(realRoot, candidate);
   if (!lexicalRel || lexicalRel.startsWith("..") || lexicalRel.includes(`..${sep}`)) return null;
   return { real: candidate, route: `/${lexicalRel.split(sep).join("/")}` };
@@ -489,8 +499,8 @@ function resolveLocalReference(realRoot: string, raw: string, from: string): { r
 
 /**
  * Every file a reference can mean to its author, for `--out` to keep away from. Wider than
- * `resolveLocalReference()`, which decides what is served: a file outside the root, a
- * percent-encoded name and a `file:` URL are not read, and still are the user's files.
+ * `resolveLocalReference()`, which decides what is served: a file outside the root, a file with a
+ * literal `%20` in its name and a `file:` URL are not read, and still are the user's files.
  */
 function filesNamedBy(realRoot: string, raw: string, from: string): string[] {
   const ref = raw.trim().split(/[?#]/u, 1)[0] ?? "";
@@ -634,9 +644,10 @@ interface LocalAssetDiscovery {
 function virtualLogicalReference(fromLogicalPath: string, raw: string): string | null {
   const ref = raw.trim().split(/[?#]/u, 1)[0] ?? "";
   if (!localReference(ref)) return null;
+  const name = localRoute(ref);
   const absolute = ref.startsWith("/")
-    ? posix.normalize(ref)
-    : posix.resolve("/", posix.dirname(fromLogicalPath), ref);
+    ? posix.normalize(name)
+    : posix.resolve("/", posix.dirname(fromLogicalPath), name);
   const logical = absolute.slice(1);
   return isSafeVirtualLogicalPath(logical) ? logical : null;
 }
@@ -650,8 +661,8 @@ function virtualHttpRoute(fromRoute: string, raw: string): string | null {
   const ref = raw.trim().split(/[?#]/u, 1)[0] ?? "";
   if (!localReference(ref)) return null;
   try {
-    const pathname = new URL(ref, `http://breaklint.invalid${fromRoute}`).pathname;
-    return pathname.startsWith("/") ? pathname : null;
+    const pathname = new URL(ref, `http://breaklint.invalid${routeInUrl(fromRoute)}`).pathname;
+    return pathname.startsWith("/") ? localRoute(pathname) : null;
   } catch {
     return null;
   }
@@ -1002,7 +1013,7 @@ export async function configureNetwork(
           const uri = new URL(pending.url);
           const ambient = ["fetch", "xhr"].includes(pending.resourceType);
           const omittedDeployment = ["stylesheet", "script"].includes(pending.resourceType) &&
-            omittedDeploymentRoutes.has(uri.pathname);
+            omittedDeploymentRoutes.has(localRoute(uri.pathname));
           knownDenyCancellation = uri.origin === localOrigin && (ambient || omittedDeployment);
         }
         catch { /* Malformed resource identity cannot establish the local-deny exception. */ }
@@ -1050,11 +1061,12 @@ export async function configureNetwork(
               resourceType === "other" && typeof request.respond === "function") {
             respondEmptyFavicon = true;
           } else {
-            const roles = tracker.localRequestRoles.get(url.pathname) ?? new Set<string>();
+            const route = localRoute(url.pathname);
+            const roles = tracker.localRequestRoles.get(route) ?? new Set<string>();
             // Puppeteer's resource type records the request role independently of its filename.
             // Unknown drivers decline the ambient exemption instead of silently accepting a failure.
             roles.add(resourceType);
-            tracker.localRequestRoles.set(url.pathname, roles);
+            tracker.localRequestRoles.set(route, roles);
           }
         }
         permit =
@@ -2264,7 +2276,7 @@ async function openContentPage(
     observeNetwork?.(network);
     await prepareCapturedFontIdentity(page);
     await page.setViewport({ width: 1000, height: 800, deviceScaleFactor: 1 });
-    await page.goto(`${origin}${documentRoute}`, { waitUntil: "networkidle0", timeout: PAGINATION_TIMEOUT_MS });
+    await page.goto(`${origin}${routeInUrl(documentRoute)}`, { waitUntil: "networkidle0", timeout: PAGINATION_TIMEOUT_MS });
     if (pageErrors.length > 0) throw new Error(`content page error before apparatus install: ${pageErrors.join(" | ")}`);
     await enforceOperationalLimits(page, network, 0, "pre-pagination");
     const prePaginationFigureTreeBefore = capturePrePaginationFigureTree

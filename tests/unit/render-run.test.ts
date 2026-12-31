@@ -347,6 +347,25 @@ describe("the live path fails closed at its process boundary", () => {
     }
   });
 
+  it("looks a percent-encoded name up as the browser asks for it, and lets no escape leave the folder", () => {
+    const root = mkdtempSync(join(tmpdir(), "breaklint-encoded-names-"));
+    try {
+      mkdirSync(join(root, "site/größe"), { recursive: true });
+      for (const name of ["mein stil.css", "50%.css", "100%25.png", "größe/bild #1.png"]) writeFileSync(join(root, "site", name), "");
+      writeFileSync(join(root, "secret.css"), "");
+      const served = (html: string): string[] => [...discoverLocalAssets(html, join(root, "site/doc.html")).keys()].sort();
+      assert.deepEqual(served('<link rel="stylesheet" href="mein%20stil.css"><img src="gr%C3%B6%C3%9Fe/bild%20%231.png">'), ["/größe/bild #1.png", "/mein stil.css"]);
+      // Decoded once: `%2525` is `%25`. A malformed escape is part of the name, for the browser too.
+      assert.deepEqual(served('<link rel="stylesheet" href="50%.css"><img src="100%2525.png">'), ["/100%25.png", "/50%.css"]);
+      for (const escape of ["..%2Fsecret.css", "%2e%2e/secret.css", "%2E%2E%2Fsecret.css", "a%00.css", "a%5Cb.css"]) {
+        assert.throws(() => served(`<link rel="stylesheet" href="${escape}">`), /absent or outside the document root/u, escape);
+        assert.deepEqual(served(`<img src="${escape}">`), [], escape);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("caps a referenced local resource before read and keeps duplicate evidence keys disjoint", () => {
     const root = mkdtempSync(join(tmpdir(), "breaklint-resource-cap-"));
     try {
