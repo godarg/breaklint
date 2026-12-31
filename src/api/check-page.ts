@@ -234,6 +234,10 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
     const INTERACTIVE_TAGS = new Set(["button", "select", "textarea", "summary"]);
     const INTERACTIVE_ROLES = new Set(["button", "link", "checkbox", "radio", "switch", "tab"]);
     const RUNNING_TEXT_INTERACTIVE = 'a[href], button, [role="link"], [role="button"]';
+    // Of the elements inside an <svg>, only these draw with their own fill and stroke. A container (svg, g,
+    // a, switch, use) hands both down, and a picture ignores them.
+    const SVG_SHAPES = new Set(["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"]);
+    const SVG_TEXT = new Set(["text", "tspan", "textPath"]);
     const REPLACED_TAGS = new Set(["img", "video", "canvas", "input", "button", "select", "textarea", "iframe", "svg"]);
 
     const isInteractiveControl = (node: Element, tag: string): boolean => {
@@ -542,17 +546,21 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
           }
         }
       }
-      if (state === "candidate") {
+      if (state === "candidate" && !isSvg) {
         const textAlpha = alpha(style.color);
         const webkitTextFill = style.getPropertyValue("-webkit-text-fill-color");
         const textFillAlpha = webkitTextFill ? alpha(webkitTextFill) : textAlpha;
+        if (textAlpha === 0 || textFillAlpha === 0) { state = "not-measured"; reason = "evidence/target-not-visible"; paint = reason; }
+        else if (textAlpha === null || textFillAlpha === null) { state = "not-measured"; reason = "evidence/paint-unsupported"; paint = reason; }
+      }
+      if (state === "candidate" && (SVG_SHAPES.has(node.localName) || SVG_TEXT.has(node.localName))) {
         const fill = svgPaintAlpha(style.fill, style.getPropertyValue("fill-opacity") || "1");
         const stroke = svgPaintAlpha(style.stroke, style.getPropertyValue("stroke-opacity") || "1");
-        if ((!isSvg && (textAlpha === 0 || textFillAlpha === 0)) || (isSvg && fill === 0 && stroke === 0)) {
-          state = "not-measured"; reason = "evidence/target-not-visible"; paint = reason;
-        } else if ((!isSvg && (textAlpha === null || textFillAlpha === null)) || (isSvg && (fill === null || stroke === null))) {
-          state = "not-measured"; reason = "evidence/paint-unsupported"; paint = reason;
-        }
+        if (fill === null || stroke === null) { state = "not-measured"; reason = "evidence/paint-unsupported"; paint = reason; }
+        // A shape without paint is a spacer: most icon sets draw one the size of the icon. Text
+        // nobody can see is worth a look, so it stays a gap.
+        else if (fill === 0 && stroke === 0 && SVG_SHAPES.has(node.localName)) { state = "excluded"; reason = "target/not-visible"; }
+        else if (fill === 0 && stroke === 0) { state = "not-measured"; reason = "evidence/target-not-visible"; paint = reason; }
       }
       statesByNode.set(node, state);
 

@@ -865,4 +865,21 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
     assert.equal(hidden.report.exitCode, 4);
     assert.equal(outcome(hidden.report).reasons["#r6"], "evidence/target-clipped-outside");
   });
+
+  it("lets neither an unfilled icon path nor the element around it end the check", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const icon = (attributes: string, inner: string) => `<svg id="icon" width="24" height="24" viewBox="0 0 24 24" ${attributes}>${inner}</svg>`;
+    const filled = await inspect(icon('fill="none"', '<path id="spacer" d="M0 0h24v24H0z"/><path id="ink" fill="#000" d="M4 4h16v16H4z"/>'), "icon-filled");
+    assert.deepEqual(outcome(filled.report), { exit: 0, findings: [], reasons: { "#spacer": "target/not-visible" } });
+    const stroked = await inspect(icon('fill="none"', '<g id="group"><a id="link"><path id="ink" stroke="#000" d="M4 4h16v16H4z"/></a></g><use id="use" href="#ink" fill="none" stroke="none"/><image id="picture" width="8" height="8" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E"/>'), "icon-stroked");
+    assert.deepEqual(outcome(stroked.report), { exit: 0, findings: [], reasons: {} });
+    // What cannot be judged stays a gap: text without paint, and paint the check cannot read.
+    const text = await inspect(icon("", '<text id="label" y="16" fill="none">A</text>'), "icon-text-unpainted");
+    assert.deepEqual(outcome(text.report), { exit: 4, findings: [], reasons: { "#label": "evidence/target-not-visible" } });
+    const gradient = await inspect(icon("", '<path id="ink" fill="url(#g)" d="M4 4h16v16H4z"/>'), "icon-gradient");
+    assert.deepEqual(outcome(gradient.report), { exit: 4, findings: [], reasons: { "#ink": "evidence/paint-unsupported" } });
+    // An icon inside a box that cuts it is still found.
+    const cut = await inspect(`<div style="width:12px;overflow:hidden">${icon('fill="none"', '<path id="ink" stroke="#000" d="M4 4h16v16H4z"/>')}</div>`, "icon-cut");
+    assert.ok(cut.report.findings.some((f) => f.ruleId === "web/content-clipped" && f.target.selector === "#icon"), JSON.stringify(outcome(cut.report)));
+  });
 });
