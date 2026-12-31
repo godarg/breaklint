@@ -179,7 +179,8 @@ export const unbreakableBlockTooTall = defineRule(
         }));
         continue;
       }
-      const avoids = /\bavoid(-page)?\b/u.test(block.effectiveStyle.breakInside);
+      // The whole value: `avoid-column` and `avoid-region` promise nothing about pages.
+      const avoids = /^avoid(-page)?$/u.test(block.effectiveStyle.breakInside.trim());
       const visible = block.effectiveStyle.visibility === "visible";
       if (!visible || !avoids) {
         // The retained DOM target is only an allowable applicability change when it remains

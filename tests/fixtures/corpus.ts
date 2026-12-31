@@ -446,6 +446,17 @@ export function loadCorpus(): CorpusEntry[] {
         blocks: [block("t1", { tag: "table", box: box(48, 48, 399, 545), effectiveStyle: style({ breakInside: "avoid" }) })],
       }),
     },
+    {
+      name: "too-tall-clean-avoid-column",
+      kind: "clean",
+      about: "layout/unbreakable-block-too-tall",
+      complication:
+        "The table of the trigger with `break-inside: avoid-column`. The value contains the word " +
+        "avoid, but it asks for nothing at a page break; read by that word, it was an error.",
+      snapshot: snapshot({
+        blocks: [block("t1", { tag: "table", box: box(48, 48, 399, 848), effectiveStyle: style({ breakInside: "avoid-column" }) })],
+      }),
+    },
 
     // ------------------------------------------------ layout/heading-at-page-bottom
     {
@@ -1099,6 +1110,92 @@ export function loadCorpus(): CorpusEntry[] {
         ],
       }),
     },
+    {
+      name: "word-spacing-trigger-rtl",
+      kind: "trigger",
+      about: "type/excessive-word-spacing",
+      complication:
+        "The line of the trigger set right to left: the second word stands to the LEFT of the first. " +
+        "Taken in document order the gap is negative and was skipped.",
+      snapshot: snapshot({
+        blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify", lang: "he" }), spaceWidth: 4.2, lines: [0] })],
+        textLines: [
+          {
+            ...line("p1", 0),
+            wordBoxes: [
+              { ...box(407, 48, 40, 15), text: "שלום" },
+              { ...box(347, 48, 40, 15), text: "עולם" },
+            ],
+          },
+        ],
+      }),
+    },
+    {
+      name: "word-spacing-clean-rtl",
+      kind: "clean",
+      about: "type/excessive-word-spacing",
+      complication:
+        "A left-to-right line with two Hebrew words at the natural distance. The first Hebrew word " +
+        "stands to the right of the second, so in document order the way to it, across the second, " +
+        "read as a gap of 11.5 spaces.",
+      snapshot: snapshot({
+        blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify" }), spaceWidth: 4.2, lines: [0] })],
+        textLines: [
+          {
+            ...line("p1", 0),
+            wordBoxes: [
+              { ...box(48, 48, 40, 15), text: "see" },
+              { ...box(136.4, 48, 40, 15), text: "שלום" },
+              { ...box(92.2, 48, 40, 15), text: "עולם" },
+              { ...box(180.6, 48, 40, 15), text: "here" },
+            ],
+          },
+        ],
+      }),
+    },
+    {
+      name: "word-spacing-trigger-mixed-direction",
+      kind: "trigger",
+      about: "type/excessive-word-spacing",
+      complication:
+        "The line of `word-spacing-clean-rtl` stretched to gaps of 5 spaces: what is skipped is the way " +
+        "across a word, not the gap between the two Hebrew words.",
+      snapshot: snapshot({
+        blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify" }), spaceWidth: 4.2, lines: [0] })],
+        textLines: [
+          {
+            ...line("p1", 0),
+            wordBoxes: [
+              { ...box(48, 48, 40, 15), text: "see" },
+              { ...box(170, 48, 40, 15), text: "שלום" },
+              { ...box(109, 48, 40, 15), text: "עולם" },
+              { ...box(231, 48, 40, 15), text: "here" },
+            ],
+          },
+        ],
+      }),
+    },
+    {
+      name: "word-spacing-clean-margin-note",
+      kind: "clean",
+      about: "type/excessive-word-spacing",
+      complication:
+        "A note that opens the paragraph in the source and is positioned beside the line's right end. " +
+        "Sorted from left to right, the space between line and note is the widest gap of the line.",
+      snapshot: snapshot({
+        blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify" }), spaceWidth: 4.2, lines: [0] })],
+        textLines: [
+          {
+            ...line("p1", 0),
+            wordBoxes: [
+              { ...box(170, 48, 20, 15), text: "note" },
+              { ...box(48, 48, 40, 15), text: "Der" },
+              { ...box(92.2, 48, 40, 15), text: "Bahnhof" },
+            ],
+          },
+        ],
+      }),
+    },
 
     // ------------------------------------------------------------- artifact/local-uri
     {
@@ -1159,6 +1256,72 @@ export function loadCorpus(): CorpusEntry[] {
             origin: "",
             requested: true,
             insideDistributionRoot: true,
+          },
+        ],
+      }),
+    },
+    {
+      name: "local-uri-trigger-windows-drive",
+      kind: "trigger",
+      about: "artifact/local-uri",
+      complication:
+        "A path on a Windows drive. A URL parser reads its letter as the scheme `c`, which is neither " +
+        "`file` nor empty.",
+      snapshot: snapshot({
+        uriRefs: [
+          {
+            nodeKey: "a1",
+            attribute: "href",
+            rawValue: String.raw`C:\build\out\report.pdf`,
+            resolvedUri: String.raw`c:\build\out\report.pdf`,
+            scheme: "c",
+            origin: "c://",
+            requested: false,
+            insideDistributionRoot: false,
+          },
+        ],
+      }),
+    },
+    {
+      name: "local-uri-trigger-windows-share",
+      kind: "trigger",
+      about: "artifact/local-uri",
+      complication:
+        "A path on a Windows network share. It has no scheme at all, like a relative path that travels " +
+        "with the document.",
+      snapshot: snapshot({
+        uriRefs: [
+          {
+            nodeKey: "a1",
+            attribute: "href",
+            rawValue: String.raw`\\fileserver\share\report.pdf`,
+            resolvedUri: "file://fileserver/share/report.pdf",
+            scheme: "",
+            origin: "",
+            requested: false,
+            insideDistributionRoot: false,
+          },
+        ],
+      }),
+    },
+    {
+      name: "local-uri-clean-root-relative",
+      kind: "clean",
+      about: "artifact/local-uri",
+      complication:
+        "A path that starts with one slash. It can be a normal link on a web server, and the rule cannot " +
+        "tell that from a path on the build machine.",
+      snapshot: snapshot({
+        uriRefs: [
+          {
+            nodeKey: "a1",
+            attribute: "href",
+            rawValue: "/assets/report.pdf",
+            resolvedUri: "file:///site/assets/report.pdf",
+            scheme: "",
+            origin: "",
+            requested: false,
+            insideDistributionRoot: false,
           },
         ],
       }),

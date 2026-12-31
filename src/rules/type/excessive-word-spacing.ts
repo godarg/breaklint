@@ -155,10 +155,15 @@ export const excessiveWordSpacing = defineRule(
           const prev = boxes[i - 1];
           const cur = boxes[i];
           if (!prev || !cur) continue;
-          const gap = cur.x - (prev.x + prev.width);
+          // In right-to-left text the next word stands to the left.
+          const [left, right] = prev.x <= cur.x ? [prev, cur] : [cur, prev];
+          const start = left.x + left.width;
+          const gap = right.x - start;
           if (gap <= 0) continue;
           const factor = gap / block.spaceWidth;
-          if (factor > worst) {
+          // Where the direction changes within a line, or a positioned word belongs to it, the next word
+          // can stand beyond others. What lies between the two is then no space.
+          if (factor > worst && !boxes.some((other) => other.x < right.x && other.x + other.width > start)) {
             worst = factor;
             worstLine = line.index;
           }
