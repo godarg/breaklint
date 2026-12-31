@@ -32,7 +32,7 @@ function sample(index: number, fonts: string, changing: boolean): unknown {
   };
   return {
     signature: { url: "https://host.test/page", viewport: [640, 400, 1], scroll: [0, 0], document: [640, 400, 640, 400, 3], fonts },
-    fontsReady: fonts === "loaded", deviceScaleFactor: 1, candidates: 3, omittedCount: 0, signatureTextComplete: true, ancestorSignatureComplete: true,
+    fontsReady: fonts === "loaded", deviceScaleFactor: 1, candidates: 3, omittedCount: 0, unsampled: { shadowRoots: 0, frames: 0, opaque: 0, names: [] }, signatureTextComplete: true, ancestorSignatureComplete: true,
     exceptions: { allowed: [], overlay: [], allowedRoot: [], overlayRoot: [] }, targets: [target],
   };
 }

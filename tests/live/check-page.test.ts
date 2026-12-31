@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { launchBrowser, resolveBrowser, type BrowserLike, type PageLike } from "../../src/acquire/browser.ts";
 import { cleanupBrowserProfile, closeBrowserBounded } from "../../src/acquire/render-run.ts";
 import { checkPage, parseCssColorAlpha, samplePage } from "../../src/api/check-page.ts";
+import { formatScreenFailure } from "../../src/api/screen-assert.ts";
 import type { StructuralPage } from "../../src/web/types.ts";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
@@ -965,6 +966,67 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
       });
       assert.equal(report.exitCode, 4);
       assert.equal(report.capture.drifted, true, JSON.stringify(report.infrastructure));
+    } finally { await page.close(); }
+  });
+
+  /** A script that defines a custom element whose shadow root holds `html`. */
+  const element = (name: string, mode: "open" | "closed", html: string) =>
+    `<script>customElements.define("${name}", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "${mode}" }).innerHTML = ${JSON.stringify(html).replaceAll("</", "<\\/")}; } })</script>`;
+  const cutText = '<div style="width:60px;overflow:hidden;white-space:nowrap">text that its box cuts</div>';
+  const unsampled = (report: ScreenReport) => ({ exit: report.exitCode, inventory: report.targetInventory, detail: report.infrastructure.filter((e) => e.kind === "screen-subtree-unsampled").map((e) => e.detail) });
+  const unchecked = (omittedCount: number, detail: string) => ({ exit: 4, inventory: { complete: false, omittedCount, reason: "screen/unsampled-subtree" }, detail: [detail] });
+
+  it("never calls a page with an open shadow root or a visible frame clean", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const root = await inspect(`<p>text</p><x-menu id="menu"></x-menu>${element("x-menu", "open", cutText)}`, "shadow-open");
+    assert.deepEqual(unsampled(root.report), unchecked(1, "1 shadow root was not checked: #menu"));
+    assert.match(formatScreenFailure(root) ?? "", /1 shadow root was not checked: #menu/u);
+    const frame = await inspect('<p>text</p><iframe id="map" srcdoc="<p>text</p>"></iframe>', "frame");
+    assert.deepEqual(unsampled(frame.report), unchecked(1, "1 frame was not checked: #map"));
+    const several = await inspect(`<x-menu id="menu"></x-menu><x-menu></x-menu><iframe id="ad"></iframe><iframe id="map"></iframe>${element("x-menu", "open", cutText)}`, "shadow-and-frames");
+    assert.deepEqual(unsampled(several.report), unchecked(4, "2 shadow roots and 2 frames were not checked: #menu, <x-menu>, #ad and 1 more"));
+    // Content behind a second root, bare text, and content outside the box of its host.
+    for (const html of ['<x-inner style="display:contents"></x-inner>', "bare text", '<div style="height:0"><p style="position:absolute;top:50px;margin:0">text</p></div>']) {
+      const { report } = await inspect(`<p>text</p><x-outer id="outer" style="display:contents"></x-outer>${element("x-inner", "open", cutText)}${element("x-outer", "open", html)}`, "shadow-hidden-in-shadow");
+      assert.deepEqual(unsampled(report), unchecked(1, "1 shadow root was not checked: #outer"), html);
+    }
+  });
+
+  it("never calls a defined custom element without readable content clean", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const closed = await inspect(`<p>text</p><x-card id="card"></x-card>${element("x-card", "closed", cutText)}`, "shadow-closed");
+    assert.deepEqual(unsampled(closed.report), unchecked(1, "1 custom element without readable content was not checked: #card"));
+    // Children that the closed root does not slot are not drawn either.
+    const unslotted = await inspect(`<p>text</p><x-card>text <b>and more</b></x-card>${element("x-card", "closed", cutText)}`, "shadow-closed-unslotted");
+    assert.deepEqual(unsampled(unslotted.report), unchecked(1, "1 custom element without readable content was not checked: <x-card>"));
+    // A name nobody defined is an ordinary element, and a custom element that shows its children is measured.
+    const plain = await inspect('<x-unknown style="display:block;height:20px"></x-unknown><x-light id="light"><p>text</p></x-light><script>customElements.define("x-light", class extends HTMLElement {})</script>', "custom-element-light");
+    assert.deepEqual([plain.report.exitCode, plain.report.targetInventory.complete], [0, true], JSON.stringify(plain.report.infrastructure));
+  });
+
+  it("is not changed by an empty shadow root, slotted content or a hidden frame", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    // The announcer is what a common framework keeps on every page for screen readers.
+    const announcer = '<div role="alert" style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap"><span>The name of this page</span></div>';
+    const quiet = await inspect(
+      `<x-empty></x-empty><x-slot id="slot">slotted text</x-slot><x-announcer style="position:absolute"></x-announcer><div style="opacity:0"><x-full></x-full></div><details><summary>more</summary><x-full></x-full></details>` +
+      '<iframe hidden></iframe><iframe style="visibility:hidden"></iframe><iframe width="0" height="0" style="border:0"></iframe><iframe style="opacity:0"></iframe><iframe style="position:absolute;left:0;top:900px"></iframe>' +
+      element("x-empty", "open", "<style>p{}</style>  ") + element("x-slot", "open", "<style>p{}</style><slot></slot>") + element("x-announcer", "open", announcer) + element("x-full", "open", "<p>text</p>"),
+      "unsampled-nothing",
+    );
+    assert.deepEqual(outcome(quiet.report).findings, []);
+    assert.deepEqual(unsampled(quiet.report), { exit: 0, inventory: { complete: true, omittedCount: 0, reason: null }, detail: [] });
+    // Slotted content is measured where it stands.
+    const slotted = await inspect(`<x-slot><div id="cut" style="width:60px;overflow:hidden;white-space:nowrap">text that its box cuts</div></x-slot>${element("x-slot", "open", "<slot></slot>")}`, "slotted-cut");
+    assert.ok(slotted.report.findings.some((f) => f.ruleId === "web/content-clipped" && f.target.selector === "#cut"), JSON.stringify(outcome(slotted.report)));
+    // Content that appears in a root while the page is captured is drift.
+    const page = await open(`<p>text</p><x-late id="late"></x-late>${element("x-late", "open", "")}`);
+    try {
+      const { report } = await checkPage(hostPage(page, 640, async (p) => { await p.evaluate(() => { document.getElementById("late")!.shadowRoot!.innerHTML = '<p style="position:absolute;top:100px">late</p>'; }); }), {
+        trust: "host-controlled-page", networkPolicy: "host-owned", scenario: "shadow-late", output: { dir: output, screenshot: "viewport" },
+      });
+      assert.deepEqual([report.exitCode, report.capture.drifted], [4, true], JSON.stringify(report.infrastructure));
+      assert.ok((report.capture.driftDetails ?? []).some((d) => d.field === "unsampled" && d.before === 0 && d.after === 1), JSON.stringify(report.capture.driftDetails));
     } finally { await page.close(); }
   });
 });

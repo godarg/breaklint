@@ -1,14 +1,14 @@
 /** Structured, bounded drift details between two screen capture samples. */
 
-import { sha, type RawSample } from "./raw-sample.ts";
+import { sha, unsampledCount, type RawSample } from "./raw-sample.ts";
 import type { ScreenDriftDetail } from "./types.ts";
 
 export const MAX_DRIFT_DETAILS = 10;
 
 /** Computes a bounded list of concrete field/selector changes between two screen capture samples. */
 export function computeScreenDriftDetails(
-  first: Pick<RawSample, "signature" | "targets">,
-  second: Pick<RawSample, "signature" | "targets">,
+  first: Pick<RawSample, "signature" | "targets"> & Partial<Pick<RawSample, "unsampled">>,
+  second: Pick<RawSample, "signature" | "targets"> & Partial<Pick<RawSample, "unsampled">>,
   phase: "pre-screenshot" | "post-screenshot",
 ): ScreenDriftDetail[] {
   const details: ScreenDriftDetail[] = [];
@@ -21,6 +21,8 @@ export function computeScreenDriftDetails(
   if (JSON.stringify(first.signature.document) !== JSON.stringify(second.signature.document)) push("document", null, JSON.stringify(first.signature.document), JSON.stringify(second.signature.document));
   if (first.signature.fonts !== second.signature.fonts) push("fonts", null, first.signature.fonts, second.signature.fonts);
   if (first.targets.length !== second.targets.length) push("targetCount", null, first.targets.length, second.targets.length);
+
+  if (first.unsampled && second.unsampled && unsampledCount(first.unsampled) !== unsampledCount(second.unsampled)) push("unsampled", null, unsampledCount(first.unsampled), unsampledCount(second.unsampled));
 
   const byPath = new Map(first.targets.map((t) => [t.domPath, t]));
   const secondPaths = new Set<string>();

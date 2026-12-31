@@ -7,7 +7,7 @@ import { EXIT_CODE_BY_VERDICT, type RunVerdict } from "../core/enums.ts";
 import { MAX_DRIFT_DETAILS, computeScreenDriftDetails, summarizeDriftDetails } from "../web/drift.ts";
 import { evaluateScreenTargets, screenFindings } from "../web/evaluate.ts";
 import { validateCheckPageOptions } from "../web/options.ts";
-import { digestBrowserSample, sha, stable, type BrowserRawSample, type BrowserRawTarget, type RawSample, type RawSampleSignature } from "../web/raw-sample.ts";
+import { digestBrowserSample, sha, stable, unsampledCount, type BrowserRawSample, type BrowserRawTarget, type RawSample, type RawSampleSignature } from "../web/raw-sample.ts";
 import { verifyBinding, type Binding } from "../web/receipt.ts";
 import {
   SCREEN_REPORT_SCHEMA_VERSION,
@@ -340,6 +340,36 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
         }
       }
       return product;
+    };
+
+    // Content the sample does not enter. Anything drawn inside the capture area counts, so a page never
+    // becomes clean by keeping its content in a shadow root. What the check excludes in the document
+    // itself is excluded here too: hidden, transparent and visually hidden content (a route announcer),
+    // and slotted children, which are measured where they stand.
+    const inCapture = (rect: DOMRect): boolean => rect.width > 0 && rect.height > 0 && contained(visibleArea, options.fullPage ? new DOMRect(rect.x + sx, rect.y + sy, rect.width, rect.height) : rect) !== "outside";
+    const shows = (el: Element): boolean => typeof el.checkVisibility !== "function" || el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true });
+    // Asked of the nearest element with a box: one with display: contents has none and is never "visible".
+    const textShows = (text: Node): boolean => {
+      const above = (part: Node): Element | null => part.parentElement ?? (part.parentNode instanceof ShadowRoot ? part.parentNode.host : null);
+      let el = above(text);
+      if (el && getComputedStyle(el).visibility !== "visible") return false;
+      while (el && getComputedStyle(el).display === "contents") el = above(el);
+      return !el || shows(el);
+    };
+    const drawsContent = (root: Node): boolean => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (part) => {
+        if (!(part instanceof Element)) return NodeFilter.FILTER_ACCEPT;
+        const s = getComputedStyle(part), box = part.getBoundingClientRect();
+        const visuallyHidden = s.position === "absolute" && box.width <= 1 && box.height <= 1 && (s.clip !== "auto" || s.clipPath !== "none");
+        return s.display === "none" || visuallyHidden ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      });
+      let visited = 0;
+      for (let part = walker.nextNode(); part; part = walker.nextNode()) {
+        // Too large to settle within the bound of one sample: say unchecked rather than empty.
+        if (++visited > options.maxTargets) return true;
+        if (part instanceof Element ? (inCapture(part.getBoundingClientRect()) && shows(part)) || (part.shadowRoot !== null && drawsContent(part.shadowRoot)) : visibleRects(part).some(inCapture) && textShows(part)) return true;
+      }
+      return false;
     };
 
     // The clipping viewport of an <svg> in client CSS pixels: the content box of an outer <svg>;
@@ -779,6 +809,16 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       }
     }
 
+    const unsampled: RawSample["unsampled"] = { shadowRoots: 0, frames: 0, opaque: 0, names: [] };
+    for (const { node, record } of rawRecords) {
+      const isFrame = record.tag === "iframe" || record.tag === "frame";
+      if (isFrame ? record.state === "excluded" : node.shadowRoot ? !drawsContent(node.shadowRoot)
+        // A closed root cannot be read, but it shows: a defined custom element with a box and nothing in it that is drawn.
+        : !node.localName.includes("-") || !customElements.get(node.localName) || record.state === "excluded" || drawsContent(node)) continue;
+      if (isFrame) unsampled.frames++; else if (node.shadowRoot) unsampled.shadowRoots++; else unsampled.opaque++;
+      if (unsampled.names.length < 3) unsampled.names.push(node.id ? `#${CSS.escape(node.id)}` : `<${record.tag}>`);
+    }
+
     const safeHref = (() => { try { const u = new URL(location.href); u.search = ""; u.hash = ""; return u.toString(); } catch { return "about:invalid"; } })();
     const targets: BrowserRawTarget[] = rawRecords.map((item) => item.record);
     const signature: RawSampleSignature = {
@@ -788,10 +828,20 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       document: [document.documentElement.scrollWidth, document.documentElement.scrollHeight, document.documentElement.clientWidth, document.documentElement.clientHeight, nodes.length],
       fonts: document.fonts?.status ?? "unsupported",
     };
-    return { signature, fontsReady: document.fonts?.status === "loaded", deviceScaleFactor: devicePixelRatio, candidates: nodes.length, omittedCount: capped ? nodes.length - selected.length : 0, signatureTextComplete, ancestorSignatureComplete, exceptions: { allowed: allowedCounts, overlay: overlayCounts, allowedRoot: rootMatch(options.allowed), overlayRoot: rootMatch(options.overlays) }, targets, ...(options.colorProbe ? { colorProbe: options.colorProbe.map(alpha) } : {}) };
+    return { signature, fontsReady: document.fonts?.status === "loaded", deviceScaleFactor: devicePixelRatio, candidates: nodes.length, omittedCount: capped ? nodes.length - selected.length : 0, unsampled, signatureTextComplete, ancestorSignatureComplete, exceptions: { allowed: allowedCounts, overlay: overlayCounts, allowedRoot: rootMatch(options.allowed), overlayRoot: rootMatch(options.overlays) }, targets, ...(options.colorProbe ? { colorProbe: options.colorProbe.map(alpha) } : {}) };
   }, input);
 
   return digestBrowserSample(sampled, input.siblingOverlap);
+}
+
+/** "2 shadow roots and 1 frame were not checked: #menu, #ad, #map." */
+function unsampledDetail(unsampled: RawSample["unsampled"]): string {
+  const { shadowRoots, frames, opaque, names } = unsampled;
+  const parts = ([[shadowRoots, "shadow root"], [frames, "frame"], [opaque, "custom element without readable content"]] as const)
+    .filter(([count]) => count > 0).map(([count, noun]) => `${count} ${count === 1 ? noun : noun.replace(/^(shadow root|frame|custom element)/u, "$1s")}`);
+  const total = unsampledCount(unsampled);
+  const list = parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  return `${list} ${total === 1 ? "was" : "were"} not checked: ${names.join(", ")}${total > names.length ? ` and ${total - names.length} more` : ""}`;
 }
 
 /** The rendered source and output build ids the host declared; null each when unbound, absent, or unreadable. */
@@ -1059,16 +1109,18 @@ export async function checkPage(page: StructuralPage, rawOptions: unknown): Prom
   const measured = evaluations.filter((entry) => entry.status === "measured").length;
   const excluded = evaluations.filter((entry) => entry.status === "excluded").length;
   const notMeasured = evaluations.filter((entry) => entry.status === "not-measured").length;
+  const unsampled = unsampledCount(settled.unsampled);
+  if (unsampled > 0) infrastructure.push({ kind: "screen-subtree-unsampled", detail: unsampledDetail(settled.unsampled), fatal: false });
   // A page with candidates but no measurements has no positive observation to support Clean.
-  const insufficient = !stableCapture || settled.omittedCount > 0 || notMeasured > 0 || measured === 0 || rootException;
+  const insufficient = !stableCapture || settled.omittedCount > 0 || unsampled > 0 || notMeasured > 0 || measured === 0 || rootException;
   const verdict: RunVerdict = infrastructure.some((entry) => entry.fatal) ? "infrastructure" : insufficient ? "insufficient-coverage" : gatingFindings > 0 ? "findings" : "clean";
 
   const report: PublicScreenReport = {
     ...await reportHead(verdict, settled.deviceScaleFactor),
     targetInventory: {
-      complete: settled.omittedCount === 0 && completeSignature,
-      omittedCount: settled.omittedCount,
-      reason: settled.omittedCount ? "screen/target-enumeration-capped" : !completeSignature ? "screen/signature-incomplete" : null,
+      complete: settled.omittedCount === 0 && unsampled === 0 && completeSignature,
+      omittedCount: settled.omittedCount + unsampled,
+      reason: settled.omittedCount ? "screen/target-enumeration-capped" : unsampled ? "screen/unsampled-subtree" : !completeSignature ? "screen/signature-incomplete" : null,
     },
     coverage: {
       candidates: evaluations.length,
