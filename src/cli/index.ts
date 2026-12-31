@@ -91,6 +91,7 @@ export async function main(argv: string[]): Promise<number> {
     mode = "demo";
     const fixture = loadDemoSnapshot();
     source = fixture.source;
+    readFiles.push({ label: "demo snapshot", path: fixture.file });
     inputs = [{ path: fixture.path, snapshot: fixture.snapshot, infrastructure: [] }];
   } else {
     mode = "live";
@@ -154,6 +155,7 @@ export async function main(argv: string[]): Promise<number> {
       activeRules: config.activeRules,
       optionsByRule: config.optionsByRule,
       coverageFloors: coverageFloorMap(config),
+      requestedRuleIds: config.requestedRuleIds,
       locale: config.locale,
     }),
   );
@@ -212,6 +214,7 @@ function outputAllowed(outFile: string, readFiles: readonly NamedInput[], format
 }
 
 function loadDemoSnapshot(): {
+  file: string;
   path: string;
   snapshot: Snapshot;
   source: "recorded snapshot fixture" | "handwritten snapshot fixture";
@@ -225,6 +228,7 @@ function loadDemoSnapshot(): {
     snapshot: Snapshot;
   };
   return {
+    file,
     path: parsed.breaklintDemo.documentPath,
     snapshot: parsed.snapshot,
     source: parsed.breaklintDemo.source,

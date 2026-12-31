@@ -134,7 +134,7 @@ function renderCoverageAlert(model: ReturnType<typeof buildHtmlReportModel>): st
     ? `<p>The run declared insufficient coverage without a per-rule shortfall. Inspect the canonical JSON report.</p>`
     : `<ul class="coverage-shortfall-list">${shortfalls.map((row) => `<li class="coverage-shortfall-item">
       <p><strong>Rule:</strong> ${ruleIdCode(row.ruleId)} in <span class="mono">${pathText(row.document)}</span></p>
-      <p><strong>Measurement:</strong> ${num(row.measured)} of ${num(row.candidates)} candidates measured (${esc(row.ratio)}); required floor ${esc(row.floor)}</p>
+      <p><strong>Measurement:</strong> ${num(row.measured)} of ${num(row.candidates)} candidates measured (${esc(row.ratio)}); ${esc(row.requirement)}</p>
       <p><strong>Reason verbatim:</strong> <code>${esc(row.reasons.join(", ") || "none declared")}</code></p>
       <p><strong>Options:</strong></p>
       <ul>
@@ -228,8 +228,10 @@ const COVERAGE_COLUMNS = `<tr>
 function renderCoverageRow(row: HtmlCoverageRow): string {
   const ratio = row.ratio === "Not applicable"
     ? `<abbr title="Not applicable: no candidates">n/a</abbr>`
+    : row.requestedOnly && row.candidates === 0
+    ? `<abbr title="${esc(row.ratio.charAt(0).toUpperCase() + row.ratio.slice(1))}">n/a</abbr>`
     : esc(row.ratio);
-  const resultLabel = !row.ok ? "Below floor" : row.candidates === 0 ? "No candidates" : "Coverage met";
+  const resultLabel = row.requestedOnly ? "Requested, not measured" : !row.ok ? "Below floor" : row.candidates === 0 ? "No candidates" : "Coverage met";
   return `<tr id="${esc(row.id)}"${row.ok ? "" : ` class="short"`}>
     <th scope="row" class="rule">${ruleIdCode(row.ruleId)}</th>
     <td class="num">${num(row.candidates)}</td>

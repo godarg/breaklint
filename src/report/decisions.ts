@@ -1,7 +1,7 @@
 import { mergeDeclineDetail } from "../core/rule.ts";
 import type { Finding, NotMeasured, Report, RuleCoverage } from "../core/types.ts";
 import { IS } from "../core/enums.ts";
-import { isGatingFinding } from "../core/engine.ts";
+import { isGatingFinding, requestedButUnmeasured } from "../core/engine.ts";
 
 /** Coverage counts are rule evaluations, not a census of unique document objects. */
 export function coverageAccounting(rows: readonly RuleCoverage[]) {
@@ -23,6 +23,16 @@ export function coverageAccountingText(counts: ReturnType<typeof coverageAccount
   return `${counts.measured} of ${counts.candidates} applicable rule-candidate evaluations measured; ` +
     `${counts.applicableUnmeasured} applicable ${unmeasuredUnit} not measured; ` +
     `outside coverage base: ${counts.notApplicable} not applicable, ${counts.toolUnavailable} unavailable tool capability`;
+}
+
+/** What a rule that fell short was held to. A rule asked for by name can fail with a floor of 0. */
+export function coverageRequirement(row: RuleCoverage, floor: string): string {
+  return requestedButUnmeasured(row) ? "requested by name, so at least one place must be measured" : `required floor ${floor}`;
+}
+
+/** In place of a ratio, for a rule asked for by name whose places all need a measurement this build cannot take. */
+export function unmeasurablePlaces(row: RuleCoverage): string {
+  return `this build cannot measure these places (${coverageAccounting([row]).toolUnavailable})`;
 }
 
 export const COVERAGE_COUNT_NOTICE = "Counts are rule-candidate evaluations, not unique document objects. Document-level diagnostics are listed separately.";
@@ -152,7 +162,7 @@ export function projectDecisions(report: Report): ReportDecisions {
     nextChecks.push({
       kind: "coverage", title: `Inspect coverage for ${shortfall.ruleId}`,
       detail: `${shortfall.document}: ${coverageAccountingText(coverageAccounting([shortfall.coverage]))}; ` +
-        `required floor ${shortfall.coverage.floor * 100}%.`,
+        `${coverageRequirement(shortfall.coverage, `${shortfall.coverage.floor * 100}%`)}.`,
       findingIndex: null,
     });
   }

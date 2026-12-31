@@ -212,6 +212,13 @@ export interface BlockRecord {
    */
   clipped?: boolean;
   /**
+   * True when the element's own `clip` or `clip-path` leaves nothing of its box or cannot be computed,
+   * or `content-visibility: hidden` skips its content (Snapshot 9, optional; absent means neither, or
+   * not recorded). Read only for `TargetEvaluation.targetPainted`; `clipped` speaks of the elements
+   * around it.
+   */
+  clippedAway?: boolean;
+  /**
    * Whether Paged.js marked a hyphen at a page split in this block's own inline content (Snapshot
    * 5): the block, or an inline element inside it that is not inside a nested source block,
    * carries `pagedjs_hyphen`. Paged.js marks the parent of the text node it cut, so the class alone
@@ -320,6 +327,12 @@ export interface SvgTextTarget {
    */
   inkScreen?: Box;
   clipState: "none" | "clip-path" | "mask" | "both";
+  /**
+   * True when an element around the SVG cuts part of this text off (Snapshot 9, optional; absent means
+   * none does or it was not recorded): the text leaves an `overflow: visible` SVG and meets the edge of
+   * a wrapper that clips.
+   */
+  clipped?: boolean;
   /**
    * How many targets in this SVG share this exact `svgTextKey`.
    *
@@ -820,7 +833,7 @@ export interface TargetEvaluation {
   status: "measured" | "not-measured" | "excluded" | "not-applicable";
   /** False for a real target inventory row outside this rule's historic coverage candidates. */
   countsTowardCoverage?: boolean;
-  /** Written only when the target is known to be invisible on its page (Report 7, optional). */
+  /** Written only when the target is not visible on its page, an SVG text when part of it is not (Report 7, optional). */
   targetPainted?: false;
   reason: string | null;
   measurements: EvaluationMeasurement[];

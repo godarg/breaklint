@@ -447,7 +447,7 @@ export const NON_RENDERED_TEXT_TAGS: ReadonlySet<string> = new Set([
  * rules apply the tag test to its `ancestorTags` themselves. 9 replaces `meta.pagedjsVersion` by the
  * required `meta.layoutSource` and adds the optional `Snapshot.textComparison`,
  * `SvgTextTarget.inkScreen`, `SvgRecord.clipScreen`, `PageFill.occupied`, `BreakCause.originRendered`
- * and `TableIndex.tables[].unsupportedSpans`; absent, each is unknown. Readers retain 5: absent figure data stays unknown and
+ * `TableIndex.tables[].unsupportedSpans`, `BlockRecord.clippedAway` and `SvgTextTarget.clipped`; absent, each is unknown. Readers retain 5: absent figure data stays unknown and
  * enabled figure rules decline it. Schemas before 5 are refused.
  */
 export const SNAPSHOT_SCHEMA_VERSION = 9;

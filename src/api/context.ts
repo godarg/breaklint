@@ -6,8 +6,10 @@
 import type { Finding, Report, StableTargetIdentity } from "../core/types.ts";
 import { READABLE_SCREEN_REPORT_SCHEMA_VERSIONS, type ReadableScreenReport, type ScreenFinding } from "../web/types.ts";
 import type { ReportComparison } from "./compare.ts";
-import { READABLE_REPORT_SCHEMA_VERSIONS, RUN_VERDICTS } from "../core/enums.ts";
+import { EXIT_CODE_BY_VERDICT, READABLE_REPORT_SCHEMA_VERSIONS, RUN_VERDICTS } from "../core/enums.ts";
+import type { RunVerdict } from "../core/enums.ts";
 import { reportEvaluations } from "../core/exit-reasons.ts";
+import { isLayoutSource } from "../core/layout-source.ts";
 
 /**
  * Context-pack schema. 2 adds the required `whatWasNotMeasured` key and the `fingerprint`,
@@ -55,8 +57,11 @@ export interface ReportContextPack {
    * coverage floor, so there is no per-rule denominator to state. Naming a global total as a
    * per-rule denominator would let an agent underestimate exactly the blind spot this field
    * exists to expose.
+   *
+   * `ruleId` is null for a decline of the whole document (an image that did not load, content that
+   * printed nowhere): no rule declined it, so it has no candidates and no floor either.
    */
-  whatWasNotMeasured: readonly { ruleId: string; reason: string; declinedCount: number; candidateCount: number | null; floor: number | null }[] | null;
+  whatWasNotMeasured: readonly { ruleId: string | null; reason: string; declinedCount: number; candidateCount: number | null; floor: number | null }[] | null;
   untrustedData: { notice: string };
   allowedOperations: readonly ContextOperation[];
   comparison?: ReportComparison;
@@ -288,6 +293,12 @@ const legacyRootEvaluations = (raw: Record<string, unknown>): boolean => raw.sch
 
 function projectableDocument(raw: Record<string, unknown>): boolean {
   return verdictKnown(raw.runVerdict) &&
+    // Since Report 7 a report says what laid the document out, or it is not a report of that schema.
+    (Number(raw.schemaVersion) < 7 || isLayoutSource(asRecord(raw.environment)?.layoutSource)) &&
+    // Since Report 6 it names the causes of its exit code, and the code belongs to the verdict. One that
+    // contradicts itself is not projected: "clean" beside exit code 4 would read as a pass.
+    (legacyRootEvaluations(raw) || (raw.exitCode === EXIT_CODE_BY_VERDICT[raw.runVerdict as RunVerdict] &&
+      records(asRecord(raw.summary)?.exitReasons) && (raw.runVerdict === "clean" || (asRecord(raw.summary)!.exitReasons as unknown[]).length > 0))) &&
     records(raw.findings, (finding) => typeof finding.runFindingId === "string" &&
       [finding.stableIdentity, finding.evidence, finding.measurement, finding.target, finding.originalSource].every((part) => asRecord(part) !== null) &&
       Array.isArray(asRecord(finding.originalSource)?.candidates)) &&
@@ -362,7 +373,8 @@ export function createContextPack(report: unknown, options: CreateContextPackOpt
   const typed = report as Report;
   const sorted = [...typed.findings].sort((a, b) => severityRank(a.severity) - severityRank(b.severity) || a.runFindingId.localeCompare(b.runFindingId));
   const omittedCount = Math.max(0, sorted.length - maxFindings);
-  const coverageOmitted = typed.documents.reduce((sum, document) => sum + Object.values(document.coverage).reduce((inner, coverage) => inner + coverage.notMeasuredCount, 0), 0);
+  // The document's list holds the rows of every rule and those of the document itself.
+  const coverageOmitted = typed.documents.reduce((sum, document) => sum + document.notMeasured.reduce((inner, entry) => inner + entry.count, 0), 0);
   const complete = omittedCount === 0 && coverageOmitted === 0 && typed.runVerdict !== "infrastructure" && typed.runVerdict !== "insufficient-coverage";
   const reason = complete ? null : omittedCount > 0
     ? "finding-selection-truncated"
@@ -373,8 +385,11 @@ export function createContextPack(report: unknown, options: CreateContextPackOpt
     ...document.infrastructure.map((event) => ({ kind: bounded(event.kind, maxText), reason: portableDetail(event.detail), context: measuredContext(event.measured, maxText) })),
     ...document.notMeasured.map((entry) => ({ kind: bounded(entry.ruleId ?? "measurement", maxText), reason: portableDetail(entry.reason), context: `count ${entry.count}` })),
   ]));
-  const whatWasNotMeasured = typed.documents.flatMap((document) =>
-    Object.entries(document.coverage).flatMap(([ruleId, cov]) => {
+  const whatWasNotMeasured = typed.documents.flatMap((document) => [
+    ...document.notMeasured.filter((entry) => entry.ruleId === null).map((entry) => ({
+      ruleId: null, reason: portableDetail(entry.reason), declinedCount: entry.count, candidateCount: null, floor: null,
+    })),
+    ...Object.entries(document.coverage).flatMap(([ruleId, cov]) => {
       if (cov.notMeasuredCount === 0 && cov.measured === cov.candidates) return [];
       return cov.notMeasured.map((entry) => ({
         ruleId,
@@ -383,8 +398,8 @@ export function createContextPack(report: unknown, options: CreateContextPackOpt
         candidateCount: cov.candidates,
         floor: cov.floor,
       }));
-    })
-  );
+    }),
+  ]);
   return {
     schemaVersion: CONTEXT_SCHEMA_VERSION,
     kind: "breaklint-report-context",

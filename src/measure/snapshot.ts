@@ -1312,6 +1312,15 @@ export const SNAPSHOT_SOURCE = `(() => {
     if (b.width > 0 && b.height > 0) return outsideClip(b, clipOfBox(el));
     return groups.length > 0 && groups.every((line) => line.clipped);
   };
+  // Whether an element's own clip or clip-path leaves nothing of its box, or cannot be computed, or
+  // its content is skipped: content-visibility: hidden, whose text still answers with boxes
+  // (BlockRecord.clippedAway). Its overflow is left out: it clips the content, not the box.
+  const clippedAway = (el, s) => {
+    const b = P.rect(el);
+    if (!(b.width > 0 && b.height > 0)) return false;
+    return s.contentVisibility === "hidden" || (effect(s.clipPath) && outsideClip(b, clipPathRegion(el, s)))
+      || ((s.position === "absolute" || s.position === "fixed") && !!s.clip && s.clip !== "auto" && outsideClip(b, clipPropertyRegion(el, s)));
+  };
   fragments.forEach((item, sourceOrder) => {
     const { page, el, sid, sourceIdentity } = item;
     const s = P.style(el, null);
@@ -1383,6 +1392,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       float: s.float || s.cssFloat || "none", position: s.position || "static",
       ...(outOfFlowAncestor(el) ? { outOfFlowAncestor: true } : {}),
       ...(clippedRecord(el, measured.groups) ? { clipped: true } : {}),
+      ...(clippedAway(el, s) ? { clippedAway: true } : {}),
       boundaryHyphen: boundaryHyphenOf(el), paint: paintOf(el, s, measured.groups.some((line) => line.visible)),
       ...(P.painted(el) === null ? {} : { painted: P.painted(el) }),
       lines: measured.groups.map((_, i) => base + i), inertBreak: null,
@@ -1569,6 +1579,8 @@ export const SNAPSHOT_SOURCE = `(() => {
       viewportUnsupported = transformedGeometry(P.style(viewportAncestor, null));
       viewportAncestor = P.parent(viewportAncestor);
     }
+    // What the elements around the SVG leave of its content (SvgTextTarget.clipped).
+    const around = clipOfBox(el);
     if (!capped && !viewportUnsupported) {
       for (const { textEl, descendants } of candidateTextEls) {
         // Is this element painted at all? Asked FIRST, because getBBox alone gets it wrong exactly
@@ -1693,6 +1705,9 @@ export const SNAPSHOT_SOURCE = `(() => {
           signature: P.text(textEl) || "",
           boxScreen: { x: round(minX), y: round(minY), width: round(maxX - minX), height: round(maxY - minY) },
           clipState: clipped && masked ? "both" : clipped ? "clip-path" : masked ? "mask" : "none",
+          // 0.02 px: both boxes are stored rounded to 0.01.
+          ...(around !== null && (minX < around.x - 0.02 || minY < around.y - 0.02
+            || maxX > around.right + 0.02 || maxY > around.bottom + 0.02) ? { clipped: true } : {}),
         });
       }
     }

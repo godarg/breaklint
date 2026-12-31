@@ -167,8 +167,9 @@
  * Computed once per snapshot and shared by the engine and the rules that walk fragment chains.
  */
 
+import { SNAPSHOT_ROUNDING_PX } from "../core/enums.ts";
 import type { Rule, RuleResult } from "../core/rule.ts";
-import type { BlockRecord, Box, FigureBodyFragment, NotMeasured, Snapshot, TableFragment, TargetEvaluation } from "../core/types.ts";
+import type { BlockRecord, Box, FigureBodyFragment, NotMeasured, Snapshot, SvgRecord, TableFragment, TargetEvaluation } from "../core/types.ts";
 import { hasLayoutBox, linesOfBlock, renderedBox } from "./shared.ts";
 
 export type Placement = "page" | "overflow-residue" | "outside-page";
@@ -462,6 +463,45 @@ function blockPaint(snapshot: Pick<Snapshot, "textLines">, block: BlockRecord): 
   const hidden = visibility === "hidden" || visibility === "collapse";
   if (block.painted === true && !hidden) return "painted";
   return block.painted === false || hidden ? "unpainted" : "unknown";
+}
+
+const UNSEEN = new WeakMap<Snapshot, { blocks: Set<string>; svg: Map<string, SvgRecord> }>();
+/**
+ * Whether a target cannot be seen although its record or its SVG lies on the page. Unknown is not
+ * unseen, nor is a running element: it is hidden where it stands and prints in the margin boxes.
+ *
+ * A block: it painted nothing (`blockPaint`), an ancestor's clip or its own takes all of it away, it is
+ * the one-pixel box of a text meant for screen readers, or it shows neither ink nor a line that has a
+ * size and lies inside its author's clips. What only a picture of the page could tell stays unknown:
+ * transparent or background-coloured text, a filter, a mask, content lying over it.
+ *
+ * An SVG text is judged on its own box, and whole: the SVG can lie on the page while
+ * `overflow: visible` lets the text run off the paper or under the edge of an element around the SVG,
+ * which cuts it as the SVG's own viewport did.
+ */
+function unseenTarget(snapshot: Snapshot, target: TargetEvaluation["targetRef"]): boolean {
+  let index = UNSEEN.get(snapshot);
+  if (index === undefined) {
+    const shownLines = new Set(snapshot.textLines.filter((line) => line.visible && line.clipped !== true && line.box.width > 0 && line.box.height > 0).map((line) => line.blockKey));
+    const unseen = (block: BlockRecord): boolean => block.clipped === true || block.clippedAway === true || blockPaint(snapshot, block) === "unpainted" ||
+      (hasLayoutBox(block.box) && block.box.width <= 1 && block.box.height <= 1) ||
+      (block.paint !== undefined && block.paint.inkElements === 0 && block.paint.decoration.length === 0 && !shownLines.has(block.nodeKey));
+    index = {
+      blocks: new Set(snapshot.blocks.filter((block) => !(block.marginCopies > 0) && unseen(block)).map((block) => block.nodeKey)),
+      svg: new Map(snapshot.svg.map((svg) => [svg.nodeKey, svg])),
+    };
+    UNSEEN.set(snapshot, index);
+  }
+  if (target.keyType === "block") return index.blocks.has(target.nodeKey);
+  const svg = target.keyType === "svg-text" ? index.svg.get(target.nodeKey) : undefined;
+  if (svg === undefined) return false;
+  if (svg.clipped === true) return true;
+  const text = target.boxScreen;
+  if (!text) return false;
+  const pageBox = pageBoxesOf(snapshot).get(svg.page);
+  const paper = pageBox && { x: pageBox.x - SNAPSHOT_ROUNDING_PX, y: pageBox.y - SNAPSHOT_ROUNDING_PX, width: pageBox.width + 2 * SNAPSHOT_ROUNDING_PX, height: pageBox.height + 2 * SNAPSHOT_ROUNDING_PX };
+  return (paper !== undefined && !contains(paper, text)) ||
+    svg.texts.some(({ clipped, boxScreen: at }) => clipped === true && at.x === text.x && at.y === text.y && at.width === text.width && at.height === text.height);
 }
 
 /**
@@ -970,6 +1010,10 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
  *     coverage base. Any finding on it is withdrawn. Evaluations that already declined or excluded
  *     it keep their own reason.
  *
+ * It also writes `targetPainted: false` on the evaluation of every such target and of one that is on
+ * its page and invisible (`unseenTarget`). Status and counts do not depend on it; `compare` reads it,
+ * because a target that was hidden is not a target that was repaired.
+ *
  * A target is matched by the node key of the block record or SVG it names; page, resource and
  * generated targets are left as they are. The result's own books are checked again afterwards: a
  * settlement that does not add up throws, which the engine turns into `checker-crashed`.
@@ -985,9 +1029,14 @@ export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: Rul
   const withdrawn: { reason: string; target: string; count: number }[] = [];
   const outside = new Map<NotMeasured["scope"], number>();
   const offTargets = new Set<string>();
-  const evaluations: TargetEvaluation[] = result.evaluations.map((row) => {
-    const located = placement.target(row.targetRef.keyType, row.targetRef.nodeKey);
-    if (located === null || located.placement === "page") return row;
+  let marked = false;
+  const evaluations: TargetEvaluation[] = result.evaluations.map((evaluation) => {
+    const located = placement.target(evaluation.targetRef.keyType, evaluation.targetRef.nodeKey);
+    const off = located !== null && located.placement !== "page";
+    if (!off && !unseenTarget(snapshot, evaluation.targetRef)) return evaluation;
+    const row: TargetEvaluation = { ...evaluation, targetPainted: false };
+    marked = true;
+    if (!off) return row;
     const where = located.placement;
     offTargets.add(`${row.targetRef.keyType}\u0000${row.targetRef.nodeKey}`);
     const count = row.targetCount ?? 1;
@@ -1018,7 +1067,7 @@ export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: Rul
     }
     return { ...row, status: "not-measured", reason: "env/target-outside-page", measurements, predicate: { connective: "all", violated: null } };
   });
-  if (offTargets.size === 0) return result;
+  if (offTargets.size === 0) return marked ? { ...result, evaluations } : result;
 
   // Matched first to the row that names the same target, then to rows that name none (aggregated),
   // and only then, so that the books still balance, to any row with the same reason.

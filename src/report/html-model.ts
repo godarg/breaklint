@@ -1,9 +1,10 @@
+import { requestedButUnmeasured } from "../core/engine.ts";
 import type { Finding, Report, RuleCoverage } from "../core/types.ts";
 import type { RunVerdict, Severity } from "../core/enums.ts";
 import { mandatoryFacts } from "./mandatory.ts";
 import { infraLines } from "./infra.ts";
 import { VALIDATION_RULES_BY_ID } from "../rules/index.ts";
-import { COVERAGE_COUNT_NOTICE, coverageAccounting, coverageAccountingText } from "./decisions.ts";
+import { COVERAGE_COUNT_NOTICE, coverageAccounting, coverageAccountingText, coverageRequirement, unmeasurablePlaces } from "./decisions.ts";
 
 /** The two rules whose severity is `error`: disabling one removes the only default gate this tool has. */
 const GATING_RULE_IDS = new Set(["svg/text-overflows-viewport", "layout/unbreakable-block-too-tall"]);
@@ -52,6 +53,10 @@ export interface HtmlCoverageRow {
   notMeasured: number;
   ratio: string;
   floor: string;
+  /** What the rule was held to, in words: its floor, or the user's request for it. */
+  requirement: string;
+  /** Asked for by name, and no place of it could be measured (`requestedButUnmeasured`). */
+  requestedOnly: boolean;
   ok: boolean;
   reasons: string[];
   /**
@@ -123,7 +128,7 @@ const STATUS: Record<RunVerdict, Omit<HtmlStatus, "key">> = {
   "insufficient-coverage": {
     marker: "INCOMPLETE",
     title: "Not enough was measured",
-    sentence: "This is not a clean run. At least one rule did not meet its required coverage floor.",
+    sentence: "This is not a clean run. Too little was measured to say that nothing is wrong. The cause is named below.",
     gate: "Build fails (exit 4).",
     partial: true,
   },
@@ -240,8 +245,10 @@ function coverageRow(
     candidates: coverage.candidates,
     measured: coverage.measured,
     notMeasured: coverageAccounting([coverage]).applicableUnmeasured,
-    ratio: coverage.coverage === null ? "Not applicable" : `${formatNumber(coverage.coverage * 100)}%`,
+    ratio: requestedButUnmeasured(coverage) && coverage.coverage === null ? unmeasurablePlaces(coverage) : coverage.coverage === null ? "Not applicable" : `${formatNumber(coverage.coverage * 100)}%`,
     floor: `${formatNumber(coverage.floor * 100)}%`,
+    requirement: coverageRequirement(coverage, `${formatNumber(coverage.floor * 100)}%`),
+    requestedOnly: requestedButUnmeasured(coverage),
     ok: coverage.ok,
     reasons,
     options: [
@@ -263,7 +270,11 @@ export function buildHtmlReportModel(report: Report): HtmlReportModel {
     ),
   }));
   const flatCoverage = coverage.flatMap((document) => document.rows);
-  const shortfallCount = flatCoverage.filter((row) => !row.ok).length;
+  const shortfalls = flatCoverage.filter((row) => !row.ok);
+  const shortfallCount = shortfalls.length;
+  const shortfallLabel = shortfallCount > 0 && shortfalls.every((row) => row.requestedOnly) ? "Requested rule not measured" : "Below required floor";
+  const shortfallSentence = `${shortfallCount} rule check${shortfallCount === 1 ? "" : "s"} ` +
+    (shortfalls.some((row) => row.requestedOnly) ? "that did not measure what was required." : "below the configured floor.");
   const candidates = flatCoverage.reduce((sum, row) => sum + row.candidates, 0);
   const measured = flatCoverage.reduce((sum, row) => sum + row.measured, 0);
   const accounting = coverageAccounting(report.documents.flatMap(document => Object.values(document.coverage)));
@@ -280,9 +291,9 @@ export function buildHtmlReportModel(report: Report): HtmlReportModel {
       }
     : report.runVerdict === "insufficient-coverage"
     ? {
-        label: shortfallCount > 0 ? "Below required floor" : "Not established",
+        label: shortfallCount > 0 ? shortfallLabel : "Not established",
         detail: shortfallCount > 0
-          ? `${shortfallCount} rule check${shortfallCount === 1 ? "" : "s"} below the configured floor. ${accountingDetail}`
+          ? `${shortfallSentence} ${accountingDetail}`
           : candidates === 0
             ? `No candidate coverage was established; no rule measured a candidate. ${accountingDetail}`
             : `Coverage was not established. ${accountingDetail}`,
@@ -292,8 +303,8 @@ export function buildHtmlReportModel(report: Report): HtmlReportModel {
       }
     : shortfallCount > 0
     ? {
-        label: "Below required floor",
-        detail: `${shortfallCount} rule check${shortfallCount === 1 ? "" : "s"} below the configured floor. ${accountingDetail}`,
+        label: shortfallLabel,
+        detail: `${shortfallSentence} ${accountingDetail}`,
         shortfallCount,
         candidates,
         measured,

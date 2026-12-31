@@ -25,6 +25,7 @@ describe("layoutSource names what laid a document out", () => {
     assert.deepEqual(layoutSourceOf({ layoutSource: paged }), paged);
     assert.deepEqual(layoutSourceOf({ pagedjsVersion: "0.4.3" }), paged);
     for (const holder of [{}, { pagedjsVersion: "" }, { layoutSource: { engine: "prince", version: "16" } }, { layoutSource: { engine: "pagedjs", version: "" } },
+      { layoutSource: { engine: "pagedjs", version: " \t" } }, { pagedjsVersion: "  " },
       { layoutSource: null, pagedjsVersion: "0.4.3" }, { layoutSource: "pagedjs", pagedjsVersion: "0.4.3" }]) {
       assert.equal(layoutSourceOf(holder), null, JSON.stringify(holder));
     }
@@ -42,7 +43,8 @@ describe("layoutSource names what laid a document out", () => {
     const current = loadCorpus().find((item) => item.name === "too-tall-trigger")!.snapshot;
     assert.notEqual(judge(structuredClone(current)).verdict, "infrastructure", "premise: the complete snapshot is judged");
     const { layoutSource: _, ...rest } = current.meta;
-    for (const meta of [rest, { ...rest, pagedjsVersion: "0.4.3" }, { ...rest, layoutSource: { engine: "prince", version: "16" } }, undefined]) {
+    for (const meta of [rest, { ...rest, pagedjsVersion: "0.4.3" }, { ...rest, layoutSource: { engine: "prince", version: "16" } },
+      { ...rest, layoutSource: { engine: "pagedjs", version: "   " } }, undefined]) {
       const report = judge({ ...structuredClone(current), meta } as unknown as Snapshot);
       assert.equal(report.verdict, "infrastructure", JSON.stringify(meta));
       assert.deepEqual(report.findings, []);

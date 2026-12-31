@@ -326,6 +326,25 @@ describe("bounded public report views", () => {
     assert.equal(unmeasured.reason, "env/pixel-oracle-unavailable");
   });
 
+  it("counts and lists what the whole document was declined for, which no rule's row carries", () => {
+    const report = clone();
+    const document = report.documents[0]!;
+    for (const row of Object.values(document.coverage)) Object.assign(row, { notMeasured: [], notMeasuredCount: 0, measured: row.candidates });
+    document.notMeasured = [{ scope: "document", ruleId: null, reason: "env/image-not-loaded", target: null, count: 2 }];
+    Object.assign(report, { runVerdict: "insufficient-coverage", exitCode: 4 });
+    report.summary.exitReasons = [{ code: "coverage/image-not-loaded", verdict: "insufficient-coverage", exitCode: 4, ruleId: null, document: document.path, count: 2, detail: "2 images did not load", hint: "correct the path" }];
+    const context = createContextPack(report);
+    assert.equal(context.run.notMeasuredCount, 2);
+    assert.deepEqual(context.whatWasNotMeasured, [{ ruleId: null, reason: "env/image-not-loaded", declinedCount: 2, candidateCount: null, floor: null }]);
+    assert.deepEqual([context.selection.complete, context.selection.reason], [false, "measurement-coverage-incomplete"]);
+    assert.match(renderReport(report), /<dt>Not measured<\/dt><dd>2<\/dd>/u);
+    // A rule's own decline stands in its coverage row and in the document's list, and counts once.
+    const own = clone();
+    const declined = own.documents.flatMap((item: typeof document) => item.notMeasured).reduce((sum: number, row: { count: number }) => sum + row.count, 0);
+    assert.ok(declined > 0, "premise");
+    assert.equal(createContextPack(own).run.notMeasuredCount, declined);
+  });
+
   /*
    * These four pins exist because the guard they protect was silently deleted once, and the whole
    * unit suite stayed green while `createContextPack({maxFindings: -5})` reported an omittedCount

@@ -48,6 +48,8 @@ export interface ResolvedConfig {
   outDir: string;
   activeRules: Rule[];
   disabledRuleIds: string[];
+  /** Active rules the user asked for by name: they must have measured something wherever they apply. */
+  requestedRuleIds: string[];
   optionsByRule: Record<string, RuleOptions>;
   coverageFloorsByRule: Record<string, number>;
   coverageFloors: { ruleId: string; default: number; effective: number; source: ConfigSource }[];
@@ -193,7 +195,10 @@ function resolveValidated(
     rule.id,
     OFF_BY_DEFAULT_RULE_IDS.has(rule.id) && profile !== "default" ? "profile" : "default",
   ]));
+  const requested = new Set(cli.only ?? []);
   for (const [id, value] of Object.entries(file.rules ?? {})) {
+    // Options for a rule that runs anyway only tune it; an entry that turns a rule on asks for it.
+    if (value === true || (value !== false && !enabled.get(id))) requested.add(id);
     enabled.set(id, value !== false);
     enabledSources.set(id, "config");
   }
@@ -262,8 +267,11 @@ function resolveValidated(
       enabled: isEnabled,
       options: optionsByRule[rule.id]!,
       coverageFloor: effectiveFloor,
+      ...(isEnabled && requested.has(rule.id) ? { requested: true as const } : {}),
     };
-    source(configPointer("rules", rule.id, "enabled"), enabledSources.get(rule.id) ?? "default");
+    const enabledSource = enabledSources.get(rule.id) ?? "default";
+    source(configPointer("rules", rule.id, "enabled"), enabledSource);
+    if (effectiveRules[rule.id]!.requested) source(configPointer("rules", rule.id, "requested"), enabledSource);
     source(configPointer("rules", rule.id, "coverageFloor"), floorSource);
   }
 
@@ -304,6 +312,7 @@ function resolveValidated(
     outDir,
     activeRules,
     disabledRuleIds: ALL_RULES.filter((rule) => !effectiveRules[rule.id]!.enabled).map((rule) => rule.id),
+    requestedRuleIds: activeRules.filter((rule) => effectiveRules[rule.id]!.requested).map((rule) => rule.id),
     optionsByRule,
     coverageFloorsByRule,
     coverageFloors,

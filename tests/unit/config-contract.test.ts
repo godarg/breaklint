@@ -254,12 +254,18 @@ describe("Configuration Contract v1", () => {
       rules: Object.fromEntries([...OFF_BY_DEFAULT_RULE_IDS].map((id) => [id, true])),
     });
     assert.notEqual(strict.profile, expanded.profile);
-    assert.deepEqual(strict.effective, expanded.effective);
-    assert.equal(strict.fingerprint, expanded.fingerprint);
+    // Naming a rule is also a request for it (0.13.0), which `strict` does not make.
+    const unasked = structuredClone(expanded.effective);
+    for (const id of OFF_BY_DEFAULT_RULE_IDS) {
+      assert.equal(unasked.rules[id]!.requested, true, id);
+      delete unasked.rules[id]!.requested;
+    }
+    assert.deepEqual(strict.effective, unasked);
+    assert.notEqual(strict.fingerprint, expanded.fingerprint);
   });
 
   it("assigns exactly one valid origin to every effective leaf", () => {
-    const config = resolve({ profile: "strict", rules: { "type/spaced-hyphen": { mathWindow: 8 } } }, { locale: "en-US" });
+    const config = resolve({ profile: "strict", rules: { "type/spaced-hyphen": { mathWindow: 8 }, "layout/widow": true } }, { locale: "en-US" });
     const effectiveLeaves = leaves(config.effective).sort();
     const sourceLeaves = Object.keys(config.sources).sort();
     assert.deepEqual(sourceLeaves, effectiveLeaves);
