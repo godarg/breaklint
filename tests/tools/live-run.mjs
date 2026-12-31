@@ -43,7 +43,7 @@ const DEFAULT_SPECS = [
   { file: "tests/live/cli-out-dir.test.ts", suite: "the CLI evidence directory, live", leaves: 3 },
   { file: "tests/live/locale-auto.test.ts", suite: "locale auto on rendered documents, live", leaves: 4 },
   { file: "tests/live/cli-compare-repository.test.ts", suite: "compare --repository and --fail-on-new on producer-bound reports, live", leaves: 2 },
-  { file: "tests/live/footnotes.test.ts", suite: "footnotes of Paged.js, live", leaves: 7 },
+  { file: "tests/live/footnotes.test.ts", suite: "footnotes of Paged.js, live", leaves: 12 },
 ];
 
 function structuredChildResult(file, terminal, state) {

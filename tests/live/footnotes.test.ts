@@ -35,6 +35,11 @@ const text = (times: number, end = "") => `<p>${SENTENCE.repeat(times)}${end}</p
 const inline = (words: string, attributes = "") => `<span class="fn"${attributes}>${words}</span>`;
 const linked = text(2, inline("First note.")) + text(1, '<a id="mine" href="https://example.org/a">link</a>') + text(1, inline("Second note."));
 const script = (code: string) => `<script>const id = () => crypto.randomUUID(); const ready = (run) => addEventListener("DOMContentLoaded", run); const once = (selector, run) => { const seen = new WeakSet(); new MutationObserver(() => { for (const el of document.querySelectorAll(selector)) if (!seen.has(el)) { seen.add(el); run(el); } }).observe(document, { childList: true, subtree: true }); }; ${code}</script>`;
+/** Runs in the measured run only: just that one has the source ids of breaklint. */
+const measuredRun = (code: string) => script(`ready(() => { if ([...document.querySelectorAll("p")].some((el) => el.attributes.length > 0)) { ${code} } });`);
+const css = (rules: string) => `<style>${rules}</style>`;
+const ADDRESS = "https://www.bundesgerichtshof.de/SharedDocs/Downloads/DE/Publikationen/Geschaeftsverteilung/geschaeftsverteilungsplan2024.pdf?__blob=publicationFile";
+const BACK = '<a class="back" href="#mine">back</a>';
 
 const DOCUMENTS: Record<string, string> = {
   inline: text(1, inline("A note.")) + `<table><tr><th>Head${inline("In a head cell.")}</th></tr><tr><td>Cell${inline("In a cell.")}</td></tr></table>` +
@@ -50,6 +55,23 @@ const DOCUMENTS: Record<string, string> = {
   "changed-call": linked + script('once("a[data-footnote-call]", (el) => { el.href = "#note-" + id(); });'),
   "changed-pair": linked + script('once(".pagedjs_footnote_area [data-footnote-marker]", (el) => { const call = document.querySelector(\'a[data-footnote-call="\' + el.dataset.ref + \'"]\'); if (!call) return; const ref = id(); call.dataset.ref = call.dataset.footnoteCall = ref; call.href = "#note-" + ref; el.dataset.ref = el.dataset.footnoteMarker = ref; el.id = "note-" + ref; });'),
   nested: text(2, `<span class="fn">Outer ${inline("inner")} end.</span>`),
+  "long-address": text(2, inline(`See ${ADDRESS}.`)) + text(2),
+  "wide-image": text(2, inline('Plan <svg width="560" height="20"><rect width="560" height="20"/></svg>')) + text(2),
+  "cut-inside": css(".pagedjs_footnote_area .part { display: inline-block; width: 1px; white-space: nowrap; overflow: hidden; }") + text(2, inline('Short. <b class="part">A qualification</b>')) + text(2),
+  "hidden-inside": css(".pagedjs_footnote_area .part { display: none; }") + text(2, inline('Short. <b class="part">A qualification</b>')) + text(2),
+  "hidden-area": css(".pagedjs_footnote_content { display: none !important; }") + text(2, inline("A note.")) + text(2),
+  "lost-generated": css('p a[href^="https"]::after { content: " (" attr(href) ")"; }') + text(2, inline('See <a href="https://example.org/">source</a>.')) + text(2),
+  "hidden-by-author": css(".back { display: none; } .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }") +
+    text(2, inline(`<span class="sr">Note: </span>Short. ${BACK}`)) + `<aside class="fn"><p>A block note. ${BACK}</p></aside>` + text(2),
+  "same-reference": text(1, inline("First note.", ' data-ref="x"') + " and " + inline("Second note.", ' data-ref="x"')) + text(1, inline("Third note.")),
+  "swapped-in-notes": text(2, inline('See <a href="https://example.org/a">source</a>.')) + text(2, inline('See <a href="https://example.org/b">source</a>.')) +
+    measuredRun('const [a, b] = document.querySelectorAll(".fn"), kept = a.innerHTML; a.innerHTML = b.innerHTML; b.innerHTML = kept;'),
+  "swapped-links": text(2, inline("A note.")) + '<p><a href="#aa">Alpha</a> and <a href="#bb">Bravo</a></p><h2 id="aa">Alpha</h2><h2 id="bb">Bravo</h2>' +
+    measuredRun('const [a, b] = document.querySelectorAll(\'a[href^="#"]\'); a.href = "#bb"; b.href = "#aa";'),
+  "random-id": text(2, inline("A note.")) + '<p><a href="#goal">Goal</a></p><h2 id="goal">Goal</h2>' + script('ready(() => { document.getElementById("goal").id = "note-" + id(); });'),
+  "broken-in-control": text(2, inline("First note.", ' data-ref="fixed"')) + text(2, inline("Second note.")) +
+    script('ready(() => { if ([...document.querySelectorAll("p")].every((el) => el.attributes.length === 0)) once(\'[data-footnote-marker="fixed"]\', (el) => el.removeAttribute("data-note")); });'),
+  "runs-on": text(8) + text(1, inline(`${SENTENCE.repeat(45)}He said "so" there.`)) + text(5) + text(4),
   "lost-text": linked + script('once(".pagedjs_footnote_area [data-footnote-marker]", (el) => { if (el.textContent.includes("Second")) el.textContent = ""; });'),
 };
 
@@ -127,6 +149,45 @@ describe("footnotes of Paged.js, live", () => {
     for (const name of ["random-link", "random-reference", "forged-pair", "changed-call", "changed-pair"]) {
       assert.equal(reports.get(name)!.verdict, "infrastructure", name);
       assert.ok(events(name).some((event) => event.kind === "injection-interference" && /resources/u.test(event.detail)), name);
+    }
+  });
+
+  it("refuses a script that exchanges addresses between the runs, or changes an id", (t) => {
+    if (skip(t)) return;
+    for (const name of ["swapped-in-notes", "swapped-links", "random-id"]) {
+      assert.equal(reports.get(name)!.verdict, "infrastructure", name);
+      assert.ok(events(name).some((event) => event.kind === "injection-interference" && /: resources$/u.test(event.detail)), name);
+    }
+  });
+
+  it("refuses a footnote that is whole in the measured run only", (t) => {
+    if (skip(t)) return;
+    assert.ok(events("broken-in-control").some((event) => event.kind === "injection-interference" && /footnotes/u.test(event.detail)));
+  });
+
+  it("refuses a note that shows less than it did in the text", (t) => {
+    if (skip(t)) return;
+    for (const [name, fault] of [["long-address", "cut off"], ["wide-image", "cut off"], ["cut-inside", "cut off"], ["hidden-inside", "shows in the text"],
+      ["hidden-area", "shows in the text"], ["lost-generated", "shows in the text"], ["same-reference", "do not belong together"]] as const) {
+      assert.equal(reports.get(name)!.verdict, "infrastructure", name);
+      assert.ok(events(name).some((event) => event.kind === "source-layout-unsupported" && event.detail.includes(fault)), name);
+    }
+  });
+
+  it("accepts what the author hides in the text and in the note alike", (t) => { if (!skip(t)) bound("hidden-by-author"); });
+
+  it("places a finding of an inline note on the page and the part of the note that holds it", (t) => {
+    if (skip(t)) return;
+    bound("runs-on");
+    const { snapshot } = inputs.get("runs-on")!, report = reports.get("runs-on")!;
+    const last = snapshot!.footnotes!.at(-1)!;
+    assert.ok(last.page > snapshot!.footnotes![0]!.page, "premise: the note runs over a page");
+    const quotes = report.findings.filter((finding) => finding.ruleId === "type/straight-quotes");
+    assert.deepEqual(quotes.map((finding) => [finding.page, finding.target.boxScreen, finding.evidence.bindsFinding]), [[last.page, last.box, true]]);
+    const area = snapshot!.pages[last.page - 1]!.footnoteArea!;
+    assert.ok(last.box.y >= area.y - 1 && last.box.y + last.box.height <= area.y + area.height + 2, "in the footnote area");
+    for (const ruleId of ["layout/widow", "layout/orphan", "type/short-last-line", "type/excessive-word-spacing"]) {
+      assert.ok(report.evaluations!.some((row) => row.ruleId === ruleId && row.reason === "rule/target-in-footnote"), ruleId);
     }
   });
 

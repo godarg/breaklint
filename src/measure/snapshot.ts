@@ -11,6 +11,7 @@ import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { dirname, resolve } from "node:path";
 
 import { blockKey, normaliseSignature, sha256, svgRootKey, svgTextKey } from "../core/fingerprint.ts";
+import { printedKey } from "../core/printed-key.ts";
 import { resolveDocumentUri } from "../acquire/browser.ts";
 import {
   BREAK_CAUSE_CASCADE_HINTS,
@@ -21,6 +22,7 @@ import {
 } from "../core/enums.ts";
 import type {
   BlockRecord,
+  InlineFootnotePart,
   InputIdentity,
   LayoutSource,
   PageRecord,
@@ -34,8 +36,8 @@ import type {
   ResourceRecord,
 } from "../core/types.ts";
 import { assignPageCauses } from "../paginate/breaks.ts";
-import { boundaryFactsFrom, PAGE_AREA_SELECTOR, type CollectorResult } from "../paginate/collector.ts";
-import { FOOTNOTE_AREA_SELECTOR, FOOTNOTE_NOTE_SELECTOR, FOOTNOTE_PAIRS_SOURCE, type FootnoteFault } from "../paginate/footnotes.ts";
+import { boundaryFactsFrom, FOOTNOTE_AREA_SELECTOR, FOOTNOTE_NOTE_SELECTOR, PAGE_AREA_SELECTOR, type CollectorResult } from "../paginate/collector.ts";
+import { FOOTNOTE_PAIRS_SOURCE, type FootnoteFault } from "../paginate/footnotes.ts";
 import type { BreakCauseCascadeHint } from "../core/enums.ts";
 import type { InjectionResult } from "../source/inject.ts";
 import { coordinateAtUtf8Byte } from "../source/bytes.ts";
@@ -46,6 +48,8 @@ import { buildTableIndex, measuredTableBodyFragments } from "../source/table-ind
 
 type Node = DefaultTreeAdapterMap["node"];
 type Element = DefaultTreeAdapterMap["element"];
+
+export { printedKey };
 
 const URI_ATTRIBUTES = new Set(["href", "src", "srcset", "poster", "data", "xlink:href"]);
 
@@ -324,8 +328,8 @@ export interface ControlSignature {
   text: string;
   style: string;
   resources: string;
-  /** Notes of Paged.js footnotes that are not whole on the pages (src/paginate/footnotes.ts); compared with nothing. */
-  footnoteFaults?: FootnoteFault[];
+  /** What keeps footnotes of Paged.js from being whole on the pages (src/paginate/footnotes.ts). Absent: none. */
+  footnotes?: FootnoteFault[];
 }
 
 export function compareControlSignatures(
@@ -334,6 +338,7 @@ export function compareControlSignatures(
 ): { equal: boolean; changed: (keyof ControlSignature)[] } {
   const keys: (keyof ControlSignature)[] = ["pages", "geometry", "text", "style", "resources"];
   const changed = keys.filter((key) => injected[key] !== control[key]);
+  if ((injected.footnotes ?? []).join() !== (control.footnotes ?? []).join()) changed.push("footnotes");
   return { equal: changed.length === 0, changed };
 }
 
@@ -347,12 +352,18 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
   const texts = [];
   const resourceUris = new Set();
   const footnotes = (${FOOTNOTE_PAIRS_SOURCE})(P);
-  const footnoteLinks = [];
+  // With the link of a footnote left out, nothing else would stop a script that hands the same addresses
+  // round between the runs, or changes an id. So then every address and id counts at its own element.
+  const placed = [];
+  let place = "";
   const sourceBase = location.origin + "/source.html";
   const addResource = (raw, base = sourceBase) => {
     const value = (raw || "").trim();
     if (!value) return;
-    try { resourceUris.add(new URL(value, base).href); } catch (_) { resourceUris.add(value); }
+    let uri = value;
+    try { uri = new URL(value, base).href; } catch (_) {}
+    resourceUris.add(uri);
+    if (place) placed.push(place + uri);
   };
   const addCssResources = (css, base) => {
     for (const match of css.matchAll(/url\\(\\s*(?:"([^"]*)"|'([^']*)'|([^\\s)'";]+))\\s*\\)/giu)) {
@@ -369,14 +380,21 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
         s.fontWeight, s.color, s.backgroundColor, s.textDecorationLine,
         s.breakBefore, s.breakAfter, s.breakInside, s.writingMode].join(":"));
       for (const attribute of ["href", "src", "poster", "data", "xlink:href"]) {
-        if (attribute === "href" && footnotes.calls.has(el)) { footnoteLinks.push(footnotes.calls.get(el)); continue; }
+        place = geometry.length + " " + attribute + " ";
+        if (attribute === "href" && footnotes.names.has(el)) { placed.push(place + footnotes.names.get(el)); continue; }
         const value = P.attr(el, attribute); if (value) addResource(value);
       }
+      place = geometry.length + " in ";
       const srcset = P.attr(el, "srcset");
       if (srcset) for (const candidate of srcset.split(",")) addResource(candidate.trim().split(/\\s+/u)[0] || "");
       const inlineStyle = P.attr(el, "style"); if (inlineStyle) addCssResources(inlineStyle, sourceBase);
+      for (const attribute of ["id", "data-id"]) {
+        const value = P.attr(el, attribute);
+        if (value) placed.push(geometry.length + " " + attribute + " " + (attribute === "id" && footnotes.names.get(el) || value));
+      }
     }
   }
+  place = "";
   const sheets = P.styleSheets();
   const visitRules = (rules, base) => {
     for (const rule of rules) {
@@ -388,9 +406,9 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
     const base = P.sheetHref(sheet) || sourceBase;
     try { visitRules(P.sheetRules(sheet), base); } catch (_) { resourceUris.add("unreadable-css:" + base); }
   }
-  const resources = [...resourceUris].sort().concat(footnoteLinks).join(";");
+  const resources = [...resourceUris].sort().concat(footnotes.names.size > 0 ? placed : []).join(";");
   return { pages: pages.length, geometry: geometry.join(";"), text: texts.join("\\n"),
-    style: styles.join(";"), resources, footnoteFaults: footnotes.faults };
+    style: styles.join(";"), resources, footnotes: footnotes.faults };
 })()`;
 
 interface RawBlock extends Omit<BlockRecord, "authorId" | "blockSignature" | "fragmentIndex" | "fragmentCount"> {
@@ -405,12 +423,7 @@ interface RawBlock extends Omit<BlockRecord, "authorId" | "blockSignature" | "fr
    * Absent on raw snapshots written before the field existed, which then count all of their text
    * as printed, as before.
    */
-  printSegments?: { text: string; printed: boolean }[];
-}
-
-/** Whitespace, soft hyphens and Paged.js's split hyphen (U+2011) never decide whether text printed. */
-export function printedKey(value: string): string {
-  return value.replace(/[\s\u00ad\u2011]+/gu, "");
+  printSegments?: { text: string; printed: boolean; /** Text of an inline footnote, at its call: which entry of `RawSnapshot.footnotes`. */ footnote?: number }[];
 }
 
 /**
@@ -437,6 +450,7 @@ interface RawSvg extends Omit<SvgRecord, "sourceKey" | "texts"> {
 export interface RawSnapshot {
   pages: Omit<PageRecord, "incomingBreakCause" | "outgoingBreakCause" | "firstSemanticBlockKey">[];
   blocks: RawBlock[];
+  footnotes?: InlineFootnotePart[];
   textLines: TextLine[];
   svg: RawSvg[];
   requestedUrls: string[];
@@ -1256,12 +1270,29 @@ export const SNAPSHOT_SOURCE = `(() => {
   // element, whose copies print in the margins. Every own node is listed, display: none ones
   // included, so that Node can place each source run at its position and tell a hidden duplicate
   // from the printed one (see printedRunsOf in assembleSnapshot).
-  const printSegmentsOf = (el, printedByNode) => {
+  // An inline footnote is no block. Paged.js took its text out of the block that calls it; it is listed
+  // where the call stands, each piece with the part of the note that holds it (Snapshot.footnotes).
+  const inlineNotes = new Map(), footnotes = [];
+  for (const el of P.all(document, FOOTNOTE_NOTE_SELECTOR)) {
+    if (P.closest(el, SOURCE_BLOCK_SELECTOR) === el) continue;
+    const ref = P.attr(el, "data-ref");
+    if (inlineNotes.has(ref)) inlineNotes.get(ref).push(el); else inlineNotes.set(ref, [el]);
+  }
+  let noteCount = 0;
+  const printSegmentsOf = (el, printedByNode, nodeKey) => {
     const segments = [];
-    const push = (text, printed) => {
+    const push = (text, printed, footnote) => {
       const last = segments[segments.length - 1];
-      if (last && last.printed === printed) last.text += text;
-      else segments.push({ text, printed });
+      if (last && last.printed === printed && last.footnote === footnote) last.text += text;
+      else segments.push({ text, printed, ...(footnote === undefined ? {} : { footnote }) });
+    };
+    const noteText = (node, footnote) => {
+      for (const child of P.children(node)) {
+        if (P.nodeType(child) === 3) {
+          const text = P.text(child) || "";
+          if (text.trim()) push(text, shown(node) && P.range(child).some((r) => r.width > 0 && r.height > 0), footnote);
+        } else if (P.nodeType(child) === 1 && !/^(SCRIPT|STYLE)$/u.test(child.tagName) && P.closest(child, SOURCE_BLOCK_SELECTOR) !== child) noteText(child, footnote);
+      }
     };
     const visit = (node) => {
       for (const child of P.children(node)) {
@@ -1274,6 +1305,12 @@ export const SNAPSHOT_SOURCE = `(() => {
         }
         if (type !== 1 || /^(SCRIPT|STYLE)$/u.test(child.tagName)) continue;
         if (P.closest(child, SOURCE_BLOCK_SELECTOR) === child) continue;
+        const parts = P.hasAttr(child, "data-footnote-call") ? inlineNotes.get(P.attr(child, "data-footnote-call")) || [] : [];
+        for (const part of parts) {
+          footnotes.push({ note: noteCount, blockKey: nodeKey, page: pagesEls.indexOf(P.closest(part, ".pagedjs_page")) + 1, box: box(part) });
+          noteText(part, footnotes.length - 1);
+        }
+        if (parts.length > 0) noteCount += 1;
         visit(child);
       }
     };
@@ -1388,7 +1425,7 @@ export const SNAPSHOT_SOURCE = `(() => {
     const plainText = P.text(el) || "";
     blocks.push({
       nodeKey, sid, sourceIdentity, sourceOrder, plainText: plainText.replace(/\\s+/g, " ").trim(),
-      printSegments: printSegmentsOf(el, measured.printed),
+      printSegments: printSegmentsOf(el, measured.printed, nodeKey),
       page: pagesEls.indexOf(page) + 1, box: box(el), tag: el.tagName.toLowerCase(),
       classList: (P.attr(el, "class") || "").split(/\\s+/u).filter(Boolean), lineHeight,
       spaceWidth: 0, spaceFacts: facts,
@@ -1807,7 +1844,7 @@ export const SNAPSHOT_SOURCE = `(() => {
     }));
     tables.push({ sid: P.attr(table, "data-bl-sid"), page: pageIndex + 1, box: box(table), visible: P.painted(table) === true, ...(nonRendered ? { nonRendered: true } : {}), flowReason, rows });
   }));
-  return { pages, blocks, textLines, svg, figureBodies, tables,
+  return { pages, blocks, footnotes, textLines, svg, figureBodies, tables,
     requestedUrls: performance.getEntriesByType("resource").map((e) => e.name),
     fontFamilies: [...fonts].filter(Boolean).sort(),
     control: (${CONTROL_SIGNATURE_SOURCE}) };
@@ -2149,20 +2186,22 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
   if (!input.sourceMapInjection) {
     for (const [identity, source] of fallbackSourceByIdentity) identityBySourceIndex.set(source.sourceBlockIndex, identity);
   }
-  interface Placement { text: string; printed: boolean[]; cursor: number }
+  // The text of an inline footnote is listed at its call, so a run of it is known by its place, too, and
+  // with it the part of the note, and so the page, that each piece of the run is printed on.
+  interface Placement { text: string; printed: boolean[]; footnote: (number | undefined)[]; cursor: number }
   const placementByIdentity = new Map<string, Placement | null>();
   const placementOf = (identity: string): Placement | null => {
     if (placementByIdentity.has(identity)) return placementByIdentity.get(identity) ?? null;
     const fragments = fragmentsByIdentity.get(identity) ?? [];
     let placement: Placement | null = null;
     if (!fragments.some((raw) => raw.marginCopies > 0) && fragments.some((raw) => raw.printSegments !== undefined)
-      && fragments.some((raw) => (raw.printSegments ?? []).some((segment) => !segment.printed))) {
-      placement = { text: "", printed: [], cursor: 0 };
+      && fragments.some((raw) => (raw.printSegments ?? []).some((segment) => !segment.printed || segment.footnote !== undefined))) {
+      placement = { text: "", printed: [], footnote: [], cursor: 0 };
       for (const raw of fragments) {
-        for (const segment of raw.printSegments ?? [{ text: raw.plainText, printed: true }]) {
+        for (const segment of raw.printSegments ?? [{ text: raw.plainText, printed: true, footnote: undefined }]) {
           const key = printedKey(segment.text);
           placement.text += key;
-          for (let i = 0; i < key.length; i += 1) placement.printed.push(segment.printed);
+          for (let i = 0; i < key.length; i += 1) { placement.printed.push(segment.printed); placement.footnote.push(segment.footnote); }
         }
       }
     }
@@ -2170,16 +2209,16 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     return placement;
   };
   const UNLISTED_TEXT_REASONS = new Set(["not-rendered:script", "not-rendered:style", "not-rendered:template"]);
-  /** False only for a run placed on text that did not print. */
-  const runPrinted = (identity: string, text: string): boolean => {
+  /** `printed` is false only for a run placed on text that did not print. */
+  const placeRun = (identity: string, text: string): { printed: boolean; footnote?: { part: number; from: number }[] } => {
     const placement = placementOf(identity);
-    if (placement === null) return true;
     const key = printedKey(text);
-    if (key.length === 0) return true;
-    const at = placement.text.indexOf(key, placement.cursor);
-    if (at < 0) return true;
+    const at = placement === null || key.length === 0 ? -1 : placement.text.indexOf(key, placement.cursor);
+    if (placement === null || at < 0) return { printed: true };
     placement.cursor = at + key.length;
-    return placement.printed.slice(at, at + key.length).some(Boolean);
+    const parts = placement.footnote.slice(at, at + key.length)
+      .flatMap((part, from, all) => part === undefined || part === all[from - 1] ? [] : [{ part, from }]);
+    return { printed: placement.printed.slice(at, at + key.length).some(Boolean), ...(parts.length > 0 ? { footnote: parts } : {}) };
   };
   const textRuns: TextRun[] = input.sourceModel.runs.flatMap((run) => {
     const blockKeyValue = input.sourceMapInjection
@@ -2189,14 +2228,16 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     const { sid: _sid, sourceBlockIndex: _sourceBlockIndex, ...textRun } = run;
     const identity = input.sourceMapInjection ? run.sid : identityBySourceIndex.get(run.sourceBlockIndex);
     if (!textRun.excluded) {
-      if (identity && !runPrinted(identity, textRun.text)) {
+      const placed = identity ? placeRun(identity, textRun.text) : { printed: true };
+      if (placed.printed && placed.footnote) return [{ ...textRun, blockKey: blockKeyValue, footnote: placed.footnote }];
+      if (!placed.printed) {
         return [{ ...textRun, excluded: true, excludeReason: "not-rendered:not-printed", blockKey: blockKeyValue }];
       }
     } else if (identity && !UNLISTED_TEXT_REASONS.has(textRun.excludeReason ?? "")) {
       // Excluded by its tag, but present in the page's text (a <noscript>'s raw text, an SVG
       // <title>): it takes its place, so that a later run is not placed on it. Script and style
       // text is never listed by the collector and takes none.
-      runPrinted(identity, textRun.text);
+      placeRun(identity, textRun.text);
     }
     return [{ ...textRun, blockKey: blockKeyValue }];
   });
@@ -2344,6 +2385,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     blocks,
     textLines: input.raw.textLines,
     textRuns,
+    ...((input.raw.footnotes ?? []).length > 0 ? { footnotes: input.raw.footnotes! } : {}),
     svg,
     uriRefs,
     resources: input.resources,

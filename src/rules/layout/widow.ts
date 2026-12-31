@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import {
-  closingOwnLines, declined, footnoteEvaluation, fragmentNeighbours, isBlockContainer, layoutOutOfScope, lineOwnership, makeFinding, num, openingOwnLines, pageByNumber, sourceOf, targetEvaluation,
+  closingOwnLines, declined, footnoteEvaluation, fragmentNeighbours, inlineFootnoteEvaluations, isBlockContainer, layoutOutOfScope, lineOwnership, makeFinding, num, openingOwnLines, pageByNumber, sourceOf, targetEvaluation,
 } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
 
@@ -56,7 +56,7 @@ export const widow = defineRule(
   (snapshot, ctx) => {
     const findings = [];
     const notMeasured = [];
-    const evaluations = [];
+    const evaluations = inlineFootnoteEvaluations("layout/widow", snapshot, { split: true });
     let candidates = 0;
     let measured = 0;
     // Block containers: `widows` and `orphans` govern a container's line boxes.

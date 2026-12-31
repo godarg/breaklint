@@ -346,7 +346,7 @@ const PRIMITIVES_TEMPLATE = `(() => {
       stashedOofNodes: (capability) => { requireCapability(capability); return oofNodes; },
       // The notes Paged.js is about to lay out (src/paginate/footnotes.ts). Anyone may read them; only the apparatus writes.
       recordFootnotes: (capability, notes) => { requireCapability(capability); footnotes = notes; return true; },
-      footnotes: () => call.call(sliceFn, footnotes),
+      footnotes: () => { const out = []; for (const note of footnotes) out.push({ ...note }); return out; },
       mutationType: (record) => call.call(mutationTypeGet, record),
       mutationAttributeName: (record) => call.call(mutationAttributeNameGet, record),
       mutationRemovedCount: (record) => { const list = mutationRemovedNodesGet ? call.call(mutationRemovedNodesGet, record) : null; return list ? list.length : 0; },

@@ -54,7 +54,7 @@ const SOURCE = [
   "</body></html>",
 ].join("");
 
-type Piece = [text: string, printed: boolean];
+type Piece = [text: string, printed: boolean, footnote?: number];
 
 /**
  * What the collector reports per fragment, by authored id: the block's OWN text (a nested source
@@ -102,7 +102,7 @@ function input(fragments = FRAGMENTS): AssembleSnapshotInput {
     return {
       ...block, nodeKey: `bl:${sid}:${ordinal}`, sid, page: fragment.page, lines: [], sourceOrder: index,
       sourceIdentity: sid, plainText: fragment.plainText,
-      printSegments: fragment.pieces.map(([text, printed]) => ({ text, printed })),
+      printSegments: fragment.pieces.map(([text, printed, footnote]) => ({ text, printed, ...(footnote === undefined ? {} : { footnote }) })),
       marginCopies: fragment.marginCopies ?? 0, display: fragment.marginCopies ? "none" : "block",
     };
   });
@@ -191,6 +191,31 @@ describe("text rules judge printed text only", () => {
         "chapter-text, SVG label, mixed ×2, split, running, Kapitel, running span, two printed duplicates, moved ×3, real");
     });
   }
+
+  it("places a finding in an inline footnote where that part of the note is printed, not on the paragraph", () => {
+    const moved = FRAGMENTS.map((fragment) => fragment.authorId !== "moved" ? fragment : { ...fragment, pieces: [
+      ["Text ", true], ["weg", false], [" mit Fußnote", true], ['Die "Fu', true, 0], ['ßnote" - verschoben.', true, 1], [" davor.", true]] as Piece[] });
+    const acquired = input(moved);
+    const blockKey = acquired.raw.blocks.find((block) => block.plainText.startsWith("Text weg"))!.nodeKey;
+    const parts = [1, 2].map((page) => ({ note: 0, blockKey, page, box: { x: 10, y: 700 * page, width: 300, height: 12 } }));
+    const snapshot = assembleSnapshot({ ...acquired, raw: { ...acquired.raw, footnotes: parts } });
+    const run = snapshot.textRuns.find((item) => item.text.startsWith('Die "Fußnote"'))!;
+    assert.deepEqual(run.footnote, [{ part: 0, from: 0 }, { part: 1, from: 6 }]);
+    assert.deepEqual(snapshot.textRuns.filter((item) => item.footnote).length, 1, "the text around the call stays on the paragraph");
+    // The first quote stands in the first part, the hyphen in the second.
+    for (const [id, part] of [["type/straight-quotes", parts[0]!], ["type/spaced-hyphen", parts[1]!]] as const) {
+      const report = judge(snapshot, id);
+      const finding = report.findings.find((item) => item.target.nodeKey === blockKey)!;
+      assert.deepEqual([finding.page, finding.target.boxScreen], [part.page, part.box], id);
+      assert.ok(report.evaluations.some((row) => row.targetRef.nodeKey === blockKey && row.predicate.violated === true && row.targetRef.boxScreen?.y === part.box.y), id);
+    }
+    // An evaluation binds on the page of the part it names, not on that of the paragraph (page 2).
+    const evidence = [{ page: 2, path: "p2.png", bindsFinding: true }] as never;
+    const sid = snapshot.blocks.find((block) => block.nodeKey === blockKey)!.sid!;
+    const rows = runDocument({ path: "printed.html", snapshot, infrastructure: [], evidence, boundSids: [sid] }, { activeRules: [RULES_BY_ID.get("type/straight-quotes")!], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report
+      .evaluations.filter((row) => row.targetRef.nodeKey === blockKey && row.status === "measured");
+    assert.deepEqual(rows.map((row) => [row.targetRef.boxScreen?.y === 700, row.evidenceBound]).sort(), [[false, true], [false, true], [false, true], [true, false]]);
+  });
 
   it("a raw snapshot without print segments counts all of its text as printed, as before", () => {
     const legacy = input();

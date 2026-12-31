@@ -10,15 +10,16 @@ import { describe, it } from "node:test";
 import { runDocument } from "../../src/core/engine.ts";
 import { computeExitReasons } from "../../src/core/exit-reasons.ts";
 import type { BlockRecord, Snapshot } from "../../src/core/types.ts";
-import { compareControlSignatures, CONTROL_SIGNATURE_SOURCE, type ControlSignature } from "../../src/measure/snapshot.ts";
-import { footnoteEvent, footnoteRecorderSource } from "../../src/paginate/footnotes.ts";
+import { compareControlSignatures, CONTROL_SIGNATURE_SOURCE, SNAPSHOT_SOURCE, type ControlSignature, type RawSnapshot } from "../../src/measure/snapshot.ts";
+import { COLLECTOR_SOURCE, type CollectorResult } from "../../src/paginate/collector.ts";
+import { footnoteEvent, footnoteRecorderSource, type FootnoteRecord } from "../../src/paginate/footnotes.ts";
 import { OVERLAY_SOURCE, type OverlayInstallation } from "../../src/render/overlay.ts";
 import { RULES_BY_ID } from "../../src/rules/index.ts";
 import { listingItsLines, loadCorpus } from "../fixtures/corpus.ts";
-import { evaluatePayload, fakeDocument, fakePrimitives, overlayController, pagedDocument, pagedPage } from "../fixtures/paged-dom.ts";
+import { evaluatePayload, fakeDocument, fakePrimitives, matches, overlayController, pagedDocument, pagedPage, runCollector, type FakeNode } from "../fixtures/paged-dom.ts";
 
 const BOX = '56 56 450 18', NOTE_BOX = '56 300 450 12';
-interface NoteState { ref: string; call?: string; notes?: string[]; body?: string; record?: Partial<{ text: string; unique: boolean; drawn: boolean }> | null }
+interface NoteState { ref: string; call?: string; notes?: string[]; body?: string; record?: Partial<FootnoteRecord> | null; also?: FootnoteRecord[] }
 
 const call = (ref: string, over: { href?: string; ref?: string; tag?: string } = {}) =>
   `<${over.tag ?? "a"} data-footnote-call="${ref}" data-ref="${over.ref ?? ref}" href="${over.href ?? `#note-${ref}`}"></${over.tag ?? "a"}>`;
@@ -26,7 +27,7 @@ const note = (ref: string, text: string, over: { id?: string; split?: boolean; b
   `<span data-note="footnote" data-footnote-marker="${over.marker ?? ref}" data-ref="${ref}" id="${over.id ?? `note-${ref}`}"${over.split ? ` data-split-from="${ref}"` : ""} data-test-box="${over.box ?? NOTE_BOX}">${text}</span>`;
 
 /** One run: a note recorded with the text "Note text.", its call on page 1 and its parts on the pages given. */
-function signature({ ref, call: written, notes, body = "", record }: NoteState): ControlSignature {
+function signature({ ref, call: written, notes, body = "", record, also = [] }: NoteState): ControlSignature {
   const parts = notes ?? [note(ref, "Note text.")];
   const pages = [0, 1].map((index) => pagedPage({
     pageBox: [0, index * 700, 560, 400], contentBox: [56, 56 + index * 700, 450, 240],
@@ -34,22 +35,22 @@ function signature({ ref, call: written, notes, body = "", record }: NoteState):
     footnotes: (parts[index] ?? "").replace(NOTE_BOX, `56 ${300 + index * 700} 450 12`), footnoteBox: [56, 296 + index * 700, 450, 40],
   }));
   return evaluatePayload<ControlSignature>(CONTROL_SIGNATURE_SOURCE, pagedDocument(pages),
-    record === null ? [] : [{ ref, text: "Notetext.", unique: true, drawn: true, ...record }]);
+    record === null ? [] : [{ ref, text: "Notetext.", unique: true, drawn: true, ...record }, ...also]);
 }
 const compared = (one: NoteState, two: NoteState) => compareControlSignatures(signature(one), signature(two));
 
 describe("the link of a footnote between two runs", () => {
   it("is no difference when call and note belong together, whole or split over two pages", () => {
-    assert.deepEqual(signature({ ref: "r1" }).footnoteFaults, []);
+    assert.deepEqual(signature({ ref: "r1" }).footnotes, []);
     assert.equal(compared({ ref: "r1" }, { ref: "r2" }).equal, true);
     const split = (ref: string): NoteState => ({ ref, notes: [note(ref, "Note "), note(ref, "text.", { split: true })] });
-    assert.deepEqual(signature(split("r1")).footnoteFaults, []);
+    assert.deepEqual(signature(split("r1")).footnotes, []);
     assert.equal(compared(split("r1"), split("r2")).equal, true);
     assert.equal(compared({ ref: "r1" }, split("r2")).equal, false, "a note that splits in one run only is a difference");
   });
 
   it("is a difference whenever the paginator did not draw the reference", () => {
-    for (const [label, record] of [["not recorded at all", null], ["brought along by the document", { drawn: false }], ["used twice", { drawn: false, unique: false }]] as const) {
+    for (const [label, record] of [["not recorded at all", null], ["brought along by the document", { drawn: false }]] as const) {
       assert.deepEqual(compared({ ref: "r1", record }, { ref: "r2", record }).changed, ["resources"], label);
       assert.equal(compared({ ref: "r1", record }, { ref: "r1", record }).equal, true, `${label}: the same address twice is no difference`);
     }
@@ -82,6 +83,10 @@ describe("the link of a footnote between two runs", () => {
       ["its id stands twice", { ref: "r1", body: '<b id="note-r1"></b>' }, "not-recognised"],
       ["the note stands in the text", { ref: "r1", notes: [], body: note("r1", text, { box: BOX }) }, "not-recognised"],
       ["the second part is not marked as one", { ref: "r1", notes: [note("r1", "Note "), note("r1", "text.")] }, "not-recognised"],
+      ["its first part is marked as a continuation", { ref: "r1", notes: [note("r1", text, { split: true })] }, "not-recognised"],
+      ["a second part stands before the call", { ref: "r1", call: "", notes: [note("r1", "Note "), note("r1", `text.${call("r1")}`, { split: true })] }, "not-recognised"],
+      ["a copy of it has no marker", { ref: "r1", notes: [note("r1", text) + '<i data-note="footnote" data-ref="r1">Note text.</i>'] }, "not-recognised"],
+      ["another element has the same reference", { ref: "r1", record: { unique: false, drawn: false } }, "not-recognised"],
       ["the note stands inside another one", { ref: "r1", notes: [], body: '<i data-note="footnote" data-ref="r1">Note text.</i>' }, "not-recognised"],
       ["the note is gone", { ref: "r1", notes: [] }, "text-lost"],
       ["a part of its text is gone", { ref: "r1", notes: [note("r1", "Note")] }, "text-lost"],
@@ -89,38 +94,177 @@ describe("the link of a footnote between two runs", () => {
     ];
     for (const [label, state, fault] of cases) {
       const found = signature(state);
-      assert.deepEqual(found.footnoteFaults, [fault], label);
-      assert.equal(footnoteEvent(found.footnoteFaults!)?.kind, "source-layout-unsupported", label);
+      assert.deepEqual(found.footnotes, [fault], label);
+      assert.equal(footnoteEvent(found.footnotes!)?.kind, "source-layout-unsupported", label);
       assert.ok(found.resources.includes("note-r1") || !state.call?.includes("note-r1") && state.call !== undefined, `${label}: its link stays in the comparison`);
     }
     assert.equal(footnoteEvent([]), null);
-    const report = runDocument({ path: "note.html", snapshot: null, infrastructure: [footnoteEvent(["text-lost"])!] }, { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} }).report;
-    const [cause] = computeExitReasons({ inputsFound: 1, documents: [report], failOn: "error" });
-    assert.equal(cause!.exitCode, 3);
-    assert.match(cause!.hint, /footnote/u, "the hint speaks of the footnotes, not of a document that may be fine");
-    assert.match(footnoteEvent(["text-lost", "text-lost", "clipped"])!.detail, /2 times Paged\.js left out its text or part of it; 1 time its text does not fit/u);
+    // The hint speaks of the footnotes, not of a document that may be fine, and of what is wrong with them.
+    for (const [fault, hint] of [["text-lost", /a footnote inside a footnote/u], ["not-recognised", /a script that changes footnotes/u], ["clipped", /overflow-wrap: anywhere/u], ["not-visible", /not p a/u]] as const) {
+      const report = runDocument({ path: "note.html", snapshot: null, infrastructure: [footnoteEvent([fault])!] }, { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} }).report;
+      const [cause] = computeExitReasons({ inputsFound: 1, documents: [report], failOn: "error" });
+      assert.equal(cause!.exitCode, 3);
+      assert.match(cause!.hint, hint);
+    }
+    assert.match(footnoteEvent(["text-lost", "text-lost", "clipped"])!.detail, /2 times Paged\.js left out its text or part of it; 1 time its content does not fit/u);
+  });
+});
+
+describe("an address or id of the author beside a footnote", () => {
+  // Both runs hold the same set of addresses, so only their place tells the difference.
+  const link = (href: string) => `<a href="${href}">x</a>`, image = (src: string) => `<img src="${src}">`;
+  const cases: [string, string, string][] = [
+    ["two links are exchanged", link("#a") + link("#b"), link("#b") + link("#a")],
+    ["two images are exchanged", image("a.png") + image("b.png"), image("b.png") + image("a.png")],
+    ["an address moves to another element", `${link("#a")}<a>x</a>`, `<a>x</a>${link("#a")}`],
+    ["two backgrounds are exchanged", '<b style="background:url(a.png)"></b><b style="background:url(b.png)"></b>', '<b style="background:url(b.png)"></b><b style="background:url(a.png)"></b>'],
+    ["an id changes", '<b id="note-0f8fad5b"></b>', '<b id="note-1f8fad5b"></b>'],
+    ["the id that Paged.js kept for a note changes", '<b data-id="one"></b>', '<b data-id="two"></b>'],
+  ];
+
+  it("is a difference when it changes from run to run", () => {
+    for (const [label, one, two] of cases) {
+      assert.deepEqual(compared({ ref: "r1", body: one }, { ref: "r2", body: two }).changed, ["resources"], label);
+      assert.equal(compared({ ref: "r1", body: one }, { ref: "r2", body: one }).equal, true, `${label}: premise`);
+    }
+    // The links of two notes are told apart in the notes as well.
+    const notes = (ref: string, one: string, two: string): NoteState => ({ ref, notes: [note(ref, "Note text.") + `<p>${link(one)}${link(two)}</p>`] });
+    assert.deepEqual(compared(notes("r1", "#a", "#b"), notes("r2", "#b", "#a")).changed, ["resources"]);
+  });
+
+  it("is compared as before where no link of Paged.js was left out", () => {
+    for (const [label, one, two] of cases.slice(0, 2)) assert.equal(compared({ ref: "r1", record: null, body: one }, { ref: "r1", record: null, body: two }).equal, true, label);
+  });
+
+  it("is a difference when a footnote is whole in one run only, or stands on other pages", () => {
+    const whole: NoteState = { ref: "r1", record: { drawn: false } }, broken: NoteState = { ...whole, call: call("r1", { tag: "a" }) + call("r1") };
+    assert.deepEqual(compareControlSignatures({ ...signature(whole), footnotes: ["clipped"] }, signature(whole)).changed, ["footnotes"]);
+    assert.ok(compared(whole, broken).changed.includes("footnotes"));
+    // Same pages, boxes, words and styles; only the pair says which page holds the note.
+    const one = signature({ ref: "r1" }), two = signature({ ref: "r2", notes: ["", note("r2", "Note text.")] });
+    assert.notEqual(one.resources, two.resources);
+    // Two calls that are exchanged each lead to the note of the other.
+    const pair = (a: string, b: string, calls: string): NoteState => ({ ref: a, call: calls, notes: [note(a, "Note text.") + note(b, "Note text.")], also: [{ ref: b, text: "Notetext.", unique: true, drawn: true }] });
+    assert.deepEqual(signature(pair("r1", "s1", call("r1") + call("s1"))).footnotes, [], "premise");
+    assert.equal(compared(pair("r1", "s1", call("r1") + call("s1")), pair("r2", "s2", call("r2") + call("s2"))).equal, true, "premise");
+    assert.deepEqual(compared(pair("r1", "s1", call("r1") + call("s1")), pair("r2", "s2", call("s2") + call("r2"))).changed, ["resources"]);
+  });
+});
+
+describe("what a footnote shows", () => {
+  const LONG = "abcdefghij".repeat(15); // 4 px per character: 600 px in an area of 450 px
+  const at = (box: string, text: string, style = "") => `<i style="${style}" data-test-box="${box}">${text}</i>`;
+  const faults = (inner: string, text: string, record: Partial<FootnoteRecord> = {}) => signature({ ref: "r1", notes: [note("r1", inner)], record: { text, ...record } }).footnotes;
+  const picture = (box: string, style = "") => `<img data-ref="im" style="${style}" data-test-box="${box}">`;
+
+  it("must lie inside the footnote area on every side, not only with its middle", () => {
+    const cases: [string, string, string, string[]][] = [
+      ["a word too long for the line", at("56 300 600 12", LONG), LONG, ["clipped"]],
+      ["one that begins before the area", at("40 300 40 12", "abcdefghij"), "abcdefghij", ["clipped"]],
+      ["the last letter alone", at("400 300 112 12", LONG.slice(0, 28)), LONG.slice(0, 28), ["clipped"]],
+      ["one pixel of rounding", at("399 300 108 12", LONG.slice(0, 27)), LONG.slice(0, 27), []],
+      ["blanks that hang over the end of the line", at("456 300 70 12", "abcdefghij     ") + at("56 312 12 12", "klm"), "abcdefghijklm", []],
+      ["the lower half of the last line", at("56 328 40 16", "abcdefghij", "font-size:16px"), "abcdefghij", ["clipped"]],
+      ["the upper half of the first line", at("56 286 40 16", "abcdefghij", "font-size:16px"), "abcdefghij", ["clipped"]],
+      ["two pixels, which Paged.js loses in rounding", at("56 326 40 12", "abcdefghij", "font-size:12px"), "abcdefghij", []],
+      ["the empty rim of a tall font", at("56 300 40 40", "abcdefghij", "font-size:16px"), "abcdefghij", []],
+      ["an element in the note that cuts it off", `<b style="overflow-x:hidden" data-test-box="56 300 9 12">${at("56 300 40 12", "abcdefghij")}</b>`, "abcdefghij", ["clipped"]],
+      ["an element in the note that holds all of it", `<b style="overflow-x:hidden" data-test-box="56 300 40 12">${at("56 300 40 12", "abcdefghij")}</b>`, "abcdefghij", []],
+      ["a clip-path, which nobody measures here", at("56 300 40 12", "abcdefghij", "clip-path:circle(5px)"), "abcdefghij", ["clipped"]],
+    ];
+    for (const [label, inner, text, expected] of cases) assert.deepEqual(faults(inner, text), expected, label);
+    assert.match(footnoteEvent(["clipped"])!.detail, /cut off/u);
+  });
+
+  it("must hold the images and table cells it had in the text, whole and visible", () => {
+    const boxes = "im IMG";
+    assert.deepEqual(faults(`Note text.${picture("56 300 200 12")}`, "Notetext.", { boxes }), []);
+    assert.deepEqual(faults(`Note text.${picture("400 300 200 12")}`, "Notetext.", { boxes }), ["clipped"]);
+    assert.deepEqual(faults(`Note text.${picture("56 300 200 12", "display:none")}`, "Notetext.", { boxes }), ["not-visible"]);
+    assert.deepEqual(faults("Note text.", "Notetext.", { boxes }), ["not-visible"], "it is gone");
+    assert.deepEqual(faults(`Note text.${picture("400 300 200 12", "visibility:hidden")}`, "Notetext."), [], "it did not show in the text either");
+    assert.deepEqual(faults('<table data-test-box="56 300 600 12"><tr><td data-ref="c1" data-test-box="400 300 200 12"></td></tr></table>Note text.', "Notetext.", { boxes: "c1 TD" }), ["clipped"]);
+  });
+
+  it("must be visible where it was visible in the text", () => {
+    for (const style of ["display:none", "visibility:hidden", "opacity:0", "content-visibility:hidden"]) {
+      const inner = `Note <b style="${style}">${at(NOTE_BOX, "text.", style.startsWith("visibility") ? style : "")}</b>`; // it inherits
+      assert.deepEqual(faults(inner, "Notetext."), ["not-visible"], style);
+      assert.deepEqual(faults(inner, "Notetext.", { visible: "111100000" }), [], `${style}: hidden in the text as well`);
+    }
+    assert.deepEqual(faults(`Note ${at(NOTE_BOX, "text.", "content-visibility:hidden")}`, "Notetext."), ["not-visible"], "its own text is skipped as well");
+    assert.match(footnoteEvent(["not-visible"])!.detail, /shows in the text and not in the footnote area/u);
+  });
+
+  it("must keep the generated text it had in the text", () => {
+    const link = (attribute: string) => `Note text.<a data-ref="g1" ${attribute} data-test-box="56 312 40 12"></a>`;
+    const boxes = 'g1 ::after " (example.org)"';
+    assert.deepEqual(faults(link(`data-test-after='" (example.org)"'`), "Notetext.", { boxes }), []);
+    assert.deepEqual(faults(link(""), "Notetext.", { boxes }), ["not-visible"]);
+    assert.deepEqual(faults(link(`data-test-after='"other"'`), "Notetext.", { boxes }), ["not-visible"]);
+    assert.deepEqual(faults(link(`data-test-after='" (example.org)"'`).replace("56 312 40", "56 312 600"), "Notetext.", { boxes }), ["clipped"]);
   });
 });
 
 describe("what is recorded before the layout", () => {
-  const record = (before: string, after: string): unknown => {
-    let recorded: unknown;
-    const primitives = { ...fakePrimitives(fakeDocument("")), recordFootnotes: (capability: string, notes: unknown) => { assert.equal(capability, "cap"); recorded = notes; } };
-    const handler = new Function("P", `return new (class { ${footnoteRecorderSource("cap")} })();`)(primitives) as Record<"beforeParsed" | "afterParsed", (tree: unknown) => void>;
+  const find = (node: FakeNode): FakeNode | undefined => matches(node, "p") ? node : node.childNodes.map(find).find(Boolean);
+  /** Runs the members of the handler over the two trees, then renders `placed` as Paged.js does: every note still in its place in the text. */
+  const record = (before: string, after: string, placed?: string, source?: FakeNode): { notes: FootnoteRecord[]; order: string[] } => {
+    let recorded: FootnoteRecord[] = [];
+    const order: string[] = [];
+    const primitives = { ...fakePrimitives(fakeDocument("")), recordFootnotes: (capability: string, notes: FootnoteRecord[]) => { assert.equal(capability, "cap"); recorded = notes; } };
+    const chunker = { hooks: { renderNode: { hooks: [() => order.push(`moved, ${recorded.filter((item) => item.visible !== undefined).length} seen`)] } } };
+    class Handler { constructor(_chunker: unknown) {} }
+    const handler = new Function("P", "Handler", "chunker", `return new (class extends Handler { ${footnoteRecorderSource("cap")} })(chunker);`)(primitives, Handler, chunker) as Record<"beforeParsed" | "afterParsed", (tree: unknown) => void>;
     handler.beforeParsed(fakeDocument(before));
     handler.afterParsed(fakeDocument(after));
-    return recorded;
+    if (placed) for (const hook of chunker.hooks.renderNode.hooks as ((node: unknown, source: unknown) => void)[]) hook(find(fakeDocument(placed)), source);
+    return { notes: recorded, order };
   };
 
   it("names every note with its own text, and says which references Paged.js drew", () => {
     const parsed = (first: string, second: string) => `<p data-ref="p1">Text <i data-note="footnote" data-ref="${first}">One <b data-ref="b1">note</b><i data-note="footnote" data-ref="${second}">in\u00ad ner</i>.</i></p>`;
-    assert.deepEqual(record("<p>Text</p>", parsed("r1", "r2")), [
+    assert.deepEqual(record("<p>Text</p>", parsed("r1", "r2")).notes, [
       { ref: "r1", text: "Onenote.", unique: true, drawn: true }, { ref: "r2", text: "inner", unique: true, drawn: true },
     ]);
-    assert.deepEqual(record('<p>Text <i data-ref="r1">One</i></p>', parsed("r1", "p1")), [
+    assert.deepEqual(record('<p>Text <i data-ref="r1">One</i></p>', parsed("r1", "p1")).notes, [
       { ref: "r1", text: "Onenote.", unique: true, drawn: false }, { ref: "p1", text: "inner", unique: false, drawn: false },
     ]);
-    assert.deepEqual(record("<p>Text</p>", '<p data-ref="p1">Text</p>'), []);
+    assert.deepEqual(record("<p>Text</p>", '<p data-ref="p1">Text</p>').notes, []);
+  });
+
+  it("says what of a note shows in its place in the text, before Paged.js moves it", () => {
+    const inner = 'One<b style="display:none">two</b><s style="overflow-x:hidden;overflow-y:hidden" data-test-box="56 56 1 1"><u data-test-box="56 56 40 12">six</u></s>'
+      + '<img data-ref="im" data-test-box="400 56 900 12"><img data-ref="no" style="visibility:hidden" data-test-box="56 56 9 12"><a data-ref="g1" data-test-box="56 56 9 9" data-test-after=\'"x"\'></a><a data-ref="g2" data-test-after=\'""\'></a>';
+    const tree = `<p data-ref="p1">Text <i data-note="footnote" data-ref="r1" data-test-box="56 56 900 12">${inner}</i></p>`;
+    const { notes, order } = record("<p>Text</p>", tree, tree);
+    assert.deepEqual(notes, [{ ref: "r1", text: "Onetwosix", unique: true, drawn: true, visible: "111000000", boxes: 'im IMG\u0000g1 ::after "x"' }]);
+    assert.deepEqual(order, ["moved, 1 seen"], "the hook of Paged.js that moves the note runs after this one");
+  });
+
+  it("takes text for screen readers only as hidden in the text, however it is hidden", () => {
+    const box = 'data-test-box="56 56 1 1"', cut = "overflow-x:hidden;overflow-y:hidden";
+    const seen = (style: string) => {
+      const tree = `<p data-ref="p1">Text <i data-note="footnote" data-ref="r1" data-test-box="56 56 90 12">One<b style="${style}" ${box}><u data-test-box="56 56 40 12">two</u></b></i></p>`;
+      return record("<p>Text</p>", tree, tree).notes[0]!.visible;
+    };
+    for (const style of [`position:absolute;clip:rect(0px, 0px, 0px, 0px);${cut}`, "position:absolute;clip:rect(1px, 1px, 1px, 1px)", `clip-path:inset(50%);${cut}`, "clip-path:inset(50%)", "clip-path:inset(100%)"]) assert.equal(seen(style), "111000", style);
+    for (const style of ["", "clip-path:inset(10%)", "position:absolute;clip:rect(0px, 90px, 90px, 0px)"]) assert.equal(seen(style), "111111", `${style}: what is left of it is not known, so it counts`);
+  });
+
+  it("looks at a whole copy of a note that Paged.js places empty, and asks for no file again", () => {
+    // Paged.js fills a block in the footnote area only, so in its place there is nothing to see.
+    const block = (inner: string) => `<p data-note="footnote" data-ref="r1" data-test-box="56 56 900 12">${inner}</p>`, inner = 'One<b style="display:none">two</b><img data-ref="im" src="a.png" data-test-box="56 56 9 12">';
+    const copies: FakeNode[] = [];
+    const source = { cloneNode: () => {
+      const copy = find(fakeDocument(block(inner)))!, image = copy.childNodes.at(-1)!;
+      copies.push(copy);
+      Object.assign(image, { removeAttribute: (name: string) => image.attributes.delete(name) });
+      return Object.assign(copy, { parentNode: null });
+    }, childNodes: [{}] } as unknown as FakeNode;
+    const { notes } = record("<p>Text</p>", block(inner), `<div>${block("")}</div>`, source);
+    assert.deepEqual([notes[0]!.visible, notes[0]!.boxes], ["111000", "im IMG"]);
+    assert.deepEqual(copies.map((copy) => [copy.parentNode, copy.childNodes.at(-1)!.attributes.has("src")]), [[null, false]], "the copy is gone again");
   });
 });
 
@@ -131,7 +275,7 @@ const asNote = (block: BlockRecord): BlockRecord => ({ ...block, footnote: true 
 
 describe("the rules and the footnotes of a page", () => {
   it("say nothing about a page break inside a note, and name why", () => {
-    for (const [name, ruleId] of [["widow-trigger", "layout/widow"], ["orphan-trigger", "layout/orphan"], ["heading-bottom-trigger", "layout/heading-at-page-bottom"], ["empty-box-fragment-trigger", "layout/empty-box-fragment"]] as const) {
+    for (const [name, ruleId] of [["widow-trigger", "layout/widow"], ["orphan-trigger", "layout/orphan"], ["heading-bottom-trigger", "layout/heading-at-page-bottom"], ["empty-box-fragment-trigger", "layout/empty-box-fragment"], ["hyphen-trigger", "layout/hyphen-across-page"]] as const) {
       const snapshot = corpus(name);
       const found = judge(snapshot, ruleId).findings;
       assert.ok(found.length > 0, `premise: ${name} fires`);
@@ -141,6 +285,30 @@ describe("the rules and the footnotes of a page", () => {
       const rows = report.evaluations.filter((row) => row.targetRef.sid === target);
       assert.ok(rows.length > 0 && rows.every((row) => row.status === "excluded" && row.reason === "rule/target-in-footnote" && row.countsTowardCoverage === false), name);
     }
+  });
+
+  it("name every inline note whose lines they do not see", () => {
+    const base = corpus("widow-trigger"), box = { x: 1, y: 2, width: 3, height: 4 };
+    const part = (note: number, page: number) => ({ note, blockKey: base.blocks[0]!.nodeKey, page, box });
+    const snapshot: Snapshot = { ...base, footnotes: [part(0, 1), part(1, 1), part(1, 2)] };
+    const named = (ruleId: string) => judge(snapshot, ruleId).evaluations.filter((row) => row.reason === "rule/target-in-footnote")
+      .map((row) => { assert.deepEqual([row.status, row.countsTowardCoverage, row.targetRef.sid, row.targetRef.boxScreen], ["excluded", false, null, box]); return row.targetRef.nodeKey; });
+    for (const ruleId of ["type/short-last-line", "type/excessive-word-spacing"]) assert.deepEqual(named(ruleId), ["footnote:0", "footnote:1"], ruleId);
+    // Only the second one runs over a page.
+    for (const ruleId of ["layout/widow", "layout/orphan", "layout/hyphen-across-page"]) assert.deepEqual(named(ruleId), ["footnote:1"], ruleId);
+  });
+
+  it("do not take the small lines of a footnote for lines of the page", () => {
+    const ruleId = "layout/half-empty-page", snapshot = corpus("half-empty-trigger");
+    const [finding] = judge(snapshot, ruleId).findings;
+    const on = snapshot.blocks.find((block) => block.page === finding!.page)!;
+    const page = snapshot.pages.find((item) => item.pageNumber === finding!.page)!;
+    const small: BlockRecord = { ...structuredClone(on), nodeKey: "bl:note", sid: "s-note", lines: [], lineHeight: 1 };
+    // The room left is less than a line of the text and more than one of the note.
+    const pages = snapshot.pages.map((item) => item !== page ? item : { ...page, fill: { ...page.fill, vertical: 1 - (on.lineHeight - 1) / page.contentBox.height } });
+    const count = (extra: BlockRecord[]) => judge({ ...snapshot, pages, blocks: [...snapshot.blocks, ...extra] }, ruleId).findings.length;
+    assert.notEqual(count([small]), count([]), "premise: the line height of a block of the text decides");
+    assert.equal(count([asNote(small)]), count([]));
   });
 
   it("report a heading at the foot of the text although a footnote lies below it", () => {
@@ -184,11 +352,40 @@ describe("the rules and the footnotes of a page", () => {
   });
 
   it("refuse a snapshot whose footnote facts have the wrong type", () => {
-    const snapshot = corpus("widow-trigger");
+    const snapshot = corpus("straight-quotes-trigger");
+    assert.ok(snapshot.textRuns.length > 0 && judge(snapshot, "layout/widow").verdict !== "infrastructure", "premise");
     for (const broken of [
       { ...snapshot, blocks: [{ ...snapshot.blocks[0]!, footnote: "yes" }, ...snapshot.blocks.slice(1)] },
+      { ...snapshot, footnotes: [{ note: 0, blockKey: "none", page: 1, box: { x: 0, y: 0, width: 1, height: 1 } }] },
+      { ...snapshot, footnotes: [{ note: 0, blockKey: snapshot.blocks[0]!.nodeKey, page: 99, box: { x: 0, y: 0, width: 1, height: 1 } }] },
+      { ...snapshot, textRuns: [{ ...snapshot.textRuns[0]!, footnote: [{ part: 0, from: 0 }] }, ...snapshot.textRuns.slice(1)] },
       { ...snapshot, pages: [{ ...snapshot.pages[0]!, footnoteArea: { x: 0, y: 0, width: 1 } }, ...snapshot.pages.slice(1)] },
     ]) assert.equal(judge(broken as unknown as Snapshot, "layout/widow").verdict, "infrastructure");
+  });
+});
+
+describe("an inline note on the pages", () => {
+  const runsOn = () => pagedDocument([
+    pagedPage({ pageBox: [0, 0, 560, 400], contentBox: [56, 56, 450, 240], footnoteBox: [56, 330, 450, 24], content: `<p data-bl-sid="s1" data-ref="p1" data-test-box="${BOX}">Text${call("r1")} goes on.</p>`, footnotes: note("r1", "Note ", { box: "56 330 450 12" }) }),
+    pagedPage({ pageBox: [0, 700, 560, 400], contentBox: [56, 756, 450, 240], footnoteBox: [56, 1030, 450, 24], content: "", footnotes: note("r1", "text.", { split: true, box: "56 1030 450 12" }) }),
+  ]);
+
+  it("fills its page for the collector as it does for the snapshot", () => {
+    const collected = runCollector<CollectorResult>(COLLECTOR_SOURCE, runsOn());
+    const raw = evaluatePayload<RawSnapshot>(SNAPSHOT_SOURCE, runsOn());
+    assert.deepEqual(collected.pages.map((page) => page.blank), [false, false]);
+    assert.deepEqual(raw.pages.map((page) => page.blank), [false, false]);
+  });
+
+  it("is recorded by part, and its text stands where its call is", () => {
+    const raw = evaluatePayload<RawSnapshot>(SNAPSHOT_SOURCE, runsOn());
+    assert.deepEqual(raw.footnotes, [
+      { note: 0, blockKey: "bl:s1:0", page: 1, box: { x: 56, y: 330, width: 450, height: 12 } },
+      { note: 0, blockKey: "bl:s1:0", page: 2, box: { x: 56, y: 1030, width: 450, height: 12 } },
+    ]);
+    assert.deepEqual(raw.blocks[0]!.printSegments, [
+      { text: "Text", printed: true }, { text: "Note ", printed: true, footnote: 0 }, { text: "text.", printed: true, footnote: 1 }, { text: " goes on.", printed: true },
+    ]);
   });
 });
 
@@ -214,6 +411,13 @@ describe("the evidence marks of a footnote", () => {
     const placed = install(block("56 330 450 25.1", NOTE));
     assert.deepEqual(placed.unplacedMarks, []);
     assert.equal(placed.marks.at(-1)!.yPx, 353);
+  });
+
+  it("stand on the area itself for an inline note, which has no source id of its own", () => {
+    const placed = install(note("r1", "Note", { box: "56 330 450 24" }));
+    assert.deepEqual(placed.unplacedMarks, []);
+    assert.deepEqual(placed.marks.filter((mark) => mark.sid === "footnote-area:1").map(({ side, xPx, yPx }) => [side, xPx, yPx]), [["start", 56, 330], ["end", 56, 353]]);
+    assert.ok(!install(block("56 330 450 24", NOTE)).marks.some((mark) => mark.sid.includes("area")), "a block note has marks of its own");
   });
 
   it("are refused outside it, and in a footnote area that Paged.js did not fill", () => {

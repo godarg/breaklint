@@ -116,8 +116,7 @@ const STYLE_MARK =
  * to a function that does not exist, and only the live suite would notice.
  */
 import { MARK_FONT_FAMILY } from "./mark-font.ts";
-import { PAGE_AREA_SELECTOR } from "../paginate/collector.ts";
-import { FOOTNOTE_AREA_SELECTOR, FOOTNOTE_NOTE_SELECTOR } from "../paginate/footnotes.ts";
+import { FOOTNOTE_AREA_SELECTOR, FOOTNOTE_NOTE_SELECTOR, PAGE_AREA_SELECTOR } from "../paginate/collector.ts";
 
 const OVERLAY_CAPABILITY_MARKER = "__BREAKLINT_NODE_CAPABILITY__";
 
@@ -139,6 +138,21 @@ const OVERLAY_TEMPLATE = `(() => {
     const sideLaneCandidates = [];
     let staticPageAreas = 0, ordinal = 0;
     state = { layers: [], marks: [], detached: [] };
+    const placeMark = (into, origin, token, x, y, facts, pageBox) => {
+      const mark = P.create("span");
+      P.setAttr(mark, "class", "bl-mark");
+      P.setCssText(mark, STYLE_MARK);
+      P.setStyle(mark, "left", (x - origin.x) + "px", "important");
+      P.setStyle(mark, "top", (y - origin.y) + "px", "important");
+      P.setText(mark, token);
+      P.append(into, mark);
+      // The node itself is remembered. Everything downstream walks these references and
+      // never a selector, so an author element of the same class is invisible to us.
+      state.marks.push(mark);
+      // Reported against the PAGE box, because that is the box the PDF page corresponds
+      // to. Placement is against the AREA box, because that is where the layer hangs.
+      marks.push({ token: P.text(mark), ...facts, xPx: x - pageBox.x, yPx: y - pageBox.y });
+    };
     const pages = P.all(document, ".pagedjs_page");
     for (let pageIndex = 0; pageIndex < pages.length; pageIndex += 1) {
       const pageEl = pages[pageIndex];
@@ -156,7 +170,8 @@ const OVERLAY_TEMPLATE = `(() => {
       P.setCssText(layer, STYLE_LAYER);
       // The footnotes of the page have a positioned area of their own, which cuts off what leaves it:
       // their marks hang there. Its layer is attached first, so its own box says where it begins.
-      const noteArea = P.all(pageEl, FOOTNOTE_NOTE_SELECTOR).length > 0 ? P.all(pageEl, FOOTNOTE_AREA_SELECTOR)[0] : null;
+      const notes = P.all(pageEl, FOOTNOTE_NOTE_SELECTOR);
+      const noteArea = notes.length > 0 ? P.all(pageEl, FOOTNOTE_AREA_SELECTOR)[0] : null;
       const noteLayer = noteArea ? P.create("div") : null;
       if (noteLayer) {
         if (P.style(noteArea, null).position === "static") staticPageAreas++;
@@ -166,6 +181,19 @@ const OVERLAY_TEMPLATE = `(() => {
         state.layers.push(noteLayer);
       }
       const noteAreaBox = noteArea ? P.rect(noteArea) : null, noteOrigin = noteLayer ? P.rect(noteLayer) : null;
+      // An inline note has no source id. The area answers for it: its two marks show that the PDF holds the
+      // area where the page does, and without them a page of such notes alone would have no evidence.
+      if (noteLayer && notes.some((el) => !P.hasAttr(el, "data-bl-sid"))) {
+        const ord = ordinal++, sid = "footnote-area:" + (pageIndex + 1);
+        for (const [suffix, side, y] of [["A", "start", noteAreaBox.top], ["E", "end", noteAreaBox.bottom - 1]]) {
+          const token = "BLSID" + String(ord).padStart(3, "0") + suffix;
+          if (noteAreaBox.width < token.length * 1.2 + 2 || noteAreaBox.height < 1) {
+            unplacedMarks.push({ sid, page: pageIndex + 1, side, reason: "fragment-outside-page" });
+            continue;
+          }
+          placeMark(noteLayer, noteOrigin, token, noteAreaBox.left, y, { sid, fragmentOrdinal: ord, side, page: pageIndex + 1 }, pageBox);
+        }
+      }
       for (const el of P.all(pageEl, "[data-bl-sid]")) {
         // Marks go where findings can go: on the flow, the page's content area. Paged.js clones a
         // position: running(...) element into a margin box of every page and a position: fixed
@@ -268,28 +296,7 @@ const OVERLAY_TEMPLATE = `(() => {
             unplacedMarks.push({ sid, page: pageIndex + 1, side, reason: "fragment-outside-page" });
             continue;
           }
-          const mark = P.create("span");
-          P.setAttr(mark, "class", "bl-mark");
-          P.setCssText(mark, STYLE_MARK);
-          const origin = inNote ? noteOrigin : areaBox;
-          P.setStyle(mark, "left", (x - origin.x) + "px", "important");
-          P.setStyle(mark, "top", (y - origin.y) + "px", "important");
-          P.setText(mark, token);
-          P.append(inNote ? noteLayer : layer, mark);
-          // The node itself is remembered. Everything downstream walks these references and
-          // never a selector, so an author element of the same class is invisible to us.
-          state.marks.push(mark);
-          marks.push({
-            token: P.text(mark),
-            sid,
-            fragmentOrdinal: ord,
-            side,
-            page: pageIndex + 1,
-            // Reported against the PAGE box, because that is the box the PDF page corresponds
-            // to. Placement is against the AREA box, because that is where the layer hangs.
-            xPx: x - pageBox.x,
-            yPx: y - pageBox.y,
-          });
+          placeMark(inNote ? noteLayer : layer, inNote ? noteOrigin : areaBox, token, x, y, { sid, fragmentOrdinal: ord, side, page: pageIndex + 1 }, pageBox);
         }
       }
       P.append(area, layer);

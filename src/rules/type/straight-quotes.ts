@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import { makeFinding, sourceOf, targetEvaluation } from "../shared.ts";
-import { exclusionReason, pageOfBlock, runBlockKey } from "./shared-type.ts";
+import { exclusionReason, footnotePlace, pageOfBlock, runBlockKey } from "./shared-type.ts";
 import { concreteLocale } from "../../core/locale.ts";
 
 /**
@@ -52,16 +52,19 @@ export const straightQuotes = defineRule(
 
       let hits = 0;
       let sample = "";
+      let firstAt = 0;
       for (const match of run.text.matchAll(/["']/gu)) {
         const at = match.index ?? 0;
         // Inch and arc minute: a digit immediately before the mark. Nothing else is exempt.
         if (at > 0 && /\d/u.test(run.text[at - 1] ?? "")) continue;
         hits += 1;
+        if (hits === 1) firstAt = at;
         if (!sample) sample = run.text.slice(Math.max(0, at - 20), at + 20).trim();
       }
       const permitted = Number(ctx.options.maxOccurrences ?? 0);
       const block = snapshot.blocks.find((b) => b.nodeKey === runKey);
-      evaluations.push(targetEvaluation({ ruleId: "type/straight-quotes", keyType: "block", nodeKey: runKey, sid: block?.sid ?? null, fragmentIndex: block?.fragmentIndex ?? 0, occurrenceKey: String(runIndex), boxScreen: block?.box ?? null, status: "measured", measurements: [{ name: "straight-quote-occurrences", value: hits, unit: "occurrences", operator: ">", threshold: permitted }], violated: hits > permitted }));
+      const place = footnotePlace(snapshot, run, firstAt);
+      evaluations.push(targetEvaluation({ ruleId: "type/straight-quotes", keyType: "block", nodeKey: runKey, sid: block?.sid ?? null, fragmentIndex: block?.fragmentIndex ?? 0, occurrenceKey: String(runIndex), boxScreen: place?.box ?? block?.box ?? null, status: "measured", measurements: [{ name: "straight-quote-occurrences", value: hits, unit: "occurrences", operator: ">", threshold: permitted }], violated: hits > permitted }));
       if (hits <= permitted) continue;
 
       findings.push(
@@ -72,7 +75,7 @@ export const straightQuotes = defineRule(
           message:
             `occurrences: ${hits} (permitted: ${permitted}). text: "${sample}". Heuristic: inch marks and ` +
             `arc minutes are excluded by a preceding digit; a program quotation is not.`,
-          page: pageOfBlock(snapshot, runKey),
+          page: place?.page ?? pageOfBlock(snapshot, runKey),
           keyType: "block",
           key: blockKey({
             authorId: block?.authorId ?? null,
@@ -83,7 +86,7 @@ export const straightQuotes = defineRule(
           // The printed record's own fragment: evidence is bound by sid and fragment, and a run keyed
           // to a copy beside the page is judged on the record that printed (`runBlockKey`).
           fragmentIndex: block?.fragmentIndex ?? 0,
-          boxScreen: block?.box ?? null,
+          boxScreen: place?.box ?? block?.box ?? null,
           source: sourceOf(snapshot, block?.sid ?? null),
           value: hits,
           threshold: permitted,

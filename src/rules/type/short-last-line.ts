@@ -1,6 +1,6 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
-import { declined, layoutOutOfScope, linesOfBlock, makeFinding, num, sourceOf, targetEvaluation } from "../shared.ts";
+import { declined, inlineFootnoteEvaluations, layoutOutOfScope, linesOfBlock, makeFinding, num, sourceOf, targetEvaluation } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
 
 /**
@@ -38,7 +38,7 @@ export const shortLastLine = defineRule(
   (snapshot, ctx) => {
     const findings = [];
     const notMeasured = [];
-    const evaluations = [];
+    const evaluations = inlineFootnoteEvaluations("type/short-last-line", snapshot, { split: false });
     let candidates = 0;
     let measured = 0;
     const maxRatio = num(ctx.options.maxWidthRatio, 0.15);

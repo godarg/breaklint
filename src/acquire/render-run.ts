@@ -2706,7 +2706,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         : crossCheckEvent(geometry, await fragmentainerResidue(page)),
     );
 
-    const footnotes = footnoteEvent(raw.control.footnoteFaults ?? []);
+    const footnotes = footnoteEvent(raw.control.footnotes ?? []);
     if (footnotes) infrastructure.push(footnotes);
     if (controlSignature) {
       const comparison = compareControlSignatures(raw.control, controlSignature);

@@ -538,6 +538,17 @@ export function footnoteEvaluation(ruleId: string, block: { nodeKey: string; sid
 }
 
 /**
+ * One evaluation per inline footnote for a rule that judges lines. Such a note is no block, so its lines
+ * are in no record: excluded by name, or the note would pass in silence. With `split`, only the notes
+ * that run over a page: a rule about page breaks has no question for the others.
+ */
+export function inlineFootnoteEvaluations(ruleId: string, snapshot: Pick<Snapshot, "footnotes">, options: { split: boolean }): TargetEvaluation[] {
+  const parts = snapshot.footnotes ?? [];
+  const notes = parts.filter((part, index) => part.note !== parts[index - 1]?.note && (!options.split || part.note === parts[index + 1]?.note));
+  return notes.map((part) => footnoteEvaluation(ruleId, { nodeKey: `footnote:${part.note}`, sid: null, fragmentIndex: 0, box: part.box }));
+}
+
+/**
  * The evaluation a rule records for a record that `isNotRendered`: `excluded`, outside the coverage
  * base, with the reason named — `rule/target-in-margin-box` for a running element's in-flow
  * original, `rule/target-not-rendered` for anything else. Not a decline — nothing failed to be

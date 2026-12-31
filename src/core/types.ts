@@ -140,6 +140,24 @@ export interface TextRun {
   lang: string;
   excluded: boolean;
   excludeReason?: string;
+  /**
+   * For text of an inline footnote: which entries of `Snapshot.footnotes` hold it, and from which of its
+   * characters on, blanks not counted (Snapshot 9, optional). `blockKey` is the block that calls the note.
+   */
+  footnote?: { part: number; from: number }[];
+}
+
+/**
+ * A Paged.js footnote that is no source block, such as a `<span>`: one entry per part, in the order of the
+ * calls. Its lines are in no record, so the line rules do not judge them.
+ */
+export interface InlineFootnotePart {
+  /** Counts the notes; the parts of one note share it. */
+  note: number;
+  /** The block that calls it. */
+  blockKey: string;
+  page: number;
+  box: Box;
 }
 
 export interface BlockRecord {
@@ -718,6 +736,8 @@ export interface Snapshot {
   blocks: BlockRecord[];
   textLines: TextLine[];
   textRuns: TextRun[];
+  /** The inline footnotes of the document (Snapshot 9, optional; absent means none, or not recorded). */
+  footnotes?: InlineFootnotePart[];
   svg: SvgRecord[];
   uriRefs: UriRef[];
   resources: ResourceRecord[];

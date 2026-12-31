@@ -328,7 +328,10 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
     const ownKey = evaluation.targetRef.keyType === "block" || (evaluation.targetRef.keyType === "generated" && !!evaluation.targetRef.nodeKey);
     const svg = ownKey ? undefined : namedSvg ?? snapshot.svg.find(s =>
       placement?.target("svg-text", s.nodeKey)?.placement === "page" && s.texts.some(t => t.sourceAddressKey === sid));
-    const page = namedSvg?.page ?? block?.page ?? svg?.page;
+    // Text of an inline footnote names the block that calls the note, and lies where that part of it is printed.
+    const box = evaluation.targetRef.boxScreen;
+    const note = box === null ? undefined : snapshot.footnotes?.find((part) => part.blockKey === evaluation.targetRef.nodeKey && part.box === box);
+    const page = note?.page ?? namedSvg?.page ?? block?.page ?? svg?.page;
     evaluation.evidenceBound = sid !== null && boundSids.has(sid) && page !== undefined &&
       (input.evidence ?? []).some(e => e.page === page && e.bindsFinding);
   }
@@ -637,12 +640,17 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
   else for (const run of snapshot.textRuns) {
     if (!blockKeys.has(run.blockKey)) missing.add("TextRun.blockKey");
     if (typeof run.lang !== "string") missing.add("TextRun.lang");
+    // Optional (Snapshot 9): a part that is not listed would put a finding on a page nobody named.
+    if (run.footnote !== undefined && !(Array.isArray(run.footnote) && run.footnote.length > 0
+      && run.footnote.every((item) => record(item) && snapshot.footnotes?.[item.part] !== undefined && Number.isSafeInteger(item.from)))) missing.add("TextRun.footnote");
   }
   // Optional: absent, no original file is known.
   const files = record(snapshot.source) ? snapshot.source.files as unknown : undefined;
   if (files !== undefined && (!Array.isArray(files) || !files.every(record))) missing.add("Snapshot.source.files");
   const pageNumbers = new Set<unknown>(snapshot.pages.map((page) => page.pageNumber));
   if (pageNumbers.size !== snapshot.pages.length || ![...pageNumbers].every((n) => Number.isSafeInteger(n) && Number(n) >= 1)) missing.add("PageRecord.pageNumber");
+  if (snapshot.footnotes !== undefined && !(Array.isArray(snapshot.footnotes) && snapshot.footnotes.every((part) =>
+    record(part) && Number.isSafeInteger(part.note) && blockKeys.has(part.blockKey) && pageNumbers.has(part.page) && box(part.box)))) missing.add("Snapshot.footnotes");
   // A block names its lines by index. One that lost them was measured, and showed nothing to find.
   const lineKeys = new Set(snapshot.textLines.map((line) => JSON.stringify([line.blockKey, line.index])));
   for (const block of snapshot.blocks ?? []) {

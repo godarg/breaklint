@@ -268,7 +268,10 @@ export function fakePrimitives(document: FakeNode, hooks: {
       const box = boxOf(node);
       return box.width > 0 || box.height > 0 ? [box] : [];
     },
-    style: (node: FakeNode) => ({ ...DEFAULT_STYLE, ...classStyle(node), ...inlineStyle(node) }),
+    // `data-test-before` and `data-test-after` are the computed content of the two pseudo-elements.
+    style: (node: FakeNode, pseudo?: string | null) => pseudo
+      ? { ...DEFAULT_STYLE, content: node.attributes.get(`data-test-${pseudo.slice(2)}`) ?? "none" }
+      : { ...DEFAULT_STYLE, ...classStyle(node), ...inlineStyle(node) },
     // A text node's line box is its parent's box: one line per text node. A hidden text node has
     // none, which is what Range.getClientRects() answers under display: none.
     range: (node: FakeNode, start?: number, end?: number) => {

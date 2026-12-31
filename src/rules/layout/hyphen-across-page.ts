@@ -1,6 +1,6 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
-import { declined, footnoteEvaluation, layoutOutOfScope, makeFinding, num, pageByNumber, sourceOf, targetEvaluation } from "../shared.ts";
+import { declined, footnoteEvaluation, inlineFootnoteEvaluations, layoutOutOfScope, makeFinding, num, pageByNumber, sourceOf, targetEvaluation } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
 
 /**
@@ -50,7 +50,7 @@ export const hyphenAcrossPage = defineRule(
   (snapshot, ctx) => {
     const findings = [];
     const notMeasured = [];
-    const evaluations = [];
+    const evaluations = inlineFootnoteEvaluations("layout/hyphen-across-page", snapshot, { split: true });
     let candidates = 0;
     let measured = 0;
     const placement = pagePlacement(snapshot);
