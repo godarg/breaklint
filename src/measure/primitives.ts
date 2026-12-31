@@ -289,6 +289,7 @@ const PRIMITIVES_TEMPLATE = `(() => {
       integrityMarkPaginationStart: (capability) => { requireCapability(capability); return integrity.markPaginationStart ? integrity.markPaginationStart() : false; },
       integrityRecordPreview: (capability, tree) => { requireCapability(capability); return integrity.recordPreview(tree); },
       integrityMarkOwn: (capability, node) => { requireCapability(capability); return integrity.markOwn(node); },
+      integrityLoadLazy: (capability) => { requireCapability(capability); return integrity.loadLazy(); },
       integrityPreviewFigureTree: (capability) => { requireCapability(capability); return integrity.previewFigureTree(); },
       integrityStatus: (capability) => { requireCapability(capability); return integrity.status(); },
       installCollector: (capability, nonce, value) => {
@@ -569,7 +570,7 @@ export const PRIMITIVES_CHECK = `(() => {
   for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds",
     "outerHtml", "painted", "byId", "replaced", "canvas", "spaceAdvance", "styleSheets", "sheetHref", "sheetRules", "ruleCssText", "nestedRules",
     "rects", "setAttr", "setText", "nodeType", "parent", "next", "create", "append", "remove", "setCssText",
-    "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityPreviewFigureTree",
+    "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityLoadLazy", "integrityPreviewFigureTree",
     "integrityStatus", "installCollector", "collectorResult", "lockPagination", "lockPreviewer",
     "publishFreeze", "publishOverlay", "stashOofNodes", "stashedOofNodes", "stashCanvases", "stashedCanvases", "mutationType", "mutationAttributeName", "mutationRemovedCount", "mutationAddedNodes", "mutationTakeRecords", "offsetParent", "randomToken", "startsWith"]) {
     if (typeof p[name] !== "function") return { ok: false, reason: "captured primitive missing: " + name };

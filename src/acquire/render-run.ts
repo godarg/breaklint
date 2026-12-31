@@ -1721,9 +1721,28 @@ function integritySourceWithCapability(expectedSids: readonly string[], capabili
     // not an attribute, decides: an author node carrying our marker attribute still counts.
     const ownNodes = [];
     const isOwn = (node) => { for (let i = 0; i < ownNodes.length; i += 1) if (ownNodes[i] === node) return true; return false; };
+    // A \`loading="lazy"\` image or frame far below the window would wait for scrolling that never comes,
+    // and Paged.js, which waits for the images of each page, with it. Chrome's own print loads them too.
+    // The change starts the load at once and is taken back before a style or a script can see it.
+    const LAZY = 'img[loading="lazy" i],iframe[loading="lazy" i]';
+    let lazySeen = false;
+    const loadNow = (elements) => {
+      for (let i = 0; i < elements.length; i += 1) {
+        const written = P.attr(elements[i], "loading");
+        P.setAttr(elements[i], "loading", "eager");
+        P.setAttr(elements[i], "loading", written);
+      }
+    };
     const process = (records) => {
       for (const record of records) {
         const type = P.mutationType(record);
+        // The clones on the pages are lazy again.
+        if (lazySeen && paginationStarted && !late && type === "childList") {
+          const added = P.mutationAddedNodes(record);
+          for (let i = 0; i < added.length; i += 1) if (P.nodeType(added[i]) === 1) {
+            loadNow(P.closest(added[i], LAZY) === added[i] ? [added[i]] : P.all(added[i], LAZY));
+          }
+        }
         if (late) mutationRecordsAfterRendered += 1;
         else if (!paginationStarted) {
           // During streamed HTML parsing, Blink emits childList insertions and characterData
@@ -1751,6 +1770,15 @@ function integritySourceWithCapability(expectedSids: readonly string[], capabili
       process(P.mutationTakeRecords(observer));
       paginationStarted = true;
       return true;
+    };
+    const loadLazy = () => {
+      process(P.mutationTakeRecords(observer));
+      const lazy = P.all(document, LAZY);
+      lazySeen = lazy.length > 0;
+      loadNow(lazy);
+      const records = P.mutationTakeRecords(observer);
+      // Exactly the two changes of each element are the apparatus's own.
+      if (records.length !== 2 * lazy.length) process(records);
     };
     const markOwn = (node) => { ownNodes[ownNodes.length] = node; return true; };
     const armLate = () => { if (late) return false; late = true; return true; };
@@ -1788,7 +1816,7 @@ function integritySourceWithCapability(expectedSids: readonly string[], capabili
       if (paginationPreviewCalls === 1) previewFigureTree = tree === undefined ? null : tree;
       return paginationPreviewCalls;
     };
-    P.installIntegrity(${JSON.stringify(capability)}, { markPaginationStart, armLate, recordPreview: recordPaginationPreview, markOwn,
+    P.installIntegrity(${JSON.stringify(capability)}, { markPaginationStart, armLate, recordPreview: recordPaginationPreview, markOwn, loadLazy,
       previewFigureTree: () => previewFigureTree, status });
   })()`;
 }
@@ -2349,9 +2377,10 @@ export async function awaitNetworkQuiet(
   return false;
 }
 
-/** Waits for fonts and images. `launchBrowser()` has the browser load `loading="lazy"` images at once. */
-const RESOURCE_BARRIER_SOURCE = `(async () => {
+/** Waits for fonts and images, also for lazy ones, which are asked for now. */
+const resourceBarrierSource = (capability: string): string => `(async () => {
   const P = window.__blPrimitives;
+  P.integrityLoadLazy(${JSON.stringify(capability)});
   const fonts = P.fonts();
   await P.fontsReady(fonts);
   const failedFonts = P.fontFaces(fonts).filter((face) => P.fontStatus(face) === "error")
@@ -2637,7 +2666,7 @@ async function openContentPage(
     // The readiness/error barrier and cascade-hint read therefore share the print phase.
     await page.emulateMediaType("print");
     const ready = await withTimeout(
-      page.evaluate<ResourceBarrierResult>(RESOURCE_BARRIER_SOURCE),
+      page.evaluate<ResourceBarrierResult>(resourceBarrierSource(apparatusCapability)),
       context.options.documentTimeoutMs ?? DOCUMENT_TIMEOUT_MS,
       "font/image readiness barrier",
     );

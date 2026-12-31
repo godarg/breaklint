@@ -497,11 +497,7 @@ export async function launchBrowser(fromDir: string = process.cwd()): Promise<La
     // rasteriser is served over a loopback origin instead, which removes the need entirely.
     // Removing the reason for a switch and leaving the switch is not removing the switch; that
     // mistake was made here once and caught by an audit, not by a test.
-    //
-    // The one switch is about `loading="lazy"`: the browser would wait for scrolling that never comes,
-    // and Paged.js, which waits for the images of each page, with it. Chrome's own print loads them
-    // too. Set here and not in the document, whose styles and scripts can read the attribute.
-    args: ["--blink-settings=lazyLoadEnabled=false"],
+    args: [],
     detached: process.platform !== "win32",
     // Rasterising a many-page document is one long call over the control bridge. The driver's
     // default cuts it off well before a real book finishes, and the symptom then looks like a

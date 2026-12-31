@@ -69,12 +69,21 @@ describe("ordinary documents are not refused for a fault of the tools, live", { 
   });
 
   it("the attribute loading stays the author's, for styles and scripts", () => {
-    // Asked for at once by the browser and not by a changed attribute: three images of 150 mm stand on
-    // a page each. Read as `eager` they would not be displayed at all.
+    // Three images of 150 mm stand on a page each. Read as `eager` they would not be displayed at all.
     const { status, shown, report } = run(document_(`${PLAIN} img { width: 20mm } img[loading="lazy"] { display: block; width: 50mm; height: 150mm } img[loading="eager"] { display: none }`,
       `${[0, 1, 2].map((i) => `<img loading="lazy" src="bild-${i}.svg" alt="">`).join("\n")}\n<p>${TEXT}</p>`), "--no-evidence-binding");
     assert.equal(status, 0, shown);
     assert.equal(report.pagesAnalysed, 3);
+  });
+
+  it("a lazy image and a lazy frame whose files are missing are named, and end no run with a time limit", () => {
+    // The browser keeps no failed image, so each clone on a page has to be asked for again.
+    const { status, shown, report } = run(document_(PLAIN, `${`<p>${TEXT}</p>`.repeat(30)}
+      <p><img loading="lazy" src="fehlt.svg" width="200" height="120" alt=""></p><p>${TEXT}</p><p><iframe loading="lazy" src="fehlt.html" width="200" height="60"></iframe></p>`));
+    assert.equal(status, 4, shown);
+    assert.ok(report.pagesAnalysed >= 4);
+    assert.ok(report.documents[0]!.infrastructure.some(({ kind }) => kind === "image-content-unavailable"), shown);
+    assert.ok(report.summary.exitReasons.some(({ detail }) => /fehlt\.html \(403\)/u.test(detail)), shown);
   });
 
   it("a footer that stands on every page by position: absolute, on coloured pages", () => {
