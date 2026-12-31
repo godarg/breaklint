@@ -43,10 +43,13 @@ describe("refined rules on rendered documents, live", { skip: optional && missin
     if (root) rmSync(root, { recursive: true, force: true });
   });
 
-  /** Runs one rule over a document, warnings included in the gate; `found` names the ids of the reported lines. */
-  function check(ruleId: string, html: string): { code: number | null; document: Report["documents"][number]; found: (string | null)[] } {
+  /**
+   * Runs one rule over a document (null: every rule on by default), warnings included in the gate;
+   * `found` names the ids of the reported lines.
+   */
+  function check(ruleId: string | null, html: string): { code: number | null; document: Report["documents"][number]; found: (string | null)[] } {
     writeFileSync(join(root, "doc.html"), html);
-    const run = spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--no-evidence-binding", "--only", ruleId,
+    const run = spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--no-evidence-binding", ...(ruleId === null ? [] : ["--only", ruleId]),
       "--fail-on", "warn", "--format", "json", "doc.html"], { cwd: root, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
     assert.ok(run.status === 0 || run.status === 1, `the run ended ${run.status}, not a measured 0 or 1:\n${run.stdout.slice(0, 2000)}${run.stderr}`);
     const document = (JSON.parse(run.stdout) as Report).documents[0]!;
@@ -56,13 +59,14 @@ describe("refined rules on rendered documents, live", { skip: optional && missin
   }
 
   it("a block that asks only not to be split between columns may split between pages", () => {
-    const rule = "layout/unbreakable-block-too-tall";
+    // With every rule: asked for alone, this one has nothing to judge here, and that is exit 4.
     const html = fixture("avoid-column.html");
-    const columns = check(rule, html);
+    const columns = check(null, html);
     assert.deepEqual([columns.code, columns.document.findings.length], [0, 0]);
-    assert.ok(columns.document.evaluations.some((row) => row.reason === "rule/non-initial-fragment"), "premise: the block is split over pages");
+    assert.ok(columns.document.evaluations.some((row) => row.ruleId === "layout/unbreakable-block-too-tall" && row.reason === "rule/non-initial-fragment"),
+      "premise: the block is split over pages");
     // The same block with a promise about pages is still the error it was.
-    const pages = check(rule, html.replace('style="break-inside: avoid-column"', 'style="break-inside: avoid-page"'));
+    const pages = check(null, html.replace('style="break-inside: avoid-column"', 'style="break-inside: avoid-page"'));
     assert.deepEqual([pages.code, pages.document.findings.map((finding) => finding.severity)], [1, ["error"]]);
   });
 
