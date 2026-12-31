@@ -330,8 +330,9 @@ function absolutePath(path, cwd) {
  *
  * The directory is resolved by the file system, the file name is kept: a symlinked document stays
  * an entry of its own, because breaklint refuses it (exit 3) and dropping it as a duplicate would
- * hide that. breaklint folds `..` lexically when it renders, so `link/../x.html` would check
- * `x.html` instead; only such a path is handed over by its real location.
+ * hide that. The breaklint this step runs may be older than 0.13.0. Those versions fold `..`
+ * lexically when they render and would check `x.html` for `link/../x.html`; only such a path is
+ * handed over by its real location.
  */
 function locateDocument(entry, cwd) {
   const named = absolutePath(entry, cwd);

@@ -1073,8 +1073,8 @@ describe("no input becomes a command, an option or a workflow command", () => {
     writeFileSync(join(workspace, "real", "x.html"), "<p>real</p>");
     symlinkSync("real/sub", join(workspace, "link"));
     symlinkSync("x.html", join(workspace, "alias.html"));
-    // breaklint folds `..` lexically when it renders: handed `link/../x.html`, it would check the
-    // top x.html twice. It gets the real location instead.
+    // breaklint before 0.13.0 folds `..` lexically when it renders: handed `link/../x.html`, it
+    // would check the top x.html twice. It gets the real location instead.
     assert.deepEqual(expandPatterns(["x.html", "link/../x.html", "real/x.html", "real/../x.html"], workspace), ["x.html", "real/x.html"]);
     assert.deepEqual(expandPatterns([`${workspace}/link/../x.html`], workspace), [join(workspace, "real", "x.html")]);
     // A symlinked document is refused by breaklint with exit 3; dropping it would hide that.
