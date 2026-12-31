@@ -11,6 +11,7 @@ import { compareReports } from "../../src/api/compare.ts";
 import { DOCUMENT_DECLINE_ENV_IDS } from "../../src/core/enums.ts";
 import type { DocumentReport, Report, TargetEvaluation } from "../../src/core/types.ts";
 import { comparableReport, evaluationOf, identityOf } from "../fixtures/comparable-reports.ts";
+import { asStoredReport6 } from "../fixtures/legacy-reports.ts";
 
 const RULE = "layout/unbreakable-block-too-tall";
 const withRows = (report: Report, evaluations: TargetEvaluation[], change: (document: DocumentReport) => void = () => {}): Report => {
@@ -51,6 +52,17 @@ describe("what a repair is confirmed from", () => {
     }
   });
 
+  it("a report before 7, which cannot say that a target was hidden, confirms nothing", async () => {
+    for (const over of [{}, noLongerAvoids]) {
+      const pair = [broken(), fixed(over)].map(asStoredReport6) as [Report, Report];
+      assert.deepEqual(pair.map((report) => report.schemaVersion), [6, 6]);
+      assert.deepEqual(await outcome(...pair), UNSEEN);
+      // What such a pair can still say: the finding is there, or is new.
+      assert.deepEqual(await outcome(pair[0], { ...pair[0], runId: "again" }), ["persisting", "finding-observed"]);
+      assert.deepEqual(await outcome(pair[1], pair[0]), ["new", "finding-observed"]);
+    }
+  });
+
   it("a document that lost content confirms nothing, on either side, and neither does a rule below its floor before", async () => {
     for (const reason of DOCUMENT_DECLINE_ENV_IDS) {
       assert.deepEqual(await outcome(broken(), fixed({}, 100, declined(reason))), INCOMPLETE, `${reason} after`);
@@ -80,6 +92,20 @@ describe("what a repair is confirmed from", () => {
     // Another target that was declined says nothing about this one.
     const other = fixed({ status: "not-measured", reason: "env/multicolumn", stableIdentity: identityOf("other") });
     assert.deepEqual(await outcome(other, broken()), ["new", "finding-observed"]);
+    // A table is declined as a whole under a key of its own, and found by its fragment.
+    const target = evaluationOf("target").targetRef;
+    const whole = fixed({ status: "not-measured", reason: "env/table-structure-unsupported", targetRef: { ...target, keyType: "generated", nodeKey: "table-inventory:s1", boxScreen: null } });
+    assert.deepEqual(await outcome(whole, broken()), INCOMPLETE);
+  });
+
+  it("nor when it may be a target whose identity was ambiguous when the rule declined it", async () => {
+    const [target, elsewhere] = [identityOf("target").value!, identityOf("elsewhere").value!];
+    const declinedAs = (candidates: string[], over: Partial<TargetEvaluation> = {}) => fixed({
+      status: "not-measured", reason: "env/multicolumn", stableIdentity: { status: "ambiguous", value: null, candidates }, ...over });
+    assert.deepEqual(await outcome(declinedAs([elsewhere, target]), broken()), ["not-sufficiently-measured", "identity-ambiguous"]);
+    assert.deepEqual(await outcome(declinedAs([elsewhere]), broken()), ["new", "finding-observed"], "a target that was no candidate is new");
+    assert.deepEqual(await outcome(declinedAs([target], { ruleId: "layout/widow" }), broken()), ["new", "finding-observed"], "another rule's decline says nothing");
+    assert.deepEqual(await outcome(declinedAs([target], { status: "measured", reason: null }), broken()), ["new", "finding-observed"], "a target that was judged and fitted is new");
   });
 
   it("nor when it may be a finding whose identity was ambiguous before", async () => {

@@ -29,8 +29,9 @@ export function comparableReport(runId: string, findings: readonly FindingSpec[]
     fingerprint: hash(spec.text), target: { ...structuredClone(seed.target), keyType: spec.id === undefined && !spec.ambiguous ? "page" : "block" },
     stableIdentity: spec.id !== undefined ? identityOf(spec.id) : { status: spec.ambiguous ? "ambiguous" : "unavailable", value: null, candidates: [] },
   }));
+  const gating = made.some((finding) => finding.severity === "error");
   const document: DocumentReport = {
-    ...report.documents[0]!, path: "print.html", verdict: "findings", exitReason: null, findings: made, evaluations: [], notMeasured: [],
+    ...report.documents[0]!, path: "print.html", verdict: gating ? "findings" : "clean", exitReason: null, findings: made, evaluations: [], notMeasured: [],
     coverage: Object.fromEntries(Object.entries(report.documents[0]!.coverage).map(([id, row]) => [id, { ...row, ok: true }])),
     infrastructure: [{ kind: "geometry-cross-check-passed", detail: "fixture", measured: null }],
     comparisonScope: { projectId: hash("project"), documentId: hash("document"), scenario: "document-print" },
@@ -43,7 +44,6 @@ export function comparableReport(runId: string, findings: readonly FindingSpec[]
     sourceBinding: { files, input: { identityStatus: "verified", rawBytesSha256: hash("html"), byteLength: 1, encoding: "utf-8", complete: true },
       provenance: { binding: "producer-bound", copyIntegrity: "verified", producerId: "fixture", receiptHash: hash("receipt"), codeSha256: hash("code"), optionsSha256: hash("options"), diagnostics: [] } },
   };
-  const gating = made.some((finding) => finding.severity === "error");
   return {
     ...report, runId, documents: [document], findings: made, environment: { ...report.environment, browserVersion },
     runVerdict: gating ? "findings" : "clean", exitCode: gating ? 1 : 0,

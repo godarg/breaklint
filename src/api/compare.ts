@@ -28,6 +28,12 @@ function sameTarget(finding: Finding, other: Finding | TargetEvaluation): boolea
   const target = "targetRef" in other ? other.targetRef : other.target;
   return unique(finding.stableIdentity) && unique(identity) && finding.stableIdentity.value === identity!.value && finding.target.keyType === target.keyType && finding.ruleId === other.ruleId;
 }
+/** Whether an earlier row names this target: as its own, or as one of several where an id was used twice. */
+function named(finding: Finding, earlier: Finding | TargetEvaluation, status: "unique" | "ambiguous"): boolean {
+  const identity = earlier.stableIdentity, value = finding.stableIdentity.value;
+  if (earlier.ruleId !== finding.ruleId || identity?.status !== status || value === null) return false;
+  return status === "unique" ? identity.value === value : !Array.isArray(identity.candidates) || identity.candidates.includes(value);
+}
 function revisionBound(doc: DocumentReport): doc is DocumentReport & { revision: DocumentRevision } {
   const revision = doc.revision; const binding = doc.sourceBinding;
   if (!revision || revision.status !== "verified" || revision.adapter !== "host-local-git-v1" || !binding || binding.provenance.binding !== "producer-bound" || binding.provenance.copyIntegrity !== "verified" || !binding.input.complete || binding.input.identityStatus !== "verified") return false;
@@ -99,10 +105,13 @@ function admissible(evaluation: TargetEvaluation): boolean {
   return (evaluation.ruleId === "layout/unbreakable-block-too-tall" && evaluation.reason === "rule/break-inside-not-avoid" && measured("break-inside-avoid", false) && measured("target-visible", true)) ||
     (evaluation.ruleId === "svg/text-overflows-viewport" && evaluation.reason === "env/svg-overflow-visible" && measured("svg-overflow-visible", true) && measured("svg-text-rendered", true));
 }
-/** Whether the target can be seen: an evaluation of a hidden one says nothing about a repair. */
-function positivelyVisible(evaluation: TargetEvaluation): boolean {
+/**
+ * Whether the target can be seen: an evaluation of a hidden one says nothing about a repair. A report
+ * before 7 has no field for a hidden target, so it cannot say that one is visible.
+ */
+function positivelyVisible(report: Report, evaluation: TargetEvaluation): boolean {
   const box = evaluation.targetRef.boxScreen;
-  return !!box && [box.width, box.height].every((side) => Number.isFinite(side) && side > 0) && evaluation.targetPainted === undefined;
+  return report.schemaVersion >= 7 && !!box && [box.width, box.height].every((side) => Number.isFinite(side) && side > 0) && evaluation.targetPainted === undefined;
 }
 /** Whether the rule measured enough of the document. A document that does not say so did not. */
 function covered(doc: DocumentReport, ruleId: string): boolean {
@@ -170,7 +179,7 @@ export async function compareReports(before: Report, after: Report, options: Com
       if (!positiveInfrastructure(doc) || !positiveInfrastructure(next) || !covered(doc, finding.ruleId) || !covered(next, finding.ruleId) || next.notMeasured.some(n => n.ruleId === finding.ruleId && !(n.reason === "env/svg-overflow-visible" && evaluations.every(admissible))) || (next.evidenceCoverage?.required && next.evidenceCoverage.status !== "complete")) entry.reasons.push("infrastructure-or-coverage-incomplete");
       const prior = doc.evaluations.filter(e => sameTarget(finding, e));
       if (prior.length === 0 || evaluations.length < prior.length || evaluations.some(e => (e.targetCount ?? 1) !== 1)) entry.reasons.push("target-parts-reduced");
-      if (evaluations.some(e => !(admissible(e) || (e.status === "measured" && e.predicate.violated === false && e.measurements.length > 0)) || !positivelyVisible(e) || (finding.evidence.bindsFinding && e.evidenceBound !== true))) entry.reasons.push("target-not-positively-measured");
+      if (evaluations.some(e => !(admissible(e) || (e.status === "measured" && e.predicate.violated === false && e.measurements.length > 0)) || !positivelyVisible(after, e) || (finding.evidence.bindsFinding && e.evidenceBound !== true))) entry.reasons.push("target-not-positively-measured");
       if (entry.reasons.length === 0) { entry.status = "resolved"; entry.reasons = ["positive-target-measurement"]; }
     }
   }
@@ -193,11 +202,12 @@ export async function compareReports(before: Report, after: Report, options: Com
       const doubts = [...incompatibilities];
       if (prior) {
         // New means that the earlier run could have shown it: its rule measured enough there, and did
-        // not have to pass over this very target.
-        if (!doubts.includes("infrastructure-or-coverage-incomplete") && (!covered(prior, finding.ruleId) || !Array.isArray(prior.evaluations) || prior.evaluations.some(e => e.status === "not-measured" && sameTarget(finding, e)))) doubts.push("infrastructure-or-coverage-incomplete");
-        // Its target may be one that an earlier finding named among several (an id used twice).
-        const value = finding.stableIdentity.value;
-        if (prior.findings.some(f => f.ruleId === finding.ruleId && f.stableIdentity.status === "ambiguous" && value !== null && (!Array.isArray(f.stableIdentity.candidates) || f.stableIdentity.candidates.includes(value)))) doubts.push("identity-ambiguous");
+        // not have to pass over this very target. A rule can decline a whole table and find a part of it,
+        // so the kind of target does not count here.
+        const declined = Array.isArray(prior.evaluations) ? prior.evaluations.filter(e => e.status === "not-measured") : null;
+        if (!doubts.includes("infrastructure-or-coverage-incomplete") && (!covered(prior, finding.ruleId) || declined === null || declined.some(e => named(finding, e, "unique")))) doubts.push("infrastructure-or-coverage-incomplete");
+        // Its target may be one that an earlier finding or decline named among several.
+        if ([...prior.findings, ...declined ?? []].some(row => named(finding, row, "ambiguous"))) doubts.push("identity-ambiguous");
       }
       results.push({ status: !identityUnique ? "unmatchable" : doubts.length === 0 ? "new" : "not-sufficiently-measured", beforeRunFindingId: null, afterRunFindingIds: [finding.runFindingId], reasons: !identityUnique ? [finding.stableIdentity.status === "unavailable" ? "identity-unavailable" : "identity-ambiguous"] : doubts.length === 0 ? ["finding-observed"] : doubts });
     }
