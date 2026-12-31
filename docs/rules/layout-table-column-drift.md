@@ -6,7 +6,7 @@ The supported tables are those of [the missing-header check](layout-table-header
 
 Cause and intent remain unknown, and a small difference can remain readable: inspect both page images.
 
-On by default since 0.12.0 at coverage floor 0: declines are listed, never exit 4; strict: floor 1. `calibrated: false`. Repair advice is untested here.
+On by default since 0.12.0 at coverage floor 0: declines are listed; exit 4 only if the rule was requested by name and measured nothing; strict: floor 1. `calibrated: false`. Repair advice is untested here.
 
 ## What the advice rests on
 

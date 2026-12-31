@@ -16,8 +16,9 @@ because `whatWasNotMeasured[].ruleId` can be null. No rule, threshold or finding
 
 Exit codes change in these cases: a rule asked for by name that measured none of its places ends
 with exit 4 (`coverage/requested-rule-not-measured`); `compare --fail-on-new` ends with exit 4 when a
-finding cannot be classified; a document in a folder that is a symlink, and one that names a local
-file percent-encoded, is measured instead of ending with exit 3.
+finding cannot be classified; a document in a folder that is a symlink, one whose name begins
+with two dots, and one that names a local file percent-encoded are measured instead of ending with
+exit 3.
 
 The engine also refuses a snapshot, with exit 3, that has no page, whose records, lines or text runs
 belong to no listed page or block, or that lost its source or SVG texts. The CLI takes no snapshot from

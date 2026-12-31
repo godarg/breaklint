@@ -10,7 +10,7 @@ When the initial fragment contains only the header, the finding also names that 
 first data-row page. Check a local header/first-row keep before addressing later repeated
 headers. This is measured context, not proof of the break cause.
 
-On in the default profile since 0.12.0, at coverage floor 0: declines are listed, never exit 4; strict runs it at floor 1. `calibrated: false`; source membership and PDF controls validate the bounded check, not population accuracy. Repair advice is untested.
+On in the default profile since 0.12.0, at coverage floor 0: declines are listed; exit 4 only if the rule was requested by name and measured nothing; strict runs it at floor 1. `calibrated: false`; source membership and PDF controls validate the bounded check, not population accuracy. Repair advice is untested.
 
 ## Model panel
 

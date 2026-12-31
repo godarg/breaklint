@@ -9,8 +9,8 @@ Without `--config <file>`, breaklint uses the nearest `breaklint.config.json`, s
 working directory upward and stopping at the first directory that contains `.git`, or at the
 filesystem root. The report's `config.file` names the file used (`origin` `cli` or `discovered`,
 path relative to the working directory; a path naming a directory outside it is reduced to the
-file name with `redacted: true`), or is `null`. JavaScript configuration is intentionally
-unsupported because loading it would execute repository code inside the checking process.
+file name with `redacted: true`), or is `null`. JavaScript configuration is unsupported:
+loading it would execute repository code.
 
 ## Checking the environment
 
@@ -77,6 +77,11 @@ CLI rule selection is also explicit. `--only` replaces config-file enablement fo
 set, then `--disable` can remove rules from that set. Empty lists and unknown rule ids are usage
 errors.
 
+A rule you ask for by name must measure something: one in `--only`, one set to `true`, or one your
+options turn on although the profile leaves it off. If the document has places for it and none can
+be measured, the run ends with exit 4, whatever the coverage floor. A rule without a place in the
+document does not count, and options for a rule that runs anyway only tune it.
+
 ## Document time budget
 
 One document has a default acquisition budget of 600000 ms (10 minutes). Set
@@ -95,17 +100,13 @@ says so. Without a usable root `lang`, `auto` falls back to `de-DE`, the default
 the report says so. A language tag such as `en-US`, in the file or as `--locale`, applies to every
 document instead, in any language. Either way, text whose nearest `lang` names another language is
 skipped, not checked in that language. `auto` is case-sensitive; anything that
-is neither `auto` nor a language tag is exit 2. Adding `auto` and making it the default keeps
-Configuration Contract v1: every v1 file stays valid, and the new default shows in
-`config.effective.locale` and therefore in the fingerprint.
+is neither `auto` nor a language tag is exit 2.
 
 ## Rules and options
 
 A rule value is either `true`, `false`, or an options object. `false` disables the rule; any other
-value enables it — `true`, and equally an options object, including an empty one. For the rules that
-run by default this is invisible; for any of the three off-by-default rules it means that
-configuring an option also turns the rule on, and a
-`{"rules": {"layout/half-empty-page": false}}` still turns it off under `strict`. The complete rule
+value enables it — `true`, and equally an options object, including an empty one. So an option also
+turns on a rule that is off by default, and `false` turns it off under `strict`. The complete rule
 and option surface, including types and defaults, is in the generated
 [JSON Schema](../breaklint.schema.json). Runtime validation and that file derive from the same rule
 registry; an option cannot be added to one without appearing in the other.
@@ -120,7 +121,7 @@ for either rule is rejected. Profiles cannot change them either.
 
 For `type/spaced-hyphen` and `type/straight-quotes`, `excludeTags` is a list of HTML tag names such
 as `samp` or `span`. It is not a CSS selector list. Values are lower-cased, deduplicated and sorted
-before use and fingerprinting. The older misleading name `excludeSelectors` is not accepted.
+before use and fingerprinting.
 
 The table checks are `layout/table-header-not-repeated` (enablement only) and
 `layout/table-column-drift` (`maxColumnDriftPx`, default 2 CSS px). The latter accepts a finite
@@ -142,7 +143,7 @@ The canonical document JSON report uses report schema 7 and records:
 
 - `config.contractVersion`, currently 1;
 - the selected profile and its `profileSource`, plus the finding gate and rule enablement;
-- every effective rule option and coverage floor;
+- every effective rule option and coverage floor, and `requested: true` for a rule asked for by name;
 - a source for every effective leaf: `default`, `profile`, `config`, or `cli`;
 - a 64-character SHA-256 `config.fingerprint`;
 - `config.file`: the file read, or `null` (not fingerprinted);
@@ -188,8 +189,7 @@ The following are exit 2 and do not produce a report:
 - a proof-source-A threshold override;
 - a CSS selector supplied where `excludeTags` requires a tag name.
 
-This fail-closed boundary is intentional. Ignoring a misspelled option would let CI report a clean
-run under a configuration the caller did not actually receive.
+A misspelled option that was ignored could pass as a clean run.
 
 ## Schema maintenance
 
@@ -200,4 +200,4 @@ npm run schema:write   # deliberately update it after a contract change
 npm run schema:check   # fail if the checked-in artifact has drifted
 ```
 
-Do not edit the schema by hand. `prepack` runs the drift check before building the package.
+Do not edit the schema by hand.

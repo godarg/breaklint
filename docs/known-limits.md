@@ -1,6 +1,6 @@
 # Known limits
 
-What breaklint 0.12 does not measure or establish. Exit 3 means the checker could not finish; exit 4 that too little was measured.
+What breaklint 0.12 does not measure.
 
 ## Content a clean run can miss
 
@@ -27,11 +27,11 @@ breaklint does not compare the source's text with the PDF. These losses can stil
 ## Environment
 
 - **Input.** Only `.html` and `.htm` paths (exit 2 otherwise); Markdown named `.html`: exit 3.
-- **Paged.js exactly 0.4.3.** The break cause is read from attributes Paged.js writes and does not
-  guarantee. Any other version ends with exit 3.
+- **Paged.js exactly 0.4.3.** Any other version ends with exit 3: the break cause is read from
+  attributes it does not guarantee.
 - **macOS and Linux.** On Windows only `--demo` and the rule and reporter chain work.
-- **Fonts must load.** A declared font that fails to load stops the run. Rendering varies across
-  machines; page images are no baseline.
+- **Declared fonts must load,** or the run stops. Rendering varies across machines; page images are
+  no baseline.
 - **`<img>`.** A failed decode is tolerated only when the HTML declares a positive `width` and
   `height` and the rendered box matches both; otherwise the run stops.
 - **Time and memory.** One document may take 600000 ms by default (`--document-timeout-ms`,
@@ -47,16 +47,15 @@ you do not trust in a container without egress ([SECURITY.md](../SECURITY.md)).
 
 - **Footnotes.** Paged.js footnotes end the run with exit 3.
 - **Margin boxes and fixed elements.** Block, line and page rules do not measure page margin boxes
-  (running headers and footers) or `position: fixed` elements.
+  or `position: fixed` elements.
 - **Multi-column bodies and `display: contents` headings.** A print `column-count` or
   `column-width` on `body`, or a non-empty heading with `display: contents`, ends with exit 3:
   Paged.js can lose content there.
 - **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
   excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older
-  stored snapshot's textless copy too); an in-flow block or ink whose box lies beyond the page
-  edge: exit 4 (`env/content-not-printed`). A legacy Snapshot 5–7 never ends with
-  `env/content-not-printed`: it records no author placement. Lost middles and
-  wrapper parts pass for copies; an image or text-less SVG beside its printed wrapper goes
+  stored snapshot's textless copy too); an in-flow block or ink whose box lies beyond the page edge:
+  exit 4 (`env/content-not-printed`). A legacy Snapshot 5–7 never ends with
+  `env/content-not-printed`. Lost middles and wrapper parts pass for copies; an image or text-less SVG beside its printed wrapper goes
   undetected. Table rows there: exit 3; copied responsive figures: declined. `rtl` pages bind no
   evidence. Content positioned off the page elsewhere or beside a printed in-flow parent, an SVG
   under a positioned ancestor on any side, or content its clipping ancestor cuts off is excluded
@@ -85,20 +84,23 @@ counts against coverage. A `display: none` element that carries `page:` still fo
 
 - **Not rendered means not measured.** Hidden and off-viewport elements, the body of a closed
   `<details>`, content under `content-visibility: hidden`, and elements whose effective opacity is
-  0 are excluded, never reported as fine.
+  0 are excluded.
 - **No clean claim** with non-axis-aligned transforms, masks, clip paths, active animations (other
   than of shadows and box colours), capture drift, a font timeout or a truncated inventory.
 - **Overflow** is measured on HTML boxes; SVG text is judged against its viewport, and clipping
   by an HTML ancestor is still reported.
 - **Small text and touch targets** are measured in CSS pixels; `viewBox` or transform scaling is
   ignored.
-- **Overlap between siblings** is off by default (`geometry.rules.siblingOverlap`).
 - **Source locations** point to a verified build container at best, never a JSX line.
 
 ## Repair comparison
 
-A repair is confirmed only for findings with a stable identity, which producer-bound runs record;
-findings of a plain CLI run compare as `unmatchable`. System or fallback fonts cannot prove a
-repair, and reduced coverage is never a repair.
+Only findings with a stable identity, which producer-bound runs record, can be confirmed as
+repaired. System or fallback fonts cannot prove a repair.
+
+`compare` does not see every way to hide a target. Transparent or background-coloured text, an
+opacity just above 0, `filter: opacity(0)`, a transparent mask, covered content and text cut off in
+a visible frame count as shown. A `clip-path` it cannot compute (a circle, a slanted polygon)
+and an empty box without a frame count as hidden: that repair is not confirmed.
 
 Release records: [maintainers](https://github.com/godarg/breaklint/tree/v0.12.1/maintainers).

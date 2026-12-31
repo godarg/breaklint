@@ -87,8 +87,17 @@ profile sets every floor to 1. The two proof-source-A thresholds are not configu
 turning a structural boundary into a caller preference would invalidate the reason those rules may
 gate by default. The effective floors and their origins appear in the report (schema 3 from 0.2.3,
 schema 4 from 0.5.0, schema 5 from 0.6.0 when the optional `remediation` was added to a finding,
-schema 6 when stated exit reasons replaced the root evaluations copy); stored snapshot fixtures
+schema 6 when stated exit reasons replaced the root evaluations copy, schema 7 after 0.12.1 when
+`layoutSource` replaced `pagedjsVersion`); stored snapshot fixtures
 moved to schema 3 in 0.2.3, when `inkCollected` was added, and to schema 4 in 0.5.0.
+
+**A floor does not answer for a rule the user asked for by name.** Three warning rules run at floor 0,
+so that a table they cannot follow never fails a build, and a ratio of 0 meets that floor. Someone who
+writes `--only layout/table-column-drift` asked a question, though, and exit 0 would answer it with
+"nothing found" where nothing was looked at. Such a rule must measure at least one of its places, or
+the run ends with exit 4 (`coverage/requested-rule-not-measured`). Places that this build cannot
+measure at all count here although they stand outside the coverage base: the user learned nothing
+about them either. A rule without a place in the document is not affected.
 
 ### What coverage is a ratio OF, and the two things it is not
 
