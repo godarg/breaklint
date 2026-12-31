@@ -188,7 +188,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   const documentLocale = resolveDocumentLocale({
     setting: config.locale ?? LOCALE_AUTO,
     htmlLang: input.htmlLang,
-    runLanguages: Array.isArray(snapshot.textRuns) ? snapshot.textRuns.map((run) => run?.lang ?? "") : [],
+    runLanguages: Array.isArray(snapshot.textRuns) ? snapshot.textRuns.map((run) => typeof run?.lang === "string" ? run.lang : "") : [],
   });
   const optionsFor = (rule: Rule): RuleOptions => {
     const options = config.optionsByRule[rule.id] ?? rule.defaultOptions;
@@ -411,7 +411,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
           producerId: null, receiptHash: null,
           diagnostics: ["snapshot did not carry source provenance"],
         },
-        files: source.files ?? [],
+        files: Array.isArray(source.files) ? source.files.filter((file) => !!file && typeof file === "object") : [],
       },
       verdict,
       exitReason: declines.length > 0 && verdict === "insufficient-coverage" ? declines[0]!.reason
@@ -628,7 +628,19 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
   // Optional (Snapshot 9): absent is "not compared" and claims nothing; present, its numbers add up.
   if (snapshot.textComparison !== undefined && textComparisonIssue(snapshot.textComparison) !== null) missing.add("Snapshot.textComparison");
   // A record on a page that is not listed was measured on a page nobody accounts for: the page rules
-  // never see it, and a snapshot that lost its pages passed as clean.
+  // never see it, and a snapshot that lost its pages passed as clean. Lines and text runs name their
+  // page through their block.
+  if (snapshot.pages.length === 0) missing.add("Snapshot.pages");
+  const blockKeys = new Set<unknown>(snapshot.blocks.map((block) => block.nodeKey));
+  // Read before the rules run, for the document's language.
+  if (!Array.isArray(snapshot.textRuns) || !snapshot.textRuns.every(record)) missing.add("Snapshot.textRuns");
+  else for (const run of snapshot.textRuns) {
+    if (!blockKeys.has(run.blockKey)) missing.add("TextRun.blockKey");
+    if (typeof run.lang !== "string") missing.add("TextRun.lang");
+  }
+  // Optional: absent, no original file is known.
+  const files = record(snapshot.source) ? snapshot.source.files as unknown : undefined;
+  if (files !== undefined && (!Array.isArray(files) || !files.every(record))) missing.add("Snapshot.source.files");
   const pageNumbers = new Set<unknown>(snapshot.pages.map((page) => page.pageNumber));
   if (pageNumbers.size !== snapshot.pages.length || ![...pageNumbers].every((n) => Number.isSafeInteger(n) && Number(n) >= 1)) missing.add("PageRecord.pageNumber");
   for (const block of snapshot.blocks ?? []) {
@@ -654,9 +666,11 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
     if (b.outOfFlowAncestor !== undefined && typeof b.outOfFlowAncestor !== "boolean") missing.add("BlockRecord.outOfFlowAncestor");
     if (b.inFlowAnchor !== undefined && b.inFlowAnchor !== null && typeof b.inFlowAnchor !== "string") missing.add("BlockRecord.inFlowAnchor");
     if (b.clipped !== undefined && typeof b.clipped !== "boolean") missing.add("BlockRecord.clipped");
+    if (b.clippedAway !== undefined && typeof b.clippedAway !== "boolean") missing.add("BlockRecord.clippedAway");
   }
   for (const line of snapshot.textLines ?? []) {
     const l = line as unknown as Record<string, unknown>;
+    if (!blockKeys.has(l.blockKey)) missing.add("TextLine.blockKey");
     if (typeof l.ownText !== "boolean") missing.add("TextLine.ownText");
     // Optional (Snapshot 8): absent is in flow; present, a boolean.
     if (l.outOfFlow !== undefined && typeof l.outOfFlow !== "boolean") missing.add("TextLine.outOfFlow");
@@ -673,6 +687,7 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
     if (v.clipScreen !== undefined && v.clipScreen !== null && !box(v.clipScreen)) missing.add("SvgRecord.clipScreen");
     for (const text of Array.isArray(v.texts) ? v.texts : []) {
       if (record(text) && text.inkScreen !== undefined && !box(text.inkScreen)) missing.add("SvgTextTarget.inkScreen");
+      if (record(text) && text.clipped !== undefined && typeof text.clipped !== "boolean") missing.add("SvgTextTarget.clipped");
     }
   }
   // Optional (Snapshot 8): absent is ltr, what every earlier build assumed; present, one of the two.

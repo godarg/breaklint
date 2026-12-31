@@ -461,8 +461,10 @@ describe("the engine honors its explicit snapshot reader contract", () => {
     const find = (test: (snapshot: Snapshot) => boolean) => loadCorpus().find((item) => test(item.snapshot))!.snapshot;
     const plain = find((snapshot) => snapshot.pages.length > 1 && snapshot.blocks.length > 0);
     const drawn = find((snapshot) => snapshot.svg.some((svg) => svg.texts.length > 0));
+    const worded = find((snapshot) => snapshot.textRuns.length > 0);
+    const lined = find((snapshot) => snapshot.textLines.length > 0);
     const judge = (snapshot: Snapshot, extra: Partial<Parameters<typeof runDocument>[0]> = {}) => runDocument({ path: "doc.html", snapshot, infrastructure: [], ...extra }, engine).report;
-    for (const complete of [plain, drawn]) assert.equal(judge(structuredClone(complete)).infrastructure.length, 0, "premise: the complete snapshot is judged");
+    for (const complete of [plain, drawn, worded, lined]) assert.equal(judge(structuredClone(complete)).infrastructure.length, 0, "premise: the complete snapshot is judged");
     const damaged: [field: string, from: Snapshot, damage: (snapshot: any) => void][] = [
       ["BlockRecord.page", plain, (s) => { s.pages = []; }],
       ["BlockRecord.page", plain, (s) => { s.blocks[0].page = 99; }],
@@ -478,6 +480,19 @@ describe("the engine honors its explicit snapshot reader contract", () => {
       ["SvgRecord.texts", drawn, (s) => { s.svg[0].texts = [null]; }],
       ["SvgRecord.texts", drawn, (s) => { delete s.svg[0].texts; }],
       ["BlockRecord.marginCopies", plain, (s) => { s.blocks[0].marginCopies = -1; }],
+      // Text whose block is gone lies on no page either; the type rules judged it, and the run was clean.
+      ["Snapshot.pages", worded, (s) => { s.pages = []; s.blocks = []; s.textLines = []; s.textRuns = []; s.svg = []; }],
+      ["TextRun.blockKey", worded, (s) => { s.pages = []; s.blocks = []; s.svg = []; }],
+      ["TextRun.blockKey", worded, (s) => { s.textRuns[0].blockKey = "bl:gone:0"; }],
+      ["TextLine.blockKey", lined, (s) => { s.textLines[0].blockKey = "bl:gone:0"; }],
+      ["TextLine.blockKey", lined, (s) => { delete s.textLines[0].blockKey; }],
+      ["Snapshot.textRuns", worded, (s) => { s.textRuns = [null]; }],
+      ["Snapshot.textRuns", worded, (s) => { s.textRuns = {}; }],
+      ["TextRun.lang", worded, (s) => { s.textRuns[0].lang = 4; }],
+      ["Snapshot.source.files", plain, (s) => { s.source.files = [null]; }],
+      ["Snapshot.source.files", plain, (s) => { s.source.files = {}; }],
+      ["BlockRecord.clippedAway", plain, (s) => { s.blocks[0].clippedAway = "yes"; }],
+      ["SvgTextTarget.clipped", drawn, (s) => { s.svg.find((svg: any) => svg.texts.length > 0).texts[0].clipped = 1; }],
     ];
     for (const [index, [field, from, damage]] of damaged.entries()) {
       for (const extra of [{}, { sourceIdentity: { bySid: {}, inventory: { complete: true, omittedCount: 0, reason: null } } }]) {

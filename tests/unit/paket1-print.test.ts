@@ -127,6 +127,8 @@ describe("Paket 1: tables with simple regular colspan rows", () => {
       ...block, tag: "table", sid: "s-table", nodeKey: `t${n}`, page: n,
       authorId: "grid", blockSignature: "Group Name Value Section Alpha 1", fragmentIndex: n - 1, fragmentCount: 2,
     }));
+    // The lines and text of the block these two replace.
+    snapshot.textLines = []; snapshot.textRuns = [];
     const hGroup = {
       sid: "head-group",
       cells: [{ sid: "hg-0", tag: "th", text: "Group", box: { x: 48, y: 48, width: 360, height: 24 }, visible: true, colSpan: 2, rowSpan: 1 }],
