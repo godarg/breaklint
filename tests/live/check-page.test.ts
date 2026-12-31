@@ -942,4 +942,29 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
       assert.ok(report.evaluations.some((e) => e.ruleId === "web/content-clipped" && e.target.selector === target && (e.predicate.violated === true || e.reason === "evidence/target-clipped-outside")), `${name}: ${JSON.stringify(outcome(report))}`);
     }
   });
+
+  it("does not measure text turned by an individual transform property", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    for (const css of ["rotate:20deg", "rotate:x 20deg", "scale:-1 1", "scale:1 1 2", "translate:-1px -2px 3px", "offset-path:path('M0 0L100 100')"]) {
+      const { report } = await inspect(`<div style="${css}"><p id="text" style="margin:40px">text</p></div>`, "individual-transform");
+      assert.deepEqual(outcome(report), { exit: 4, findings: [], reasons: { "#text": "evidence/transform-unsupported" } }, css);
+    }
+    // What keeps the box upright is measured, and its defects are found.
+    for (const css of ["rotate:0deg", "scale:.5 2", "scale:50%", "translate:calc(5px - (50% + 1px)) 5px"]) {
+      const { report } = await inspect(`<div style="${css}"><p id="text">text</p></div>`, "individual-transform-upright");
+      assert.deepEqual(outcome(report), { exit: 0, findings: [], reasons: {} }, css);
+    }
+    const cut = await inspect('<div style="scale:.5"><div style="width:100px;overflow:hidden"><p id="text" style="width:300px">wider than its box</p></div></div>', "individual-transform-cut");
+    assert.ok(cut.report.findings.some((f) => f.ruleId === "web/content-clipped" && f.target.selector === "#text"), JSON.stringify(outcome(cut.report)));
+
+    // A turn between the samples is drift, also where the box and the reason stay as they were.
+    const page = await open('<p id="text" style="margin:0;width:100px;height:100px;rotate:90deg">text</p>');
+    try {
+      const { report } = await checkPage(hostPage(page, 640, async (p) => { await p.evaluate(() => { document.getElementById("text")!.style.rotate = "180deg"; }); }), {
+        trust: "host-controlled-page", networkPolicy: "host-owned", scenario: "individual-transform-drift", output: { dir: output, screenshot: "viewport" },
+      });
+      assert.equal(report.exitCode, 4);
+      assert.equal(report.capture.drifted, true, JSON.stringify(report.infrastructure));
+    } finally { await page.close(); }
+  });
 });

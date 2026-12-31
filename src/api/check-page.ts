@@ -212,7 +212,14 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       return sp.length === 2 ? parseAlphaToken(sp[1]!) : 1;
     };
     const svgPaintAlpha = (paint: string, opacity: string): number | null => { if (paint.trim() === "none") return 0; const paintAlpha = alpha(paint); const componentOpacity = Number(opacity); return paintAlpha === null || !Number.isFinite(componentOpacity) || componentOpacity < 0 || componentOpacity > 1 ? null : paintAlpha * componentOpacity; };
-    const transform = (style: CSSStyleDeclaration): string | null => { const v = style.transform; if (v === "none") return null; const match = v.match(/^matrix\(([^)]+)\)$/u); if (!match) return "unsupported-transform"; const n = match[1]!.split(",").map(Number); return n.length === 6 && Number.isFinite(n[0]) && Number.isFinite(n[3]) && n[0]! > 0 && n[3]! > 0 && n[1] === 0 && n[2] === 0 ? null : "unsupported-transform"; };
+    // rotate, scale and translate are properties of their own and leave `transform` at none; a motion
+    // path turns its element too. Upright boxes stay measured: no turn, a positive scale, no depth.
+    const individualTransform = (style: CSSStyleDeclaration): boolean => {
+      const outer = (name: string): string[] => { let text = style.getPropertyValue(name); for (let prev = ""; prev !== text;) { prev = text; text = text.replace(/\([^()]*\)/gu, "()"); } return text === "none" || text === "" ? [] : text.trim().split(/\s+/u); };
+      const turn = outer("rotate").at(-1), scale = outer("scale").map(Number), depth = outer("translate")[2];
+      return (turn !== undefined && Number.parseFloat(turn) !== 0) || scale.some((n, axis) => !(n > 0) || (axis === 2 && n !== 1)) || (depth !== undefined && Number.parseFloat(depth) !== 0) || !["", "none"].includes(style.getPropertyValue("offset-path"));
+    };
+    const transform = (style: CSSStyleDeclaration): string | null => { if (individualTransform(style)) return "unsupported-transform"; const v = style.transform; if (v === "none") return null; const match = v.match(/^matrix\(([^)]+)\)$/u); if (!match) return "unsupported-transform"; const n = match[1]!.split(",").map(Number); return n.length === 6 && Number.isFinite(n[0]) && Number.isFinite(n[3]) && n[0]! > 0 && n[3]! > 0 && n[1] === 0 && n[2] === 0 ? null : "unsupported-transform"; };
     const matchCount = (selectors: string[]): number[] => selectors.map((s) => { try { return document.querySelectorAll(s).length; } catch { return -1; } });
     const allowedCounts = matchCount(options.allowed), overlayCounts = matchCount(options.overlays);
     const isMatch = (node: Element, selectors: string[]): boolean => selectors.some((s) => { try { return node.matches(s) || !!node.closest(s); } catch { return false; } });
@@ -227,7 +234,7 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       ? new DOMRect(0, 0, Math.max(window.innerWidth, document.documentElement.scrollWidth), Math.max(window.innerHeight, document.documentElement.scrollHeight))
       : new DOMRect(0, 0, window.innerWidth, window.innerHeight);
 
-    const paintValues = (style: CSSStyleDeclaration): string[] => [style.color, style.getPropertyValue("-webkit-text-fill-color"), style.backgroundColor, style.fill, style.getPropertyValue("fill-opacity"), style.stroke, style.getPropertyValue("stroke-opacity"), style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.fontStretch, style.fontKerning, style.lineHeight, style.letterSpacing, style.wordSpacing, style.opacity, style.filter, style.backdropFilter, style.maskImage, style.webkitMaskImage, style.clipPath, style.clip, style.transform];
+    const paintValues = (style: CSSStyleDeclaration): string[] => [style.color, style.getPropertyValue("-webkit-text-fill-color"), style.backgroundColor, style.fill, style.getPropertyValue("fill-opacity"), style.stroke, style.getPropertyValue("stroke-opacity"), style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.fontStretch, style.fontKerning, style.lineHeight, style.letterSpacing, style.wordSpacing, style.opacity, style.filter, style.backdropFilter, style.maskImage, style.webkitMaskImage, style.clipPath, style.clip, style.transform, ...["rotate", "scale", "translate", "offset-path"].map((name) => style.getPropertyValue(name))];
     let signatureTextBytes = 0; let signatureTextComplete = true; let ancestorSignatureComplete = true;
     const nodes = [...document.querySelectorAll("*")]; const capped = nodes.length > options.maxTargets; const selected = nodes.slice(0, options.maxTargets);
 
