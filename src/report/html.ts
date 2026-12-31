@@ -228,6 +228,8 @@ const COVERAGE_COLUMNS = `<tr>
 function renderCoverageRow(row: HtmlCoverageRow): string {
   const ratio = row.ratio === "Not applicable"
     ? `<abbr title="Not applicable: no candidates">n/a</abbr>`
+    : row.requestedOnly && row.candidates === 0
+    ? `<abbr title="${esc(row.ratio.charAt(0).toUpperCase() + row.ratio.slice(1))}">n/a</abbr>`
     : esc(row.ratio);
   const resultLabel = row.requestedOnly ? "Requested, not measured" : !row.ok ? "Below floor" : row.candidates === 0 ? "No candidates" : "Coverage met";
   return `<tr id="${esc(row.id)}"${row.ok ? "" : ` class="short"`}>

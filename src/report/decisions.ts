@@ -30,6 +30,11 @@ export function coverageRequirement(row: RuleCoverage, floor: string): string {
   return requestedButUnmeasured(row) ? "requested by name, so at least one place must be measured" : `required floor ${floor}`;
 }
 
+/** In place of a ratio, for a rule asked for by name whose places all need a measurement this build cannot take. */
+export function unmeasurablePlaces(row: RuleCoverage): string {
+  return `this build cannot measure these places (${coverageAccounting([row]).toolUnavailable})`;
+}
+
 export const COVERAGE_COUNT_NOTICE = "Counts are rule-candidate evaluations, not unique document objects. Document-level diagnostics are listed separately.";
 
 export type DeclineBaseCategory =

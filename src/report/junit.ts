@@ -73,7 +73,7 @@ export function renderJunit(report: Report): string {
       // this format that carries that difference, so it is used rather than omitted.
       if (!c.ok || (c.measured === 0 && c.candidates > 0)) {
         out.push(
-          `      <skipped message="${requestedButUnmeasured(c) ? "requested by name, but no place could be measured" : `coverage ${c.coverage ?? 0} below floor ${c.floor}`}; ` +
+          `      <skipped message="${requestedButUnmeasured(c) ? "requested by name, but no place could be measured" : c.ok ? `no candidate measured; floor ${c.floor} is met` : `coverage ${c.coverage ?? 0} below floor ${c.floor}`}; ` +
             `${c.notMeasuredCount} candidate(s) not measured"/>`,
         );
       }

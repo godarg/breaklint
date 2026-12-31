@@ -4,7 +4,7 @@ import type { RunVerdict, Severity } from "../core/enums.ts";
 import { mandatoryFacts } from "./mandatory.ts";
 import { infraLines } from "./infra.ts";
 import { VALIDATION_RULES_BY_ID } from "../rules/index.ts";
-import { COVERAGE_COUNT_NOTICE, coverageAccounting, coverageAccountingText, coverageRequirement } from "./decisions.ts";
+import { COVERAGE_COUNT_NOTICE, coverageAccounting, coverageAccountingText, coverageRequirement, unmeasurablePlaces } from "./decisions.ts";
 
 /** The two rules whose severity is `error`: disabling one removes the only default gate this tool has. */
 const GATING_RULE_IDS = new Set(["svg/text-overflows-viewport", "layout/unbreakable-block-too-tall"]);
@@ -128,7 +128,7 @@ const STATUS: Record<RunVerdict, Omit<HtmlStatus, "key">> = {
   "insufficient-coverage": {
     marker: "INCOMPLETE",
     title: "Not enough was measured",
-    sentence: "This is not a clean run. At least one rule did not meet its required coverage floor.",
+    sentence: "This is not a clean run. Too little was measured to say that nothing is wrong. The cause is named below.",
     gate: "Build fails (exit 4).",
     partial: true,
   },
@@ -245,7 +245,7 @@ function coverageRow(
     candidates: coverage.candidates,
     measured: coverage.measured,
     notMeasured: coverageAccounting([coverage]).applicableUnmeasured,
-    ratio: coverage.coverage === null ? "Not applicable" : `${formatNumber(coverage.coverage * 100)}%`,
+    ratio: requestedButUnmeasured(coverage) && coverage.coverage === null ? unmeasurablePlaces(coverage) : coverage.coverage === null ? "Not applicable" : `${formatNumber(coverage.coverage * 100)}%`,
     floor: `${formatNumber(coverage.floor * 100)}%`,
     requirement: coverageRequirement(coverage, `${formatNumber(coverage.floor * 100)}%`),
     requestedOnly: requestedButUnmeasured(coverage),

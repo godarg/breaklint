@@ -15,7 +15,8 @@ import { computeExitReasons } from "../../src/core/exit-reasons.ts";
 import type { DocumentReport, ExitReason, Report, Snapshot } from "../../src/core/types.ts";
 import { OUTPUT_FORMATS } from "../../src/core/enums.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
-import { cli } from "../fixtures/exit-reason-reports.ts";
+import { formatReport } from "../../src/index.ts";
+import { cli, demoReport } from "../fixtures/exit-reason-reports.ts";
 
 const DRIFT = "layout/table-column-drift";
 const OFF = "layout/half-empty-page";
@@ -155,7 +156,28 @@ describe("the same through the command line", () => {
       assert.equal(code, 4, format);
       assert.match(stdout, /requested/u, format);
       // The floor of this rule is 0 and 0 is not below it.
-      assert.doesNotMatch(stdout, /below floor 0|required floor 0%|below the configured floor|Below (?:required )?floor/u, format);
+      assert.doesNotMatch(stdout, /below floor 0|required floor 0%|below the configured floor|Below (?:required )?floor|required coverage floor/u, format);
     }
+  });
+
+  it("places this build cannot measure are not called inapplicable", () => {
+    const base = demoReport();
+    const { report: document } = judge(corpus("table-column-drift-trigger"), { cli: { only: [EMPTY_BOX] } });
+    const report = { ...base, documents: [document], findings: [], runVerdict: "insufficient-coverage", exitCode: 4,
+      summary: { ...base.summary, exitReasons: computeExitReasons({ inputsFound: 1, failOn: "never", documents: [document] }) } } as Report;
+    const text = formatReport(report, "console");
+    assert.match(text, /was requested, 2 places apply/u, "premise");
+    assert.match(text, /coverage: this build cannot measure these places \(2\)/u);
+    assert.doesNotMatch(text, /coverage not applicable/u);
+    const html = formatReport(report, "html");
+    assert.match(html, /<abbr title="This build cannot measure these places \(2\)">n\/a<\/abbr>/u);
+    assert.match(html, /this build cannot measure these places \(2\)/u);
+    assert.doesNotMatch(html, /Not applicable: no candidates/u);
+  });
+
+  it("JUnit says of a rule that met its floor without a measurement that it did, not that it fell below it", () => {
+    const { stdout } = cli(["--demo", "--format", "junit"]);
+    assert.match(stdout, /<skipped message="no candidate measured; floor 0 is met; 1 candidate\(s\) not measured"\/>/u);
+    assert.doesNotMatch(stdout, /below floor 0/u);
   });
 });
