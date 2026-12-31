@@ -11,8 +11,24 @@ stamp is Snapshot 9 (readers accept Snapshot 5, 6, 7, 8 and 9). Both name the pa
 `layoutSource` (`engine`, `version`) in place of `pagedjsVersion`; Paged.js is the only engine. Five
 document-level reasons can end a run with exit 4 on their own (`DOCUMENT_DECLINE_ENV_IDS`), of which
 only `env/content-not-printed` has a producer so far. The optional fields of both formats that have
-no writer yet are listed in `src/core/enums.ts` at the two stamps. No rule, threshold, fingerprint
-or exit code changes.
+no writer yet are listed in `src/core/enums.ts` at the two stamps. The context pack is schema 3,
+because `whatWasNotMeasured[].ruleId` can be null. No rule, threshold or finding fingerprint changes.
+
+Exit codes change in these cases: a rule asked for by name that measured none of its places ends
+with exit 4 (`coverage/requested-rule-not-measured`); `compare --fail-on-new` ends with exit 4 when a
+finding cannot be classified; a document in a folder that is a symlink, and one that names a local
+file percent-encoded, is measured instead of ending with exit 3.
+
+The engine also refuses a snapshot, with exit 3, that has no page, whose records, lines or text runs
+belong to no listed page or block, or that lost its source or SVG texts. The CLI takes no snapshot from
+its user, so this concerns the demo and the test corpus.
+
+`src/pdf/` reads PDFs in a child process with limits of time, memory and size. Nothing in the
+product calls it yet, so `SECURITY.md` does not describe it.
+
+`tests/tools/corpus-measure.mjs` runs the CLI over a frozen corpus outside this repository and counts
+finished documents. A holdout can be used once per package; the ledger beside the corpora records
+every use. It guards against mistakes, not against someone who edits the ledger.
 
 ## Version 0.12.1: data safety and corrected advice
 
@@ -58,8 +74,8 @@ measurement stamp moved Snapshot 7 → 8, which adds per-fragment
 paint facts (`BlockRecord.paint`) and, as optional additive fields, who placed a record where it
 lies (positioned ancestors, author clipping, the in-flow anchor of a positioned block, the page's
 direction); a stored snapshot without paint facts declines `layout/empty-box-fragment` as
-`env/block-paint-unavailable`, outside the coverage base. Screen 2,
-context pack 2, comparison 1 and Configuration Contract 1 are unchanged.
+`env/block-paint-unavailable`, outside the coverage base.
+0.12.0 stays at Screen 2, context pack 2, comparison 1 and Configuration Contract 1.
 
 Model panel (`MODEL_PANEL` in `src/rules/model-panel.ts`, dated 2026-12-20): a blind panel of three
 models from three vendors — `gpt-6.2-sol` (OpenAI), `gemini-helium-high` (Google) and Claude Opus

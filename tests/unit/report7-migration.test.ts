@@ -66,6 +66,9 @@ describe("Report 7", () => {
       }
       assert.match(cli(["render", REPORT_6, "--format", "console"]).stdout, /breaklint 0\.12\.1 · no browser · layout: Paged\.js 0\.4\.3\n/u);
       assert.equal(cli(["context", REPORT_6, "--out", join(dir, "context.json")]).code, 0);
+      const pack = JSON.parse(readFileSync(join(dir, "context.json"), "utf8")) as { schemaVersion: number; canonicalReport: { schemaVersion: number }; findings: unknown[] };
+      assert.deepEqual([pack.schemaVersion, pack.canonicalReport.schemaVersion], [3, 6], "the pack has its own stamp, whatever report it projects");
+      assert.ok(pack.findings.length > 0, "the stored report is projected, not marked as unreadable");
       assert.equal(cli(["bundle", REPORT_6, "--out-dir", join(dir, "bundle")]).code, 0);
       const current = join(dir, "current.json");
       writeFileSync(current, cli(["--demo", "--format", "json"]).stdout);

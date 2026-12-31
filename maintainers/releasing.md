@@ -30,7 +30,10 @@ Work after 0.12.1 (not released) moves the document report Report 6 → 7 and th
 Snapshot 8 → 9: `layoutSource` replaces `pagedjsVersion`, and both gain optional fields. Readers
 accept Report 4, 5, 6 and 7. Readers accept Snapshot 5, 6, 7, 8 and 9. Each stamp moves once for the
 whole of the next version; `tests/unit/report7-migration.test.ts` is its one migration test, and
-later changes add cases to it.
+later changes add cases to it. The agent context pack 2 → 3 moves too: `whatWasNotMeasured[].ruleId`
+is null for a decline of the whole document. It was a string in every pack since 0.6.0, and a stamp
+moves when the structure of its own artifact changes, however small the change. The HTML report's
+sentence for an incomplete run is new, so the delegated sight review has to be repeated.
 
 Version 0.12.1 is a patch release: no schema, rule, threshold or fingerprint changes. An `--out`
 that would destroy a file the run depends on, and an Action `output-dir` holding files without the

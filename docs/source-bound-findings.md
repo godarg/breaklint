@@ -9,13 +9,13 @@ are deliberately not exported. Document renderer peers remain optional for scree
 | Contract | Version | Boundary |
 |---|---:|---|
 | Document report | 7 | Findings, per-document positive/declined evaluations, stated exit reasons, artifact/source/evidence identity; `environment.layoutSource` (`engine`, `version`) says what laid the document out; readers accept 4, 5, 6 and 7 |
-| Measured snapshot | 9 | `meta.layoutSource`; per-fragment paint facts (`BlockRecord.paint`: decoration, ink elements; optional `BlockRecord.painted`: whether the browser paints the element itself, opacity included), optional placement facts (page direction; out-of-flow and author-clipped lines, blocks and SVGs) and marks unprinted text runs `excluded` (`excludeReason` `not-rendered:<tag>` or `not-rendered:not-printed`), after table rows/cells, printed fragments and flow witnesses. Readers accept Snapshot 5, 6, 7, 8 and 9; missing inventories decline the enabled checks. Figure inventories can include legacy named anchors and authored caption order for cell-bound table bodies. |
+| Measured snapshot | 9 | `meta.layoutSource`; per-fragment paint facts (`BlockRecord.paint`: decoration, ink elements; optional `BlockRecord.painted`: whether the browser paints the element itself, opacity included), optional placement facts (page direction; out-of-flow and author-clipped lines, blocks and SVGs; `BlockRecord.clippedAway`: the element's own `clip`, `clip-path` or `content-visibility` leaves nothing to see; `SvgTextTarget.clipped`: an element around the SVG cuts part of the text) and marks unprinted text runs `excluded` (`excludeReason` `not-rendered:<tag>` or `not-rendered:not-printed`), after table rows/cells, printed fragments and flow witnesses. Readers accept Snapshot 5, 6, 7, 8 and 9; missing inventories decline the enabled checks. Figure inventories can include legacy named anchors and authored caption order for cell-bound table bodies. |
 | Configuration | 1 | Existing generated `breaklint/config.schema.json` |
 | Producer record | `studio-producer-record-v1` | Host-launched producer, FD 3, captured bytes |
 | Declared source manifest | 1 | Matching-byte declaration; never producer authority |
 | Screen report | 2 | `profileKind: "screen"`, route/viewport/scenario geometry; readers accept Screen 1 and 2 |
 | Screen options | 1 | Closed runtime validation and exported `SCREEN_OPTIONS_SCHEMA` |
-| AI context pack | 2 | Bounded projection of one canonical report |
+| AI context pack | 3 | Bounded projection of one canonical report. `whatWasNotMeasured` also lists declines of the whole document, such as content that printed on no page; their `ruleId`, `candidateCount` and `floor` are `null` |
 | Report comparison | 1 | Explicit continuity decisions between two reports |
 
 A program that reads `environment.pagedjsVersion` of older reports reads

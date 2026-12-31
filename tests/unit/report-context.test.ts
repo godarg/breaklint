@@ -377,7 +377,9 @@ describe("bounded public report views", () => {
 
   it("states the schema stamp it actually emits", () => {
     assert.equal(createContextPack(clone()).schemaVersion, CONTEXT_SCHEMA_VERSION);
-    assert.equal(CONTEXT_SCHEMA_VERSION, 2, "the pack gained required keys; a consumer needs a stamp to tell the shapes apart");
+    // 2 added whatWasNotMeasured and three card keys. 3 lets whatWasNotMeasured[].ruleId be null: a reader
+    // of 2 may use it as a string, so the stamp tells it that it may not.
+    assert.equal(CONTEXT_SCHEMA_VERSION, 3, "the pack's structure changed; a consumer needs a stamp to tell the shapes apart");
   });
 
   it("distinguishes 'nothing was left unmeasured' from 'this input cannot say'", () => {

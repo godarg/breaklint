@@ -15,9 +15,11 @@ import { isLayoutSource } from "../core/layout-source.ts";
  * Context-pack schema. 2 adds the required `whatWasNotMeasured` key and the `fingerprint`,
  * `source` and `remediation` keys on a finding card. A consumer that keys on the stamp can tell
  * the two shapes apart; without the bump it could not, and that is the failure this project has
- * paid for before (see maintainers/burden-of-proof.md on the schema-3 move).
+ * paid for before (see maintainers/burden-of-proof.md on the schema-3 move). 3 lets
+ * `whatWasNotMeasured[].ruleId` be null, for a decline of the whole document; in 2, released since
+ * 0.6.0, it is always a string. Nothing here reads a pack, so there is no list of readable stamps.
  */
-export const CONTEXT_SCHEMA_VERSION = 2;
+export const CONTEXT_SCHEMA_VERSION = 3;
 
 /** The bounds `createContextPack()` clamps its options to; the CLI names them when it applies them. */
 export const CONTEXT_MAX_FINDINGS = 100;
