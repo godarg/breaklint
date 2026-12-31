@@ -82,7 +82,7 @@ function infraHint(event: InfraEvent): string {
 
 const DECLINE_HINTS: Readonly<Record<DocumentDeclineEnvId, string>> = {
   "env/content-not-printed": "content was left beside or clipped at a page edge; let it break across pages or fit the page width, then rerun",
-  "env/image-not-loaded": "an image named in CSS or SVG is missing; correct its path, or pass --root for a website with absolute paths",
+  "env/image-not-loaded": "correct the path of the image, name it in the HTML or a stylesheet if only a script does, or pass --root for a website with absolute paths",
   "env/canvas-content-lost": "Paged.js does not keep canvas drawings; insert the drawing as an image or SVG before printing",
   "env/local-data-blocked": "the document loads a local file that breaklint does not serve; write the data into the document, or leave the request out when printing",
   "env/text-comparison-unavailable": "too little of the text could be compared with the PDF, so missing text could go unnoticed; read documents[].notMeasured for the cause",
@@ -91,7 +91,7 @@ const DECLINE_HINTS: Readonly<Record<DocumentDeclineEnvId, string>> = {
 /** For a row that brings no detail of its own. */
 const DECLINE_DETAILS: Readonly<Record<DocumentDeclineEnvId, string>> = {
   "env/content-not-printed": "content of the document printed on no page",
-  "env/image-not-loaded": "an image named in CSS or SVG did not load",
+  "env/image-not-loaded": "an image of the document did not load",
   "env/canvas-content-lost": "a canvas drawing is not in the PDF",
   "env/local-data-blocked": "a local file the document asked for was not served",
   "env/text-comparison-unavailable": "too little of the document's text was compared with the PDF",

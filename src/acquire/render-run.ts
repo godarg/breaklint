@@ -549,6 +549,10 @@ function cssReferences(text: string): string[] {
     const value = match[1] ?? match[2] ?? match[3];
     if (value) refs.push(value);
   }
+  // image-set("x.png" 1x, url(y.png) 2x type("image/png")): a quoted name there needs no url().
+  for (const [, set] of text.matchAll(/image-set\(((?:[^()]|\([^()]*\))*)\)/giu)) {
+    for (const match of set!.replace(/\([^()]*\)/gu, "").matchAll(/"([^"]+)"|'([^']+)'/gu)) refs.push(match[1] ?? match[2]!);
+  }
   return refs;
 }
 
@@ -571,31 +575,40 @@ function srcsetNames(value: string): string[] {
 type HtmlResourceReference = {
   raw: string;
   requiredStylesheet: boolean;
+  /**
+   * "drawn": an image here is drawn by something other than an `<img>`, whose own barrier does not
+   * see it. "data": preloaded for a script, which then sends no request of its own.
+   */
+  use: "drawn" | "data" | null;
 };
 
 function htmlResourceReferences(html: string, document: ParsedNode = parse(html)): HtmlResourceReference[] {
   const references: HtmlResourceReference[] = [];
-  const add = (raw: string, requiredStylesheet = false): void => {
-    references.push({ raw, requiredStylesheet });
+  const add = (raw: string, use: HtmlResourceReference["use"], requiredStylesheet = false): void => {
+    references.push({ raw, requiredStylesheet, use });
   };
   const walk = (node: ParsedNode): void => {
     if (parsedElement(node)) {
       const tag = node.tagName.toLowerCase();
       const attrs = Object.fromEntries(node.attrs.map((attr) => [attr.name.toLowerCase(), attr.value]));
       const linkRel = new Set((attrs.rel ?? "").toLowerCase().split(/\s+/u));
+      // A `<link rel="preload">` asks for an image and does not draw it.
+      const use = ["img", "source", "link"].includes(tag)
+        ? (tag === "link" && attrs.as?.toLowerCase() === "fetch" ? "data" : null)
+        : "drawn";
       const hrefIsResource = tag === "link" && ["stylesheet", "preload", "modulepreload", "icon", "manifest"].some((rel) => linkRel.has(rel));
-      if (attrs.href && (hrefIsResource || tag === "image" || tag === "use")) {
-        add(attrs.href, tag === "link" && linkRel.has("stylesheet"));
+      if (attrs.href && (hrefIsResource || tag === "image" || tag === "feimage" || tag === "use")) {
+        add(attrs.href, use, tag === "link" && linkRel.has("stylesheet"));
       }
-      for (const attribute of ["src", "poster", "data"]) if (attrs[attribute]) add(attrs[attribute]!);
+      for (const attribute of ["src", "poster", "data"]) if (attrs[attribute]) add(attrs[attribute]!, use);
       if (attrs.srcset) {
         for (const candidate of attrs.srcset.split(",")) {
           const reference = candidate.trim().split(/\s+/u)[0];
-          if (reference) add(reference);
+          if (reference) add(reference, use);
         }
       }
-      if (attrs.style) for (const raw of cssReferences(attrs.style)) add(raw);
-      if (tag === "style") for (const raw of cssReferences(parsedText(node))) add(raw);
+      if (attrs.style) for (const raw of cssReferences(attrs.style)) add(raw, "drawn");
+      if (tag === "style") for (const raw of cssReferences(parsedText(node))) add(raw, "drawn");
     }
     for (const child of (node as { childNodes?: ParsedNode[] }).childNodes ?? []) walk(child);
   };
@@ -641,6 +654,8 @@ interface LocalAssetDiscovery {
    * set only says that another root may be meant.
    */
   absentRoutes: Set<string>;
+  /** Routes by the use a reference states, present or not. */
+  usedRoutes: { drawn: Set<string>; data: Set<string> };
 }
 
 /** Behind a refusal that another root would resolve. */
@@ -737,6 +752,7 @@ function discoverLocalAssetClosure(
   const root = siteRoot ?? folder;
   const assets = new Map<string, CapturedAsset>();
   const absentRoutes = new Set<string>();
+  const usedRoutes = { drawn: new Set<string>(), data: new Set<string>() };
   const visitedCss = new Set<string>();
   const sized = new Set<string>();
   let totalBytes = 0;
@@ -750,6 +766,7 @@ function discoverLocalAssetClosure(
     const resolved = resolveLocalReference(root, raw, from);
     // The browser's own reading: `../x.png` in the root folder is `/x.png` to it.
     const route = virtualHttpRoute(routeOf(root, from), raw);
+    if (route !== null && reference.use) usedRoutes[reference.use].add(route);
     if (!resolved) {
       if (requiredStylesheet && localReference(raw.trim().split(/[?#]/u, 1)[0] ?? "")) {
         throw new Error(`required local resource is absent or outside the document root: ${raw}${siteRoot === undefined ? `. ${ROOT_HINT}` : ""}`);
@@ -796,7 +813,7 @@ function discoverLocalAssetClosure(
     const css = captured.text;
     if (css === null) return;
     if (onReference) for (const raw of cssNames(css)) report(raw, resolved.real);
-    for (const raw of cssReferences(css)) add({ raw, requiredStylesheet: false }, resolved.real);
+    for (const raw of cssReferences(css)) add({ raw, requiredStylesheet: false, use: "drawn" }, resolved.real);
   };
   // `folder` is canonical (macOS commonly exposes both /var and /private/var), and so is a site
   // root, so an alias does not look like an escape, while asset components themselves remain
@@ -812,7 +829,7 @@ function discoverLocalAssetClosure(
     }
   }
   for (const reference of references) add(reference, documentBase);
-  return { assets, absentRoutes };
+  return { assets, absentRoutes, usedRoutes };
 }
 
 export function discoverLocalAssets(html: string, file: string, maxBytes = MAX_RESOURCE_BYTES): Map<string, CapturedAsset> {
@@ -2423,6 +2440,50 @@ function isFile(path: string): boolean {
   try { return statSync(path).isFile(); } catch { return false; }
 }
 
+/** The route of an `<img>` as the server records it, or null for an address elsewhere. */
+function localImageRoute(uri: string, origin: string): string | null {
+  try {
+    const url = new URL(uri);
+    return url.origin === origin ? localRoute(url.pathname) : null;
+  } catch { return null; }
+}
+
+/**
+ * Images that did not load and local data that was refused: the page was measured, and part of what
+ * the author meant to print is not in it. A decline each, never a finding, because the run cannot
+ * say what the page would have shown.
+ */
+function localDeclines(input: {
+  failed: readonly ResourceRecord[];
+  routeOf(resource: ResourceRecord): string | undefined;
+  rolesOf(route: string): ReadonlySet<string>;
+  detail(resource: ResourceRecord): string;
+  /** Routes of `<img>` elements of a fixed size, already stated as `image-content-unavailable`. */
+  reportedImages: ReadonlySet<string | null>;
+  usedRoutes: LocalAssetDiscovery["usedRoutes"];
+}): NotMeasured[] {
+  const images = new Map<string, ResourceRecord>();
+  const data = new Map<string, ResourceRecord>();
+  for (const resource of input.failed) {
+    const route = input.routeOf(resource);
+    if (route === undefined) continue;
+    const roles = input.rolesOf(route);
+    // The same file can also be a background, which keeps no space free for it.
+    if (roles.has("image") && (!input.reportedImages.has(route) || input.usedRoutes.drawn.has(route))) images.set(route, resource);
+    // A stylesheet has ended the run already, and Paged.js asks for it a second time with fetch().
+    if (roles.has("stylesheet")) continue;
+    // "document": the source of an `<iframe>`; the document's own route is never recorded.
+    if (["fetch", "xhr", "eventsource", "document"].some((role) => roles.has(role)) || input.usedRoutes.data.has(route)) data.set(route, resource);
+  }
+  const row = (reason: "env/image-not-loaded" | "env/local-data-blocked", found: Map<string, ResourceRecord>): NotMeasured[] => {
+    if (found.size === 0) return [];
+    const more = found.size > 4 ? ` and ${found.size - 4} more` : "";
+    return [{ scope: "document", ruleId: null, reason, target: null, count: found.size,
+      detail: `${[...found.values()].slice(0, 4).map(input.detail).join(", ")}${more}` }];
+  };
+  return [...row("env/image-not-loaded", images), ...row("env/local-data-blocked", data)];
+}
+
 async function acquireOne(path: string, ordinal: number, context: AcquireContext, signal: AbortSignal, captured?: CapturedRenderInput): Promise<DocumentInput> {
   const infrastructure: InfraEvent[] = [];
   let original: string;
@@ -2443,6 +2504,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
   }
   let assets: Map<string, CapturedAsset>;
   let absentRoutes = new Set<string>();
+  let usedRoutes: LocalAssetDiscovery["usedRoutes"] = { drawn: new Set(), data: new Set() };
   const siteRoot = captured ? undefined : context.options.documentRoot;
   try {
     if (captured) {
@@ -2453,7 +2515,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       }]));
     } else {
       const discovery = discoverLocalAssetClosure(original, file, MAX_RESOURCE_BYTES, (named) => context.localResources.add(named), siteRoot);
-      ({ assets, absentRoutes } = discovery);
+      ({ assets, absentRoutes, usedRoutes } = discovery);
     }
   } catch (error) {
     if (error instanceof ResourceLimitError) {
@@ -2524,6 +2586,8 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
   const observedNetworks: NetworkTracker[] = [];
   const observeNetwork = (network: NetworkTracker): void => { observedNetworks.push(network); };
   let acquisition: DocumentInput["acquisition"];
+  /** Local files the document asked for and did not get; stated on every way out from here on. */
+  let declines: NotMeasured[] = [];
   const currentAcquisition = (): NonNullable<DocumentInput["acquisition"]> => {
     const resources = measuredResources([], served.origin, served.resources, observedNetworks.flatMap(network => network.resources));
     return { resources, inputIdentity: inputIdentity({
@@ -2758,9 +2822,9 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       : undefined;
     // Failed resource-bearing requests veto measurement: without a stylesheet or script the run
     // would judge another document than the author's, whatever folder an absolute path means.
-    // A loopback 403 for an authored XHR or `preload as=fetch` is recorded in input identity and does
-    // not end the run. Remote failures remain fatal, because they cannot be tied to a local browser
-    // request role under the captured-resource closure.
+    // Local images and data only leave a gap in a page that was measured, so they are declines that
+    // end the run with exit 4 (`localDeclines()`). Remote failures remain fatal, because they cannot
+    // be tied to a local browser request role under the captured-resource closure.
     // Fonts and `<img>` have dedicated browser barriers: a failed font is fatal, and a failed `<img>`
     // is accepted only after its rendered box matches explicit authored dimensions.
     // The roles of this run: a request that only the control run made (a random name) is not part of
@@ -2772,6 +2836,14 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       // Refused although it is there: a symlink, or a name that neither the HTML nor a stylesheet holds.
       return route && !captured && isFile(join(documentRoot, route)) ? detail.replace(/\)$/u, ", the file exists but is not served)") : detail;
     };
+    declines = localDeclines({
+      failed: resources.filter((resource) => resource.outcome !== "loaded"),
+      routeOf: (resource) => served.resourceRoutes.get(resource),
+      rolesOf,
+      detail: failureDetail,
+      reportedImages: new Set(opened.imageFailures.map((image) => localImageRoute(image.uri, served.origin))),
+      usedRoutes,
+    });
     const requiredLocalRoles = new Set(["stylesheet", "script", "media"]);
     const failedRequiredResources = resources.filter((resource) => {
       // Inline data/blob/about resources never cross the local-file or network allowlist. The
@@ -2792,6 +2864,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         path,
         snapshot: null,
         acquisition: { inputIdentity: identity, resources },
+        notMeasured: declines,
         infrastructure: [{
           kind: "source-acquisition-failed",
           detail: `required document resource request failed: ${failedRequiredResources.slice(0, 4).map(failureDetail).join(", ")}${
@@ -2899,7 +2972,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       // A fatal post-assembly gate means the measured state cannot be used as a basis for rule
       // findings.  Returning it would let callers write a report that mixes an Exit-3 integrity
       // failure with ordinary findings from a state we have explicitly withdrawn.
-      return { path, snapshot: null, infrastructure, acquisition };
+      return { path, snapshot: null, infrastructure, acquisition, notMeasured: declines };
     }
     mkdirSync(context.options.outDir, { recursive: true });
     const documentKey = documentArtifactKey(file, ordinal, context.runId);
@@ -3000,7 +3073,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     // snapshot or evidence that could still be rendered as ordinary rule findings.
     if (fatalInfrastructure(infrastructure)) await closePage();
     const finalized = finalizeEvidenceAcquisition(path, snapshot, infrastructure, evidence,
-      context.options.evidenceBinding && context.options.sourceMapInjection);
+      context.options.evidenceBinding && context.options.sourceMapInjection, declines);
     return finalized.snapshot
       ? { ...finalized, htmlLang: sourceModel.htmlLang ?? null, ...(fontIdentity ? { fontIdentity } : {}) }
       : { ...finalized, acquisition };
@@ -3028,6 +3101,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       snapshot: null,
       acquisition: failedAcquisition,
       infrastructure: failureEvents,
+      notMeasured: declines,
     };
   } finally {
     const cleanupResults = await Promise.allSettled([closePage(), served.close()]);

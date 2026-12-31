@@ -270,6 +270,12 @@ describe("the M2d live production chain", () => {
       resources.map(({ resolvedUri, status, bytes, sha256, outcome }) => ({ resolvedUri, status, bytes, sha256, outcome }))
         .sort((a, b) => a.resolvedUri.localeCompare(b.resolvedUri)),
     );
+    // The page was measured, and what its scripts asked for is not in it: exit 4, with both names.
+    const [blocked] = document.notMeasured!;
+    assert.deepEqual([blocked!.scope, blocked!.reason, blocked!.count], ["document", "env/local-data-blocked", 2]);
+    assert.match(blocked!.detail!, /^\/escape\.txt \(403, .*\), \/secret\.txt \(403, the file exists but is not served\)$/u);
+    const outcome = runDocument(document, { failOn: "never", activeRules: [straightQuotes], optionsByRule: {}, coverageFloors: {} });
+    assert.deepEqual([outcome.report.verdict, outcome.report.exitReason], ["insufficient-coverage", "env/local-data-blocked"]);
   });
 
   it("keeps measuring without source ids and never treats data-ref as source identity", (t) => {

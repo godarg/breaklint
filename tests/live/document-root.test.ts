@@ -144,7 +144,7 @@ describe("the file and the folder of an input path, live", { skip: optional && m
 
     writeFileSync(input, html('<script>fetch("/geheim.txt").catch(() => {});</script>'));
     const unnamed = check(root, "--root", "meine größe site", input);
-    assert.equal(unnamed.status, 0, unnamed.shown);
+    assert.equal(unnamed.status, 4, unnamed.shown);
     assert.equal(unnamed.documents[0]!.inputIdentity!.resources.find(({ resolvedUri }) => resolvedUri.endsWith("/geheim.txt"))?.status, 403);
 
     writeFileSync(input, html('<link rel="stylesheet" href="/assets/fremd.css">'));

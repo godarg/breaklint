@@ -92,7 +92,7 @@ describe("stated exit reasons (since Report 6)", () => {
   describe("a document-level decline ends the run with exit 4 on its own and is named", () => {
     const DECLINES: [EnvId, RegExp, RegExp][] = [
       ["env/content-not-printed", /fit the page width/u, /why exit 4: 2 blocks printed on no page in doc\.html/u],
-      ["env/image-not-loaded", /image named in CSS or SVG is missing/u, /why exit 4: 2 images did not load in doc\.html/u],
+      ["env/image-not-loaded", /correct the path of the image/u, /why exit 4: 2 images did not load in doc\.html/u],
       ["env/canvas-content-lost", /insert the drawing as an image or SVG/u, /why exit 4: 2 canvas drawings not in the PDF in doc\.html/u],
       ["env/local-data-blocked", /write the data into the document/u, /why exit 4: 2 local files not served to the document in doc\.html/u],
       ["env/text-comparison-unavailable", /missing text could go unnoticed/u, /why exit 4: too little text compared with the PDF in doc\.html/u],
