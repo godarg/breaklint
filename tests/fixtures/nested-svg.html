@@ -1,0 +1,19 @@
+<!doctype html>
+<!--
+  A chart whose legend is a nested `<svg overflow="visible">`. The outer viewport ends in the middle
+  of the legend's text.
+
+  THE COMPLICATION: the nearest SVG of the text does not clip, its parent does. Part of the text is
+  not printed.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>an outer SVG cuts the text of an inner one</title><style>
+@page { size: 400px 300px; margin: 40px; }
+body { margin: 0; font-family: serif; font-size: 12px; line-height: 20px; }
+p, h2 { margin: 0; }
+</style></head><body>
+<p>Revenue by year</p>
+<svg width="200" height="60" viewBox="0 0 200 60" style="display: block; overflow: hidden">
+  <text x="5" y="20" font-size="12">inside</text>
+  <svg x="150" y="30" width="50" height="20" overflow="visible" style="overflow: visible"><text x="10" y="14" font-size="12">total revenue lost</text></svg>
+</svg>
+</body></html>

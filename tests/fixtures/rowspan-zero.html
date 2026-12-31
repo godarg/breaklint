@@ -1,0 +1,44 @@
+<!doctype html>
+<!--
+  A small table whose first cell spans "all remaining rows" (`rowspan="0"`), and a table over three
+  pages whose header is not repeated.
+
+  THE COMPLICATION: the span of the first table cannot be represented, and that says nothing about
+  the second one.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>a table with rowspan 0 beside a long one</title><style>
+@page { size: 400px 300px; margin: 40px; }
+body { margin: 0; font-family: serif; font-size: 12px; line-height: 20px; }
+p, h2 { margin: 0; }
+table { width: 100%; border-collapse: collapse; margin-bottom: 10px; }
+td, th { border: 1px solid #999; padding: 0 3px; }
+thead { display: table-row-group; }
+</style></head><body>
+<table id="zero"><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td rowspan="0">x</td><td>1</td></tr><tr><td>2</td></tr></tbody></table>
+<table id="long"><thead><tr><th>No.</th><th>Name</th></tr></thead><tbody>
+<tr><td>1</td><td>item 1</td></tr>
+<tr><td>2</td><td>item 2</td></tr>
+<tr><td>3</td><td>item 3</td></tr>
+<tr><td>4</td><td>item 4</td></tr>
+<tr><td>5</td><td>item 5</td></tr>
+<tr><td>6</td><td>item 6</td></tr>
+<tr><td>7</td><td>item 7</td></tr>
+<tr><td>8</td><td>item 8</td></tr>
+<tr><td>9</td><td>item 9</td></tr>
+<tr><td>10</td><td>item 10</td></tr>
+<tr><td>11</td><td>item 11</td></tr>
+<tr><td>12</td><td>item 12</td></tr>
+<tr><td>13</td><td>item 13</td></tr>
+<tr><td>14</td><td>item 14</td></tr>
+<tr><td>15</td><td>item 15</td></tr>
+<tr><td>16</td><td>item 16</td></tr>
+<tr><td>17</td><td>item 17</td></tr>
+<tr><td>18</td><td>item 18</td></tr>
+<tr><td>19</td><td>item 19</td></tr>
+<tr><td>20</td><td>item 20</td></tr>
+<tr><td>21</td><td>item 21</td></tr>
+<tr><td>22</td><td>item 22</td></tr>
+<tr><td>23</td><td>item 23</td></tr>
+<tr><td>24</td><td>item 24</td></tr>
+</tbody></table>
+</body></html>

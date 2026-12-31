@@ -1,0 +1,29 @@
+<!doctype html>
+<!--
+  Four headings at the foot of a page, each with less than two of its lines of room left.
+
+  THE COMPLICATION is what stands between the heading and the page end: an empty anchor, an element
+  that is hidden, nothing (the control), and an empty anchor followed by an image. The first three
+  headings are stranded. The fourth is not, although an image has no block record of its own.
+
+  Geometry is font-independent: 220px of page content, 20px lines, and the paragraph after each
+  heading needs both of its lines on one page (`orphans: 2`).
+-->
+<html lang="en"><head><meta charset="utf-8"><title>headings before empty elements</title><style>
+@page { size: 400px 300px; margin: 40px; }
+body { margin: 0; font-family: serif; font-size: 12px; line-height: 20px; }
+p, h2 { margin: 0; }
+.case { break-before: page; }
+.case.first { break-before: auto; }
+h2 { font-size: 14px; }
+img { display: block; }
+</style></head><body>
+<p class="case first">case anchor</p><div style="height: 150px"></div>
+<h2 id="anchor">Heading anchor</h2><div id="target"></div><p>first line after anchor<br>second line after anchor</p>
+<p class="case">case hidden</p><div style="height: 150px"></div>
+<h2 id="hidden">Heading hidden</h2><div style="visibility: hidden; height: 0">x</div><p>first line after hidden<br>second line after hidden</p>
+<p class="case">case control</p><div style="height: 150px"></div>
+<h2 id="control">Heading control</h2><p>first line after control<br>second line after control</p>
+<p class="case">case image</p><div style="height: 150px"></div>
+<h2 id="image">Heading image</h2><div id="target-2"></div><img alt="" width="60" height="8" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='8'%3E%3Crect width='60' height='8'/%3E%3C/svg%3E"><p>first line after image<br>second line after image</p>
+</body></html>

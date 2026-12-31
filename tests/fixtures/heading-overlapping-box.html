@@ -1,0 +1,23 @@
+<!doctype html>
+<!--
+  Two headings whose line box is three times the letters, and whose paragraph is pulled up into it.
+
+  THE COMPLICATION: the paragraph's box starts above the lower edge of the heading's box, so by box
+  geometry no block follows the heading. After the first heading two lines of the paragraph stand on
+  the page, after the second only one: the first is not stranded, the second is.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>text inside the heading's own box</title><style>
+@page { size: 400px 300px; margin: 40px; }
+body { margin: 0; font-family: serif; font-size: 12px; line-height: 20px; }
+p, h2 { margin: 0; }
+.case { break-before: page; }
+.case.first { break-before: auto; }
+h2 { font-size: 20px; line-height: 60px; margin-bottom: -20px; }
+</style></head><body>
+<p class="case first">case two</p><div style="height: 115px"></div>
+<h2 id="two-lines">Two lines follow</h2>
+<p style="orphans: 1; widows: 1">two 1 of 4<br>two 2 of 4<br>two 3 of 4<br>two 4 of 4</p>
+<p class="case">case one</p><div style="height: 135px"></div>
+<h2 id="one-line">One line follows</h2>
+<p style="orphans: 1; widows: 1">one 1 of 4<br>one 2 of 4<br>one 3 of 4<br>one 4 of 4</p>
+</body></html>

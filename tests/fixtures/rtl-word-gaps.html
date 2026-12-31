@@ -1,0 +1,21 @@
+<!doctype html>
+<!--
+  Justified lines of two short words in a 320px column, right to left and left to right, and lines
+  whose words stand at their natural distance.
+
+  THE COMPLICATION: in document order the next word of a right-to-left line lies to the LEFT, so
+  every gap computes as negative. In a left-to-right line with two Hebrew words the first of them
+  lies to the right of the second, and the way there looks like one wide gap.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>word gaps in both directions</title><style>
+@page { size: 400px 300px; margin: 40px; }
+body { margin: 0; font-family: serif; font-size: 12px; line-height: 20px; }
+p, h2 { margin: 0; }
+p { text-align: justify; }
+.wide { text-align-last: justify; }
+</style></head><body>
+<p class="wide" id="rtl-wide" dir="rtl" lang="he">שלום עולם</p>
+<p class="wide" id="ltr-wide">two words</p>
+<p id="rtl-natural" dir="rtl" lang="he">שלום עולם זהו טקסט</p>
+<p id="mixed-natural">see <span lang="he">שלום עולם זהו</span> here</p>
+</body></html>
