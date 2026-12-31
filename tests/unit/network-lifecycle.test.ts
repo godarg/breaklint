@@ -109,6 +109,16 @@ describe("public CDP network lifecycle", () => {
       } finally { await close(tracker); }
     }
   });
+  it("settles the refused stream of an EventSource, which the run then names as blocked data", async () => {
+    const { page, tracker } = await setup();
+    try {
+      start(page, "stream", url, { type: "EventSource" });
+      page.session.emit("Network.responseReceived", { requestId: "stream", response: { status: 403, url } });
+      page.session.emit("Network.loadingFailed", { requestId: "stream", errorText: "net::ERR_ABORTED", canceled: true });
+      assert.deepEqual(tracker.errors, []);
+      assert.equal(await awaitNetworkQuiet(tracker, 350), true);
+    } finally { await close(tracker); }
+  });
   it("records the role of a request under the name the server looks up", async () => {
     const { page, tracker } = await setup();
     try {

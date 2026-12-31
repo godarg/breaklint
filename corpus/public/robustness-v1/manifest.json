@@ -37,24 +37,19 @@
       "sourceClass": "public-first-party",
       "rightsBasis": "first-party-founder-authorized",
       "expected": {
-        "exitCode": 0,
-        "pagesAnalysed": 6,
+        "exitCode": 3,
+        "pagesAnalysed": 0,
         "rulesRun": 15,
-        "measuredRules": 10,
+        "measuredRules": 0,
         "infrastructureKinds": [
-          "image-content-unavailable",
-          "geometry-cross-check-passed"
+          "source-acquisition-failed"
         ],
-        "geometryCrossCheck": {
-          "checked": 8,
-          "required": 8,
-          "candidates": 172,
-          "eligible": 168,
-          "excludedSvgDescendants": 1,
-          "excludedInlineBlockContainers": 0,
-          "maxDeltaPx": 0,
-          "tolerancePx": 0.05
-        }
+        "exitReasons": [
+          {
+            "code": "infrastructure/source-acquisition-failed",
+            "detail": "required document resource request failed: /assets/nav.js (403), /assets/produkte/rechner-p19.js (403), /styles.css (403). The document's own folder is the server root; for absolute paths or files above that folder pass --root <folder of the website>"
+          }
+        ]
       }
     }
   ],
@@ -99,6 +94,33 @@
         },
         "dargel-kleingewerbe": {
           "rulesRun": 12
+        }
+      }
+    },
+    {
+      "recordedOn": "2026-12-31",
+      "release": "0.13.0",
+      "what": "exitCode 0 -> 3 for dargel-kleingewerbe, with 0 pages, 0 measured rules and no geometry evidence",
+      "why": "document bytes unchanged. The page was saved without its website: /styles.css and two scripts are missing. Until 0.12.1 a stylesheet or script missing under an absolute path was recorded and ignored, so the unstyled page was judged and ended clean; it is now refused with exit 3 and the names of the files. The document stays admitted as the case of an incomplete document. The event for its three missing images of a fixed size is held by tests/live/false-clean.test.ts instead. Re-measured on the admitted bytes, not adjusted to make a gate pass.",
+      "previous": {
+        "dargel-kleingewerbe": {
+          "exitCode": 0,
+          "pagesAnalysed": 6,
+          "measuredRules": 10,
+          "infrastructureKinds": [
+            "image-content-unavailable",
+            "geometry-cross-check-passed"
+          ],
+          "geometryCrossCheck": {
+            "checked": 8,
+            "required": 8,
+            "candidates": 172,
+            "eligible": 168,
+            "excludedSvgDescendants": 1,
+            "excludedInlineBlockContainers": 0,
+            "maxDeltaPx": 0,
+            "tolerancePx": 0.05
+          }
         }
       }
     }

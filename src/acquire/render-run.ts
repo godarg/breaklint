@@ -10,7 +10,7 @@
 
 import { createServer, type Server } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, posix, relative, resolve, sep } from "node:path";
@@ -103,6 +103,11 @@ export interface RenderOptions {
   network: { mode: "offline" | "allowlist"; allowed: string[] };
   locale: string;
   documentTimeoutMs?: number;
+  /**
+   * The folder that absolute paths in the documents mean, resolved by `realpath`; every input lies
+   * below it. Without it, each document's own folder. Never set for captured inputs.
+   */
+  documentRoot?: string;
 }
 
 export interface RenderEnvironment extends ReportEnvironment {
@@ -494,9 +499,13 @@ function resolveLocalReference(realRoot: string, raw: string, from: string): { r
   const candidate = ref.startsWith("/")
     ? resolve(realRoot, `.${name}`)
     : resolve(dirname(from), name);
-  const lexicalRel = relative(realRoot, candidate);
-  if (!lexicalRel || !isInside(realRoot, candidate)) return null;
-  return { real: candidate, route: `/${lexicalRel.split(sep).join("/")}` };
+  if (candidate === realRoot || !isInside(realRoot, candidate)) return null;
+  return { real: candidate, route: routeOf(realRoot, candidate) };
+}
+
+/** The route under which the server offers a file below its root. */
+function routeOf(realRoot: string, file: string): string {
+  return `/${relative(realRoot, file).split(sep).join("/")}`;
 }
 
 /**
@@ -562,14 +571,12 @@ function srcsetNames(value: string): string[] {
 type HtmlResourceReference = {
   raw: string;
   requiredStylesheet: boolean;
-  /** Static root-relative script/style URLs belong to the deployment origin, not necessarily this file tree. */
-  deploymentRequiredRole: "stylesheet" | "script" | null;
 };
 
 function htmlResourceReferences(html: string, document: ParsedNode = parse(html)): HtmlResourceReference[] {
   const references: HtmlResourceReference[] = [];
-  const add = (raw: string, requiredStylesheet = false, deploymentRequiredRole: "stylesheet" | "script" | null = null): void => {
-    references.push({ raw, requiredStylesheet, deploymentRequiredRole });
+  const add = (raw: string, requiredStylesheet = false): void => {
+    references.push({ raw, requiredStylesheet });
   };
   const walk = (node: ParsedNode): void => {
     if (parsedElement(node)) {
@@ -578,16 +585,9 @@ function htmlResourceReferences(html: string, document: ParsedNode = parse(html)
       const linkRel = new Set((attrs.rel ?? "").toLowerCase().split(/\s+/u));
       const hrefIsResource = tag === "link" && ["stylesheet", "preload", "modulepreload", "icon", "manifest"].some((rel) => linkRel.has(rel));
       if (attrs.href && (hrefIsResource || tag === "image" || tag === "use")) {
-        add(
-          attrs.href,
-          tag === "link" && linkRel.has("stylesheet"),
-          tag === "link" && linkRel.has("stylesheet") ? "stylesheet" :
-            (tag === "link" && linkRel.has("modulepreload") ? "script" : null),
-        );
+        add(attrs.href, tag === "link" && linkRel.has("stylesheet"));
       }
-      for (const attribute of ["src", "poster", "data"]) if (attrs[attribute]) {
-        add(attrs[attribute]!, false, tag === "script" && attribute === "src" ? "script" : null);
-      }
+      for (const attribute of ["src", "poster", "data"]) if (attrs[attribute]) add(attrs[attribute]!);
       if (attrs.srcset) {
         for (const candidate of attrs.srcset.split(",")) {
           const reference = candidate.trim().split(/\s+/u)[0];
@@ -636,12 +636,15 @@ function filesInBase(realRoot: string, base: string, from: string): string[] {
 interface LocalAssetDiscovery {
   assets: Map<string, CapturedAsset>;
   /**
-   * Root-relative static script/style URLs can name a web deployment root which is deliberately
-   * outside a standalone source artifact. These routes remain blocked and recorded by loopback;
-   * they are not represented as missing document-local filesystem inputs.
+   * Routes the document names by an absolute path or by one that leaves the root, and for which the
+   * root holds no file. The browser still asks for them and is refused, which decides the run; this
+   * set only says that another root may be meant.
    */
-  externalDeploymentRequiredRoutes: Set<string>;
+  absentRoutes: Set<string>;
 }
+
+/** Behind a refusal that another root would resolve. */
+const ROOT_HINT = "The document's own folder is the server root; for absolute paths or files above that folder pass --root <folder of the website>";
 
 function virtualLogicalReference(fromLogicalPath: string, raw: string): string | null {
   const ref = raw.trim().split(/[?#]/u, 1)[0] ?? "";
@@ -728,10 +731,12 @@ function discoverLocalAssetClosure(
   file: string,
   maxBytes = MAX_RESOURCE_BYTES,
   onReference?: (path: string) => void,
+  siteRoot?: string,
 ): LocalAssetDiscovery {
-  const root = realpathSync(dirname(resolve(file)));
+  const folder = realpathSync(dirname(resolve(file)));
+  const root = siteRoot ?? folder;
   const assets = new Map<string, CapturedAsset>();
-  const externalDeploymentRequiredRoutes = new Set<string>();
+  const absentRoutes = new Set<string>();
   const visitedCss = new Set<string>();
   const sized = new Set<string>();
   let totalBytes = 0;
@@ -743,10 +748,13 @@ function discoverLocalAssetClosure(
   const add = (reference: HtmlResourceReference, from: string): void => {
     const { raw, requiredStylesheet } = reference;
     const resolved = resolveLocalReference(root, raw, from);
+    // The browser's own reading: `../x.png` in the root folder is `/x.png` to it.
+    const route = virtualHttpRoute(routeOf(root, from), raw);
     if (!resolved) {
       if (requiredStylesheet && localReference(raw.trim().split(/[?#]/u, 1)[0] ?? "")) {
-        throw new Error(`required local resource is absent or outside the document root: ${raw}`);
+        throw new Error(`required local resource is absent or outside the document root: ${raw}${siteRoot === undefined ? `. ${ROOT_HINT}` : ""}`);
       }
+      if (route !== null) absentRoutes.add(route);
       return;
     }
     let captured = [...assets.values()].find((asset) => asset.real === resolved.real);
@@ -754,16 +762,11 @@ function discoverLocalAssetClosure(
       let bytes: Buffer;
       try { bytes = captureRegularFile(root, resolved.route.slice(1), maxBytes); }
       catch (error) {
-        // An absolute path in a static script/style tag is an origin-relative deployment route,
-        // not proof that the standalone document tree owns a same-named leaf. This matters for
-        // reviewed source artifacts that intentionally omit the deployment's asset bundle. Keep
-        // its HTTP 403 in input identity, but do not invent a missing local filesystem input.
-        // Relative stylesheets and any dynamic stylesheet request retain the fail-closed path.
-        if (
-          reference.deploymentRequiredRole !== null && raw.trim().startsWith("/") &&
-          (error as NodeJS.ErrnoException).code === "ENOENT"
-        ) {
-          externalDeploymentRequiredRoutes.add(resolved.route);
+        // An absolute path means the root of a website, which may be another folder. The browser is
+        // refused the file, and a stylesheet or script refused there ends the run with exit 3; left
+        // to the browser, because it does not ask for every name, a `nomodule` script for example.
+        if (raw.trim().startsWith("/") && (error as NodeJS.ErrnoException).code === "ENOENT") {
+          absentRoutes.add(resolved.route);
           return;
         }
         // A local symlink is an explicit denial, not a fallback to its target. It is omitted
@@ -772,9 +775,9 @@ function discoverLocalAssetClosure(
           if (requiredStylesheet) throw new Error(`required local resource is unsafe: ${raw}`);
           return;
         }
-        // Missing non-stylesheet leaves must reach the browser as a typed 403: the font and image
-        // barriers decide whether their concrete rendered geometry still permits measurement.
-        // A required stylesheet has no equivalent geometry oracle and remains acquisition-fatal.
+        // Missing non-stylesheet leaves must reach the browser as a typed 403: the role of the
+        // request, and for an `<img>` its rendered box, decide what the run can still say.
+        // A required stylesheet has no such oracle and remains acquisition-fatal.
         if (!requiredStylesheet && (error as NodeJS.ErrnoException).code === "ENOENT") return;
         throw error;
       }
@@ -793,12 +796,12 @@ function discoverLocalAssetClosure(
     const css = captured.text;
     if (css === null) return;
     if (onReference) for (const raw of cssNames(css)) report(raw, resolved.real);
-    for (const raw of cssReferences(css)) add({ raw, requiredStylesheet: false, deploymentRequiredRole: null }, resolved.real);
+    for (const raw of cssReferences(css)) add({ raw, requiredStylesheet: false }, resolved.real);
   };
-  // `root` is canonical (macOS commonly exposes both /var and /private/var). Resolve the
-  // document base beneath that same root so an alias does not look like an escape, while asset
-  // components themselves remain lexical until the bounded reader validates them.
-  const documentBase = join(root, basename(resolve(file)));
+  // `folder` is canonical (macOS commonly exposes both /var and /private/var), and so is a site
+  // root, so an alias does not look like an escape, while asset components themselves remain
+  // lexical until the bounded reader validates them.
+  const documentBase = join(folder, basename(resolve(file)));
   const document = parse(html);
   const references = htmlResourceReferences(html, document);
   if (onReference) {
@@ -809,7 +812,7 @@ function discoverLocalAssetClosure(
     }
   }
   for (const reference of references) add(reference, documentBase);
-  return { assets, externalDeploymentRequiredRoutes };
+  return { assets, absentRoutes };
 }
 
 export function discoverLocalAssets(html: string, file: string, maxBytes = MAX_RESOURCE_BYTES): Map<string, CapturedAsset> {
@@ -948,7 +951,7 @@ export async function configureNetwork(
   localOrigin: string,
   options: RenderOptions,
   blocked: { count: number },
-  omittedDeploymentRoutes: ReadonlySet<string> = new Set(),
+  absentRoutes: ReadonlySet<string> = new Set(),
   explicitlyReferencedRoutes: ReadonlySet<string> = new Set(),
 ): Promise<NetworkTracker> {
   const allowed = normalisedAllowedOrigins(options);
@@ -1004,19 +1007,19 @@ export async function configureNetwork(
       // A cancelled, unread body of an observed loopback deny response is not an unknown
       // transport failure. Chromium emits this for the fixture's Fetch of a denied sibling.
       // Keep the request pending until this terminal event and retain the server's403 record.
-      // In standalone files the existing asset-closure policy also identifies omitted static,
-      // origin-relative deployment styles/scripts. Only those exact source-declared routes can
-      // share this path; relative/dynamic required resources and fonts retain their own vetoes.
-      // Remote requests, missing responses and failed successful responses remain fatal.
+      // The same holds for a stylesheet or script that the document names and the root does not
+      // hold: the check after the measurement ends that run with exit 3 and names the file, while
+      // an error here would say "transport failed". Only those exact routes share this path;
+      // relative and dynamic ones, remote requests, missing responses and failed successful
+      // responses remain errors.
       let knownDenyCancellation = false;
       if (failed && pending?.responseStatus === 403 && pending.responseUrl === pending.url &&
           event.canceled === true && event.errorText === "net::ERR_ABORTED") {
         try {
           const uri = new URL(pending.url);
-          const ambient = ["fetch", "xhr"].includes(pending.resourceType);
-          const omittedDeployment = ["stylesheet", "script"].includes(pending.resourceType) &&
-            omittedDeploymentRoutes.has(localRoute(uri.pathname));
-          knownDenyCancellation = uri.origin === localOrigin && (ambient || omittedDeployment);
+          const data = ["fetch", "xhr", "eventsource"].includes(pending.resourceType);
+          const absent = ["stylesheet", "script"].includes(pending.resourceType) && absentRoutes.has(localRoute(uri.pathname));
+          knownDenyCancellation = uri.origin === localOrigin && (data || absent);
         }
         catch { /* Malformed resource identity cannot establish the local-deny exception. */ }
       }
@@ -2172,7 +2175,7 @@ async function openContentPage(
   installCollector: boolean,
   signal: AbortSignal,
   observeNetwork?: (network: NetworkTracker) => void,
-  omittedDeploymentRoutes: ReadonlySet<string> = new Set(),
+  absentRoutes: ReadonlySet<string> = new Set(),
   explicitlyReferencedRoutes: ReadonlySet<string> = new Set(),
   capturePrePaginationFigureTree = false,
 ): Promise<OpenedContentPage> {
@@ -2271,7 +2274,7 @@ async function openContentPage(
     await page.evaluateOnNewDocument(primitivesSource(apparatusCapability));
     await page.evaluateOnNewDocument(integritySourceWithCapability(expectedSids, apparatusCapability));
     network = await abortable(
-      trackOwnership(configureNetwork(ownedPage, origin, context.options, context.blocked, omittedDeploymentRoutes, explicitlyReferencedRoutes), async lateNetwork => {
+      trackOwnership(configureNetwork(ownedPage, origin, context.options, context.blocked, absentRoutes, explicitlyReferencedRoutes), async lateNetwork => {
         await withTimeout(lateNetwork.close(), BROWSER_CLOSE_TIMEOUT_MS, "late network session.detach");
       }), signal, "configureNetwork",
     );
@@ -2416,6 +2419,10 @@ async function openContentPage(
   }
 }
 
+function isFile(path: string): boolean {
+  try { return statSync(path).isFile(); } catch { return false; }
+}
+
 async function acquireOne(path: string, ordinal: number, context: AcquireContext, signal: AbortSignal, captured?: CapturedRenderInput): Promise<DocumentInput> {
   const infrastructure: InfraEvent[] = [];
   let original: string;
@@ -2435,7 +2442,8 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     }] };
   }
   let assets: Map<string, CapturedAsset>;
-  let externalDeploymentRequiredRoutes = new Set<string>();
+  let absentRoutes = new Set<string>();
+  const siteRoot = captured ? undefined : context.options.documentRoot;
   try {
     if (captured) {
       assets = new Map([...captured.assets.entries()].map(([route, asset]) => [route, {
@@ -2444,9 +2452,8 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         text: extname(asset.logicalPath).toLowerCase() === ".css" ? decodeUtf8Strict(asset.bytes, asset.logicalPath) : null,
       }]));
     } else {
-      const discovery = discoverLocalAssetClosure(original, file, MAX_RESOURCE_BYTES, (named) => context.localResources.add(named));
-      assets = discovery.assets;
-      externalDeploymentRequiredRoutes = discovery.externalDeploymentRequiredRoutes;
+      const discovery = discoverLocalAssetClosure(original, file, MAX_RESOURCE_BYTES, (named) => context.localResources.add(named), siteRoot);
+      ({ assets, absentRoutes } = discovery);
     }
   } catch (error) {
     if (error instanceof ResourceLimitError) {
@@ -2499,16 +2506,17 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     }
   }
   const additionalCss = sources.slice(1).map((source) => ({ origin: source.origin, text: source.text }));
-  const sourceModel = buildSourceModel(injected.html, file, additionalCss);
+  const sourceModel = buildSourceModel(injected.html, file, additionalCss, siteRoot);
+  const documentRoot = captured ? "/" : siteRoot ?? dirname(file);
   const served = await serveDocument({
     // The paginator is installed over the browser-driver boundary after navigation. Keep these
     // bytes identical to the authored/injected documents so their CSP remains authoritative.
     injectedHtml: injected.html,
     controlHtml: original,
     assets,
-    documentRoot: captured ? "/" : dirname(file),
-    ...(captured ? { resourceScheme: "artifact" as const } : {}),
-    ...(captured ? { documentRoute: `/${path}` } : {}),
+    documentRoot,
+    ...(captured ? { resourceScheme: "artifact" as const, documentRoute: `/${path}` } : {}),
+    ...(siteRoot === undefined ? {} : { documentRoute: routeOf(siteRoot, file) }),
     blocked: context.blocked,
   });
 
@@ -2532,7 +2540,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     let controlSignature: ControlSignature | null = null;
     if (context.options.sourceMapInjection) {
       served.select("control");
-      const controlOpened = await openContentPage(context, served.origin, served.documentRoute, [], false, signal, observeNetwork, externalDeploymentRequiredRoutes, explicitRoutes, false);
+      const controlOpened = await openContentPage(context, served.origin, served.documentRoute, [], false, signal, observeNetwork, absentRoutes, explicitRoutes, false);
       try {
         await controlOpened.page.evaluate<void>(freezeSource(controlOpened.apparatusCapability));
         const controlStable = await awaitStableLayout({
@@ -2565,7 +2573,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       true,
       signal,
       observeNetwork,
-      externalDeploymentRequiredRoutes,
+      absentRoutes,
       explicitRoutes,
       needRuntimeFigureCheck,
     );
@@ -2748,13 +2756,22 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     const fontIdentity = captured?.producer && captured.sourceFiles
       ? await measureCapturedFontIdentity(page, original, resources, captured.sourceFiles)
       : undefined;
-    // Failed resource-bearing requests veto measurement. A loopback 403 for an authored XHR or
-    // `preload as=fetch` is still observed and recorded in input identity, but it is not a layout
-    // resource and cannot make a completed rendered page unmeasurable. The fixture exercises this
-    // distinction with denied XHR/preload probes. Remote failures remain fatal because they cannot
-    // be tied to a local browser request role under the captured-resource closure.
-    // Fonts and images have dedicated browser barriers below: a failed font is fatal and a failed
-    // image is accepted only after its actual rendered box matches explicit authored dimensions.
+    // Failed resource-bearing requests veto measurement: without a stylesheet or script the run
+    // would judge another document than the author's, whatever folder an absolute path means.
+    // A loopback 403 for an authored XHR or `preload as=fetch` is recorded in input identity and does
+    // not end the run. Remote failures remain fatal, because they cannot be tied to a local browser
+    // request role under the captured-resource closure.
+    // Fonts and `<img>` have dedicated browser barriers: a failed font is fatal, and a failed `<img>`
+    // is accepted only after its rendered box matches explicit authored dimensions.
+    // The roles of this run: a request that only the control run made (a random name) is not part of
+    // the measured page, though the server records it too.
+    const rolesOf = (route: string): ReadonlySet<string> => opened.network.localRequestRoles.get(route) ?? new Set();
+    const failureDetail = (resource: ResourceRecord): string => {
+      const route = served.resourceRoutes.get(resource);
+      const detail = resourceFailureDetail(resource, route);
+      // Refused although it is there: a symlink, or a name that neither the HTML nor a stylesheet holds.
+      return route && !captured && isFile(join(documentRoot, route)) ? detail.replace(/\)$/u, ", the file exists but is not served)") : detail;
+    };
     const requiredLocalRoles = new Set(["stylesheet", "script", "media"]);
     const failedRequiredResources = resources.filter((resource) => {
       // Inline data/blob/about resources never cross the local-file or network allowlist. The
@@ -2763,14 +2780,11 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       if (resource.status === null && ["data", "blob", "about"].includes(resource.scheme) &&
           !opened.network.resources.includes(resource)) return false;
       if (resource.outcome === "loaded" && (resource.status === null || resource.status < 400)) return false;
-      try {
-        const pathname = served.resourceRoutes.get(resource);
-        if (!pathname) return true;
-        if (externalDeploymentRequiredRoutes.has(pathname)) return false;
-        const roles = opened.network.localRequestRoles.get(pathname);
-        return !!roles && [...roles].some((role) => requiredLocalRoles.has(role));
-      }
-      catch { return true; }
+      const pathname = served.resourceRoutes.get(resource);
+      if (!pathname) return true;
+      // A request whose role nobody observed (a WebSocket, a worker's own request) may be any of these.
+      return !observedNetworks.some((network) => network.localRequestRoles.has(pathname)) ||
+        [...rolesOf(pathname)].some((role) => requiredLocalRoles.has(role));
     });
     if (failedRequiredResources.length > 0) {
       await closePage();
@@ -2780,7 +2794,9 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         acquisition: { inputIdentity: identity, resources },
         infrastructure: [{
           kind: "source-acquisition-failed",
-          detail: `required document resource request failed: ${failedRequiredResources.slice(0, 4).map(resource => resourceFailureDetail(resource, served.resourceRoutes.get(resource))).join(", ")}`,
+          detail: `required document resource request failed: ${failedRequiredResources.slice(0, 4).map(failureDetail).join(", ")}${
+            !failedRequiredResources.some((resource) => absentRoutes.has(served.resourceRoutes.get(resource) ?? "")) ? ""
+              : siteRoot === undefined ? `. ${ROOT_HINT}` : ". Not found below the --root folder"}`,
           measured: { stage: "resource-request", failures: failedRequiredResources.length },
         }],
       };

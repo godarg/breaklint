@@ -49,8 +49,8 @@ try {
     const evidence = JSON.parse(readFileSync(corpusCase.evidence, "utf8"));
 
     // Bind the admitted bytes and their rights/privacy review before Chrome starts. The external
-    // case is the actual breadth gate; the first-party case separately exercises missing-resource
-    // packaging without pretending that it supplies external validation.
+    // case is the actual breadth gate; the first-party case is a page saved without the stylesheet and
+    // scripts of its website, which must be refused.
     assert.equal(sha256(corpusCase.document), corpusCase.sha256, `${corpusCase.id}: admitted bytes drifted`);
     assert.equal(evidence.frozenArtifact.sha256, corpusCase.sha256);
     assert.equal(evidence.frozenArtifact.mediaType, "text/html");
@@ -80,7 +80,7 @@ try {
     assert.equal(
       run.status,
       corpusCase.expected.exitCode,
-      `${corpusCase.id}: CLI exited ${run.status}, expected an exact clean measurement.\n` +
+      `${corpusCase.id}: CLI exited ${run.status}, expected ${corpusCase.expected.exitCode}.\n` +
         `stdout:\n${run.stdout}\nstderr:\n${run.stderr}`,
     );
 
@@ -110,39 +110,32 @@ try {
     );
     assert.equal(document.coverage["svg/text-clipped"], undefined);
     assert.equal(document.coverage["svg/text-ink-collision"], undefined);
-    assert.ok(
-      Object.values(document.coverage).some((coverage) => coverage.measured > 0),
-      `${corpusCase.id}: coverage map contains no real measurement`,
-    );
-
-    const geometryEvent = document.infrastructure.find((event) => event.kind === "geometry-cross-check-passed");
-    assert.ok(geometryEvent, `${corpusCase.id}: no positive geometry-oracle evidence was reported`);
-    assert.deepEqual(
-      geometryEvent.measured,
-      corpusCase.expected.geometryCrossCheck,
-      `${corpusCase.id}: positive geometry-oracle evidence drifted`,
-    );
-    if (corpusCase.id === "dargel-kleingewerbe") {
-      const imageEvent = document.infrastructure.find((event) => event.kind === "image-content-unavailable");
-      assert.ok(imageEvent);
-      assert.deepEqual(imageEvent.measured, {
-        images: [
-          { resourceIndex: 1, widthPx: 36, heightPx: 36, declaredWidthPx: 36, declaredHeightPx: 36 },
-          { resourceIndex: 2, widthPx: 36, heightPx: 36, declaredWidthPx: 36, declaredHeightPx: 36 },
-          { resourceIndex: 3, widthPx: 1, heightPx: 1, declaredWidthPx: 1, declaredHeightPx: 1 },
-        ],
-      });
-      assert.doesNotMatch(
-        JSON.stringify(imageEvent),
-        /(?:file:|\/assets\/|pixel\.gif)/u,
-        "the named diagnostic persisted a resource URI",
+    if (corpusCase.expected.exitCode === 0) {
+      assert.ok(
+        Object.values(document.coverage).some((coverage) => coverage.measured > 0),
+        `${corpusCase.id}: coverage map contains no real measurement`,
+      );
+      const geometryEvent = document.infrastructure.find((event) => event.kind === "geometry-cross-check-passed");
+      assert.ok(geometryEvent, `${corpusCase.id}: no positive geometry-oracle evidence was reported`);
+      assert.deepEqual(
+        geometryEvent.measured,
+        corpusCase.expected.geometryCrossCheck,
+        `${corpusCase.id}: positive geometry-oracle evidence drifted`,
+      );
+    } else {
+      // An incomplete document: refused, with the files it lacks named, and nothing said about its layout.
+      assert.equal(corpusCase.expected.geometryCrossCheck, undefined, `${corpusCase.id}: a refused document has no geometry to expect`);
+      assert.deepEqual(document.findings, []);
+      assert.deepEqual(
+        report.summary.exitReasons.map(({ code, detail }) => ({ code, detail })),
+        corpusCase.expected.exitReasons,
+        `${corpusCase.id}: stated reasons drifted`,
       );
     }
-
     process.stdout.write(
       `real-document gate: ${corpusCase.id}; exit ${run.status}; ${report.pagesAnalysed} page(s); ` +
-        `${report.measuredRules}/${report.rulesRun} rules measured; geometry ` +
-        `${geometryEvent.measured.checked}/${geometryEvent.measured.required}; artifact ${corpusCase.sha256}\n`,
+        `${report.measuredRules}/${report.rulesRun} rules measured; ` +
+        `${document.infrastructure.map((event) => event.kind).join(", ")}; artifact ${corpusCase.sha256}\n`,
     );
   }
 } finally {
