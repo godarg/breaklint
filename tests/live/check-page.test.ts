@@ -902,7 +902,7 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
     for (const [name, html, findings] of [
       ["ellipsis-none", `<div id="line" style="${cutLine}">long text that goes on</div>`, ["web/unexpected-horizontal-overflow #line", "web/content-clipped #line"]],
       ["ellipsis-below", '<div id="line" style="width:80px;height:20px;line-height:20px;overflow:hidden;text-overflow:ellipsis">long text that goes on</div>', ["web/content-clipped #line"]],
-      ["ellipsis-low", `<div id="line" style="${cutLine}text-overflow:ellipsis;height:10px;line-height:20px">long text that goes on</div>`, ["web/content-clipped #line"]],
+      ["ellipsis-low", `<div id="line" style="${cutLine}text-overflow:ellipsis;height:10px;line-height:20px"><span id="part">long text that goes on</span></div>`, ["web/content-clipped #part"]],
       ["ellipsis-start", `<div id="line" style="${cutLine}text-overflow:ellipsis;text-indent:-40px">long text</div>`, ["web/content-clipped #line"]],
       ["ellipsis-outer", `<div style="width:50px;overflow:hidden"><div id="line" style="${cutLine}text-overflow:ellipsis">long text that goes on</div></div>`, ["web/content-clipped #line"]],
       ["ellipsis-flex", `<div id="line" style="${cutLine}display:flex;text-overflow:ellipsis">long text that goes on</div>`, ["web/unexpected-horizontal-overflow #line", "web/content-clipped #line"]],
