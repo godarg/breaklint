@@ -313,6 +313,9 @@ describe("--out keeps writing where it always wrote", () => {
     const dir = caseDir();
     assert.equal(shell(dir, `${EXEC} > report.json`, [...demo, "--out", "report.json"]).status, DEMO_EXIT);
     JSON.parse(readFileSync(join(dir, "report.json"), "utf8"));
+    // A pipe is written directly, so the confirmation would follow the report into it.
+    assert.equal(shell(dir, `mkfifo pipe; cat pipe > piped.json & ${EXEC} > pipe; code=$?; wait; exit $code`, [...demo, "--out", "pipe"]).status, DEMO_EXIT);
+    JSON.parse(readFileSync(join(dir, "piped.json"), "utf8"));
     // Appending to an earlier report would join two documents, so this one is replaced as before.
     assert.equal(shell(dir, `${EXEC} >> report.json`, [...demo, "--out", "report.json"]).status, DEMO_EXIT);
     JSON.parse(readFileSync(join(dir, "report.json"), "utf8"));
