@@ -458,19 +458,44 @@ describe("page-fill rules", () => {
     }
   });
 
-  it("one line at the foot still is, and so is one line at the top above a positioned footer", () => {
+  it("one line at the foot still is, and so is one line at the top", () => {
     // The gap between the lines is no line spacing, so the collector leaves it open.
     for (const fill of [{ vertical: 0.99, topGap: 0.02, net: 0.05, occupied: 0.07 }, { vertical: 0.2, topGap: 0.02, net: 0.06, occupied: 0.08 }]) {
       const [orphaned] = run(tail(fill)).findings;
       assert.deepEqual([orphaned!.measurement.value, orphaned!.measurement.threshold], [fill.occupied, 0.5]);
-      assert.match(orphaned!.message, new RegExp(`its content covers ${(fill.occupied * 100).toFixed(0)}\\.0 % of the page height; threshold 50 %`, "u"));
+      assert.match(orphaned!.message, new RegExp(`its content covers ${(fill.occupied * 100).toFixed(0)}\\.0 % of the page's content height; threshold 50 %`, "u"));
     }
     const [low] = run(tail({ vertical: 0.2, topGap: 0.02, net: 0.06, occupied: 0.08 }), halfEmptyPage).findings;
     assert.deepEqual([low!.measurement.value, low!.measurement.threshold], [0.08, 0.6]);
-    assert.match(low!.message, /^Page 1 has content on 8\.0 % of its height; threshold 60 %/u);
+    assert.match(low!.message, /^Page 1 has content on 8\.0 % of its content height; threshold 60 %/u);
     const foot = corpusSnapshot("half-empty-trigger-foot-line");
     foot.pages[0]!.fill.occupied = 0.06;
     assert.match(run(foot, halfEmptyPage).findings[0]!.message, /^Page 1 starts 94\.0 % down/u);
+  });
+
+  it("half-empty-page records the fill as compared only where it decides", () => {
+    // `any` over the recorded comparisons is the recorded verdict: a page the fill cannot condemn says so.
+    const agrees = (snapshot: Snapshot) => {
+      const [row] = run(snapshot, halfEmptyPage).evaluations;
+      const compared = row!.measurements.filter((m) => m.operator !== null)
+        .map((m) => m.operator === "<" ? Number(m.value) < Number(m.threshold) : Number(m.value) > Number(m.threshold));
+      assert.equal(row!.predicate.connective, "any");
+      assert.equal(compared.some(Boolean), row!.predicate.violated);
+      return [row!.predicate.violated, compared.length];
+    };
+    const fill = { vertical: 0.2, topGap: 0.02, net: 0.05 };
+    const set = (change: Partial<Snapshot["pages"][number]["fill"]>, natural = false): Snapshot => {
+      const snapshot = tail({ ...fill, ...change });
+      Object.assign(snapshot.pages[0]!, natural ? { isLast: true, outgoingBreakCause: { kind: "document-end", determinedBy: "document-boundary", cascadeHint: null } } : {});
+      return snapshot;
+    };
+    for (const occupied of [{}, { occupied: 0.07 }]) {
+      assert.deepEqual(agrees(set(occupied)), [true, 2], "nearly empty");
+      assert.deepEqual(agrees(set({ ...occupied, vertical: 0.99 })), [false, 1], "no room at the foot");
+      assert.deepEqual(agrees(set(occupied, true)), [false, 1], "the end of the document");
+      assert.deepEqual(agrees(set({ ...occupied, vertical: 0.99, topGap: 0.94 })), [true, 1], "one line at the foot");
+      assert.deepEqual(agrees(set({ net: 0.8, ...(occupied.occupied === undefined ? {} : { occupied: 0.8 }) })), [false, 2], "full enough");
+    }
   });
 
   it("without the occupied height the net fill decides, as in every earlier snapshot", () => {

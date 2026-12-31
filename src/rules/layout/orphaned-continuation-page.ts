@@ -246,7 +246,7 @@ export const orphanedContinuationPage = defineRule(
           message:
             `Page ${page.pageNumber} carries only content continued from an earlier page, which ends ` +
             `there, and its ${page.fill.occupied === undefined ? "net fill is" : "content covers"} ` +
-            `${(share * 100).toFixed(1)} %${page.fill.occupied === undefined ? "" : " of the page height"}; threshold ` +
+            `${(share * 100).toFixed(1)} %${page.fill.occupied === undefined ? "" : " of the page's content height"}; threshold ` +
             `${(maxNetFill * 100).toFixed(0)} %. Paginator opening: ${page.incomingBreakCause.kind} ` +
             `(${page.incomingBreakCause.determinedBy}). The avoidable cause and author intent are unknown.`,
           page: page.pageNumber,

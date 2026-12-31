@@ -139,17 +139,19 @@ export function targetEvaluation(input: {
  * How much of its height a page fills, for the rules that ask whether it is nearly empty. Net fill
  * adds up letters without the space between their lines, and a page set at `line-height: 3` read .33
  * when it was full. `PageFill.occupied` (Snapshot 9) counts that space; without it net fill decides,
- * as before. The measurement a rule records says which of the two did.
+ * as before. The measurement a rule records says which of the two did; with a threshold of `null`
+ * neither did, and both are recorded without a comparison.
  */
-export function pageFillShare(fill: PageFill, threshold: number): { share: number; measurements: TargetEvaluation["measurements"] } {
+export function pageFillShare(fill: PageFill, threshold: number | null): { share: number; measurements: TargetEvaluation["measurements"] } {
+  const operator = threshold === null ? null : "<";
   if (fill.occupied === undefined) {
-    return { share: fill.net, measurements: [{ name: "net-fill", value: fill.net, unit: "fill ratio", operator: "<", threshold }] };
+    return { share: fill.net, measurements: [{ name: "net-fill", value: fill.net, unit: "fill ratio", operator, threshold }] };
   }
   // Both are rounded to 0.01, so the occupied height can be recorded one step below net fill.
   const share = Math.max(fill.occupied, fill.net);
   return { share, measurements: [
     { name: "net-fill", value: fill.net, unit: "fill ratio", operator: null, threshold: null },
-    { name: "occupied-height", value: share, unit: "fill ratio", operator: "<", threshold },
+    { name: "occupied-height", value: share, unit: "fill ratio", operator, threshold },
   ] };
 }
 

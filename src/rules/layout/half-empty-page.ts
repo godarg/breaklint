@@ -57,9 +57,11 @@ export const halfEmptyPage = defineRule(
         .map(block => block.lineHeight);
       const minimumLineHeight = lineHeights.length ? Math.min(...lineHeights) : null;
       const naturalEnd = page.isLast && page.outgoingBreakCause.kind === "document-end";
-      const { share, measurements: fill } = pageFillShare(page.fill, minNetFill);
-      const tooEmpty = share < minNetFill && !naturalEnd
-        && (minimumLineHeight === null || bottomGap >= 2 * minimumLineHeight);
+      // At the document's end, or with no room for two more lines, an empty page is no finding: the
+      // fill is then recorded without a comparison, so that the comparisons give the verdict.
+      const fillDecides = !naturalEnd && (minimumLineHeight === null || bottomGap >= 2 * minimumLineHeight);
+      const { share, measurements: fill } = pageFillShare(page.fill, fillDecides ? minNetFill : null);
+      const tooEmpty = fillDecides && share < minNetFill;
       const tooLowOnPage = page.fill.topGap > maxTopGap;
       const measurements = [
         ...fill,
@@ -90,7 +92,7 @@ export const halfEmptyPage = defineRule(
       const what = tooLowOnPage
         ? `starts ${(page.fill.topGap * 100).toFixed(1)} % down the content box; threshold ${(maxTopGap * 100).toFixed(0)} %`
         : `has ${page.fill.occupied === undefined ? "" : "content on "}${(share * 100).toFixed(1)} % ` +
-          `${page.fill.occupied === undefined ? "glyph/visual-band coverage" : "of its height"}; threshold ${(minNetFill * 100).toFixed(0)} %`;
+          `${page.fill.occupied === undefined ? "glyph/visual-band coverage" : "of its content height"}; threshold ${(minNetFill * 100).toFixed(0)} %`;
 
       findings.push(
         makeFinding({
