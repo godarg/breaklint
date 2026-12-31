@@ -902,6 +902,7 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
     for (const [name, html, findings] of [
       ["ellipsis-none", `<div id="line" style="${cutLine}">long text that goes on</div>`, ["web/unexpected-horizontal-overflow #line", "web/content-clipped #line"]],
       ["ellipsis-below", '<div id="line" style="width:80px;height:20px;line-height:20px;overflow:hidden;text-overflow:ellipsis">long text that goes on</div>', ["web/content-clipped #line"]],
+      ["ellipsis-low", `<div id="line" style="${cutLine}text-overflow:ellipsis;height:10px;line-height:20px">long text that goes on</div>`, ["web/content-clipped #line"]],
       ["ellipsis-start", `<div id="line" style="${cutLine}text-overflow:ellipsis;text-indent:-40px">long text</div>`, ["web/content-clipped #line"]],
       ["ellipsis-outer", `<div style="width:50px;overflow:hidden"><div id="line" style="${cutLine}text-overflow:ellipsis">long text that goes on</div></div>`, ["web/content-clipped #line"]],
       ["ellipsis-flex", `<div id="line" style="${cutLine}display:flex;text-overflow:ellipsis">long text that goes on</div>`, ["web/unexpected-horizontal-overflow #line", "web/content-clipped #line"]],
@@ -936,6 +937,7 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
       // The next line shows in the padding, or a lower maximum height cuts before the ellipsis.
       ["clamp-padding", `<div id="box" style="${clamp}padding-bottom:12px">${words}</div>`, "#box"],
       ["clamp-max-height", `<div id="box" style="${clamp}max-height:20px">${words}</div>`, "#box"],
+      ["clamp-wide", `<div style="${clamp}"><span id="box">incomprehensibilities ${words}</span></div>`, "#box"],
       ["clamp-image", `<div style="${clamp}">${words}<img id="image" alt="" width="60" height="60" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E"></div>`, "#image"],
     ] as const) {
       const { report } = await inspect(html, name);
