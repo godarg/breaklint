@@ -47,7 +47,7 @@ export function comparableReport(runId: string, findings: readonly FindingSpec[]
   return {
     ...report, runId, documents: [document], findings: made, environment: { ...report.environment, browserVersion },
     runVerdict: gating ? "findings" : "clean", exitCode: gating ? 1 : 0,
-    summary: { ...report.summary, exitReasons: gating ? report.summary.exitReasons!.filter((reason) => reason.verdict === "findings") : [] },
+    summary: { ...report.summary, gateTriggeredBy: gating ? "error" : null, exitReasons: gating ? report.summary.exitReasons!.filter((reason) => reason.verdict === "findings") : [] },
   };
 }
 

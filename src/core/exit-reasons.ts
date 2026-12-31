@@ -249,6 +249,8 @@ export function exitReasonsOf(report: Pick<Report, "summary" | "inputsFound" | "
 function strongestListed(document: DocumentReport, failOn: FailOn | undefined): { verdict: RunVerdict; what: string } | null {
   const event = document.infrastructure.find(({ kind }) => !IS.nonFatalInfraEventKind.has(kind));
   if (event) return { verdict: "infrastructure", what: `the infrastructure event ${JSON.stringify(event.kind)}` };
+  // Not fatal, and still no pass: an empty document has nothing that could have been judged.
+  if (document.infrastructure.some(({ kind }) => kind === "empty-input")) return { verdict: "insufficient-coverage", what: 'the infrastructure event "empty-input"' };
   const decline = documentDeclines(document.notMeasured)[0];
   if (decline) return { verdict: "insufficient-coverage", what: `the decline ${JSON.stringify(decline.reason)}` };
   if (document.evidenceCoverage?.required === true && document.evidenceCoverage.status !== "complete") return { verdict: "insufficient-coverage", what: "page evidence that is not complete" };
@@ -280,12 +282,17 @@ export function verdictContradiction(report: Pick<Report, "schemaVersion" | "run
       if (wrong >= 0) return `summary.exitReasons[${wrong}].exitCode does not belong to its verdict`;
     }
   }
+  // The gate stands twice in a report and decides which findings fail it: one copy changed alone is an edit.
+  const gate = report.config?.effective?.failOn;
+  if (gate !== undefined && report.config!.failOn !== gate) return `config.failOn ${JSON.stringify(report.config!.failOn)} is not the gate the run had, ${JSON.stringify(gate)}`;
   for (const [index, document] of report.documents.entries()) {
     const known = strongestListed(document, report.config?.failOn);
     if (known !== null && VERDICT_PRECEDENCE.indexOf(known.verdict) < VERDICT_PRECEDENCE.indexOf(document.verdict)) {
       return `documents[${index}] has the verdict ${JSON.stringify(document.verdict)} and lists ${known.what}`;
     }
   }
+  const triggered = report.summary?.gateTriggeredBy ?? null;
+  if (triggered !== null && runVerdict === "clean") return `summary.gateTriggeredBy ${JSON.stringify(triggered)} does not belong to the verdict "clean"`;
   return null;
 }
 

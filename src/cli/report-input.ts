@@ -217,7 +217,8 @@ function documentReport(report: Rec): void {
   if (contradiction !== null) throw new ShapeError(contradiction);
   // The root list is the documents' lists, one after another. `compare` reads those and every other
   // projection the root, so a finding that only one of them holds would be shown here and missed there.
-  const names = (findings: Report["findings"]) => findings.map(({ runFindingId, ruleId, severity, fingerprint }) => JSON.stringify([runFindingId, ruleId, severity, fingerprint])).sort();
+  // `experimental` counts as well: it decides whether a finding can fail the run.
+  const names = (findings: Report["findings"]) => findings.map(({ runFindingId, ruleId, severity, fingerprint, experimental }) => JSON.stringify([runFindingId, ruleId, severity, fingerprint, experimental === true])).sort();
   const { findings, documents } = report as unknown as Report;
   if (!isDeepStrictEqual(names(findings), names(documents.flatMap((document) => document.findings)))) fail("findings", "and documents[].findings do not hold the same findings");
 }
