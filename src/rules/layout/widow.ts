@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import {
-  closingOwnLines, declined, fragmentNeighbours, isBlockContainer, layoutOutOfScope, lineOwnership, makeFinding, num, openingOwnLines, pageByNumber, sourceOf, targetEvaluation,
+  closingOwnLines, declined, footnoteEvaluation, fragmentNeighbours, isBlockContainer, layoutOutOfScope, lineOwnership, makeFinding, num, openingOwnLines, pageByNumber, sourceOf, targetEvaluation,
 } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
 
@@ -71,6 +71,10 @@ export const widow = defineRule(
       // (`pagePlacement`) opens the element and is no continuation.
       const chain = placement.chain(block);
       if (chain.index === 0 || chain.count < 2) continue;
+      if (block.footnote === true) {
+        evaluations.push(footnoteEvaluation("layout/widow", block));
+        continue;
+      }
       candidates += 1;
 
       const outOfScope = layoutOutOfScope(block.effectiveStyle);

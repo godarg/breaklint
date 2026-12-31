@@ -73,11 +73,13 @@ function infraHint(event: InfraEvent): string {
       return "a check crashed, which is a breaklint defect; keep the JSON report for the issue";
     case "limit-exceeded":
       return "the document exceeds a measurement limit; split it or check fewer pages per run";
+    case "source-layout-unsupported":
+      if (event.measured?.stage !== "footnotes") break;
+      return "look for a footnote inside a footnote, a very long one, or a script that changes footnotes; simplify it, then rerun";
     case "document-not-attempted":
       return "check this document in a new run; the document named in the detail stopped this one";
-    default:
-      return "the run could not measure; the document may be fine. Read documents[].infrastructure";
   }
+  return "the run could not measure; the document may be fine. Read documents[].infrastructure";
 }
 
 const DECLINE_HINTS: Readonly<Record<DocumentDeclineEnvId, string>> = {

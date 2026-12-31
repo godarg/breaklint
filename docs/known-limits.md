@@ -45,12 +45,12 @@ you do not trust in a container without egress ([SECURITY.md](../SECURITY.md)).
 
 ## Print documents
 
-- **Footnotes.** Paged.js footnotes end the run with exit 3.
+- **Footnotes.** Rules about page breaks skip them (`rule/target-in-footnote`). Links to a note's
+  `id` break: Paged.js replaces it. Lost note text or `--no-source-map`: exit 3.
 - **Margin boxes and fixed elements.** Block, line and page rules do not measure page margin boxes
   or `position: fixed` elements.
-- **Multi-column bodies and `display: contents` headings.** A print `column-count` or
-  `column-width` on `body`, or a non-empty heading with `display: contents`, ends with exit 3:
-  Paged.js can lose content there.
+- **Multi-column `body` or `display: contents` headings with text** end with exit 3: Paged.js can
+  lose content there.
 - **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
   excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older stored
   snapshot's textless copy too); an in-flow block or ink whose box lies beyond the page edge: exit 4
@@ -72,7 +72,7 @@ you do not trust in a container without egress ([SECURITY.md](../SECURITY.md)).
   label ends the run with exit 4.
 - **Figures and tables.** Anything the checks cannot match exactly between source and pages — several
   bodies or captions, split images, missing source addresses, irregular `colspan`, `rowspan` in a
-  table header, documents whose scripts change the DOM — is declined with its reason.
+  table header, documents whose scripts change the DOM — is declined.
 
 ### The break cause of a page boundary
 

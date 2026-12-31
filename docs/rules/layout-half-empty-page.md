@@ -33,8 +33,8 @@ make the run insufficiently measured.
 ## Accepted cases and explicit nonmeasurements
 
 A natural document ending with low coverage is measured without that warning. A parity blank
-page declines with `env/parity-blank-page`. Low coverage at an outgoing forced paginator ending
-without a late start declines with `env/forced-break`. A late start remains measurable even when
+page declines with `env/parity-blank-page`, one of footnotes only with `env/footnote-area`. Low
+coverage at an outgoing forced paginator ending without a late start declines with `env/forced-break`. A late start remains measurable even when
 the ending is forced.
 
 A chapter ending, title page or deliberate empty page needs design context the rule does not

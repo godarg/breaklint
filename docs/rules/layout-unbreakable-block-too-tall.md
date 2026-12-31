@@ -33,6 +33,8 @@ One of two rules that carry `error`. Two directly measured heights, a structural
   not summed. Hidden blocks and
   `display: contents` blocks are outside coverage; a zero-size block that printed visible lines
   anyway is declined.
+- Footnotes take room from the page: a block that fits only without them is declined
+  (`env/footnote-area`).
 - A block is judged at its first fragment that printed; hiding only that fragment does not hide
   the block.
 

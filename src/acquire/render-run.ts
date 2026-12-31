@@ -80,6 +80,7 @@ import {
   type RawSnapshot,
 } from "../measure/snapshot.ts";
 import { boundaryFactsFrom, collectorSource, PAGE_AREA_SELECTOR, silentHooks, type CollectorResult } from "../paginate/collector.ts";
+import { footnoteEvent, footnoteRecorderSource } from "../paginate/footnotes.ts";
 
 /** A page's flow content: the content box inside the page area, without the footnote area. */
 const PAGE_CONTENT_SELECTOR = `${PAGE_AREA_SELECTOR} > .pagedjs_page_content`;
@@ -1962,6 +1963,7 @@ export function paginationApparatusSource(capability: string, options: { figureT
     const originalPreview = Previewer.prototype.preview;
     let previewCalls = 0;
     class BreaklintReady extends apparatus.Handler {
+      ${footnoteRecorderSource(capability)}
       afterRendered() { P.integrityArmLate(${JSON.stringify(capability)}); }
     }
     P.registerPagedHandler(${JSON.stringify(capability)}, BreaklintReady);
@@ -2704,6 +2706,8 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         : crossCheckEvent(geometry, await fragmentainerResidue(page)),
     );
 
+    const footnotes = footnoteEvent(raw.control.footnoteFaults ?? []);
+    if (footnotes) infrastructure.push(footnotes);
     if (controlSignature) {
       const comparison = compareControlSignatures(raw.control, controlSignature);
       if (!comparison.equal) {

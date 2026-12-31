@@ -35,6 +35,7 @@ import type {
 } from "../core/types.ts";
 import { assignPageCauses } from "../paginate/breaks.ts";
 import { boundaryFactsFrom, PAGE_AREA_SELECTOR, type CollectorResult } from "../paginate/collector.ts";
+import { FOOTNOTE_AREA_SELECTOR, FOOTNOTE_NOTE_SELECTOR, FOOTNOTE_PAIRS_SOURCE, type FootnoteFault } from "../paginate/footnotes.ts";
 import type { BreakCauseCascadeHint } from "../core/enums.ts";
 import type { InjectionResult } from "../source/inject.ts";
 import { coordinateAtUtf8Byte } from "../source/bytes.ts";
@@ -323,6 +324,8 @@ export interface ControlSignature {
   text: string;
   style: string;
   resources: string;
+  /** Notes of Paged.js footnotes that are not whole on the pages (src/paginate/footnotes.ts); compared with nothing. */
+  footnoteFaults?: FootnoteFault[];
 }
 
 export function compareControlSignatures(
@@ -343,6 +346,8 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
   const styles = [];
   const texts = [];
   const resourceUris = new Set();
+  const footnotes = (${FOOTNOTE_PAIRS_SOURCE})(P);
+  const footnoteLinks = [];
   const sourceBase = location.origin + "/source.html";
   const addResource = (raw, base = sourceBase) => {
     const value = (raw || "").trim();
@@ -364,6 +369,7 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
         s.fontWeight, s.color, s.backgroundColor, s.textDecorationLine,
         s.breakBefore, s.breakAfter, s.breakInside, s.writingMode].join(":"));
       for (const attribute of ["href", "src", "poster", "data", "xlink:href"]) {
+        if (attribute === "href" && footnotes.calls.has(el)) { footnoteLinks.push(footnotes.calls.get(el)); continue; }
         const value = P.attr(el, attribute); if (value) addResource(value);
       }
       const srcset = P.attr(el, "srcset");
@@ -382,9 +388,9 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
     const base = P.sheetHref(sheet) || sourceBase;
     try { visitRules(P.sheetRules(sheet), base); } catch (_) { resourceUris.add("unreadable-css:" + base); }
   }
-  const resources = [...resourceUris].sort().join(";");
+  const resources = [...resourceUris].sort().concat(footnoteLinks).join(";");
   return { pages: pages.length, geometry: geometry.join(";"), text: texts.join("\\n"),
-    style: styles.join(";"), resources };
+    style: styles.join(";"), resources, footnoteFaults: footnotes.faults };
 })()`;
 
 interface RawBlock extends Omit<BlockRecord, "authorId" | "blockSignature" | "fragmentIndex" | "fragmentCount"> {
@@ -517,6 +523,8 @@ export const SNAPSHOT_SOURCE = `(() => {
   // cannot prevent is author markup inside a margin box that itself reproduces the page structure;
   // that only brings back the old whole-page behaviour for that element, never a silent exclusion.
   const PAGE_AREA_SELECTOR = ${JSON.stringify(PAGE_AREA_SELECTOR)};
+  const FOOTNOTE_AREA_SELECTOR = ${JSON.stringify(FOOTNOTE_AREA_SELECTOR)};
+  const FOOTNOTE_NOTE_SELECTOR = ${JSON.stringify(FOOTNOTE_NOTE_SELECTOR)};
   const inFlow = (el) => P.closest(el, PAGE_AREA_SELECTOR) !== null;
   // Without an area on a page, every block on it would be excluded and the rules would judge an
   // empty document: a clean result about nothing. That is refused, never measured.
@@ -1394,6 +1402,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       ...(outOfFlowAncestor(el) ? { outOfFlowAncestor: true } : {}),
       ...(clippedRecord(el, measured.groups) ? { clipped: true } : {}),
       ...(clippedAway(el, s) ? { clippedAway: true } : {}),
+      ...(P.closest(el, FOOTNOTE_NOTE_SELECTOR) !== null ? { footnote: true } : {}),
       boundaryHyphen: boundaryHyphenOf(el), paint: paintOf(el, s, measured.groups.some((line) => line.visible)),
       ...(P.painted(el) === null ? {} : { painted: P.painted(el) }),
       lines: measured.groups.map((_, i) => base + i), inertBreak: null,
@@ -1449,6 +1458,7 @@ export const SNAPSHOT_SOURCE = `(() => {
     const content = P.all(page, ".pagedjs_page_content")[0] || page;
     const cb = box(content);
     const pageBlocks = blocks.filter((b) => b.page === index + 1);
+    const notes = P.all(page, FOOTNOTE_NOTE_SELECTOR)[0];
     // Page fill is independent of source-block identity. Anonymous/inline-only authored text has
     // no BlockRecord, but its visible Range boxes still consume the page and must prevent blank.
     const rectangles = [];
@@ -1467,8 +1477,9 @@ export const SNAPSHOT_SOURCE = `(() => {
     const first = merged[0] || null;
     const last = merged[merged.length - 1] || null;
     return { pageNumber: index + 1, nodeKey: "page:" + (index + 1), epoch: 0,
-      blank: measuredRects.length === 0 && pageBlocks.length === 0,
+      blank: measuredRects.length === 0 && pageBlocks.length === 0 && !notes,
       isLast: index === pagesEls.length - 1, contentBox: cb, pageBox: box(page),
+      ...(notes ? { footnoteArea: box(P.closest(notes, FOOTNOTE_AREA_SELECTOR)) } : {}),
       // The inline direction of the page's fragmentainer: its overflow column lies on the
       // inline-end side, to the right in ltr and to the LEFT in rtl (PageRecord.direction).
       direction: P.style(content, null).direction === "rtl" ? "rtl" : "ltr",

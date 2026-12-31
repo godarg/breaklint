@@ -117,6 +117,7 @@ const STYLE_MARK =
  */
 import { MARK_FONT_FAMILY } from "./mark-font.ts";
 import { PAGE_AREA_SELECTOR } from "../paginate/collector.ts";
+import { FOOTNOTE_AREA_SELECTOR, FOOTNOTE_NOTE_SELECTOR } from "../paginate/footnotes.ts";
 
 const OVERLAY_CAPABILITY_MARKER = "__BREAKLINT_NODE_CAPABILITY__";
 
@@ -126,6 +127,8 @@ const OVERLAY_TEMPLATE = `(() => {
   const STYLE_MARK = ${JSON.stringify(STYLE_MARK)};
   const FONT_FAMILY = ${JSON.stringify(MARK_FONT_FAMILY)};
   const PAGE_AREA_SELECTOR = ${JSON.stringify(PAGE_AREA_SELECTOR)};
+  const FOOTNOTE_AREA_SELECTOR = ${JSON.stringify(FOOTNOTE_AREA_SELECTOR)};
+  const FOOTNOTE_NOTE_SELECTOR = ${JSON.stringify(FOOTNOTE_NOTE_SELECTOR)};
   const capability = P.randomToken();
   let stage = 0, unauthorizedCalls = 0;
   let state = { layers: [], marks: [], detached: [] };
@@ -151,6 +154,18 @@ const OVERLAY_TEMPLATE = `(() => {
       const layer = P.create("div");
       P.setAttr(layer, "class", "bl-overlay");
       P.setCssText(layer, STYLE_LAYER);
+      // The footnotes of the page have a positioned area of their own, which cuts off what leaves it:
+      // their marks hang there. Its layer is attached first, so its own box says where it begins.
+      const noteArea = P.all(pageEl, FOOTNOTE_NOTE_SELECTOR).length > 0 ? P.all(pageEl, FOOTNOTE_AREA_SELECTOR)[0] : null;
+      const noteLayer = noteArea ? P.create("div") : null;
+      if (noteLayer) {
+        if (P.style(noteArea, null).position === "static") staticPageAreas++;
+        P.setAttr(noteLayer, "class", "bl-overlay");
+        P.setCssText(noteLayer, STYLE_LAYER);
+        P.append(noteArea, noteLayer);
+        state.layers.push(noteLayer);
+      }
+      const noteAreaBox = noteArea ? P.rect(noteArea) : null, noteOrigin = noteLayer ? P.rect(noteLayer) : null;
       for (const el of P.all(pageEl, "[data-bl-sid]")) {
         // Marks go where findings can go: on the flow, the page's content area. Paged.js clones a
         // position: running(...) element into a margin box of every page and a position: fixed
@@ -206,7 +221,11 @@ const OVERLAY_TEMPLATE = `(() => {
           ["E", "end", rects[rects.length - 1], "bottom"],
         ]) {
           const token = "BLSID" + digits + suffix;
-          const x = rect.x, y = edge === "top" ? rect.y : rect.bottom;
+          const inNote = noteLayer !== null && P.closest(el, FOOTNOTE_NOTE_SELECTOR) !== null;
+          // Paged.js makes the footnote area as tall as its notes, rounded to whole pixels, and the area
+          // cuts off what lies below. So the end mark of a note stands on the last pixel that shows of it.
+          const lastOfNote = () => rect.bottom - noteAreaBox.bottom <= 2 ? Math.min(rect.bottom, noteAreaBox.bottom) - 1 : rect.bottom;
+          const x = rect.x, y = edge === "top" ? rect.y : inNote ? Math.max(rect.y, lastOfNote()) : rect.bottom;
           // Marks use a verified one-pixel glyph font, but before readback we reserve the whole
           // tolerance envelope that would still be accepted there.  If it cannot fit, a clamp
           // would create a false location and an overflow can make Chrome shrink every page.
@@ -241,20 +260,22 @@ const OVERLAY_TEMPLATE = `(() => {
           const observedAreaEdge = notInFootnote && y + 1 <= pageBox.bottom && (
             y <= areaBox.bottom || (withinRounding && provenSplitEdge)
           );
-          if (
-            x < pageBox.left || x + maxAdvance > pageBox.right || y < pageBox.top || y > pageBox.bottom ||
-            relativeY < 0 || (relativeY + 1 > areaBox.height && !observedAreaEdge)
-          ) {
+          const outside = inNote
+            ? x < noteAreaBox.left || x + maxAdvance > noteAreaBox.right || y < noteAreaBox.top || y + 1 > noteAreaBox.bottom
+            : x < pageBox.left || x + maxAdvance > pageBox.right || y < pageBox.top || y > pageBox.bottom ||
+              relativeY < 0 || (relativeY + 1 > areaBox.height && !observedAreaEdge);
+          if (outside) {
             unplacedMarks.push({ sid, page: pageIndex + 1, side, reason: "fragment-outside-page" });
             continue;
           }
           const mark = P.create("span");
           P.setAttr(mark, "class", "bl-mark");
           P.setCssText(mark, STYLE_MARK);
-          P.setStyle(mark, "left", (x - areaBox.x) + "px", "important");
-          P.setStyle(mark, "top", (y - areaBox.y) + "px", "important");
+          const origin = inNote ? noteOrigin : areaBox;
+          P.setStyle(mark, "left", (x - origin.x) + "px", "important");
+          P.setStyle(mark, "top", (y - origin.y) + "px", "important");
           P.setText(mark, token);
-          P.append(layer, mark);
+          P.append(inNote ? noteLayer : layer, mark);
           // The node itself is remembered. Everything downstream walks these references and
           // never a selector, so an author element of the same class is invisible to us.
           state.marks.push(mark);

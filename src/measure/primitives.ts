@@ -80,6 +80,7 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const styleFn = window.getComputedStyle;
   const qsaFn = Element.prototype.querySelectorAll;
   const docQsaFn = Document.prototype.querySelectorAll;
+  const fragmentQsaFn = DocumentFragment.prototype.querySelectorAll;
   const getByIdFn = Document.prototype.getElementById;
   const sliceFn = Array.prototype.slice;
   const startsWithFn = String.prototype.startsWith;
@@ -221,6 +222,7 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const offsetParentGet = getter(HTMLElement.prototype, "offsetParent");
   let integrity = null;
   let oofNodes = null;
+  let footnotes = [];
   let collector = null;
   let pagedCapture = null;
   const capturePaged = (value) => {
@@ -254,7 +256,7 @@ const PRIMITIVES_TEMPLATE = `(() => {
       rects: (el) => rectValues(call.call(rectsFn, el)),
       style: (el, pseudo) => call.call(styleFn, window, el, pseudo),
       all: (root, selector) => {
-        const fn = root === document ? docQsaFn : qsaFn;
+        const fn = root === document ? docQsaFn : call.call(nodeTypeOf, root) === 11 ? fragmentQsaFn : qsaFn;
         return call.call(sliceFn, call.call(fn, root, selector));
       },
       byId: (id) => call.call(getByIdFn, document, id),
@@ -342,6 +344,9 @@ const PRIMITIVES_TEMPLATE = `(() => {
       // Node identities of the out-of-flow candidates read before page.pdf(); compared after it.
       stashOofNodes: (capability, nodes) => { requireCapability(capability); oofNodes = nodes; return true; },
       stashedOofNodes: (capability) => { requireCapability(capability); return oofNodes; },
+      // The notes Paged.js is about to lay out (src/paginate/footnotes.ts). Anyone may read them; only the apparatus writes.
+      recordFootnotes: (capability, notes) => { requireCapability(capability); footnotes = notes; return true; },
+      footnotes: () => call.call(sliceFn, footnotes),
       mutationType: (record) => call.call(mutationTypeGet, record),
       mutationAttributeName: (record) => call.call(mutationAttributeNameGet, record),
       mutationRemovedCount: (record) => { const list = mutationRemovedNodesGet ? call.call(mutationRemovedNodesGet, record) : null; return list ? list.length : 0; },
@@ -409,8 +414,9 @@ const PRIMITIVES_TEMPLATE = `(() => {
         }) === true;
       },
       // Whether an ancestor skips the content this element belongs to: content-visibility: hidden, which
-      // also stands on the slot of a closed <details>, where no selector and no parent leads. False as
-      // well for an element without a box; null when the browser cannot answer.
+      // also stands on the slot of a closed <details>, where no selector and no parent leads. True as
+      // well for an element without a box, so the caller asks for the box first; null when the browser
+      // cannot answer.
       skipped: (el) => {
         if (typeof checkVisibilityFn !== "function") return null;
         return call.call(checkVisibilityFn, el) !== true;
@@ -562,7 +568,7 @@ export const PRIMITIVES_CHECK = `(() => {
     "rects", "setAttr", "setText", "nodeType", "parent", "next", "create", "append", "remove", "setCssText",
     "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityPreviewFigureTree",
     "integrityStatus", "installCollector", "collectorResult", "lockPagination", "lockPreviewer",
-    "publishFreeze", "publishOverlay", "stashOofNodes", "stashedOofNodes", "mutationType", "mutationAttributeName", "mutationRemovedCount", "mutationAddedNodes", "mutationTakeRecords", "offsetParent", "randomToken", "startsWith"]) {
+    "publishFreeze", "publishOverlay", "stashOofNodes", "stashedOofNodes", "recordFootnotes", "footnotes", "mutationType", "mutationAttributeName", "mutationRemovedCount", "mutationAddedNodes", "mutationTakeRecords", "offsetParent", "randomToken", "startsWith"]) {
     if (typeof p[name] !== "function") return { ok: false, reason: "captured primitive missing: " + name };
   }
   return { ok: true, reason: "" };

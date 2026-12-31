@@ -57,6 +57,8 @@ export const ENV_IDS = [
   "env/table-structure-unsupported",
   /** The snapshot carries no `BlockRecord.paint` for the block (Snapshot 5–7, a hand-built one). */
   "env/block-paint-unavailable",
+  /** The footnotes of the page decide the answer: it holds nothing else, or they took the room the block needed. */
+  "env/footnote-area",
 ] as const;
 export type EnvId = (typeof ENV_IDS)[number];
 

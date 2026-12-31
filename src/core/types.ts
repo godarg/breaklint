@@ -219,6 +219,11 @@ export interface BlockRecord {
    */
   clippedAway?: boolean;
   /**
+   * True for a block in the footnote area: a Paged.js footnote or a block inside one (Snapshot 9,
+   * optional; absent means in the page's own flow, or not recorded).
+   */
+  footnote?: boolean;
+  /**
    * Whether Paged.js marked a hyphen at a page split in this block's own inline content (Snapshot
    * 5): the block, or an inline element inside it that is not inside a nested source block,
    * carries `pagedjs_hyphen`. Paged.js marks the parent of the text node it cut, so the class alone
@@ -297,7 +302,10 @@ export interface PageRecord {
   epoch: number;
   blank: boolean;
   isLast: boolean;
+  /** The room of the page's own flow. Paged.js takes the room of the footnotes away from it. */
   contentBox: Box;
+  /** Where the page's footnotes lie, below `contentBox` (Snapshot 9, optional; absent means none, or not recorded). */
+  footnoteArea?: Box;
   marginBoxes: Box[];
   incomingBreakCause: BreakCause;
   outgoingBreakCause: BreakCause;

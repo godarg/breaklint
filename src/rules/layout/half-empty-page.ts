@@ -1,6 +1,6 @@
 import { defineRule } from "../../core/rule.ts";
 import { pageKey } from "../../core/fingerprint.ts";
-import { declined, isNotRendered, makeFinding, num, renderedBox, targetEvaluation } from "../shared.ts";
+import { declined, holdsOnlyFootnotes, isNotRendered, makeFinding, num, renderedBox, targetEvaluation } from "../shared.ts";
 
 /**
  * Experimental whitespace review, not a proof of avoidability. Net fill counts glyph/visual
@@ -19,7 +19,7 @@ export const halfEmptyPage = defineRule(
     unit: "fill ratio",
     defaultOptions: { minNetFill: 0.6, maxTopGap: 0.5 },
     summary: "A page has low glyph/visual-band coverage and remaining vertical room, or starts unusually far down.",
-    declines: ["env/parity-blank-page", "env/forced-break"],
+    declines: ["env/parity-blank-page", "env/forced-break", "env/footnote-area"],
     remediation: {
       advice:
         "Inspect the page and its next page. Low glyph/visual-band coverage is not proof of an avoidable gap. Compare the reported bottom space with the actual following image, table or kept block; try a small size, margin or keep change only when that source cause is verified, then rerender both pages. For a late start, inspect leading margins, empty blocks and floats. A forced paginator ending is reported as unmeasured, and a natural document ending is accepted for low coverage; neither establishes author intent.",
@@ -50,8 +50,13 @@ export const halfEmptyPage = defineRule(
         evaluations.push(targetEvaluation({ ruleId: "layout/half-empty-page", keyType: "page", nodeKey: page.nodeKey, sid: null, boxScreen: page.contentBox, status: "not-measured", reason: "env/parity-blank-page" }));
         continue;
       }
+      if (holdsOnlyFootnotes(page)) {
+        notMeasured.push(declined({ scope: "page", ruleId: "layout/half-empty-page", reason: "env/footnote-area" }));
+        evaluations.push(targetEvaluation({ ruleId: "layout/half-empty-page", keyType: "page", nodeKey: page.nodeKey, sid: null, boxScreen: page.contentBox, status: "not-measured", reason: "env/footnote-area" }));
+        continue;
+      }
       const bottomGap = Math.max(0, (1 - page.fill.vertical) * page.contentBox.height);
-      const lineHeights = snapshot.blocks.filter(block => block.page === page.pageNumber
+      const lineHeights = snapshot.blocks.filter(block => block.page === page.pageNumber && block.footnote !== true
         && !isNotRendered(snapshot, block) && renderedBox(snapshot, block) !== null && block.lineHeight > 0)
         .map(block => block.lineHeight);
       const minimumLineHeight = lineHeights.length ? Math.min(...lineHeights) : null;

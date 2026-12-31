@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import {
-  closingOwnLines, declined, fragmentNeighbours, isBlockContainer, layoutOutOfScope, lineOwnership, makeFinding, num, openingOwnLines, pageByNumber, sourceOf, targetEvaluation,
+  closingOwnLines, declined, footnoteEvaluation, fragmentNeighbours, isBlockContainer, layoutOutOfScope, lineOwnership, makeFinding, num, openingOwnLines, pageByNumber, sourceOf, targetEvaluation,
 } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
 
@@ -55,6 +55,10 @@ export const orphan = defineRule(
       // in the PRINTED chain (`pagePlacement`), not a copy Paged.js left beside the page.
       const chain = placement.chain(block);
       if (chain.count < 2 || chain.index >= chain.count - 1) continue;
+      if (block.footnote === true) {
+        evaluations.push(footnoteEvaluation("layout/orphan", block));
+        continue;
+      }
       candidates += 1;
 
       const outOfScope = layoutOutOfScope(block.effectiveStyle);

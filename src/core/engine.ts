@@ -672,6 +672,7 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
     if (b.inFlowAnchor !== undefined && b.inFlowAnchor !== null && typeof b.inFlowAnchor !== "string") missing.add("BlockRecord.inFlowAnchor");
     if (b.clipped !== undefined && typeof b.clipped !== "boolean") missing.add("BlockRecord.clipped");
     if (b.clippedAway !== undefined && typeof b.clippedAway !== "boolean") missing.add("BlockRecord.clippedAway");
+    if (b.footnote !== undefined && typeof b.footnote !== "boolean") missing.add("BlockRecord.footnote");
   }
   for (const line of snapshot.textLines ?? []) {
     const l = line as unknown as Record<string, unknown>;
@@ -704,6 +705,7 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
   for (const page of snapshot.pages ?? []) {
     const p = page as unknown as Record<string, unknown>;
     if (p.direction !== undefined && p.direction !== "ltr" && p.direction !== "rtl") missing.add("PageRecord.direction");
+    if (p.footnoteArea !== undefined && !box(p.footnoteArea)) missing.add("PageRecord.footnoteArea");
     // Optional (Snapshot 9): absent, `net` decides; a break cause says only that its origin does not print.
     // `occupied` is `net` with some gaps closed, so it lies between `net` and the whole page. Shares are
     // rounded to 0.01, and one such step is allowed; the rest keeps the sum from failing on binary fractions.

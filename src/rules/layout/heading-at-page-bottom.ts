@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import {
-  boxlessDeclined, declined, hasLayoutBox, isEmptyLeadingFragment, isNotRendered, layoutOutOfScope, lineStateOf, makeFinding,
+  boxlessDeclined, declined, footnoteEvaluation, hasLayoutBox, isEmptyLeadingFragment, isNotRendered, layoutOutOfScope, lineStateOf, makeFinding,
   notRenderedEvaluation, num, pageByNumber, renderedBox, sourceOf, targetEvaluation,
 } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
@@ -46,11 +46,12 @@ export const headingAtPageBottom = defineRule(
 
     // What a page holds is what printed on it: a copy Paged.js left beside the page (overflow
     // residue, src/rules/placement.ts) is recorded on that page and below the heading, but it is
-    // neither content that follows the heading nor an empty fragment that strands it.
+    // neither content that follows the heading nor an empty fragment that strands it. A footnote lies
+    // below every heading and introduces nothing either.
     const placement = pagePlacement(snapshot);
     const byPage = new Map<number, typeof snapshot.blocks>();
     for (const b of snapshot.blocks) {
-      if (placement.of(b) !== "page") continue;
+      if (placement.of(b) !== "page" || b.footnote === true) continue;
       const list = byPage.get(b.page) ?? [];
       list.push(b);
       byPage.set(b.page, list);
@@ -58,6 +59,10 @@ export const headingAtPageBottom = defineRule(
 
     for (const block of snapshot.blocks) {
       if (!HEADINGS.has(block.tag.toLowerCase())) continue;
+      if (block.footnote === true) {
+        evaluations.push(footnoteEvaluation("layout/heading-at-page-bottom", block));
+        continue;
+      }
       // A heading nothing was printed from does not end any page: it is not on one. The case is a
       // running heading, whose in-flow original Paged.js hides with `display: none`
       // (`rule/target-in-margin-box`); it was counted as a measured candidate that "had content

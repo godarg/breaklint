@@ -1,6 +1,6 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
-import { declined, layoutOutOfScope, makeFinding, num, pageByNumber, sourceOf, targetEvaluation } from "../shared.ts";
+import { declined, footnoteEvaluation, layoutOutOfScope, makeFinding, num, pageByNumber, sourceOf, targetEvaluation } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
 
 /**
@@ -61,6 +61,10 @@ export const hyphenAcrossPage = defineRule(
       // printed fragment is not a following page.
       const chain = placement.chain(block);
       if (chain.count < 2 || chain.index >= chain.count - 1) continue;
+      if (block.footnote === true) {
+        evaluations.push(footnoteEvaluation("layout/hyphen-across-page", block));
+        continue;
+      }
       candidates += 1;
 
       const outOfScope = layoutOutOfScope(block.effectiveStyle);
