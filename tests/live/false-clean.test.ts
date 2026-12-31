@@ -1,16 +1,20 @@
 /**
- * Documents that ended with exit 0 although a file they name is not in the PDF, each run with the
- * real CLI beside the same document in order.
+ * Documents that ended with exit 0 although a file they name, a drawing or whole pages are not in
+ * the PDF, or although a requested rule judged nothing, each run with the real CLI beside the same
+ * document in order.
  *
- * Every row states its exit code, the first entry of `summary.exitReasons` and the file that must be
- * named. The complication is the second run of each row: it differs from the first only by the file
- * that was missing (or by the way the data arrives), so a row cannot pass because the document is
- * refused for another reason.
+ * Every row states its exit code, the first entry of `summary.exitReasons` and what must be named.
+ * The complication is the second run of each row: it differs from the first only by the cause, so a
+ * row cannot pass because the document is refused for another reason.
+ *
+ * Row 7 (an input outside `--root`) needs no browser: tests/unit/cli-root-option.test.ts. Rows 29 to
+ * 31 are about comparing two reports: tests/unit/revision-comparison.test.ts,
+ * tests/unit/cli-subcommand-contract.test.ts and tests/live/cli-compare-repository.test.ts.
  */
 
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -31,9 +35,13 @@ const CSS = "p { color: #123 }";
 const REFUSED = "infrastructure/source-acquisition-failed";
 const IMAGE = "coverage/image-not-loaded";
 const DATA = "coverage/local-data-blocked";
+const CANVAS = "coverage/canvas-content-lost";
+const PAGES = "infrastructure/render-unstable";
+const REQUESTED = "coverage/requested-rule-not-measured";
 const OWN_FOLDER = /The document's own folder is the server root; .* pass --root <folder of the website>/u;
 
-interface Doc { head?: string; body?: string }
+/** `body` stands between a heading and a paragraph; with `alone`, it is the whole body. */
+interface Doc { head?: string; body?: string; alone?: true }
 interface Case extends Doc {
   row: string;
   /** Beside the document (`docs/x.html` with `root`), in both runs. */
@@ -41,6 +49,8 @@ interface Case extends Doc {
   /** In the second run only. */
   repair?: { files?: Record<string, string>; doc?: Doc; root?: true };
   root?: true;
+  /** Instead of `--no-evidence-binding`, in both runs. */
+  args?: string[];
   exit: 3 | 4;
   code: string;
   names: RegExp[];
@@ -49,6 +59,14 @@ interface Case extends Doc {
 const background = (url: string): string => `<style>.b { width: 80px; height: 40px; background: url("${url}") }</style>`;
 const box = '<div class="b"></div>';
 const script = (code: string): string => `<script>${code}</script>`;
+const canvas = (draw: string): string => `<div class="diagramm"><canvas id="c" width="80" height="40"></canvas></div>${script(`const c = document.getElementById("c"); ${draw}`)}`;
+const BAR = 'const g = c.getContext("2d"); g.fillStyle = "#246"; g.fillRect(0, 0, 80, 40);';
+const TEXT = "Die Seite zeigt einen ruhigen Absatz mit mehreren kurzen Worten und einem klaren Ende der Zeile. ".repeat(4);
+const LONG = `<p>${TEXT}</p>`.repeat(24);
+/** Sixty rows, and one cell over eight of them that lies on a page break in the first run. */
+const table = (rowspan: boolean): string => `<table><thead><tr><th>Regal</th><th>Bestand</th><th>Stand</th></tr></thead><tbody>${Array.from({ length: 60 }, (_, i) =>
+  `<tr>${rowspan && i >= 5 && i < 45 && i % 8 !== 5 ? "" : `<td${rowspan && i >= 5 && i < 45 ? ' rowspan="8"' : ""}>Regal ${i + 1}</td>`}<td>${i * 3} Kisten</td><td>geprüft</td></tr>`).join("")}</tbody></table>`;
+const DRIFT = "layout/table-column-drift";
 
 const CASES: Case[] = [
   { row: "1: a stylesheet with an absolute path", head: '<link rel="stylesheet" href="/assets/app.css">',
@@ -103,16 +121,33 @@ const CASES: Case[] = [
     exit: 4, code: DATA, names: [/^\/zaehler\.json \(403\)$/u], repair: { doc: { body: script('if (!navigator.webdriver) { const r = new XMLHttpRequest(); r.open("GET", "zaehler.json"); r.send(); }') } } },
   { row: "16b: a request whose role the browser does not tell", body: script('new WebSocket("ws://" + location.host + "/live");'),
     exit: 3, code: REFUSED, names: [/\/live \(403\)$/u], repair: { doc: { body: script("1;") } } },
+  { row: "17: a canvas with a drawing", body: canvas(BAR),
+    exit: 4, code: CANVAS, names: [/^1 canvas drawing is not in the PDF: canvas 1 \(in the <div> of line 1\)$/u], repair: { doc: { body: SVG } } },
+  { row: "18: a page that holds only a canvas", body: canvas(BAR), alone: true,
+    // The same drawing as an image, and the canvas not shown.
+    exit: 4, code: CANVAS, names: [/^1 canvas drawing is not/u], repair: { doc: { body: `<h1>Titel</h1><p>${TEXT}</p>${canvas(`${BAR} const b = new Image(80, 40); b.src = c.toDataURL(); c.replaceWith(b);`)}`, alone: true } } },
+  // Chrome without a graphics card may offer no WebGL; a bitmap renderer cannot be read back either.
+  { row: "19: a canvas whose drawing cannot be read, beside one that nobody drew on", body: `<canvas width="80" height="40"></canvas>${canvas('const g = c.getContext("webgl"); if (g) { g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT); } else c.getContext("bitmaprenderer");')}`,
+    exit: 4, code: CANVAS, names: [/: canvas 2 \(in the <div> of line 1, cannot be read\)$/u], repair: { doc: { body: SVG } } },
+  { row: "22: five pages measured and one printed", head: "<style>html, body { height: 100%; overflow: hidden }</style>", body: LONG,
+    exit: 3, code: PAGES, names: [/^the PDF has 1 page, but \d+ were measured$/u], repair: { doc: { body: LONG } } },
+  { row: "23: the same with evidence marks", args: [], head: "<style>html, body { height: 100%; overflow: hidden }</style>", body: LONG,
+    exit: 3, code: PAGES, names: [/^the PDF has 1 page, but \d+ were measured$/u], repair: { doc: { body: LONG } } },
+  { row: "25: a requested rule that could judge none of its places", args: ["--no-evidence-binding", "--only", DRIFT], body: table(true),
+    exit: 4, code: REQUESTED, names: [/^layout\/table-column-drift was requested, \d+ places? appl(?:y|ies), none could be measured/u], repair: { doc: { body: table(false) } } },
+  { row: "26: the same beside a requested rule that judges", args: ["--no-evidence-binding", "--only", `${DRIFT},layout/widow`], body: table(true),
+    exit: 4, code: REQUESTED, names: [/^layout\/table-column-drift was requested/u], repair: { doc: { body: table(false) } } },
 ];
 
 interface LiveReport {
   exitCode: number;
   summary: { exitReasons: { code: string; detail: string; count: number }[] };
   config: { documentRoot?: string };
-  documents: { pages: number; infrastructure: { kind: string; measured: unknown }[]; notMeasured: { scope: string; reason: string }[] }[];
+  inputsFound: number;
+  documents: { path: string; coverage: Record<string, { measured: number; candidates: number }>; pages: number; infrastructure: { kind: string; detail: string; measured: unknown }[]; notMeasured: { scope: string; reason: string }[] }[];
 }
 
-describe("a missing file is no clean run, live", { skip: optional && missing.length > 0 && `missing: ${missing.join(", ")}` }, () => {
+describe("what is missing in the PDF is no clean run, live", { skip: optional && missing.length > 0 && `missing: ${missing.join(", ")}` }, () => {
   let root = "";
   let folders = 0;
 
@@ -123,18 +158,19 @@ describe("a missing file is no clean run, live", { skip: optional && missing.len
   });
   after(() => { if (root) rmSync(root, { recursive: true, force: true }); });
 
-  function run(doc: Doc, files: Record<string, string>, site: boolean): { status: number | null; shown: string; report: LiveReport } {
+  const page = (doc: Doc): string => '<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Fall</title>' +
+    `<style>@page { size: A5; margin: 15mm } body { margin: 0; font: 12px/1.5 Georgia, serif }</style>${doc.head ?? ""}</head>` +
+    `<body>${doc.alone ? doc.body : `<h1>Titel</h1>${doc.body ?? ""}<p>${TEXT}</p>`}</body></html>`;
+
+  function run(doc: Doc, files: Record<string, string>, site: boolean, args: readonly string[] = ["--no-evidence-binding"]): { status: number | null; shown: string; report: LiveReport } {
     const folder = join(root, `site ${folders += 1}`, "docs");
     for (const [name, content] of Object.entries(files)) {
       mkdirSync(dirname(join(folder, name)), { recursive: true });
       writeFileSync(join(folder, name), content);
     }
     mkdirSync(folder, { recursive: true });
-    const text = "Die Seite zeigt einen ruhigen Absatz mit mehreren kurzen Worten und einem klaren Ende der Zeile. ".repeat(4);
-    writeFileSync(join(folder, "x.html"), '<!doctype html><html lang="de"><head><meta charset="utf-8"><title>Fall</title>' +
-      `<style>@page { size: A5; margin: 15mm } body { margin: 0; font: 12px/1.5 Georgia, serif }</style>${doc.head ?? ""}</head>` +
-      `<body><h1>Titel</h1>${doc.body ?? ""}<p>${text}</p></body></html>`);
-    const child = spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--no-evidence-binding", "--format", "json",
+    writeFileSync(join(folder, "x.html"), page(doc));
+    const child = spawnSync(process.execPath, ["--experimental-strip-types", CLI, ...args, "--format", "json",
       ...(site ? ["--root", dirname(folder)] : []), join(folder, "x.html")], { cwd: root, encoding: "utf8", timeout: 300_000 });
     const shown = `${child.stdout}${child.stderr}`;
     assert.ok(child.stdout.startsWith("{"), `no report: ${shown}`);
@@ -143,12 +179,12 @@ describe("a missing file is no clean run, live", { skip: optional && missing.len
 
   for (const item of CASES) {
     it(`row ${item.row}`, () => {
-      const broken = run(item, item.always ?? {}, item.root === true);
+      const broken = run(item, item.always ?? {}, item.root === true, item.args);
       const first = broken.report.summary.exitReasons[0];
       assert.equal(broken.status, item.exit, broken.shown);
       assert.equal(first?.code, item.code, broken.shown);
       for (const name of item.names) assert.match(first!.detail, name);
-      const repaired = run(item.repair?.doc ?? item, { ...item.always, ...item.repair?.files }, item.root === true || item.repair?.root === true);
+      const repaired = run(item.repair?.doc ?? item, { ...item.always, ...item.repair?.files }, item.root === true || item.repair?.root === true, item.args);
       assert.equal(repaired.status, 0, repaired.shown);
       assert.deepEqual(repaired.report.summary.exitReasons, []);
       assert.ok(repaired.report.documents[0]!.pages > 0);
@@ -161,6 +197,48 @@ describe("a missing file is no clean run, live", { skip: optional && missing.len
       { "../assets/app.css": CSS, "../assets/app.js": "", "../assets/modul.js": "export {};" }, true);
     assert.equal(status, 0, shown);
     assert.equal(report.config.documentRoot, "site-root");
+  });
+
+  it("rows 21 and 21b: a canvas nobody drew on, one without a bitmap, and drawings that are not shown", () => {
+    const { status, shown, report } = run({ body: '<canvas width="80" height="40"></canvas><canvas width="0" height="40" style="width: 80px; height: 40px"></canvas>' +
+      '<canvas class="h" width="80" height="40" style="position: absolute; left: -9999px"></canvas><canvas class="h" width="80" height="40" style="opacity: 0"></canvas>' +
+      script(`for (const c of document.querySelectorAll(".h")) { ${BAR} }`) }, {}, false);
+    assert.equal(status, 0, shown);
+    assert.deepEqual(report.summary.exitReasons, []);
+  });
+
+  it("row 27: a requested rule without a place in the document does not end the run", () => {
+    const { status, shown, report } = run({ body: LONG }, {}, false, ["--no-evidence-binding", "--only", "layout/widow,figure/caption-separated"]);
+    assert.equal(status, 0, shown);
+    assert.equal(report.documents[0]!.coverage["figure/caption-separated"]!.candidates, 0);
+    assert.ok(report.documents[0]!.coverage["layout/widow"]!.measured > 0);
+  });
+
+  it("row 28: three inputs, and the second never ends", () => {
+    const folder = join(root, "three");
+    mkdirSync(folder);
+    const late = "p { color: #123 }\n";
+    writeFileSync(join(folder, "late.css"), late);
+    writeFileSync(join(folder, "a.html"), page({}));
+    writeFileSync(join(folder, "c.html"), page({ head: '<link rel="stylesheet" href="late.css">' }));
+    const all = (...args: string[]) => spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--no-evidence-binding", "--document-timeout-ms", "30000", "--format", "json", ...args,
+      ...["a", "b", "c"].map((name) => join(folder, `${name}.html`))], { cwd: root, encoding: "utf8", timeout: 300_000 });
+    writeFileSync(join(folder, "b.html"), page({ body: script("for (;;);") }));
+    const stopped = all();
+    assert.equal(stopped.status, 3, stopped.stderr);
+    const report = JSON.parse(stopped.stdout) as LiveReport;
+    assert.equal(report.inputsFound, 3);
+    assert.deepEqual(report.documents.map(({ path }) => path.slice(-6)), ["a.html", "b.html", "c.html"]);
+    assert.deepEqual(report.summary.exitReasons.map(({ code }) => code), ["infrastructure/checker-crashed", "infrastructure/document-not-attempted"]);
+    assert.match(report.summary.exitReasons[1]!.detail, /^not checked: the run stopped at .*b\.html, which exceeded its time limit$/u);
+    // The stylesheet of the document nobody opened is a file of the user all the same.
+    const refused = all("--out", join(folder, "late.css"));
+    assert.equal(readFileSync(join(folder, "late.css"), "utf8"), late);
+    assert.equal(refused.status, 2, refused.stderr);
+    writeFileSync(join(folder, "b.html"), page({}));
+    const repaired = all();
+    assert.equal(repaired.status, 0, repaired.stderr);
+    assert.deepEqual((JSON.parse(repaired.stdout) as LiveReport).documents.map(({ pages }) => pages > 0), [true, true, true]);
   });
 
   it("states an <img> of a fixed size as an event without its address, and keeps exit 0", () => {
