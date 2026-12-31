@@ -7,9 +7,9 @@
 
 import { randomBytes } from "node:crypto";
 import {
-  accessSync, closeSync, constants, fchmodSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
+  accessSync, closeSync, constants, fchmodSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
 } from "node:fs";
-import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
 
 import { outputPath, shownPath } from "../api/output-path.ts";
 import { UsageError } from "../config/resolve.ts";
@@ -49,7 +49,8 @@ export function assertOutputDestroysNothing(outFile: string, inputs: readonly Na
   } catch {
     return; // Such a path names no file. The writer resolves it the same way and reports the error.
   }
-  const output = fileIdentity(destination);
+  // macOS gives /dev/stdout another device number than the file behind it, so the open file is asked.
+  const output = isNamed(STDOUT_NAMES, outFile) ? stdoutIdentity() : fileIdentity(destination);
   if (!output) return;
   for (const input of inputs) {
     const identity = fileIdentity(input.path);
@@ -59,9 +60,9 @@ export function assertOutputDestroysNothing(outFile: string, inputs: readonly Na
   }
   // Both names count: a link called `latest` can point at a page, and a link `page.html` at any file.
   if (![outFile, destination].some((path) => [".html", ".htm"].includes(extname(path).toLowerCase()))) return;
-  const existing = statSync(destination);
+  const existing = statSync(destination, { throwIfNoEntry: false });
   // A device cannot be replaced, and an empty file (`mktemp`, a shell redirect) holds nothing to lose.
-  if (!existing.isFile() || existing.size === 0) return;
+  if (!existing?.isFile() || existing.size === 0) return;
   let html: string;
   try {
     html = readFileSync(destination, "utf8");
@@ -205,20 +206,66 @@ function writeOver(path: string, bytes: Buffer): void {
 }
 
 const STDOUT_NAMES = new Set(["/dev/stdout", "/dev/fd/1", "/proc/self/fd/1"]);
+const STDERR_NAMES = new Set(["/dev/stderr", "/dev/fd/2", "/proc/self/fd/2"]);
+
+/**
+ * Whether `--out` is one of these names, as given or at the end of its links. The links are followed
+ * one by one, because macOS gives `/dev/stdout` a real path that does not exist. Never shortened as
+ * text: `/dev/null/../stdout` names nothing, and the writer says so.
+ */
+function isNamed(names: ReadonlySet<string>, outFile: string): boolean {
+  if (names.has(outFile)) return true;
+  try {
+    statSync(outFile);
+    let path = outFile;
+    for (let links = 0; links < 40; links += 1) {
+      path = join(realpathSync.native(dirname(path)), basename(path));
+      if (names.has(path)) return true;
+      if (!lstatSync(path).isSymbolicLink()) return false;
+      const next = readlinkSync(path);
+      path = isAbsolute(next) ? next : `${dirname(path)}/${next}`;
+      if (names.has(path)) return true;
+    }
+  } catch {
+    // A new file, or a path that names none.
+  }
+  return false;
+}
+
+function stdoutIdentity(): FileIdentity | null {
+  try {
+    const { dev, ino } = fstatSync(1, { bigint: true });
+    return { real: "/dev/stdout", dev, ino };
+  } catch {
+    return null; // No stdout at all.
+  }
+}
+
+/** Whether this file is the one the shell redirected stdout to. */
+function isStdoutFile(outFile: string): boolean {
+  try {
+    const target = statSync(outputPath(outFile), { bigint: true }), own = stdoutIdentity();
+    return target.isFile() && own !== null && own.dev === target.dev && own.ino === target.ino;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Whether `--out` names what this process prints to anyway: by one of its device names, or as the
- * terminal, pipe or file behind it. A file that already has content is not meant: the shell appends
- * there (`>>`), and the report belongs in its place, not behind it.
+ * terminal, pipe or file behind it. Stderr is a target of its own, also where both are one terminal. A
+ * file that already has content is not meant: the shell appends there (`>>`), and the report belongs in
+ * its place, not behind it.
  */
 function isOwnStdout(outFile: string): boolean {
-  if (STDOUT_NAMES.has(resolve(outFile))) return true;
+  if (isNamed(STDOUT_NAMES, outFile)) return true;
+  if (isNamed(STDERR_NAMES, outFile)) return false;
   try {
     const own = fstatSync(1, { bigint: true });
     const target = statSync(outputPath(outFile), { bigint: true });
     return own.dev === target.dev && own.ino === target.ino && !(own.isFile() && own.size > 0n);
   } catch {
-    return false; // A new file, or no stdout at all.
+    return false; // A new file, a path that names none, or no stdout at all.
   }
 }
 
@@ -226,12 +273,13 @@ function isOwnStdout(outFile: string): boolean {
  * Writes the output to `--out` or stdout. On stdout it stands alone, or a program reading it would
  * find the confirmation behind the JSON; and `out()` waits for a pipe that is full, where writing to
  * the device failed. The confirmation names the written file by its absolute path (`shownPath()`),
- * so a CI log says where it is whatever the step's working directory was.
+ * so a CI log says where it is whatever the step's working directory was. It is left out where it would
+ * land in that file, behind the report: the shell appends to it, and no rename could replace it.
  */
 export function emitText(rendered: string, outFile: string | undefined, kind: string): void {
   if (outFile && !isOwnStdout(outFile)) {
     writeOutputFile(outFile, rendered);
-    notice(`breaklint: ${kind} written to ${shownPath(outFile)}\n`);
+    if (!isStdoutFile(outFile)) notice(`breaklint: ${kind} written to ${shownPath(outFile)}\n`);
   } else {
     out(rendered);
   }
