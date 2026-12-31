@@ -1321,6 +1321,8 @@ interface OpenedContentPage {
   pageErrors: string[];
   cascadeHints: Record<string, BreakCauseCascadeHint | null>;
   sourceLayoutRisks: string[];
+  /** Canvases that showed a drawing before pagination; read in the measured run only. */
+  canvases: CanvasState[];
   imageFailures: ImageDecodeFailure[];
   prePaginationFigureTree: RawRuntimeFigureTree | null;
   prePaginationScriptMutations: number;
@@ -2184,6 +2186,67 @@ const CASCADE_HINT_SOURCE = `(() => {
   return out;
 })()`;
 
+/** Above this a canvas is not read but named as unreadable: the copy of its pixels alone takes 128 MiB. */
+const MAX_CANVAS_PIXELS = 33_554_432;
+
+interface CanvasState {
+  /** Place among the canvases of the document, from 1. */
+  position: number;
+  /** `unreadable`: WebGL, a foreign image, a lost context, or too large. */
+  state: "ink" | "unreadable";
+  /** The nearest element with a source id, because a canvas has none. */
+  sid: string | null;
+  tag: string | null;
+}
+
+/**
+ * The canvases under `selector` that show a drawing, in print media. A canvas nobody drew on, one
+ * without a box and a helper beside the page or at opacity 0 lose nothing. Reading gives a canvas
+ * that had no context a 2D context; the page is about to be paginated, so nothing draws on it later.
+ */
+export function canvasStateSource(selector: string): string {
+  return `(() => {
+  const P = window.__blPrimitives;
+  const root = P.rect(document.documentElement);
+  const out = [];
+  P.all(document, ${JSON.stringify(selector)}).forEach((el, index) => {
+    const box = P.rect(el);
+    if (!(box.width > 0 && box.height > 0 && box.right > root.left && box.bottom > root.top) || P.painted(el) === false) return;
+    const bitmap = P.canvas(el, ${MAX_CANVAS_PIXELS});
+    if (bitmap.width === 0 || bitmap.height === 0) return;
+    let state = "unreadable";
+    if (bitmap.data !== null) {
+      state = "";
+      for (let i = 0; i < bitmap.data.length; i += 1) if (bitmap.data[i] !== 0) { state = "ink"; break; }
+    }
+    if (state === "") return;
+    const owner = P.closest(el, "[data-bl-sid]");
+    out.push({ position: index + 1, state, sid: owner ? P.attr(owner, "data-bl-sid") : null, tag: owner ? owner.localName : null });
+  });
+  return out;
+})()`;
+}
+
+/**
+ * Paged.js moves a clone of each canvas onto the page, and a clone is empty. The canvases of the
+ * page tree are read as well, so that a drawing that does arrive there is no loss.
+ */
+export function canvasDeclines(
+  before: readonly CanvasState[],
+  after: readonly CanvasState[],
+  sourceMap: Readonly<Record<string, SourceRef>>,
+): NotMeasured[] {
+  const lost = before.length - after.filter(({ state }) => state === "ink").length;
+  if (lost <= 0) return [];
+  const named = before.slice(0, 4).map(({ position, state, sid, tag }) => {
+    const line = sid === null ? undefined : sourceMap[sid]?.line;
+    const notes = [...(line === undefined ? [] : [`in the <${tag}> of line ${line}`]), ...(state === "ink" ? [] : ["cannot be read"])];
+    return `canvas ${position}${notes.length > 0 ? ` (${notes.join(", ")})` : ""}`;
+  });
+  return [{ scope: "document", ruleId: null, reason: "env/canvas-content-lost", target: null, count: lost,
+    detail: `${lost} canvas drawing${lost === 1 ? " is" : "s are"} not in the PDF: ${named.join(", ")}${before.length > 4 ? ` and ${before.length - 4} more` : ""}` }];
+}
+
 async function openContentPage(
   context: AcquireContext,
   origin: string,
@@ -2349,6 +2412,7 @@ async function openContentPage(
       declaredWidth: image.declaredWidth!,
       declaredHeight: image.declaredHeight!,
     }));
+    const canvases = installCollector ? await page.evaluate<CanvasState[]>(canvasStateSource("canvas")) : [];
     // §11.6a ordering: read the non-normative cascade hint in print media BEFORE Paged.js consumes
     // the declarations, then reset the medium and only then start pagination.
     const cascadeHints = await page.evaluate<Record<string, BreakCauseCascadeHint | null>>(CASCADE_HINT_SOURCE);
@@ -2419,7 +2483,7 @@ async function openContentPage(
     if (pageErrors.length > 0) throw new Error(`content page error during pagination: ${pageErrors.join(" | ")}`);
     return {
       page, browserContext, apparatusCapability, collectorNonce, pageErrors, cascadeHints, sourceLayoutRisks,
-      imageFailures, prePaginationFigureTree, prePaginationScriptMutations,
+      canvases, imageFailures, prePaginationFigureTree, prePaginationScriptMutations,
       postPaginationMutations: postPagination.mutationRecordsAfterRendered, network, close,
     };
   } catch (error) {
@@ -2765,6 +2829,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         },
       });
     }
+    const printedCanvases = opened.canvases.length === 0 ? [] : await page.evaluate<CanvasState[]>(canvasStateSource(".pagedjs_page canvas"));
     const raw = await page.evaluate<RawSnapshot>(SNAPSHOT_SOURCE);
     const geometry = await crossCheckPage(page);
     // The residue probe runs only on the failing branch. It is a full DOM walk per page, and on a
@@ -2836,14 +2901,14 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       // Refused although it is there: a symlink, or a name that neither the HTML nor a stylesheet holds.
       return route && !captured && isFile(join(documentRoot, route)) ? detail.replace(/\)$/u, ", the file exists but is not served)") : detail;
     };
-    declines = localDeclines({
+    declines = [...localDeclines({
       failed: resources.filter((resource) => resource.outcome !== "loaded"),
       routeOf: (resource) => served.resourceRoutes.get(resource),
       rolesOf,
       detail: failureDetail,
       reportedImages: new Set(opened.imageFailures.map((image) => localImageRoute(image.uri, served.origin))),
       usedRoutes,
-    });
+    }), ...canvasDeclines(opened.canvases, printedCanvases, injected.map)];
     const requiredLocalRoles = new Set(["stylesheet", "script", "media"]);
     const failedRequiredResources = resources.filter((resource) => {
       // Inline data/blob/about resources never cross the local-file or network allowlist. The

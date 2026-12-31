@@ -22,6 +22,8 @@ import { resolveConfig, toReportConfig } from "../../src/config/resolve.ts";
 import { NON_FATAL_INFRA_EVENT_KINDS } from "../../src/core/enums.ts";
 import { computeExitReasons } from "../../src/core/exit-reasons.ts";
 import {
+  canvasDeclines,
+  canvasStateSource,
   closeBrowserBounded,
   collisionSources,
   discoverLocalAssets,
@@ -1033,6 +1035,7 @@ describe("the live path fails closed at its process boundary", () => {
           };
         }
         if (source.includes("failedFonts")) return { failedFonts: [], failedImages: [] };
+        if (source.includes("P.canvas(el")) return [];
         if (source.includes("breakBefore")) return {};
         if (source.includes("body-column-container")) return [];
         if (source.includes("new Paged.Previewer")) return { paginationError: null };
@@ -1162,6 +1165,35 @@ describe("the live path fails closed at its process boundary", () => {
     assert.equal(engine.report.findings.length, 0, "withdrawn evidence must leave no snapshot for rules to inspect");
     assert.deepEqual(engine.report.renderArtifact, result.renderArtifact, "the diagnostic PDF survives without claiming valid measurement");
     assert.equal(exitCodeFor([result]), 3);
+  });
+
+  it("names the canvas drawings that are not on the page", () => {
+    const map = Object.fromEntries([14, 31].map((line, index) => [`s000${index}`, { file: "x.html", line, column: 1, offset: 0,
+      endLine: line, endColumn: 2, endOffset: 1, coordinateSystem: "utf8-bytes-unicode-codepoints-v1" as const }]));
+    const ink = (position: number, sid: string | null = null) => ({ position, state: "ink" as const, sid, tag: sid && "div" });
+    assert.deepEqual(canvasDeclines([], [], map), []);
+    assert.deepEqual(canvasDeclines([ink(1), ink(2)], [ink(1), ink(2)], map), [], "a paginator that keeps the drawing loses none");
+    const [row] = canvasDeclines([ink(1, "s0000"), { ...ink(2, "s0001"), state: "unreadable" }], [], map);
+    assert.deepEqual(row, { scope: "document", ruleId: null, reason: "env/canvas-content-lost", target: null, count: 2,
+      detail: "2 canvas drawings are not in the PDF: canvas 1 (in the <div> of line 14), canvas 2 (in the <div> of line 31, cannot be read)" });
+    // A drawing that cannot be read after the pagination either is not shown to be there.
+    assert.equal(canvasDeclines([ink(1)], [{ ...ink(1), state: "unreadable" }], {})[0]!.detail, "1 canvas drawing is not in the PDF: canvas 1");
+    assert.match(canvasDeclines([1, 2, 3, 4, 5, 6].map((n) => ink(n)), [], {})[0]!.detail!, /canvas 4 and 2 more$/u);
+  });
+
+  it("reads a canvas only where a drawing could be seen, and none that is empty or too large", () => {
+    const box = (left: number, width = 10) => ({ left, top: 0, right: left + width, bottom: 10, width, height: 10 });
+    const reads: unknown[][] = [];
+    const canvas = (over: object) => ({ box: box(0), painted: true, width: 2, height: 1, data: [0, 0, 0, 0, 0, 0, 0, 255], ...over });
+    const all = [canvas({}), canvas({ data: [0, 0, 0, 0] }), canvas({ data: null }), canvas({ width: 0, data: null }), canvas({ box: box(-9999) }),
+      canvas({ painted: false }), canvas({ box: box(0, 0) }), canvas({ painted: null }), canvas({ box: box(5000) })];
+    const P = { rect: (el: { box?: object }) => el.box ?? box(0, 800), all: () => all, painted: (el: { painted: boolean | null }) => el.painted,
+      canvas: (...args: unknown[]) => { reads.push(args); return args[0]; }, closest: () => null };
+    const found = new Function("window", "document", `return ${canvasStateSource("canvas")}`)({ __blPrimitives: P }, { documentElement: {} }) as { position: number; state: string }[];
+    // An unknown visibility and a place beyond the right edge count: a refusal is the safe side.
+    assert.deepEqual(found.map(({ position, state }) => [position, state]), [[1, "ink"], [3, "unreadable"], [8, "ink"], [9, "ink"]]);
+    assert.deepEqual([...new Set(reads.map(([, limit]) => limit))], [33_554_432]);
+    assert.match(PRIMITIVES_SOURCE, /if \(typeof maxPixels === "number" && width \* height > maxPixels\) return \{ width, height, data: null \};/u);
   });
 
   it("carries the acquisition's own declines into the verdict, first, on the fatal path too", () => {

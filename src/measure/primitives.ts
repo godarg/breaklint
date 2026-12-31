@@ -417,8 +417,9 @@ const PRIMITIVES_TEMPLATE = `(() => {
         if (tag === "OBJECT") return { source: call.call(objectDataGet, el) || "", naturalWidth: 0, naturalHeight: 0 };
         return { source: call.call(frameSrcGet, el) || "", naturalWidth: 0, naturalHeight: 0 };
       },
-      canvas: (el) => {
+      canvas: (el, maxPixels) => {
         const width = call.call(canvasWidthGet, el), height = call.call(canvasHeightGet, el);
+        if (typeof maxPixels === "number" && width * height > maxPixels) return { width, height, data: null };
         try {
           const context = call.call(canvasContextFn, el, "2d");
           const image = call.call(imageDataFn, context, 0, 0, width, height);

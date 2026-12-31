@@ -46,7 +46,7 @@ describe("the freeze signature", () => {
   });
 
   it("keeps captured canvas dimensions when bitmap access is sabotaged", () => {
-    const canvasStart = PRIMITIVES_SOURCE.indexOf("canvas: (el) =>");
+    const canvasStart = PRIMITIVES_SOURCE.indexOf("canvas: (el, maxPixels) =>");
     const canvasEnd = PRIMITIVES_SOURCE.indexOf("styleSheets: () =>", canvasStart);
     const payload = PRIMITIVES_SOURCE.slice(canvasStart, canvasEnd);
     assert.ok(canvasStart >= 0 && canvasEnd > canvasStart);
