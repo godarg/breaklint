@@ -119,6 +119,15 @@ describe("the file and the folder of an input path, live", { skip: optional && m
       [sha256("p { color: teal }"), sha256("p { margin: 0 }")].sort());
   });
 
+  it("loads a stylesheet whose name begins with two dots", () => {
+    const { cwd } = twoFolders("dotted");
+    writeFileSync(join(cwd, "..stil.css"), "p { color: teal }");
+    writeFileSync(join(cwd, "dotted.html"), page("dotted").replace("style.css", "..stil.css"));
+    const run = check(cwd, "dotted.html");
+    assert.equal(run.status, 0, run.shown);
+    assert.equal(run.documents[0]!.inputIdentity!.resources.find(({ outcome }) => outcome === "loaded")?.sha256, sha256("p { color: teal }"));
+  });
+
   it("--out-dir link/../proof fills the folder that the system means", () => {
     const { cwd, other } = twoFolders("proof");
     mkdirSync(join(cwd, "proof"));

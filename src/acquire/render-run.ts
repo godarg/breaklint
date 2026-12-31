@@ -30,6 +30,7 @@ import {
   type RequestLike,
   type ResponseLike,
 } from "./browser.ts";
+import { inputFile, isInside } from "./input-path.ts";
 import { IS, SUPPORTED_PAGEDJS_VERSION } from "../core/enums.ts";
 import { measureCapturedFontIdentity, prepareCapturedFontIdentity, releaseCapturedFontIdentity } from "../source/font-identity.ts";
 import { sha256Short } from "../core/fingerprint.ts";
@@ -494,7 +495,7 @@ function resolveLocalReference(realRoot: string, raw: string, from: string): { r
     ? resolve(realRoot, `.${name}`)
     : resolve(dirname(from), name);
   const lexicalRel = relative(realRoot, candidate);
-  if (!lexicalRel || lexicalRel.startsWith("..") || lexicalRel.includes(`..${sep}`)) return null;
+  if (!lexicalRel || !isInside(realRoot, candidate)) return null;
   return { real: candidate, route: `/${lexicalRel.split(sep).join("/")}` };
 }
 
@@ -2413,15 +2414,6 @@ async function openContentPage(
     if (cleanupErrors.length > 0) throw new Error(`${error instanceof Error ? error.message : String(error)}; ${cleanupErrors.join("; ")}`);
     throw error;
   }
-}
-
-/**
- * The file an input path names. Resolved once, by the operating system: `path.resolve()` turns
- * `link/../x.html` into `./x.html`, while the system follows `link` first. The file name itself is
- * not resolved, so an input that is a symlink is still refused; a folder above it may be one.
- */
-function inputFile(path: string): string {
-  return join(realpathSync.native(dirname(path)), basename(path));
 }
 
 async function acquireOne(path: string, ordinal: number, context: AcquireContext, signal: AbortSignal, captured?: CapturedRenderInput): Promise<DocumentInput> {
