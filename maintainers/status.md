@@ -21,8 +21,15 @@ name begins with two dots, and a document that names a local file percent-encode
 are measured instead of ending with exit 3; `render`, `context` and `compare` refuse with exit 2 a
 report whose verdict does not fit its exit code, its documents, its causes, or a finding, event,
 decline or coverage row that a document lists (`verdictContradiction` in `src/core/exit-reasons.ts`,
-`src/cli/report-input.ts`). A report from which such an entry was removed everywhere, or that calls a
-document clean in which no rule measured anything, is still read.
+`src/cli/report-input.ts`), whose two copies of `failOn` differ, whose root and document findings do not
+agree on `experimental`, or that names a triggered gate beside `clean`. A report from which such an entry
+was removed everywhere, whose gate was changed in every place, or that calls a document clean in which no
+rule measured anything, is still read.
+
+A document with Paged.js footnotes is judged (`src/paginate/footnotes.ts`). The control run compares its
+addresses and ids element by element. **Older gap, still open:** without a footnote the control run
+compares only the set of addresses and no ids, so a script that exchanges two links or images between the
+two runs, or changes an id, goes unnoticed and the run can end clean.
 
 The engine also refuses a snapshot, with exit 3, that has no page, whose records, lines or text runs
 belong to no listed page or block, whose blocks name lines that are gone, whose boxes lack a side, or

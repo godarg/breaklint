@@ -196,7 +196,9 @@ reports it:
   `injection-interference` (exit 3). That holds for block and inline footnotes alike, before this
   repair and after it. Before it, a block footnote already stopped the run one step earlier, at
   the source-id order check. Lifted in 0.13.0 (`src/paginate/footnotes.ts`): the comparison leaves out
-  the link of a call that Paged.js itself drew and whose note is found whole.
+  the link of a call that Paged.js itself drew and whose note is found whole, and then compares every other
+  address and every id at its own element. A note that shows less in the footnote area than it did in the
+  text ends with exit 3.
 
 **The source-id integrity check reads the order of the flow; copies outside it are checked for
 identity, presence and the signature of the Paged.js step that put them there, not for order.**

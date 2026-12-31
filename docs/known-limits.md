@@ -45,8 +45,9 @@ you do not trust in a container without egress ([SECURITY.md](../SECURITY.md)).
 
 ## Print documents
 
-- **Footnotes.** Rules about page breaks skip them (`rule/target-in-footnote`); line rules skip
-  inline ones. Links to a note's `id` break. Lost note text or `--no-source-map`: exit 3.
+- **Footnotes.** Page-break rules skip them, line rules inline ones
+  (`rule/target-in-footnote`). Links to a note's `id` break. Notes cut off or hidden there, or
+  `--no-source-map`: exit 3.
 - **Margin boxes and fixed elements.** Block, line and page rules do not measure page margin boxes
   or `position: fixed` elements.
 - **Multi-column `body` or `display: contents` headings with text** end with exit 3: Paged.js can
