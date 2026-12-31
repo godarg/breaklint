@@ -1736,11 +1736,13 @@ function integritySourceWithCapability(expectedSids: readonly string[], capabili
     const process = (records) => {
       for (const record of records) {
         const type = P.mutationType(record);
-        // The clones on the pages are lazy again.
+        // The clones on the pages are lazy again. An image decides in a microtask of its own, queued before
+        // this one runs, that it will wait; only after that can it be asked for.
         if (lazySeen && paginationStarted && !late && type === "childList") {
           const added = P.mutationAddedNodes(record);
           for (let i = 0; i < added.length; i += 1) if (P.nodeType(added[i]) === 1) {
-            loadNow(P.closest(added[i], LAZY) === added[i] ? [added[i]] : P.all(added[i], LAZY));
+            const lazy = P.closest(added[i], LAZY) === added[i] ? [added[i]] : P.all(added[i], LAZY);
+            if (lazy.length > 0) microtask(() => loadNow(lazy));
           }
         }
         if (late) mutationRecordsAfterRendered += 1;
