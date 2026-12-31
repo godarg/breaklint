@@ -81,7 +81,7 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
   // alone named a warning on page 1 while an error on page 2 decided the exit.
   const firstLine = firstIssueLine(report);
   if (report.runVerdict === "clean") {
-    out.push("all requested checks ran and passed");
+    out.push(report.findings.length === 0 ? "all requested checks ran and passed" : "all requested checks ran; no finding reached the gate");
   } else if (report.runVerdict === "findings") {
     out.push(firstLine ?? "findings triggered the gate (see below)");
   } else if (report.runVerdict === "insufficient-coverage") {

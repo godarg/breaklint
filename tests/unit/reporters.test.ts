@@ -207,6 +207,14 @@ describe("output formats", () => {
     });
   }
 
+  it("the console does not say that the checks passed when it lists a finding below the gate", () => {
+    const passed: Report = { ...report, runVerdict: "clean", exitCode: 0, summary: { ...report.summary, exitReasons: [], gateTriggeredBy: null } };
+    assert.ok(passed.findings.length > 0, "premise");
+    assert.match(render(passed, "console"), /^all requested checks ran; no finding reached the gate$/mu);
+    assert.doesNotMatch(render(passed, "console"), /ran and passed/u);
+    assert.match(render({ ...passed, findings: [] }, "console"), /^all requested checks ran and passed$/mu);
+  });
+
   it("html is self-contained: no external request of any kind", () => {
     const html = render(report, "html");
     for (const pattern of [/<script/iu, /src\s*=\s*["']https?:/iu, /@import/iu, /<link[^>]+href\s*=\s*["']https?:/iu]) {
