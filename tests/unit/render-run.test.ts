@@ -33,6 +33,7 @@ import {
   operationalLimitEvents,
   orderedSourceSids,
   paginationApparatusSource,
+  paginationStop,
   renderDocuments,
   resolvePagedjs,
   validateRuntimeSidState,
@@ -233,6 +234,18 @@ describe("the live path fails closed at its process boundary", () => {
       sidMutations: 0, mutationRecordsAfterRendered: 0, paginationPreviewCalls: 1,
       sids: ["bl-a", "bl-b", "bl-a"],
     }), [], "a later fragment of an already-owned source block is not a reordered first occurrence");
+  });
+
+  it("tells pages that end before the document from source ids that are wrong", () => {
+    const status = (sids: string[], over: object = {}) => ({ sidMutations: 0, mutationRecordsAfterRendered: 0, paginationPreviewCalls: 1, sids, ...over });
+    const expected = ["a", "b", "c", "d", "e"];
+    assert.deepEqual(paginationStop(expected, status(["a", "b", "a", "c"])), { missing: 2, first: "d" });
+    // A fixed element at the end of the source stands on the earlier pages, and is missing on the last.
+    assert.deepEqual(paginationStop(expected, status(["a", "b"], { pageCount: 3, pageBoxSids: [{ sid: "e", page: 1, beforeArea: true }] })), { missing: 2, first: "c" });
+    for (const [why, sids, over] of [
+      ["complete", expected], ["nothing on a page", []], ["a hole in the middle", ["a", "b", "d", "e"]], ["another order", ["b", "a", "c"]],
+      ["changed ids", ["a", "b"], { sidMutations: 1 }], ["a displaced element", ["a", "b"], { displacedSids: ["c"] }], ["an unknown id", ["a", "x", "b"]],
+    ] as [string, string[], object?][]) assert.equal(paginationStop(expected, status(sids, over)), null, why);
   });
 
   it("orders more than ten thousand source IDs by source offset, not lexical suffix", () => {

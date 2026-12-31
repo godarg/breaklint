@@ -1593,6 +1593,24 @@ export function validateRuntimeSidState(
   return issues;
 }
 
+/**
+ * The place where the pages end although the document goes on, or null when the ids are wrong in any
+ * other way. Paged.js 0.4.3 gives up at an element it cannot place ("Layout repeated at" on the
+ * console), drops everything behind it and reports success. That is no fault of the ids, so it must
+ * not read like a crash of this tool.
+ */
+export function paginationStop(expectedSids: readonly string[], status: RuntimeIntegrityStatus): { missing: number; first: string } | null {
+  if (status.sidMutations > 0 || (status.displacedSids ?? []).length > 0) return null;
+  const inFlow = new Set(status.sids);
+  const placed = new Set([...status.sids, ...(status.footnoteSids ?? []), ...(status.marginSids ?? []), ...(status.pageBoxSids ?? []).map(({ sid }) => sid)]);
+  const end = expectedSids.findIndex((sid) => !placed.has(sid));
+  if (end <= 0 || expectedSids.slice(end).some((sid) => inFlow.has(sid))) return null;
+  // Up to there the flow has to be the one of the source.
+  const before = expectedSids.slice(0, end).filter((sid) => inFlow.has(sid));
+  if ([...inFlow].some((sid, index) => sid !== before[index])) return null;
+  return { missing: expectedSids.filter((sid) => !placed.has(sid)).length, first: expectedSids[end]! };
+}
+
 /** Source IDs are ordered by parser offsets, never by their variable-width numeric suffix. */
 export function orderedSourceSids(sourceMap: Readonly<Record<string, SourceRef>>): string[] {
   return Object.entries(sourceMap).sort(([, a], [, b]) => a.offset - b.offset).map(([sid]) => sid);
@@ -2306,6 +2324,7 @@ async function openContentPage(
   absentRoutes: ReadonlySet<string> = new Set(),
   explicitlyReferencedRoutes: ReadonlySet<string> = new Set(),
   capturePrePaginationFigureTree = false,
+  sourceMap: Readonly<Record<string, SourceRef>> = {},
 ): Promise<OpenedContentPage> {
   if (!context.browser.createBrowserContext) {
     throw new Error("the browser driver exposes no isolated browser-context boundary");
@@ -2488,6 +2507,15 @@ async function openContentPage(
     await verifyAnimationIntervention(page, "post-pagination");
     const postPagination = await page.evaluate<RuntimeIntegrityStatus>(integrityStatusSource(apparatusCapability));
     const postPaginationSidIssues = validateRuntimeSidState(expectedSids, postPagination);
+    const stop = postPaginationSidIssues.length > 0 ? paginationStop(expectedSids, postPagination) : null;
+    if (stop) {
+      const line = sourceMap[stop.first]?.line;
+      throw new OperationalBoundaryFailure([{
+        kind: "pagination-aborted",
+        detail: `Paged.js stopped before the end of the document: ${stop.missing} of ${expectedSids.length} blocks are on no page${line === undefined ? "" : `, the first in line ${line}`}`,
+        measured: { stage: "post-pagination", missingBlocks: stop.missing, blocks: expectedSids.length, ...(line === undefined ? {} : { line }) },
+      }]);
+    }
     if (postPaginationSidIssues.length > 0) {
       throw new Error(`post-pagination source-id integrity failed: ${postPaginationSidIssues.join("; ")}`);
     }
@@ -2758,6 +2786,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       absentRoutes,
       explicitRoutes,
       needRuntimeFigureCheck,
+      injected.map,
     );
     openedMain = opened;
     const page = opened.page;
