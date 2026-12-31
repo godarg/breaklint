@@ -22,6 +22,7 @@ import { resolveConfig, toReportConfig } from "../../src/config/resolve.ts";
 import { NON_FATAL_INFRA_EVENT_KINDS } from "../../src/core/enums.ts";
 import { computeExitReasons } from "../../src/core/exit-reasons.ts";
 import {
+  canvasAgainSource,
   canvasDeclines,
   canvasStateSource,
   closeBrowserBounded,
@@ -328,8 +329,8 @@ describe("the live path fails closed at its process boundary", () => {
       for (const name of ["tight.css", "loose.css", "cat,dog.png"]) writeFileSync(join(root, name), "");
       mkdirSync(join(root, "images"));
       writeFileSync(join(root, "images/photo.png"), "");
-      // What is loaded decides what is measured, so this set is the one of 0.12.0.
-      assert.deepEqual([...discoverLocalAssets(html, join(root, "doc.html")).keys()].sort(), ["/loose.css", "/style.css"]);
+      // Served is what the browser asks for: names in the document start from its first `<base href>`.
+      assert.deepEqual([...discoverLocalAssets(html, join(root, "doc.html")).keys()].sort(), ["/images/photo.png", "/loose.css", "/style.css", "/tight.css"]);
 
       const page = {
         async goto(url: string) {
@@ -376,6 +377,40 @@ describe("the live path fails closed at its process boundary", () => {
         assert.throws(() => served(`<link rel="stylesheet" href="${escape}">`), /absent or outside the document root/u, escape);
         assert.deepEqual(served(`<img src="${escape}">`), [], escape);
       }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("finds the files a stylesheet names in every spelling, and none that only looks like one", () => {
+    const root = mkdtempSync(join(tmpdir(), "breaklint-css-spelling-"));
+    try {
+      for (const folder of ["img", "assets"]) mkdirSync(join(root, folder));
+      for (const name of ["blatt(2).svg", "mein bild.svg", "a.svg", "b.svg", "c;d.svg", "e.css", "x,y.svg", "img/ok.svg", "assets/site.css", "assets/grund.svg"]) writeFileSync(join(root, name), "");
+      const served = (html: string): string[] => [...discoverLocalAssets(html, join(root, "doc.html")).keys()].sort();
+      const css = (value: string): string[] => served(`<style>.b { background-image: ${value} }</style>`);
+      assert.deepEqual(css('image-set("blatt(2).svg" 1x, url(a.svg) 2x type("b.svg"))'), ["/a.svg", "/blatt(2).svg"]);
+      assert.deepEqual(css("-webkit-image-set('a.svg' 1x)"), ["/a.svg"]);
+      for (const name of ["url(mein\\ bild.svg)", "url(mein\\20 bild.svg)", 'url("mein\\000020bild.svg")', "url( 'mein bild.svg' )", 'URL("mein bild.svg")']) assert.deepEqual(css(name), ["/mein bild.svg"], name);
+      assert.deepEqual(css("url(c;d.svg)"), ["/c;d.svg"]);
+      assert.deepEqual(css('url("/img//ok.svg")'), ["/img/ok.svg"]);
+      assert.deepEqual(css('none; content: "url(a.svg)"; /* url(b.svg) */ color: red'), []);
+      // A string without its end stops at the line, and what follows is read again.
+      assert.deepEqual(css('none; content: "offen\n } .c { background: url(a.svg)'), ["/a.svg"]);
+      assert.deepEqual(served('<style>@import"e.css";</style>'), ["/e.css"]);
+      assert.deepEqual(served('<style>@import url("e.css") screen; .b { content: "a.svg" }</style>'), ["/e.css"]);
+      assert.deepEqual(served('<table background="a.svg"><tr><td background="b.svg">x</td></tr></table><p background="c;d.svg">x</p>'), ["/a.svg", "/b.svg"]);
+      assert.deepEqual(served('<link rel="preload" as="image" imagesrcset="a.svg 1x, b.svg 2x"><img srcset="x,y.svg 1x">'), ["/a.svg", "/b.svg", "/x,y.svg"]);
+      // `<base href>` counts for the document and not for its stylesheets.
+      writeFileSync(join(root, "assets/site.css"), ".b { background: url(grund.svg) }");
+      assert.deepEqual(served('<base href="/assets/"><link rel="stylesheet" href="site.css">'), ["/assets/grund.svg", "/assets/site.css"]);
+      assert.deepEqual(served('<base href="assets/x.html?y"><base href="/img/"><link rel="stylesheet" href="site.css">'), ["/assets/grund.svg", "/assets/site.css"]);
+      assert.deepEqual(served('<base href="https://example.org/"><link rel="stylesheet" href="site.css"><img src="a.svg">'), []);
+      // Named as the author wrote it, never by its place on this machine.
+      const missing = (html: string): string => { try { served(html); return ""; } catch (error) { return (error as Error).message; } };
+      assert.equal(missing('<link rel="stylesheet" href="css/site.css?v=2">'), "required document resource is missing: css/site.css");
+      assert.equal(missing('<link rel="stylesheet" href="a.svg/site.css">'), "required document resource is missing: a.svg/site.css");
+      assert.match(missing('<base href="/web/"><link rel="stylesheet" href="site.css">'), /^required document resource is missing: \/web\/site\.css\. .* pass --root <folder of the website>$/u);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1234,7 +1269,7 @@ describe("the live path fails closed at its process boundary", () => {
   it("names the canvas drawings that are not on the page", () => {
     const map = Object.fromEntries([14, 31].map((line, index) => [`s000${index}`, { file: "x.html", line, column: 1, offset: 0,
       endLine: line, endColumn: 2, endOffset: 1, coordinateSystem: "utf8-bytes-unicode-codepoints-v1" as const }]));
-    const ink = (position: number, sid: string | null = null) => ({ position, state: "ink" as const, sid, tag: sid && "div" });
+    const ink = (position: number, sid: string | null = null, nth = sid === null ? position - 1 : 0) => ({ position, nth, state: "ink" as const, sid, tag: sid && "div" });
     assert.deepEqual(canvasDeclines([], [], map), []);
     assert.deepEqual(canvasDeclines([ink(1), ink(2)], [ink(1), ink(2)], map), [], "a paginator that keeps the drawing loses none");
     const [row] = canvasDeclines([ink(1, "s0000"), { ...ink(2, "s0001"), state: "unreadable" }], [], map);
@@ -1243,6 +1278,12 @@ describe("the live path fails closed at its process boundary", () => {
     // A drawing that cannot be read after the pagination either is not shown to be there.
     assert.equal(canvasDeclines([ink(1)], [{ ...ink(1), state: "unreadable" }], {})[0]!.detail, "1 canvas drawing is not in the PDF: canvas 1");
     assert.match(canvasDeclines([1, 2, 3, 4, 5, 6].map((n) => ink(n)), [], {})[0]!.detail!, /canvas 4 and 2 more$/u);
+    // One that arrives hides no other, also where the pages hold a canvas less.
+    assert.equal(canvasDeclines([ink(1), ink(2)], [ink(2)], {})[0]!.detail, "1 canvas drawing is not in the PDF: canvas 1");
+    assert.equal(canvasDeclines([ink(1), ink(2)], [ink(1)], {})[0]!.detail, "1 canvas drawing is not in the PDF: canvas 2");
+    assert.equal(canvasDeclines([ink(1, "s0000"), ink(2, "s0001", 0), ink(3, "s0001", 1)], [ink(1, "s0001", 1)], map)[0]!.detail,
+      "2 canvas drawings are not in the PDF: canvas 1 (in the <div> of line 14), canvas 2 (in the <div> of line 31)");
+    assert.deepEqual(canvasDeclines([{ ...ink(1), state: "blank" }], [], {}), [], "nobody drew on it");
   });
 
   it("reads a canvas only where a drawing could be seen, and none that is empty or too large", () => {
@@ -1255,8 +1296,25 @@ describe("the live path fails closed at its process boundary", () => {
       canvas: (...args: unknown[]) => { reads.push(args); return args[0]; }, closest: () => null };
     const found = new Function("window", "document", `return ${canvasStateSource("canvas")}`)({ __blPrimitives: P }, { documentElement: {} }) as { position: number; state: string }[];
     // An unknown visibility and a place beyond the right edge count: a refusal is the safe side.
-    assert.deepEqual(found.map(({ position, state }) => [position, state]), [[1, "ink"], [3, "unreadable"], [8, "ink"], [9, "ink"]]);
+    assert.deepEqual(found.map(({ position, state }) => [position, state]), [[1, "ink"], [2, "blank"], [3, "unreadable"], [4, "blank"], [8, "ink"], [9, "ink"]]);
     assert.deepEqual([...new Set(reads.map(([, limit]) => limit))], [33_554_432]);
+    assert.match(FREEZE_SOURCE, /P\.canvas\(el, 33554432\)/u, "the stability check has the same limit");
+    assert.ok(reads.every(([, , copy]) => copy === false));
+    // Before the pagination: the same ones, copied and kept, and read again until something shows.
+    reads.length = 0;
+    let kept: { data: number[] | null; context?: string }[] = [];
+    const early = Object.assign(P, { stashCanvases: (_: string, elements: typeof kept) => { kept = elements; }, stashedCanvases: () => kept });
+    const evaluate = (source: string): unknown => new Function("window", "document", `return ${source}`)({ __blPrimitives: early }, { documentElement: {} });
+    evaluate(canvasStateSource("canvas", "cap"));
+    assert.ok(reads.every(([, , copy]) => copy === true), "a canvas without a context was given one before the scripts were done");
+    assert.equal(kept.length, 6);
+    kept[1]!.data = [0, 0, 0, 1];
+    assert.deepEqual(evaluate(canvasAgainSource("cap", false)), ["ink", "ink", "unreadable", "blank", "ink", "ink"]);
+    // A WebGL canvas copies as blank; asked for a 2D context, which only the last reading does, it has none.
+    kept[1]!.data = [0, 0, 0, 0];
+    P.canvas = (el: unknown, _limit: unknown, copy: unknown) => (el === kept[1] && copy === false ? { ...kept[1], data: null } : el);
+    assert.equal((evaluate(canvasAgainSource("cap", false)) as string[])[1], "blank");
+    assert.equal((evaluate(canvasAgainSource("cap", true)) as string[])[1], "unreadable");
     assert.match(PRIMITIVES_SOURCE, /if \(typeof maxPixels === "number" && width \* height > maxPixels\) return \{ width, height, data: null \};/u);
   });
 

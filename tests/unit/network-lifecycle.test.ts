@@ -119,10 +119,22 @@ describe("public CDP network lifecycle", () => {
       assert.equal(await awaitNetworkQuiet(tracker, 350), true);
     } finally { await close(tracker); }
   });
+  it("settles the cancelled body of data preloaded for a script, whose type is only \"Other\"", async () => {
+    for (const preload of [true, false]) {
+      const { page, tracker } = await setup();
+      try {
+        start(page, "preload", url, { type: "Other", request: { url, isLinkPreload: preload } });
+        page.session.emit("Network.responseReceived", { requestId: "preload", response: { status: 403, url } });
+        page.session.emit("Network.loadingFailed", { requestId: "preload", errorText: "net::ERR_ABORTED", canceled: true });
+        assert.equal(tracker.errors.length, preload ? 0 : 1);
+        assert.equal(await awaitNetworkQuiet(tracker, 350), preload);
+      } finally { await close(tracker); }
+    }
+  });
   it("records the role of a request under the name the server looks up", async () => {
     const { page, tracker } = await setup();
     try {
-      for (const name of ["mein%20stil.css", "50%.css"]) page.emit("request", { ...request(`http://127.0.0.1:1234/${name}`), resourceType: () => "stylesheet" });
+      for (const name of ["mein%20stil.css", "50%.css", "/50%.css"]) page.emit("request", { ...request(`http://127.0.0.1:1234/${name}`), resourceType: () => "stylesheet" });
       assert.deepEqual([...tracker.localRequestRoles.keys()], ["/mein stil.css", "/50%.css"]);
     } finally { await close(tracker); }
   });
@@ -204,6 +216,9 @@ describe("failed resource diagnostic identity", () => {
     const local = { resolvedUri: "file:///fixture-host/private-root/absent.css", status: 404 };
     assert.equal(resourceFailureDetail(local, "/build/absent.css"), "/build/absent.css (404)");
     assert.equal(resourceFailureDetail(local), "absent.css (404)");
+    // Decoded and without the query: these characters are part of the name.
+    assert.equal(resourceFailureDetail(local, "/img/chart#1.svg"), "/img/chart#1.svg (404)");
+    assert.equal(resourceFailureDetail(local, "/was ist das?.css"), "/was ist das?.css (404)");
     assert.equal(resourceFailureDetail({ resolvedUri: "artifact:/favicon.ico", status: 403 }), "artifact:/favicon.ico (403)");
   });
   it("withholds URL credentials, query, fragment and inline resource payload", () => {
