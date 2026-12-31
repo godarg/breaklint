@@ -50,7 +50,7 @@ describe("Paket 3: CLI subcommands (compare, context, bundle)", () => {
       const ctx = runCli(["context", afterPath, "--comparison", cmpPath, "--max-findings", "3", "--out", ctxPath], dir);
       assert.equal(ctx.status, 0, `${ctx.stdout}${ctx.stderr}`);
       const parsedCtx = JSON.parse(readFileSync(ctxPath, "utf8")) as { schemaVersion: number; findings: unknown[]; comparison?: { afterRunId: string } };
-      assert.equal(parsedCtx.schemaVersion, 2);
+      assert.equal(parsedCtx.schemaVersion, 3);
       assert.equal(parsedCtx.findings.length, 3);
       assert.equal(parsedCtx.comparison?.afterRunId, after.runId);
 
