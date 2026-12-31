@@ -86,6 +86,14 @@ describe("ordinary documents are not refused for a fault of the tools, live", { 
     assert.ok(report.summary.exitReasons.some(({ detail }) => /fehlt\.html \(403\)/u.test(detail)), shown);
   });
 
+  it("frames that Paged.js moves to the next page while their file is on the way", () => {
+    writeFileSync(join(root, "teil.html"), "<!doctype html><title>Teil</title><p>Teil</p>");
+    const { status, shown, report } = run(document_(PLAIN, Array.from({ length: 12 }, (_, i) =>
+      `<p><iframe src="teil.html" width="200" height="60"></iframe></p>${`<p>${TEXT}</p>`.repeat(1 + (i % 3))}`).join("\n")), "--no-evidence-binding");
+    assert.equal(status, 0, shown);
+    assert.ok(report.pagesAnalysed >= 4);
+  });
+
   it("a footer that stands on every page by position: absolute, on coloured pages", () => {
     // After its print layout Chrome reports the footer and all it holds without the offset of their page.
     const page = (n: number): string => `<section class="page"><h2>Seite ${n}</h2><p>${TEXT}</p><footer><span>Guia</span><b>0${n}</b></footer></section>`;

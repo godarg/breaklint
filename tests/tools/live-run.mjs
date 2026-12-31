@@ -44,7 +44,7 @@ const DEFAULT_SPECS = [
   { file: "tests/live/false-clean-images.test.ts", suite: "an image that did not load is no clean run, live", leaves: 18 },
   { file: "tests/live/false-clean-data.test.ts", suite: "local data that was refused is no clean run, live", leaves: 12 },
   { file: "tests/live/false-clean-print.test.ts", suite: "what is missing in the PDF is no clean run, live", leaves: 14 },
-  { file: "tests/live/unneeded-refusals.test.ts", suite: "ordinary documents are not refused for a fault of the tools, live", leaves: 5 },
+  { file: "tests/live/unneeded-refusals.test.ts", suite: "ordinary documents are not refused for a fault of the tools, live", leaves: 6 },
   { file: "tests/live/cli-out-dir.test.ts", suite: "the CLI evidence directory, live", leaves: 3 },
   { file: "tests/live/locale-auto.test.ts", suite: "locale auto on rendered documents, live", leaves: 4 },
   { file: "tests/live/cli-compare-repository.test.ts", suite: "compare --repository and --fail-on-new on producer-bound reports, live", leaves: 2 },

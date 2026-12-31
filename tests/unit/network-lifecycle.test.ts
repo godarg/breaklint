@@ -131,6 +131,28 @@ describe("public CDP network lifecycle", () => {
       } finally { await close(tracker); }
     }
   });
+  it("settles a frame that Paged.js moved to the next page while its file was on the way, once that file came", async () => {
+    const abort = { requestId: "frame", errorText: "net::ERR_ABORTED", canceled: true };
+    for (const [again, expected] of [["same", true], ["never", false], ["another", false]] as const) {
+      const { page, tracker } = await setup();
+      try {
+        start(page, "frame", url, { type: "Document" });
+        page.session.emit("Network.loadingFailed", abort);
+        assert.deepEqual(tracker.errors, []);
+        if (again !== "never") { start(page, "again", again === "same" ? url : `${url}2`, { type: "Document" }); finish(page, "again"); }
+        assert.equal(await awaitNetworkQuiet(tracker, 350), expected, again);
+      } finally { await close(tracker); }
+    }
+    // An image is not loaded again because its element moved, and a frame can fail for other reasons.
+    for (const [type, change] of [["Image", {}], ["Document", { errorText: "net::ERR_FAILED" }], ["Document", { canceled: false }]] as const) {
+      const { page, tracker } = await setup();
+      try {
+        start(page, "frame", url, { type });
+        page.session.emit("Network.loadingFailed", { ...abort, ...change });
+        assert.equal(tracker.errors.length, 1);
+      } finally { await close(tracker); }
+    }
+  });
   it("records the role of a request under the name the server looks up", async () => {
     const { page, tracker } = await setup();
     try {

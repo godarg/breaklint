@@ -1029,6 +1029,8 @@ interface NetworkTracker {
   redirects: { from: string; to: string; status: number }[];
   /** One page-owned public CDP session: requestId identifies a transport across redirect hops. */
   inFlight: Map<string, { url: string; resourceType: string; preload: boolean; responseStatus?: number; responseUrl?: string }>;
+  /** Addresses of frames that were taken out of the document while loading, and did not load since. */
+  abandonedFrames: Set<string>;
   close(): Promise<void>;
   pendingBodies: Set<Promise<void>>;
   afterRendered: boolean;
@@ -1064,7 +1066,7 @@ export async function configureNetwork(
 ): Promise<NetworkTracker> {
   const allowed = normalisedAllowedOrigins(options);
   const tracker: NetworkTracker = {
-    resources: [], localRequestRoles: new Map(), redirects: [], inFlight: new Map(), close: async () => {}, pendingBodies: new Set(), afterRendered: false,
+    resources: [], localRequestRoles: new Map(), redirects: [], inFlight: new Map(), abandonedFrames: new Set(), close: async () => {}, pendingBodies: new Set(), afterRendered: false,
     activityAfterRendered: 0, loadedBytes: 0, limitExceeded: null, errors: [],
   };
   if (!page.createCDPSession) throw new Error("the browser driver exposes no CDP network lifecycle session");
@@ -1122,6 +1124,14 @@ export async function configureNetwork(
       // relative and dynamic ones, remote requests, missing responses and failed successful
       // responses remain errors.
       let knownDenyCancellation = false;
+      // Paged.js takes a frame out and puts it on the next page while its file is still on the way: the
+      // browser cancels the first request and sends another. `awaitNetworkQuiet()` holds out for that one.
+      let movedFrame = false;
+      if (pending?.resourceType === "document" && pending.url.startsWith(`${localOrigin}/`)) {
+        movedFrame = failed && event.canceled === true && event.errorText === "net::ERR_ABORTED";
+        if (movedFrame) tracker.abandonedFrames.add(pending.url);
+        else if (!failed) tracker.abandonedFrames.delete(pending.url);
+      }
       if (failed && pending?.responseStatus === 403 && pending.responseUrl === pending.url &&
           event.canceled === true && event.errorText === "net::ERR_ABORTED") {
         try {
@@ -1133,7 +1143,7 @@ export async function configureNetwork(
         }
         catch { /* Malformed resource identity cannot establish the local-deny exception. */ }
       }
-      if (failed && !knownDenyCancellation) lifecycleError(`transport failed: ${typeof event.errorText === "string" ? event.errorText : "unknown failure"}`);
+      if (failed && !knownDenyCancellation && !movedFrame) lifecycleError(`transport failed: ${typeof event.errorText === "string" ? event.errorText : "unknown failure"}`);
       activity();
     };
     session.on("Network.loadingFinished", payload => terminal(payload, false));
@@ -2367,7 +2377,7 @@ export async function awaitNetworkQuiet(
       const pause = new Promise<void>((resolveWait) => setTimeout(resolveWait, 250));
       await (signal ? abortable(pause, signal, "network quiet stable window") : pause);
       if (tracker.inFlight.size === 0 && tracker.pendingBodies.size === 0 && tracker.errors.length === 0 && tracker.activityAfterRendered === lastActivity) {
-        return true;
+        return tracker.abandonedFrames.size === 0;
       }
       lastActivity = tracker.activityAfterRendered;
     } else {
