@@ -398,6 +398,19 @@ describe("doctor: can a print run start here", () => {
       const blocked = run(["doctor", "--json", "--out-dir", "file/evidence"], dir, env());
       assert.equal(blocked.status, 2, show(blocked));
       assert.match(checksOf(blocked.stdout).checks.find((check) => check.id === "out-dir")!.detail, /is not a directory/u);
+      // `link/..` is the folder beside the one `link` points to: `locked`, not the working directory.
+      chmodSync(locked, 0o755);
+      mkdirSync(join(locked, "deep"));
+      chmodSync(locked, 0o555);
+      symlinkSync(join(locked, "deep"), join(dir, "link"));
+      symlinkSync("nowhere", join(dir, "dangling"));
+      for (const [target, detail] of [["link/../proof", /locked\/proof is not writable/u], ["dangling/proof", /dangling\/proof cannot be created: .*is a link to a directory that does not exist/u]] as const) {
+        const linked = run(["doctor", "--json", "--out-dir", target], dir, env());
+        assert.equal(linked.status, 2, show(linked));
+        assert.match(checksOf(linked.stdout).checks.find((check) => check.id === "out-dir")!.detail, detail);
+      }
+      const inside = run(["doctor", "--json", "--out-dir", "link/proof"], dir, env());
+      assert.match(checksOf(inside.stdout).checks.find((check) => check.id === "out-dir")!.detail, /locked\/deep\/proof is writable \(would be created in .*locked\/deep\)/u);
     } finally {
       chmodSync(locked, 0o755);
     }
