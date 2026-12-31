@@ -52,12 +52,12 @@ you do not trust in a container without egress ([SECURITY.md](../SECURITY.md)).
   `column-width` on `body`, or a non-empty heading with `display: contents`, ends with exit 3:
   Paged.js can lose content there.
 - **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
-  excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older
-  stored snapshot's textless copy too); an in-flow block or ink whose box lies beyond the page edge:
-  exit 4 (`env/content-not-printed`). A legacy Snapshot 5–7 never ends with
-  `env/content-not-printed`. Lost middles and wrapper parts pass for copies; an image or text-less SVG beside its printed wrapper goes
-  undetected. Table rows there: exit 3; copied responsive figures: declined. `rtl` pages bind no
-  evidence. Content positioned off the page elsewhere or beside a printed in-flow parent, an SVG
+  excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older stored
+  snapshot's textless copy too); an in-flow block or ink whose box lies beyond the page edge: exit 4
+  (`env/content-not-printed`). A legacy Snapshot 5–7 never ends with `env/content-not-printed`. Lost
+  middles and wrapper parts pass for copies; an image or text-less SVG beside its printed wrapper
+  goes undetected. Table rows there: exit 3; copied responsive figures: declined. `rtl` pages bind
+  no evidence. Content positioned off the page elsewhere or beside a printed in-flow parent, an SVG
   under a positioned ancestor on any side, or content its clipping ancestor cuts off is excluded
   (`rule/target-positioned-off-page`), never claimed lost. A `clip-path` other than `inset()` or a
   rectangle clips everything under it.
