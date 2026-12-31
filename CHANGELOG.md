@@ -18,7 +18,7 @@
   one compiles again with the new values or a default case. Rules, thresholds, fingerprints, findings
   and exit codes are unchanged.
 
-## 0.12.1 — TBD-at-tag
+## 0.12.1 — 2026-12-31
 
 A patch release for data safety and correct advice. What the rules detect, their thresholds,
 fingerprints and the report schemas are the same as in 0.12.0; the advice of four rules and the
