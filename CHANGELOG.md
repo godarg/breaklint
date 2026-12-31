@@ -2,21 +2,106 @@
 
 ## Unreleased
 
+What the rules detect, their thresholds, their advice and the fingerprints of findings are the same
+as in 0.12.1.
+
+### What can change an exit code
+
+- **0 or 1 → 4:** a rule you ask for by name could not judge any of its places.
+- **0 or 1 → 4:** `compare --fail-on-new` cannot classify a finding as new or old.
+- **3 → the document's own result:** a document in a folder that is a symlink, one whose name
+  begins with two dots, and one that names a local file in percent-encoded form.
+- **Another file is checked:** `link/../x.html`, when a symlink stands before the `..`.
+- **2 instead of a result:** `render`, `context`, `bundle` and `compare` refuse a report that
+  contradicts itself.
+
+The entries below give the details.
+
 ### Changed
 
-- **Report 7 and Snapshot 9 say what laid the document out.** `environment.layoutSource` in the
-  report and `meta.layoutSource` in the snapshot (`engine`, `version`) replace `pagedjsVersion`;
-  `engine` is always `pagedjs`. Programs that read `report.environment.pagedjsVersion` switch to
-  `report.environment.layoutSource.version` and check `layoutSource.engine === "pagedjs"`; the
-  exported type `Report` no longer has the old field. The console footer reads
-  `layout: Paged.js 0.4.3`. Reports 4 to 6 and Snapshots 5 to 8 stay readable; `compare` confirms
-  nothing between a Report 7 and an older one, whose environment has another shape. Both formats
-  also define optional fields that no run writes yet. The exported type `Report` allows four values
-  that no run writes yet: the infrastructure kind `document-not-attempted` and, in `notMeasured`,
-  the reasons `env/image-not-loaded`, `env/local-data-blocked` and
-  `env/text-comparison-unavailable`. TypeScript code that handles every value of these fields one by
-  one compiles again with the new values or a default case. Rules, thresholds, fingerprints, findings
-  and exit codes are unchanged.
+- **A rule you ask for by name must measure something.** That is a rule in `--only`, one set to
+  `true` in the configuration, or one that your options turn on although the profile leaves it off.
+  If the document has places for it and none can be measured, the run ends with exit 4 and the
+  reason `coverage/requested-rule-not-measured`, whatever the coverage floor. Such a run could end
+  with exit 0. A rule without a place in the document does not count. The report marks these rules
+  with `requested: true`. The mark is part of the configuration fingerprint, so `compare` treats a
+  run with it and one without it as configured differently.
+- **`compare --fail-on-new` says when it cannot tell.** It ends with exit 1 only when every new
+  finding is known to be new, and with exit 4 when a finding cannot be classified as new or old;
+  the message names both counts. Before, it ended with 0 when no finding was certainly new. A
+  finding is new only if the earlier run could have shown it: its rule met its coverage floor there
+  and had not declined that target. Findings without a stable identity, such as those about a whole
+  page, are paired one for one by document, rule and fingerprint, so an unchanged project still
+  ends with 0. When no finding can be matched at all, as between plain CLI runs, the exit code is 4
+  as before. Across two commits pass `--repository`; without it no finding can be confirmed as new.
+- **`compare` confirms a repair only when the target can be seen.** A finding is no longer
+  `resolved` when its target is hidden by `display`, `visibility` or `opacity: 0`, lies off the
+  page, is cut away by a `clip` or `clip-path`, has `content-visibility: hidden`, is a one-pixel
+  box, or shows no line, image or frame; nor when an SVG text lies partly off the paper or is cut
+  by an element around the SVG. The same holds when either document lost content, or when the rule
+  missed its coverage floor in the before report. [Known limits](docs/known-limits.md) names what
+  `compare` does not see.
+- **Report 7, Snapshot 9 and context pack 3.**
+  - `environment.layoutSource` in the report and `meta.layoutSource` in the snapshot (`engine`,
+    `version`) say what laid the document out and replace `pagedjsVersion`. `engine` is always
+    `pagedjs`. The console footer reads `layout: Paged.js 0.4.3`. Reports 4 to 6 and Snapshots 5 to
+    8 stay readable.
+  - Evaluations carry `targetPainted: false` when the target is known to be hidden on its page, or
+    when part of an SVG text is.
+  - The context pack also counts and lists what the whole document was declined for, such as
+    content that printed on no page. `ruleId` is `null` in these entries of `whatWasNotMeasured`.
+  - Report and snapshot define further optional fields that no run writes yet.
+
+### Fixed
+
+- **`link/../x.html` checks the file the operating system means.** breaklint shortened the path
+  first and could check another file without saying so. `--out-dir link/../proof` follows the same
+  rule; it used to end with exit 3 and a message about the browser.
+- **A document in a folder that is a symlink is checked.** It used to end with exit 3. A document
+  that is itself a symlink is still refused with exit 3.
+- **Percent-encoded file names are found.** An existing stylesheet, script or image `my style.css`,
+  linked as `my%20style.css`, ended the run with exit 3.
+- **A document may have a name that begins with two dots,** such as `..chapter.html`; it was
+  refused as lying outside its folder. A stylesheet, script or image with such a name is still
+  refused.
+- **A source file that delivers more or fewer bytes than the size it reports** is refused instead
+  of used in part.
+- **`--out /dev/stdout` writes the report alone,** without a confirmation behind it, and a long
+  report no longer ends in an `EAGAIN` error on a pipe. No confirmation lands behind a report that
+  the shell appends to the same file (`--out r.json >> r.json`).
+- **`--out` protects two more files:** an input that the shell also appends to through
+  `/dev/stdout`, which macOS let through, and the snapshot that `--demo` reads.
+- **`compare` counts and explains correctly.** An id used twice before no longer turns an old
+  finding into a new one, a deleted target is named as such, and the order of keys in a report file
+  does not matter.
+- **Damaged reports are refused with exit 2** by `render`, `context`, `bundle` and `compare`: an
+  exit code that does not belong to the verdict, a failed run that names no cause, or a coverage
+  row, target box or decline of the wrong type. `createContextPack()` and `renderReport()` mark the
+  first two as invalid instead of summarising them.
+- **Reports name the real cause of an incomplete run.** The HTML report no longer blames a coverage
+  floor for every exit 4, console and HTML say when this build cannot measure the places of a
+  requested rule, and JUnit no longer calls a coverage of 0 below a floor of 0.
+- **Large documents are checked faster.** Looking up a source line no longer takes longer the
+  longer the document is; positions are the same.
+
+### Documentation
+
+- The pages of `layout/widow` and `layout/orphan` cite the right section of CSS Fragmentation Level
+  3: 4.4, not 4.3.
+
+### Upgrading from 0.12.1
+
+- **Programs that read `report.environment.pagedjsVersion`** read
+  `report.environment.layoutSource.version` and check `layoutSource.engine === "pagedjs"`. The
+  exported type `Report` no longer has the old field.
+- **Make a new baseline for `compare`.** Between a Report 7 and an older one nothing is confirmed
+  as repaired or new, so `--fail-on-new` ends with exit 4 for any finding the old report does not
+  have.
+- **Readers of the context pack** accept `schemaVersion` 3 and a `ruleId` of `null` in
+  `whatWasNotMeasured`.
+- **TypeScript code that handles every value one by one** meets four new ones: the infrastructure
+  kind `document-not-attempted` and, in `notMeasured`, the reasons `env/image-not-loaded`,
+  `env/local-data-blocked` and `env/text-comparison-unavailable`. No run writes them yet.
 
 ## 0.12.1 — 2026-12-31
 
