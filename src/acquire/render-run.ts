@@ -2061,6 +2061,9 @@ const LAYOUT_AGAIN_SOURCE = `(() => {
   P.rect(document.documentElement);
 })()`;
 
+/** The sample holds hundredths: a box at another place can round to the next one, and no further. */
+const SAMPLE_STEP_PX = 0.011;
+
 /** What a box that lost its page's offset takes along: its descendants, SVG shapes and images. */
 const POSITION_COMPONENTS: ReadonlySet<string> = new Set(["boxes", "svgGeometry", "replaced", "canvas"]);
 
@@ -2082,7 +2085,8 @@ export function movedByPageOffset(beforeBoxes: string, afterBoxes: string, pages
       if (before[index] === after[index]) continue;
       const was = parseBoxEntry(before[index]!);
       const is = parseBoxEntry(after[index]!);
-      if (!was || !is || was.tag !== is.tag || was.width !== is.width || was.height !== is.height) return false;
+      if (!was || !is || was.tag !== is.tag) return false;
+      if (Math.abs(was.width - is.width) > SAMPLE_STEP_PX || Math.abs(was.height - is.height) > SAMPLE_STEP_PX) return false;
       const allowance = printRoundingSum(heights, pageIndex) + OOF_ROUNDING_ALLOWANCE_PX;
       if (Math.abs(was.x - is.x - page.x) > 1.5 || Math.abs(was.y - is.y - page.y) > allowance) return false;
       moved += 1;

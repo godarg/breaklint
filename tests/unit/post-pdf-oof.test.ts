@@ -102,6 +102,11 @@ describe("boxes that lost the offset of their page, seen on the boxes alone", ()
   it("accepts a positioned element together with everything inside it", () => {
     assert.equal(movedByPageOffset(still, rows((page) => (page === 0 ? {} : stale(page))), pages), true);
   });
+  it("accepts a size that rounds to the next hundredth at the other place, and not two", () => {
+    const size = (width: number) => rows((page, box) => (page === 0 ? {} : { ...stale(page), width: box === 2 ? width : 100 }));
+    assert.equal(movedByPageOffset(still, size(99.99), pages), true);
+    assert.equal(movedByPageOffset(still, size(99.98), pages), false);
+  });
   it("accepts nothing else", () => {
     assert.equal(movedByPageOffset(still, still, pages), false, "nothing moved");
     for (const [why, after] of [
