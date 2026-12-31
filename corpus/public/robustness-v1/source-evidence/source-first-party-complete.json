@@ -1,0 +1,53 @@
+{
+  "contractVersion": "robustness-source-evidence-v1",
+  "evidenceId": "source_evidence_first_party_complete_0001",
+  "reviewDate": "2026-12-31",
+  "sourceLocator": "none: written in this repository",
+  "sourceClass": "first-party-written-for-this-gate",
+  "rightsBasis": "written-for-this-repository-pending-maintainer-confirmation",
+  "openConfirmation": "rights and publication of this document are not confirmed by the maintainer yet; confirm both before the first push",
+  "rightsEvidence": {
+    "work": "Kräuter auf dem Fensterbrett",
+    "author": "written by Claude (Anthropic) on 2026-12-31 for breaklint 0.13.0, text, drawings, styles and script",
+    "upstreamNotice": "Nothing was copied from a website, a book or another file; no font is embedded.",
+    "limitation": "The maintainer has confirmed neither the rights nor the publication. This record is not legal advice and not calibration evidence."
+  },
+  "frozenArtifact": {
+    "relativePath": "documents/first-party-complete/leitfaden/index.html",
+    "mediaType": "text/html",
+    "sha256": "c20c211b40b9d1293ce75fe863d255151e40a8ea7f2092a0c8086730101d131d",
+    "byteLength": 7896,
+    "transformation": "none; written in this form",
+    "captureDate": "2026-12-31"
+  },
+  "files": [
+    {
+      "path": "assets/blatt.svg",
+      "sha256": "444e3a2a718786a15d97afcbd05106e0fcbb689eca2573859f2261a466ac6234"
+    },
+    {
+      "path": "assets/site.css",
+      "sha256": "c5de5b2651915978f78d3da87a73a94ab393b9264c81a7c7cc1bb38a491e60a4"
+    },
+    {
+      "path": "assets/site.js",
+      "sha256": "6a4b3f7ec6b9d0fecb8e14b2cb9bf9e17252835d18d90cfea5a8a8f06e632880"
+    },
+    {
+      "path": "assets/topf.svg",
+      "sha256": "4be762187cac3227fdc2def058909c90548a6e1d8e91796bad5b886525068558"
+    }
+  ],
+  "privacyReview": {
+    "class": "no-personal-data",
+    "decision": "eligible",
+    "findings": [
+      "The text names no person, organisation, address or place.",
+      "No credential, client material, analytics, private path or remote address is present."
+    ]
+  },
+  "split": "robustness-development",
+  "admissionDecision": "used-by-the-real-document-gate; publication pending the maintainer's confirmation",
+  "calibrationEvidenceEligible": false,
+  "externalTrustRootClaimed": false
+}

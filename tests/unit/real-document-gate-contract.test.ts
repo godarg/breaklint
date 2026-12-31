@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
@@ -34,4 +35,30 @@ test("both packed-consumer workflows pass their actual consumer cwd", () => {
   ].join("\n");
   assert.ok(ci.includes(ciContract), "main CI did not bind the installed CLI to its consumer cwd");
   assert.ok(release.includes(releaseContract), "release CI did not bind the installed CLI to its consumer cwd");
+});
+
+test("the complete document is bound together with every file it loads, before a browser starts", () => {
+  const copy = mkdtempSync(join(tmpdir(), "breaklint-real-document-contract-"));
+  try {
+    cpSync(join(ROOT, "corpus/public"), copy, { recursive: true });
+    const manifest = join(copy, "robustness-v1/manifest.json");
+    const { documents } = JSON.parse(readFileSync(manifest, "utf8")) as { documents: { id: string; root?: string; files?: { path: string }[] }[] };
+    const complete = documents.find((document) => document.id === "first-party-complete")!;
+    assert.deepEqual(complete.files!.map(({ path }) => path), ["assets/blatt.svg", "assets/site.css", "assets/site.js", "assets/topf.svg"]);
+    // The CLI does not exist, so a run that gets as far as the first document ends there.
+    const gate = () => spawnSync(process.execPath, [RUNNER, "--manifest", manifest, "--cwd", copy, "--cli", join(copy, "no-cli.js")], { cwd: ROOT, encoding: "utf8" });
+    const intact = gate();
+    assert.equal(intact.status, 1);
+    assert.match(intact.stderr, /project-gutenberg-gettysburg-address: CLI exited 1/u);
+    assert.match(intact.stdout, /first-party-complete; OPEN: rights and publication .* not confirmed/u);
+    for (const { path } of complete.files!) {
+      const file = join(copy, "robustness-v1", complete.root!, path);
+      const bytes = readFileSync(file);
+      writeFileSync(file, Buffer.concat([bytes, Buffer.from("\n")]));
+      assert.match(gate().stderr, new RegExp(`first-party-complete: ${path} drifted`, "u"));
+      rmSync(file);
+      assert.match(gate().stderr, new RegExp(`first-party-complete: ${path} is missing`, "u"));
+      writeFileSync(file, bytes);
+    }
+  } finally { rmSync(copy, { recursive: true, force: true }); }
 });

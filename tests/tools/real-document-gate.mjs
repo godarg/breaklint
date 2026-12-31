@@ -9,28 +9,28 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-const MANIFEST_PATH = join(ROOT, "corpus/public/robustness-v1/manifest.json");
+function argument(name) {
+  const index = process.argv.indexOf(name);
+  return index >= 0 ? process.argv[index + 1] : undefined;
+}
+
+const MANIFEST_PATH = resolve(argument("--manifest") ?? join(ROOT, "corpus/public/robustness-v1/manifest.json"));
 const MANIFEST_ROOT = dirname(MANIFEST_PATH);
 const manifest = JSON.parse(readFileSync(MANIFEST_PATH, "utf8"));
 assert.equal(manifest.contractVersion, "robustness-corpus-v1");
 assert.equal(manifest.calibrationEvidenceEligible, false, "robustness evidence is not calibration evidence");
 assert.equal(manifest.externalTrustRootClaimed, false, "the robustness corpus is not an external trust root");
-assert.equal(manifest.documents?.length, 2, "the admitted robustness manifest must bind both corpus documents");
+assert.equal(manifest.documents?.length, 3, "the robustness manifest must bind all three corpus documents");
 assert.deepEqual(
   new Set(manifest.documents.map((item) => item.sourceClass)),
-  new Set(["public-domain-third-party", "public-first-party"]),
-  "the gate needs one third-party breadth artifact and one first-party resource-packaging artifact",
+  new Set(["public-domain-third-party", "public-first-party", "first-party-written-for-this-gate"]),
+  "the gate needs a third-party breadth artifact, an incomplete first-party page and a complete one with its files",
 );
 const CASES = manifest.documents.map((item) => ({
   ...item,
   document: resolve(MANIFEST_ROOT, item.artifact),
   evidence: resolve(MANIFEST_ROOT, item.sourceEvidence),
 }));
-
-function argument(name) {
-  const index = process.argv.indexOf(name);
-  return index >= 0 ? process.argv[index + 1] : undefined;
-}
 
 function sha256(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -42,23 +42,30 @@ assert.ok(process.argv.includes("--cwd"), "--cwd is required; the CLI must not i
 assert.ok(cwdArgument && !cwdArgument.startsWith("--"), "--cwd requires an explicit directory");
 const cliCwd = resolve(cwdArgument);
 assert.ok(existsSync(cliCwd) && statSync(cliCwd).isDirectory(), `CLI cwd is not a directory: ${cliCwd}`);
-const temporary = mkdtempSync(join(tmpdir(), "breaklint-real-document-gate-"));
+// Bind the admitted bytes and their rights/privacy review before Chrome starts. The external
+// case is the actual breadth gate; one first-party case is a page saved without the stylesheet and
+// scripts of its website, which must be refused; the other has all its files and is judged.
+for (const corpusCase of CASES) {
+  const evidence = JSON.parse(readFileSync(corpusCase.evidence, "utf8"));
+  assert.equal(sha256(corpusCase.document), corpusCase.sha256, `${corpusCase.id}: admitted bytes drifted`);
+  for (const file of corpusCase.files ?? []) {
+    const path = resolve(MANIFEST_ROOT, corpusCase.root, file.path);
+    assert.ok(existsSync(path), `${corpusCase.id}: ${file.path} is missing`);
+    assert.equal(sha256(path), file.sha256, `${corpusCase.id}: ${file.path} drifted`);
+  }
+  assert.equal(evidence.frozenArtifact.sha256, corpusCase.sha256);
+  assert.equal(evidence.frozenArtifact.mediaType, "text/html");
+  assert.equal(evidence.sourceClass, corpusCase.sourceClass);
+  assert.equal(evidence.rightsBasis, corpusCase.rightsBasis);
+  assert.equal(evidence.privacyReview.decision, "eligible");
+  assert.equal(evidence.calibrationEvidenceEligible, false, "robustness evidence is not calibration evidence");
+  // Not a failure of the document, and not to be overlooked either.
+  if (evidence.openConfirmation) process.stdout.write(`real-document gate: ${corpusCase.id}; OPEN: ${evidence.openConfirmation}\n`);
+}
 
+const temporary = mkdtempSync(join(tmpdir(), "breaklint-real-document-gate-"));
 try {
   for (const corpusCase of CASES) {
-    const evidence = JSON.parse(readFileSync(corpusCase.evidence, "utf8"));
-
-    // Bind the admitted bytes and their rights/privacy review before Chrome starts. The external
-    // case is the actual breadth gate; the first-party case is a page saved without the stylesheet and
-    // scripts of its website, which must be refused.
-    assert.equal(sha256(corpusCase.document), corpusCase.sha256, `${corpusCase.id}: admitted bytes drifted`);
-    assert.equal(evidence.frozenArtifact.sha256, corpusCase.sha256);
-    assert.equal(evidence.frozenArtifact.mediaType, "text/html");
-    assert.equal(evidence.sourceClass, corpusCase.sourceClass);
-    assert.equal(evidence.rightsBasis, corpusCase.rightsBasis);
-    assert.equal(evidence.privacyReview.decision, "eligible");
-    assert.equal(evidence.calibrationEvidenceEligible, false, "robustness evidence is not calibration evidence");
-
     const reportPath = join(temporary, `${corpusCase.id}.json`);
     const run = spawnSync(process.execPath, [
       cli,
@@ -66,6 +73,7 @@ try {
       "json",
       "--out",
       reportPath,
+      ...(corpusCase.root === undefined ? [] : ["--root", resolve(MANIFEST_ROOT, corpusCase.root)]),
       corpusCase.document,
     ], {
       // A packed consumer resolves optional peers from its own project, not from this checkout.
@@ -117,11 +125,17 @@ try {
       );
       const geometryEvent = document.infrastructure.find((event) => event.kind === "geometry-cross-check-passed");
       assert.ok(geometryEvent, `${corpusCase.id}: no positive geometry-oracle evidence was reported`);
-      assert.deepEqual(
+      if (corpusCase.expected.geometryCrossCheck) assert.deepEqual(
         geometryEvent.measured,
         corpusCase.expected.geometryCrossCheck,
         `${corpusCase.id}: positive geometry-oracle evidence drifted`,
       );
+      if (corpusCase.files) {
+        const { resources } = document.inputIdentity;
+        assert.deepEqual(resources.filter((resource) => resource.outcome !== "loaded"), [], `${corpusCase.id}: a file of the complete document did not load`);
+        const loaded = new Set(resources.map((resource) => resource.sha256));
+        for (const file of corpusCase.files) assert.ok(loaded.has(file.sha256), `${corpusCase.id}: ${file.path} was not loaded`);
+      }
     } else {
       // An incomplete document: refused, with the files it lacks named, and nothing said about its layout.
       assert.equal(corpusCase.expected.geometryCrossCheck, undefined, `${corpusCase.id}: a refused document has no geometry to expect`);
