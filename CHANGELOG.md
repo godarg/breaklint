@@ -9,8 +9,9 @@ as in 0.12.1.
 
 - **0 or 1 → 4:** a rule you ask for by name could not judge any of its places.
 - **0 or 1 → 4:** `compare --fail-on-new` cannot classify a finding as new or old.
-- **3 → the document's own result:** a document in a folder that is a symlink, one whose name
-  begins with two dots, and one that names a local file in percent-encoded form.
+- **3 → the document's own result:** a document in a folder that is a symlink, a document or linked
+  file whose name begins with two dots, and a document that names a local file in percent-encoded
+  form or with a bare `%`.
 - **Another file is checked:** `link/../x.html`, when a symlink stands before the `..`.
 - **2 instead of a result:** `render`, `context`, `bundle` and `compare` refuse a report that
   contradicts itself.
@@ -27,20 +28,22 @@ The entries below give the details.
   with `requested: true`. The mark is part of the configuration fingerprint, so `compare` treats a
   run with it and one without it as configured differently.
 - **`compare --fail-on-new` says when it cannot tell.** It ends with exit 1 only when every new
-  finding is known to be new, and with exit 4 when a finding cannot be classified as new or old;
-  the message names both counts. Before, it ended with 0 when no finding was certainly new. A
-  finding is new only if the earlier run could have shown it: its rule met its coverage floor there
-  and had not declined that target. Findings without a stable identity, such as those about a whole
-  page, are paired one for one by document, rule and fingerprint, so an unchanged project still
-  ends with 0. When no finding can be matched at all, as between plain CLI runs, the exit code is 4
-  as before. Across two commits pass `--repository`; without it no finding can be confirmed as new.
+  finding is known to be new, and with exit 4 when a finding cannot be classified as new or old; the
+  message names both counts. Before, it ended with 0 when no finding was certainly new. A finding is
+  new only if the earlier run could have shown it: its rule met its coverage floor there and had not
+  declined that target, or one that may be it. Findings without a stable identity, such as those
+  about a whole page, are paired one for one by document, rule and fingerprint, so an unchanged
+  project still ends with 0. When no finding can be matched at all, as between plain CLI runs, the
+  exit code is 4 as before. Across two commits pass `--repository`; without it no finding can be
+  confirmed as new.
 - **`compare` confirms a repair only when the target can be seen.** A finding is no longer
   `resolved` when its target is hidden by `display`, `visibility` or `opacity: 0`, lies off the
-  page, is cut away by a `clip` or `clip-path`, has `content-visibility: hidden`, is a one-pixel
-  box, or shows no line, image or frame; nor when an SVG text lies partly off the paper or is cut
-  by an element around the SVG. The same holds when either document lost content, or when the rule
-  missed its coverage floor in the before report. [Known limits](docs/known-limits.md) names what
-  `compare` does not see.
+  page, is cut away by a `clip` or `clip-path`, lies in a closed `<details>` or in anything with
+  `content-visibility: hidden`, is a one-pixel box, or shows no line, image or frame; nor when an
+  SVG text lies partly off the paper or is cut by an element around the SVG. The same holds when
+  either document lost content, or when the rule missed its coverage floor in the before report.
+  Reports before 7 cannot say that a target was hidden, so two of them confirm no repair either.
+  [Known limits](docs/known-limits.md) names what `compare` does not see.
 - **Report 7, Snapshot 9 and context pack 3.**
   - `environment.layoutSource` in the report and `meta.layoutSource` in the snapshot (`engine`,
     `version`) say what laid the document out and replace `pagedjsVersion`. `engine` is always
@@ -60,27 +63,33 @@ The entries below give the details.
 - **A document in a folder that is a symlink is checked.** It used to end with exit 3. A document
   that is itself a symlink is still refused with exit 3.
 - **Percent-encoded file names are found.** An existing stylesheet, script or image `my style.css`,
-  linked as `my%20style.css`, ended the run with exit 3.
-- **A document may have a name that begins with two dots,** such as `..chapter.html`; it was
-  refused as lying outside its folder. A stylesheet, script or image with such a name is still
-  refused.
+  linked as `my%20style.css`, ended the run with exit 3. So did a name with a bare `%` beside a space
+  or an umlaut, such as `50% new.css`.
+- **A document or a file it uses may have a name that begins with two dots,** such as
+  `..chapter.html` or `..theme.css`; it was refused as lying outside its folder.
 - **A source file that delivers more or fewer bytes than the size it reports** is refused instead
   of used in part.
 - **`--out /dev/stdout` writes the report alone,** without a confirmation behind it, and a long
   report no longer ends in an `EAGAIN` error on a pipe. No confirmation lands behind a report that
   the shell appends to the same file (`--out r.json >> r.json`).
 - **`--out` protects two more files:** an input that the shell also appends to through
-  `/dev/stdout`, which macOS let through, and the snapshot that `--demo` reads.
+  `/dev/stdout`, `/dev/stderr` or `/dev/fd/N`, which macOS let through, and the snapshot that `--demo`
+  reads.
+- **`breaklint doctor --out-dir link/../proof` checks the folder a run writes to,** and no longer the
+  one that the shortened path names.
 - **`compare` counts and explains correctly.** An id used twice before no longer turns an old
   finding into a new one, a deleted target is named as such, and the order of keys in a report file
   does not matter.
 - **Damaged reports are refused with exit 2** by `render`, `context`, `bundle` and `compare`: an
-  exit code that does not belong to the verdict, a failed run that names no cause, or a coverage
-  row, target box or decline of the wrong type. `createContextPack()` and `renderReport()` mark the
-  first two as invalid instead of summarising them.
+  exit code that does not belong to the verdict, a verdict that is not the strongest of its documents
+  or of the causes it names, a failed run that names no cause, two lists of findings that differ, or
+  a coverage row, target box or decline of the wrong type. `compare` ended with exit 0 when the
+  documents' list had lost a new finding. `createContextPack()` and `renderReport()` mark a report
+  whose verdict, exit code and causes disagree as invalid instead of summarising it.
 - **Reports name the real cause of an incomplete run.** The HTML report no longer blames a coverage
   floor for every exit 4, console and HTML say when this build cannot measure the places of a
-  requested rule, and JUnit no longer calls a coverage of 0 below a floor of 0.
+  requested rule, and JUnit no longer calls a coverage of 0 below a floor of 0. The console no longer
+  says that all checks passed when it lists a finding that did not reach the gate.
 - **Large documents are checked faster.** Looking up a source line no longer takes longer the
   longer the document is; positions are the same.
 
@@ -96,7 +105,7 @@ The entries below give the details.
   exported type `Report` no longer has the old field.
 - **Make a new baseline for `compare`.** Between a Report 7 and an older one nothing is confirmed
   as repaired or new, so `--fail-on-new` ends with exit 4 for any finding the old report does not
-  have.
+  have. Between two older ones no repair is confirmed.
 - **Readers of the context pack** accept `schemaVersion` 3 and a `ruleId` of `null` in
   `whatWasNotMeasured`.
 - **TypeScript code that handles every value one by one** meets four new ones: the infrastructure

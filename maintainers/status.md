@@ -16,12 +16,15 @@ because `whatWasNotMeasured[].ruleId` can be null. No rule, threshold or finding
 
 Exit codes change in these cases: a rule asked for by name that measured none of its places ends
 with exit 4 (`coverage/requested-rule-not-measured`); `compare --fail-on-new` ends with exit 4 when a
-finding cannot be classified; a document in a folder that is a symlink, one whose name begins
-with two dots, and one that names a local file percent-encoded are measured instead of ending with
-exit 3.
+finding cannot be classified; a document in a folder that is a symlink, a document or linked file whose
+name begins with two dots, and a document that names a local file percent-encoded or with a bare `%`
+are measured instead of ending with exit 3; `render`, `context` and `compare` refuse with exit 2 a
+report whose verdict, documents, causes and findings contradict each other (`verdictContradiction` in
+`src/core/exit-reasons.ts`, `src/cli/report-input.ts`).
 
 The engine also refuses a snapshot, with exit 3, that has no page, whose records, lines or text runs
-belong to no listed page or block, or that lost its source or SVG texts. The CLI takes no snapshot from
+belong to no listed page or block, whose blocks name lines that are gone, whose boxes lack a side, or
+that lost its source or SVG texts. The CLI takes no snapshot from
 its user, so this concerns the demo and the test corpus.
 
 `src/pdf/` reads PDFs in a child process with limits of time, memory and size. Nothing in the
@@ -29,7 +32,10 @@ product calls it yet, so `SECURITY.md` does not describe it.
 
 `tests/tools/corpus-measure.mjs` runs the CLI over a frozen corpus outside this repository and counts
 finished documents. A holdout can be used once per package; the ledger beside the corpora records
-every use. It guards against mistakes, not against someone who edits the ledger.
+every use. The document and the build are compared with what the run began with around every
+document, the whole corpus when the run ends or is stopped by SIGTERM or SIGINT. After a SIGKILL a
+change to a file that is not a document, restored before the run continues, stays unseen. It guards
+against mistakes, not against someone who edits the ledger.
 
 ## Version 0.12.1: data safety and corrected advice
 
