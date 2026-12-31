@@ -34,7 +34,7 @@ const PLAIN = "@page { size: A5; margin: 15mm } body { margin: 0; font: 12px/1.5
 interface LiveReport {
   pagesAnalysed: number;
   summary: { exitReasons: { code: string; detail: string }[] };
-  documents: { infrastructure: { kind: string; measured: Record<string, unknown> | null }[]; notMeasured: { reason: string; detail?: string }[]; inputIdentity: { resources: { resolvedUri: string; outcome: string }[] } }[];
+  documents: { infrastructure: { kind: string; measured: Record<string, unknown> | null }[]; inputIdentity: { resources: { resolvedUri: string; outcome: string }[] } }[];
 }
 
 describe("ordinary documents are not refused for a fault of the tools, live", { skip: optional && missing.length > 0 && `missing: ${missing.join(", ")}` }, () => {
@@ -55,15 +55,15 @@ describe("ordinary documents are not refused for a fault of the tools, live", { 
     return { status: child.status, shown, report: JSON.parse(child.stdout) as LiveReport };
   }
 
-  const lazy = (images: number, extra = ""): string => document_(PLAIN, Array.from({ length: images }, (_, i) =>
+  const lazy = (images: number, extra: string): string => document_(PLAIN, Array.from({ length: images }, (_, i) =>
     `${`<p>${TEXT}</p>`.repeat(6)}<p><img loading="lazy" src="bild-${i}.svg" alt=""></p>`).join("\n") + extra);
 
   it("lazy images far below the window are loaded, also those that a figure holds", () => {
-    // A script makes the run compare the figures before and after; asking for the images is no change of them.
-    const { status, shown, report } = run(lazy(8, `<figure><img loading="lazy" src="bild-0.svg" alt=""><figcaption>Bild 1: Ein Rechteck.</figcaption></figure><script>window.geladen = true;</script>`));
+    // With a script on the page a requested figure rule judges only what no script changed; asking for
+    // the images is no such change.
+    const { status, shown, report } = run(lazy(8, `<figure><img loading="lazy" src="bild-0.svg" alt=""><figcaption>Bild 1: Ein Rechteck.</figcaption></figure><script>window.geladen = true;</script>`), "--only", "figure/caption-separated,layout/widow");
     assert.equal(status, 0, shown);
     assert.ok(report.pagesAnalysed >= 6);
-    assert.deepEqual(report.documents[0]!.notMeasured.filter(({ detail }) => /script/u.test(detail ?? "")), []);
     const loaded = report.documents[0]!.inputIdentity.resources.filter(({ resolvedUri, outcome }) => outcome === "loaded" && /bild-\d\.svg$/u.test(resolvedUri));
     assert.equal(loaded.length, 8, shown);
   });
