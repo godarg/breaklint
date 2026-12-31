@@ -186,14 +186,22 @@ describe("the corpus runner", () => {
     const first = measure(set, "out", [...HOLDOUT_C, "--reason", "acceptance"]);
     assert.equal(first.status, 0, first.stderr);
     assert.deepEqual(ledger(set).map(({ event, package: name, reason }) => [event, name, reason]), [["opened", "C", "acceptance"], ["sealed", "C", undefined]]);
-    for (const out of ["again", "out"]) {
-      if (out === "out") rmSync(join(set.root, "out"), { recursive: true, force: true });
+    const started = readFileSync(join(set.root, "out/run.json"));
+    rmSync(join(set.root, "out"), { recursive: true, force: true });
+    // "out" twice: a refused start must not leave behind what would let the next one continue.
+    for (const out of ["again", "out", "out"]) {
       const second = measure(set, out, [...HOLDOUT_C, "--reason", "please"]);
       assert.equal(second.status, 2, `a second use with --out ${out}`);
       assert.match(second.stderr, /package C has used this holdout/u);
     }
     assert.equal(runs(set).length, 1);
     assert.equal(measure(set, "for-e", HOLDOUT_E).status, 0, "another package has its own use");
+    // Killed after run.json and before the ledger: nothing was used, and the start enters its use.
+    rmSync(set.ledger);
+    mkdirSync(join(set.root, "out"));
+    writeFileSync(join(set.root, "out/run.json"), started);
+    assert.equal(measure(set, "out", HOLDOUT_C).status, 0);
+    assert.deepEqual(ledger(set).map(({ event }) => event), ["opened", "sealed"]);
   });
 
   it("counts an interrupted holdout run as the one use, and lets only that run continue", async () => {

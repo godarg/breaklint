@@ -130,13 +130,13 @@ const settingsOf = ({ corpus, frozenSha256, split, package: name, commit, distSh
   ({ corpus: basename(corpus), frozenSha256, split, package: name, commit, distSha256, args });
 
 /**
- * Enters one use of a holdout in the ledger, or refuses it. `run` holds the settings and `out`;
- * `continuing` says that `out` was started with these settings.
+ * Refuses a second use of a holdout. `run` holds the settings and `out`; `continuing` says that
+ * `out` was started with these settings. True: this is a new use, which `enterUse()` must record.
  */
-export function openHoldout(corpus, run, continuing) {
+export function mayUseHoldout(corpus, run, continuing) {
   const ledger = readLedger(corpus).filter((entry) => entry.frozenSha256 === run.frozenSha256);
   const uses = ledger.filter((entry) => entry.event === "opened" && entry.package === run.package);
-  if (continuing && uses.some((entry) => entry.out === run.out)) return;
+  if (continuing && uses.some((entry) => entry.out === run.out)) return false;
   if (run.package === "regression") {
     for (const name of ["C", "E"]) {
       const done = ledger.some((entry) => entry.package === name && ((entry.event === "sealed" && entry.valid) || (entry.event === "dropped" && name === "E")));
@@ -148,8 +148,10 @@ export function openHoldout(corpus, run, continuing) {
   } else if (uses.length > 0) {
     throw new Refusal(`package ${run.package} has used this holdout on ${uses[0].at} (${uses[0].out}); a second use is not possible`);
   }
-  enterInLedger(corpus, { event: "opened", ...settingsOf(run), reason: run.reason, out: run.out });
+  return true;
 }
+
+export const enterUse = (corpus, run) => enterInLedger(corpus, { event: "opened", ...settingsOf(run), reason: run.reason, out: run.out });
 
 /** Closes a holdout run: its lines become read-only, and the ledger gets their path and digest. */
 export function sealHoldout(corpus, run, lines, valid) {
@@ -313,12 +315,14 @@ async function main() {
   const documents = selectDocuments(corpus, run.split);
   const continuing = openOut(run);
   checkSetup(cli);
-  // The ledger comes first: from here on the holdout counts as used, whatever happens to the run.
-  if (holdout) openHoldout(corpus, run, continuing);
+  const newUse = holdout && mayUseHoldout(corpus, run, continuing);
   if (!continuing) {
     mkdirSync(out, { recursive: true });
     writeFileSync(join(out, "run.json"), `${JSON.stringify(settingsOf(run))}\n`);
   }
+  // From here on the holdout counts as used, whatever happens to the run. `run.json` is there
+  // already: a run killed between the two would otherwise be used up and unable to continue.
+  if (newUse) enterUse(corpus, run);
 
   const linesPath = join(out, "documents.jsonl");
   const lines = storedLines(linesPath);
