@@ -1229,8 +1229,8 @@ export function loadCorpus(): CorpusEntry[] {
       kind: "trigger",
       about: "type/excessive-word-spacing",
       complication:
-        "The line of `word-spacing-clean-rtl` stretched to gaps of 5 spaces: what is skipped is the way " +
-        "across a word, not the gap between the two Hebrew words.",
+        "The line of `word-spacing-clean-rtl` stretched to gaps of 5 spaces: the way across a word is no gap, " +
+        "the space between the two Hebrew words is.",
       snapshot: snapshot({
         blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify" }), spaceWidth: 4.2, lines: [0] })],
         textLines: [
@@ -1247,7 +1247,29 @@ export function loadCorpus(): CorpusEntry[] {
       }),
     },
     {
-      name: "word-spacing-clean-margin-note",
+      name: "word-spacing-trigger-direction-boundary",
+      kind: "trigger",
+      about: "type/excessive-word-spacing",
+      complication:
+        "The line of `word-spacing-clean-rtl` with a margin after the Hebrew words. Only the gap where the " +
+        "direction changes is wide, and no two words around it are neighbours in the source.",
+      snapshot: snapshot({
+        blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify" }), spaceWidth: 4.2, lines: [0] })],
+        textLines: [
+          {
+            ...line("p1", 0),
+            wordBoxes: [
+              { ...box(48, 48, 40, 15), text: "see" },
+              { ...box(136.4, 48, 40, 15), text: "שלום" },
+              { ...box(92.2, 48, 40, 15), text: "עולם" },
+              { ...box(218, 48, 40, 15), text: "here" },
+            ],
+          },
+        ],
+      }),
+    },
+    {
+      name: "word-spacing-clean-word-inside-another",
       kind: "clean",
       about: "type/excessive-word-spacing",
       complication:
@@ -1259,9 +1281,29 @@ export function loadCorpus(): CorpusEntry[] {
           {
             ...line("p1", 0),
             wordBoxes: [
-              { ...box(170, 48, 20, 15), text: "note" },
-              { ...box(48, 48, 40, 15), text: "Der" },
-              { ...box(92.2, 48, 40, 15), text: "Bahnhof" },
+              { ...box(48, 48, 150, 15), text: "Donaudampfschifffahrt" },
+              { ...box(90, 48, 12, 15), text: "12" },
+              { ...box(202.2, 48, 40, 15), text: "fährt" },
+            ],
+          },
+        ],
+      }),
+    },
+    {
+      name: "word-spacing-clean-exact-threshold",
+      kind: "clean",
+      about: "type/excessive-word-spacing",
+      complication:
+        "A gap of 12.6 px at a space of 4.2 px: three spaces, the threshold itself. As doubles the " +
+        "difference of the positions is a little more than 12.6.",
+      snapshot: snapshot({
+        blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify", lang: "he" }), spaceWidth: 4.2, lines: [0] })],
+        textLines: [
+          {
+            ...line("p1", 0),
+            wordBoxes: [
+              { ...box(399.6, 48, 40, 15), text: "שלום" },
+              { ...box(347, 48, 40, 15), text: "עולם" },
             ],
           },
         ],

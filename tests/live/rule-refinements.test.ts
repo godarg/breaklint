@@ -74,21 +74,33 @@ describe("refined rules on rendered documents, live", { skip: optional && missin
     const { code, document } = check("artifact/local-uri", fixture("windows-paths.html"));
     assert.equal(code, 1);
     assert.deepEqual(document.findings.map((finding) => /href="([^"]+)"/u.exec(finding.message)?.[1]),
-      ["C:\\build\\out\\drive.pdf", "d:/build/out/drive.pdf", "\\\\fileserver\\share\\network.pdf", "file:///build/out/file.pdf"]);
+      ["C:\\build\\out\\drive.pdf", "d:/build/out/drive.pdf", "\\\\fileserver\\share\\network.pdf", "file:///build/out/file.pdf", "file://fileserver/share/uri.pdf"]);
   });
 
   it("word gaps are measured in right-to-left text, and not across words where the direction changes", () => {
     const { code, found } = check("type/excessive-word-spacing", fixture("rtl-word-gaps.html"));
-    assert.deepEqual([code, found], [1, ["rtl-wide", "ltr-wide"]]);
+    assert.deepEqual([code, found], [1, ["rtl-wide", "ltr-wide", "boundary"]]);
   });
 
-  it("an empty anchor or a hidden element after a heading is no content, an image is", () => {
+  it("an empty anchor or a hidden element after a heading is no content, an image or a shadow tree is", () => {
     const { code, found, document } = check("layout/heading-at-page-bottom", fixture("heading-empty-anchor.html"));
-    assert.deepEqual([code, found], [1, ["anchor", "hidden", "control"]]);
+    assert.deepEqual([code, found], [1, ["anchor", "hidden", "control", "tight", "held"]]);
     const measured = document.evaluations.filter((row) => row.status === "measured");
-    assert.equal(measured.length, 4);
+    assert.equal(measured.length, 9);
     const room = measured.map((row) => row.measurements.find((m) => m.name === "remaining-line-heights")!.value as number);
-    assert.ok(room.every((value) => value < 2), `premise: every heading has less than two lines of room: ${room.join(", ")}`);
+    // The last heading moved to its text, so it has the whole page below it.
+    assert.ok(room.slice(0, -1).every((value) => value < 2), `premise: every heading has less than two lines of room: ${room.join(", ")}`);
+    assert.ok(room.at(-1)! > 2, "'break-after: avoid' on the empty element too moves the heading, as the message says");
+    assert.deepEqual(document.evaluations.filter((row) => row.status === "excluded").map((row) => row.reason), ["rule/target-not-visible"], "the hidden heading");
+  });
+
+  it("text beside a heading is not the text that follows it", () => {
+    const { code, found, document } = check("layout/heading-at-page-bottom", fixture("heading-beside-text.html"));
+    assert.deepEqual([code, found], [1, ["grid", "right", "table", "float", "note"]]);
+    const rows = document.evaluations.filter((row) => row.status === "measured");
+    const values = (name: string) => rows.map((row) => row.measurements.find((m) => m.name === name)!.value);
+    assert.deepEqual(values("following-block-count").at(-1), 0, "premise: no block follows the last heading, only text");
+    assert.deepEqual(values("following-line-count"), [0, 0, 0, 0, 0, 2]);
   });
 
   it("two lines of text after a heading are enough, one is not, whatever the heading's box covers", () => {

@@ -772,6 +772,15 @@ export const SNAPSHOT_SOURCE = `(() => {
     }
     return false;
   };
+  // Whether a text node stands beside the record's lines rather than in them: under a float or a
+  // positioned element inside the record.
+  const besideLines = (node, el) => {
+    for (let at = P.parent(node); at && at !== el && P.nodeType(at) === 1; at = P.parent(at)) {
+      const style = P.style(at, null);
+      if ((style.float || style.cssFloat || "none") !== "none" || style.position === "absolute" || style.position === "fixed") return true;
+    }
+    return false;
+  };
   // AUTHOR CLIPPING (TextLine.clipped, BlockRecord.clipped, SvgRecord.clipped). What lies entirely
   // outside the clip region of the elements that clip it — inside the page's content area, never
   // Paged.js's own page boxes around it — is not painted because its author clipped it: a carousel
@@ -1082,6 +1091,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       // widened by the author on purpose. Its gaps are not judged: each of its line pieces is one
       // unit in the word boxes, so no gap falls inside it (the block-level rule already leaves a
       // block with its own word-spacing alone).
+      const beside = justify && besideLines(node, el);
       const ownSpacing = justify && P.style(P.parent(node), null).wordSpacing !== blockWordSpacing;
       // A line is visible when any text on it is: visibility is read from each text node's own
       // element, not from the block, because a hidden block may hold a visible descendant
@@ -1106,7 +1116,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       if (atom) continue;
       if (ownSpacing) {
         for (const r of P.range(node)) {
-          if (r.width > 0 && r.height > 0) words.push({ text: value.trim(), x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height) });
+          if (r.width > 0 && r.height > 0) words.push({ text: value.trim(), x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height), beside });
         }
         continue;
       }
@@ -1122,7 +1132,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         previousEnd = end;
         const rs = P.range(node, start, end);
         for (const r of rs) {
-          words.push({ text: match[0], x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height) });
+          words.push({ text: match[0], x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height), beside });
           if (eligible) sampleWords.push({ sepOk, x: r.x, right: r.x + r.width, y: r.y });
         }
       }
@@ -1177,7 +1187,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       for (const [atom, line] of lineOfAtom) {
         const b = atomBoxes.get(atom);
         words.push({ text: (P.text(atom) || "").replace(/\\s+/gu, " ").trim(), x: round(b.x), y: round(b.y),
-          width: round(b.width), height: round(b.height), line });
+          width: round(b.width), height: round(b.height), line, beside: besideLines(atom, el) });
       }
     }
     groups.sort((a, b) => a.y - b.y || a.x - b.x);
@@ -1394,11 +1404,16 @@ export const SNAPSHOT_SOURCE = `(() => {
       let lineWords = null;
       if (measured.words !== null) {
         // Text words in document order, as before; an atomic inline's one box goes before the first
-        // word to its right, so that its gaps are measured to its edges and not across it.
-        lineWords = measured.words.filter((w) => !w.line && Math.abs(w.y - line.y) <= 0.5 && within(w, line));
-        for (const w of measured.words) {
-          if (w.line !== line) continue;
-          const word = { text: w.text, x: w.x, y: w.y, width: w.width, height: w.height };
+        // word to its right, so that its gaps are measured to its edges and not across it. The way from
+        // a line to a note its author set beside it, a float or a positioned element, is no word gap:
+        // the note's words are left out of a line that has others. A line of its own keeps them.
+        const onLine = measured.words.filter((w) => w.line ? w.line === line : Math.abs(w.y - line.y) <= 0.5 && within(w, line));
+        const words = onLine.some((w) => !w.beside) ? onLine.filter((w) => !w.beside) : onLine;
+        const plain = (w) => ({ text: w.text, x: w.x, y: w.y, width: w.width, height: w.height });
+        lineWords = words.filter((w) => !w.line).map(plain);
+        for (const w of words) {
+          if (!w.line) continue;
+          const word = plain(w);
           const at = lineWords.findIndex((other) => other.x > w.x);
           if (at < 0) lineWords.push(word); else lineWords.splice(at, 0, word);
         }

@@ -149,24 +149,21 @@ export const excessiveWordSpacing = defineRule(
       let worstLine = 0;
       const owned = ownership(block);
       for (const { line } of owned.lines.filter((entry) => entry.owned)) {
-        const boxes = line.wordBoxes;
-        if (!boxes || boxes.length < 2) continue;
-        for (let i = 1; i < boxes.length; i += 1) {
-          const prev = boxes[i - 1];
-          const cur = boxes[i];
-          if (!prev || !cur) continue;
-          // In right-to-left text the next word stands to the left.
-          const [left, right] = prev.x <= cur.x ? [prev, cur] : [cur, prev];
-          const start = left.x + left.width;
-          const gap = right.x - start;
-          if (gap <= 0) continue;
-          const factor = gap / block.spaceWidth;
-          // Where the direction changes within a line, or a positioned word belongs to it, the next word
-          // can stand beyond others. What lies between the two is then no space.
-          if (factor > worst && !boxes.some((other) => other.x < right.x && other.x + other.width > start)) {
+        // From left to right as they are printed: in right-to-left text, and where the direction changes
+        // within a line, the next word of the source is not the neighbour. Notes set beside the line are
+        // not among its words (`linesFor`, src/measure/snapshot.ts).
+        const boxes = [...line.wordBoxes ?? []].sort((a, b) => a.x - b.x);
+        let end: number | null = null;
+        for (const box of boxes) {
+          // Positions carry two decimals, and so does their difference; as a double it can lie above a
+          // threshold it equals.
+          const gap = end === null ? 0 : Math.round((box.x - end) * 100) / 100;
+          const factor = Number((gap / block.spaceWidth).toFixed(4));
+          if (factor > worst) {
             worst = factor;
             worstLine = line.index;
           }
+          end = Math.max(end ?? -Infinity, box.x + box.width);
         }
       }
       evaluations.push(targetEvaluation({ ruleId: "type/excessive-word-spacing", keyType: "block", nodeKey: block.nodeKey, sid: block.sid, fragmentIndex: block.fragmentIndex, boxScreen: block.box, status: "measured", measurements: [
@@ -192,7 +189,7 @@ export const excessiveWordSpacing = defineRule(
           fragmentIndex: block.fragmentIndex,
           boxScreen: block.box,
           source: sourceOf(snapshot, block.sid),
-          value: Number(worst.toFixed(4)),
+          value: worst,
           threshold: maxFactor,
           unit: "× natural space",
         }),
