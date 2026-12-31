@@ -87,6 +87,8 @@ export async function main(argv: string[]): Promise<number> {
   let mode: "demo" | "live";
   let source: "rendered" | "recorded snapshot fixture" | "handwritten snapshot fixture";
   let liveEnvironment: RenderEnvironment | null = null;
+  /** Inputs whose linked files nobody could list; `--out` then replaces no file of unknown origin. */
+  let unlisted: readonly string[] = [];
 
   if (args.demo) {
     mode = "demo";
@@ -156,6 +158,7 @@ export async function main(argv: string[]): Promise<number> {
     // Which stylesheets, images and scripts a document uses is known only now.
     // One at a time: a list of 150 000 files is more than one call takes as arguments.
     if (args.outFile) for (const path of rendered.localResources) readFiles.push({ label: "a file the document uses,", path });
+    unlisted = rendered.unlistedInputs ?? [];
     liveEnvironment = rendered.environment;
   }
 
@@ -201,7 +204,7 @@ export async function main(argv: string[]): Promise<number> {
   });
 
   const rendered = render(report, config.format, { colour: process.stdout.isTTY === true });
-  if (args.outFile && !outputAllowed(args.outFile, readFiles, config.format)) return 2;
+  if (args.outFile && !outputAllowed(args.outFile, readFiles, config.format, unlisted)) return 2;
   try {
     emitText(rendered, args.outFile, `${config.format} report`);
   } catch (error) {
@@ -232,9 +235,9 @@ function siteRoot(root: string, paths: readonly string[]): string {
 }
 
 /** False when writing the report to `outFile` would destroy a file of the user; stderr then says which. */
-function outputAllowed(outFile: string, readFiles: readonly NamedInput[], format: string): boolean {
+function outputAllowed(outFile: string, readFiles: readonly NamedInput[], format: string, unlisted: readonly string[] = []): boolean {
   try {
-    assertOutputDestroysNothing(outFile, readFiles, format);
+    assertOutputDestroysNothing(outFile, readFiles, format, unlisted);
     return true;
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;

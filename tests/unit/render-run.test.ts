@@ -784,7 +784,7 @@ describe("the live path fails closed at its process boundary", () => {
       },
       async openRasterizer() { return { rasterizer: null, detail: "not installed in unit" }; },
     });
-    assert.equal(result.documents.length, 1);
+    assert.deepEqual(result.documents.map((document) => document.infrastructure[0]!.kind), ["checker-crashed", "document-not-attempted"]);
     assert.equal(pagesOpened, 1);
     assert.equal(contextsClosed, 1, "renderDocuments returned before the timed-out acquisition joined its owned context cleanup");
     assert.ok(result.documents[0]!.infrastructure.some(
@@ -793,6 +793,54 @@ describe("the live path fails closed at its process boundary", () => {
     ));
     assert.throws(() => process.kill(pid, 0), /ESRCH/u);
     assert.equal(existsSync(profile), false);
+  });
+
+  it("states every input after a stop, and lists the files of those it did not get to", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "breaklint-not-attempted-")));
+    let opened = 0;
+    const page = {
+      goto() {
+        opened += 1;
+        return opened === 2 ? new Promise(() => undefined) : Promise.reject(new Error("this page ends at once"));
+      },
+      async setContent() {}, async waitForFunction() {}, async emulateMediaType() {}, async setViewport() {},
+      async pdf() { return new Uint8Array(); }, on() {}, async evaluateOnNewDocument() {}, async setRequestInterception() {},
+      createCDPSession: emptyNetworkSession, async evaluate() { throw new Error("not reached"); }, async close() {},
+    } as unknown as PageLike;
+    const dependencies: RenderDependencies = {
+      async launchBrowser() {
+        return { executablePath: "/fake", detail: "", browser: {
+          async newPage() { throw new Error("default context forbidden"); },
+          async createBrowserContext() { return { async newPage() { return page; }, async close() {} }; },
+          async version() { return "Fake/1"; }, async close() {},
+        } };
+      },
+      async openRasterizer() { return { rasterizer: null, detail: "unit" }; },
+      documentTimeoutMs: 300,
+    };
+    try {
+      for (const name of ["a", "b"]) writeFileSync(join(root, `${name}.html`), "<!doctype html><p>x</p>");
+      // Not UTF-8, so the run would refuse it; it names its files all the same.
+      writeFileSync(join(root, "c.html"), Buffer.from('<!doctype html><link rel="stylesheet" href="spät.css"><img src="bild.png"><p>x</p>', "latin1"));
+      writeFileSync(join(root, "spät.css"), '@import "tiefer.css"; p { background: url(grund.png) }');
+      const inputs = ["a.html", "b.html", "c.html", "c.html"].map((name) => join(root, name));
+      const result = await renderDocuments(inputs, { ...OPTIONS, sourceMapInjection: false }, dependencies);
+      assert.deepEqual(result.documents.map((document) => document.path), inputs);
+      assert.equal(opened, 2, "a document after the stop was started");
+      assert.deepEqual(result.documents.slice(2).map((document) => document.infrastructure), Array.from({ length: 2 }, () => [{
+        kind: "document-not-attempted", detail: `not checked: the run stopped at ${inputs[1]}, which exceeded its time limit`,
+        measured: { stage: "not-attempted", stoppedAt: 1, cause: "document-timeout" },
+      }]));
+      assert.equal(exitCodeFor(result.documents), 3);
+      assert.deepEqual(["spät.css", "tiefer.css", "grund.png", "bild.png"].filter((name) => !result.localResources.includes(join(root, name))), []);
+      assert.deepEqual(result.unlistedInputs, []);
+      // Refused before its files are discovered, so they are listed the same way.
+      const refused = await renderDocuments([inputs[2]!], OPTIONS, dependencies);
+      assert.equal(refused.documents[0]!.infrastructure[0]!.kind, "source-input-invalid");
+      assert.ok(refused.localResources.includes(join(root, "tiefer.css")));
+      const gone = join(root, "gone.html");
+      assert.deepEqual((await renderDocuments([inputs[1]!, gone], OPTIONS, dependencies)).unlistedInputs, [gone]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it("joins and detaches a network session whose enable resolves after document timeout", async () => {
@@ -964,7 +1012,10 @@ describe("the live path fails closed at its process boundary", () => {
     });
     assert.equal(contextsCreated, 1);
     assert.equal(contextsClosed, 1, "the context established before newPage rejection leaked");
-    assert.equal(result.documents.length, 1, "ownership failure allowed the later document to start");
+    assert.equal(result.documents.length, 2);
+    assert.deepEqual(result.documents[1]!.infrastructure, [{ kind: "document-not-attempted",
+      detail: "not checked: the run stopped at README.md, whose browser page could not be opened or closed",
+      measured: { stage: "not-attempted", stoppedAt: 0, cause: "document-cleanup" } }]);
     assert.ok(result.documents[0]!.infrastructure.some((event) =>
       event.kind === "checker-crashed" && /target creation rejected/u.test(event.detail)));
   });
@@ -1057,7 +1108,7 @@ describe("the live path fails closed at its process boundary", () => {
         async openRasterizer() { return { rasterizer: null, detail: "unit" }; },
       });
       assert.equal(contexts, 1);
-      assert.equal(result.documents.length, 1);
+      assert.deepEqual(result.documents.slice(1).map((document) => document.infrastructure.map(({ kind }) => kind)), [["document-not-attempted"]]);
       assert.match(result.documents[0]!.infrastructure[0]!.detail, /page close rejected/u);
       assert.equal(result.documents[0]!.infrastructure[0]!.measured?.stage, "document-cleanup");
       assert.ok(loopbackPort !== null && loopbackPort > 0, "the positive-control loopback never listened");

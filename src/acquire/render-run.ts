@@ -127,6 +127,8 @@ export interface RenderResult {
    * away from them.
    */
   localResources: readonly string[];
+  /** Inputs that could not be read for the list above, so nobody knows which files they use. */
+  unlistedInputs?: readonly string[];
 }
 
 /** Internal virtual input: every byte was captured by the producer before this renderer starts. */
@@ -836,6 +838,42 @@ export function discoverLocalAssets(html: string, file: string, maxBytes = MAX_R
   return discoverLocalAssetClosure(html, file, maxBytes).assets;
 }
 
+/**
+ * The files an input names, for one the run did not get to or refused: `--out` must not replace them
+ * either. Tolerant where the discovery above refuses, because nothing is measured from it: a page in
+ * another encoding and a missing stylesheet still name files. False when a file that may name more
+ * could not be read.
+ */
+function nameLocalFiles(file: string, onReference: (path: string) => void, siteRoot?: string): boolean {
+  let complete = true;
+  const read = (path: string): string => {
+    if (statSync(path).size > MAX_RESOURCE_BYTES) throw new Error("too large");
+    const bytes = readFileSync(path);
+    try { return decodeUtf8Strict(bytes, path); } catch { return new TextDecoder("windows-1252").decode(bytes); }
+  };
+  const visited = new Set<string>();
+  try {
+    const folder = realpathSync(dirname(resolve(file)));
+    const root = siteRoot ?? folder;
+    const report = (raw: string, from: string): void => {
+      for (const path of filesNamedBy(root, raw, from)) {
+        onReference(path);
+        if (extname(path).toLowerCase() !== ".css" || visited.has(path) || !isInside(root, path) || !isFile(path)) continue;
+        visited.add(path);
+        try { for (const name of cssNames(read(path))) report(name, path); } catch { complete = false; }
+      }
+    };
+    const documentBase = join(folder, basename(resolve(file)));
+    const html = read(documentBase);
+    const document = parse(html);
+    const { names, base } = htmlNames(document);
+    for (const from of [documentBase, ...(base === null ? [] : filesInBase(root, base, documentBase))]) {
+      for (const raw of [...htmlResourceReferences(html, document).map((reference) => reference.raw), ...names]) report(raw, from);
+    }
+  } catch { return false; }
+  return complete;
+}
+
 function measuredResources(
   requestedUrls: readonly string[],
   localOrigin: string,
@@ -1311,6 +1349,8 @@ interface AcquireContext {
   lateOwnershipCleanupDetail: string | null;
   runId: string;
   localResources: Set<string>;
+  /** Positions of the inputs whose named files are all in `localResources`. */
+  listed: Set<number>;
 }
 
 interface OpenedContentPage {
@@ -2504,6 +2544,11 @@ function isFile(path: string): boolean {
   try { return statSync(path).isFile(); } catch { return false; }
 }
 
+/** The file the system means by `path`, or `path` itself when its folder cannot be resolved. */
+function inputFileOr(path: string): string {
+  try { return inputFile(path); } catch { return path; }
+}
+
 /** The route of an `<img>` as the server records it, or null for an address elsewhere. */
 function localImageRoute(uri: string, origin: string): string | null {
   try {
@@ -2579,6 +2624,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       }]));
     } else {
       const discovery = discoverLocalAssetClosure(original, file, MAX_RESOURCE_BYTES, (named) => context.localResources.add(named), siteRoot);
+      context.listed.add(ordinal);
       ({ assets, absentRoutes, usedRoutes } = discovery);
     }
   } catch (error) {
@@ -3282,6 +3328,7 @@ export async function renderDocuments(
     lateOwnershipCleanupDetail: null,
     runId: randomBytes(6).toString("hex"),
     localResources: new Set(),
+    listed: new Set(),
   };
   const documents: DocumentInput[] = [];
   const documentTimeoutMs = dependencies.documentTimeoutMs ?? options.documentTimeoutMs ?? DOCUMENT_TIMEOUT_MS;
@@ -3289,13 +3336,17 @@ export async function renderDocuments(
   let rasterizerCloseError: string | null = null;
   let profileCleanupError: string | null = null;
   let timedOutAcquisition: Promise<DocumentInput> | null = null;
+  let stop: { path: string; cause: "document-timeout" | "document-cleanup" } | null = null;
   try {
     for (const [ordinal, path] of paths.entries()) {
       const controller = new AbortController();
       const acquisition = acquireOne(path, ordinal, context, controller.signal, capturedByPath?.get(path));
       try {
         documents.push(await withTimeout(acquisition, documentTimeoutMs, `document ${path}`));
-        if (context.ownershipFailed) break;
+        if (context.ownershipFailed) {
+          stop = { path, cause: "document-cleanup" };
+          break;
+        }
       } catch (error) {
         const timedOut = error instanceof BoundaryTimeoutError;
         documents.push({
@@ -3318,6 +3369,7 @@ export async function renderDocuments(
           controller.abort();
           timedOutAcquisition = acquisition;
         }
+        stop = { path, cause: timedOut ? "document-timeout" : "document-cleanup" };
         break;
       }
     }
@@ -3383,6 +3435,23 @@ export async function renderDocuments(
     }
   }
   withdrawFatalCleanupDocuments(documents);
+  // Last, so that these carry only their own cause and none of the clean-up above. The browser is
+  // not started again; the remaining inputs are stated instead of vanishing from the count.
+  if (stop) {
+    const stoppedAt = documents.length - 1;
+    for (const path of paths.slice(documents.length)) documents.push({
+      path,
+      snapshot: null,
+      infrastructure: [{
+        kind: "document-not-attempted",
+        detail: `not checked: the run stopped at ${stop.path}, ${stop.cause === "document-timeout"
+          ? "which exceeded its time limit" : "whose browser page could not be opened or closed"}`,
+        measured: { stage: "not-attempted", stoppedAt, cause: stop.cause },
+      }],
+    });
+  }
+  const unlistedInputs = capturedByPath ? [] : paths.filter((path, ordinal) =>
+    !context.listed.has(ordinal) && !nameLocalFiles(inputFileOr(path), (named) => context.localResources.add(named), options.documentRoot));
   return {
     documents,
     fatal: null,
@@ -3404,6 +3473,7 @@ export async function renderDocuments(
       networkBlocked: blocked.count,
     },
     localResources: [...context.localResources].sort(),
+    unlistedInputs,
   };
 }
 
