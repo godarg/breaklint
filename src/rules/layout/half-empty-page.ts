@@ -1,10 +1,11 @@
 import { defineRule } from "../../core/rule.ts";
 import { pageKey } from "../../core/fingerprint.ts";
-import { declined, isNotRendered, makeFinding, num, renderedBox, targetEvaluation } from "../shared.ts";
+import { declined, isNotRendered, makeFinding, num, pageFillShare, renderedBox, targetEvaluation } from "../shared.ts";
 
 /**
  * Experimental whitespace review, not a proof of avoidability. Net fill counts glyph/visual
- * bands rather than line boxes. A low ratio alone does not establish unused vertical capacity.
+ * bands rather than line boxes; where the snapshot has it, the occupied height decides, which
+ * includes the space between lines (`pageFillShare`). A low ratio alone does not establish unused vertical capacity.
  * A two-line-height review tolerance removes pages with too little bottom space for two recorded
  * lines; it is not a calibrated proof threshold. A natural document ending needs no additional content. Observed forced endings remain
  * explicit unknowns. No CSS declaration is treated as an author-intent label.
@@ -56,11 +57,12 @@ export const halfEmptyPage = defineRule(
         .map(block => block.lineHeight);
       const minimumLineHeight = lineHeights.length ? Math.min(...lineHeights) : null;
       const naturalEnd = page.isLast && page.outgoingBreakCause.kind === "document-end";
-      const tooEmpty = page.fill.net < minNetFill && !naturalEnd
+      const { share, measurements: fill } = pageFillShare(page.fill, minNetFill);
+      const tooEmpty = share < minNetFill && !naturalEnd
         && (minimumLineHeight === null || bottomGap >= 2 * minimumLineHeight);
       const tooLowOnPage = page.fill.topGap > maxTopGap;
       const measurements = [
-        { name: "net-fill", value: page.fill.net, unit: "fill ratio", operator: "<" as const, threshold: minNetFill },
+        ...fill,
         { name: "top-gap", value: page.fill.topGap, unit: "fill ratio", operator: ">" as const, threshold: maxTopGap },
         { name: "bottom-space", value: bottomGap, unit: "CSS px", operator: null, threshold: null },
         { name: "minimum-recorded-line-height", value: minimumLineHeight, unit: "CSS px", operator: null, threshold: null },
@@ -83,11 +85,12 @@ export const halfEmptyPage = defineRule(
         pageOrdinal: page.pageNumber,
       });
 
-      const value = tooLowOnPage ? page.fill.topGap : page.fill.net;
+      const value = tooLowOnPage ? page.fill.topGap : share;
       const threshold = tooLowOnPage ? maxTopGap : minNetFill;
       const what = tooLowOnPage
         ? `starts ${(page.fill.topGap * 100).toFixed(1)} % down the content box; threshold ${(maxTopGap * 100).toFixed(0)} %`
-        : `has ${(page.fill.net * 100).toFixed(1)} % glyph/visual-band coverage; threshold ${(minNetFill * 100).toFixed(0)} %`;
+        : `has ${page.fill.occupied === undefined ? "" : "content on "}${(share * 100).toFixed(1)} % ` +
+          `${page.fill.occupied === undefined ? "glyph/visual-band coverage" : "of its height"}; threshold ${(minNetFill * 100).toFixed(0)} %`;
 
       findings.push(
         makeFinding({
@@ -101,7 +104,9 @@ export const halfEmptyPage = defineRule(
             `Page ${page.pageNumber} ${what}. Bottom space: ${bottomGap.toFixed(2)} CSS px` +
             (minimumLineHeight === null ? "; recorded line height unavailable." : `; smallest recorded line height: ${minimumLineHeight.toFixed(2)} CSS px.`) +
             ` Paginator ending: ${page.outgoingBreakCause.kind} (${page.outgoingBreakCause.determinedBy}).` +
-            " The avoidable cause and author intent are unknown. Experimental: glyph/visual-band coverage is not line-box occupancy.",
+            " The avoidable cause and author intent are unknown. Experimental: " +
+            (page.fill.occupied === undefined ? "glyph/visual-band coverage is not line-box occupancy."
+              : "a gap wider than the line spacing does not count as content."),
           page: page.pageNumber,
           keyType: "page",
           key: key.key,

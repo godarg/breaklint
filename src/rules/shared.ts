@@ -1,7 +1,7 @@
 /** Helpers shared by rules. Nothing here reaches outside the snapshot. */
 
 import type { EnvId, KeyType, Severity } from "../core/enums.ts";
-import type { BlockRecord, Box, Finding, NotMeasured, PageRecord, Snapshot, SourceRef, TargetEvaluation, TextLine } from "../core/types.ts";
+import type { BlockRecord, Box, Finding, NotMeasured, PageFill, PageRecord, Snapshot, SourceRef, TargetEvaluation, TextLine } from "../core/types.ts";
 import type { RuleContext } from "../core/rule.ts";
 import { pagePlacement } from "./placement.ts";
 
@@ -133,6 +133,24 @@ export function targetEvaluation(input: {
     measurements: input.measurements ?? [],
     predicate: { connective: input.connective ?? "single", violated: input.violated ?? null },
   };
+}
+
+/**
+ * How much of its height a page fills, for the rules that ask whether it is nearly empty. Net fill
+ * adds up letters without the space between their lines, and a page set at `line-height: 3` read .33
+ * when it was full. `PageFill.occupied` (Snapshot 9) counts that space; without it net fill decides,
+ * as before. The measurement a rule records says which of the two did.
+ */
+export function pageFillShare(fill: PageFill, threshold: number): { share: number; measurements: TargetEvaluation["measurements"] } {
+  if (fill.occupied === undefined) {
+    return { share: fill.net, measurements: [{ name: "net-fill", value: fill.net, unit: "fill ratio", operator: "<", threshold }] };
+  }
+  // Both are rounded to 0.01, so the occupied height can be recorded one step below net fill.
+  const share = Math.max(fill.occupied, fill.net);
+  return { share, measurements: [
+    { name: "net-fill", value: fill.net, unit: "fill ratio", operator: null, threshold: null },
+    { name: "occupied-height", value: share, unit: "fill ratio", operator: "<", threshold },
+  ] };
 }
 
 export function pageByNumber(snapshot: Snapshot, pageNumber: number): PageRecord | undefined {

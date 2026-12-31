@@ -437,6 +437,50 @@ describe("page-fill rules", () => {
     assert.equal(measurementsOf(run(snapshot).evaluations, "pg4").values["continuation-only"], false);
   });
 
+  // `PageFill.occupied` (Snapshot 9): net fill with the gaps closed that line spacing explains. The
+  // numbers are those of a last page filled to 89 % at line-height 3, and of letters and invoices.
+  const tail = (fill: Partial<Snapshot["pages"][number]["fill"]>): Snapshot => {
+    const snapshot = corpusSnapshot("orphaned-continuation-trigger");
+    Object.assign(snapshot.pages[0]!.fill, fill);
+    return snapshot;
+  };
+  const fillOf = (snapshot: Snapshot, rule: typeof orphanedContinuationPage) => run(snapshot, rule).evaluations[0]!.measurements
+    .filter((m) => /^(?:net-fill|occupied-height)$/u.test(m.name)).map((m) => [m.name, m.value, m.operator, m.threshold]);
+
+  it("a page filled at line height 3 is not nearly empty", () => {
+    const full = tail({ vertical: 0.89, topGap: 0.02, net: 0.33, occupied: 0.87 });
+    for (const [rule, threshold] of [[orphanedContinuationPage, 0.5], [halfEmptyPage, 0.6]] as const) {
+      assert.deepEqual(run(full, rule).findings, [], rule.id);
+      assert.deepEqual(fillOf(full, rule), [["net-fill", 0.33, null, null], ["occupied-height", 0.87, "<", threshold]]);
+      // Rounded apart: an occupied height recorded one step below net fill reports nothing new.
+      const edge = tail({ vertical: 0.7, topGap: 0.02, net: threshold, occupied: threshold - 0.01 });
+      assert.deepEqual(run(edge, rule).findings, [], rule.id);
+    }
+  });
+
+  it("one line at the foot still is, and so is one line at the top above a positioned footer", () => {
+    // The gap between the lines is no line spacing, so the collector leaves it open.
+    for (const fill of [{ vertical: 0.99, topGap: 0.02, net: 0.05, occupied: 0.07 }, { vertical: 0.2, topGap: 0.02, net: 0.06, occupied: 0.08 }]) {
+      const [orphaned] = run(tail(fill)).findings;
+      assert.deepEqual([orphaned!.measurement.value, orphaned!.measurement.threshold], [fill.occupied, 0.5]);
+      assert.match(orphaned!.message, new RegExp(`its content covers ${(fill.occupied * 100).toFixed(0)}\\.0 % of the page height; threshold 50 %`, "u"));
+    }
+    const [low] = run(tail({ vertical: 0.2, topGap: 0.02, net: 0.06, occupied: 0.08 }), halfEmptyPage).findings;
+    assert.deepEqual([low!.measurement.value, low!.measurement.threshold], [0.08, 0.6]);
+    assert.match(low!.message, /^Page 1 has content on 8\.0 % of its height; threshold 60 %/u);
+    const foot = corpusSnapshot("half-empty-trigger-foot-line");
+    foot.pages[0]!.fill.occupied = 0.06;
+    assert.match(run(foot, halfEmptyPage).findings[0]!.message, /^Page 1 starts 94\.0 % down/u);
+  });
+
+  it("without the occupied height the net fill decides, as in every earlier snapshot", () => {
+    for (const [rule, threshold] of [[orphanedContinuationPage, 0.5], [halfEmptyPage, 0.6]] as const) {
+      const old = tail({ vertical: 0.7, net: 0.33 });
+      assert.equal(run(old, rule).findings.length, 1, rule.id);
+      assert.deepEqual(fillOf(old, rule), [["net-fill", 0.33, "<", threshold]]);
+    }
+  });
+
   it("half-empty-page says what net fill is and claims no ceiling", () => {
     const report = run(corpusSnapshot("half-empty-trigger"), halfEmptyPage);
     assert.equal(report.findings.length, 1);

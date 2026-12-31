@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { pageKey } from "../../core/fingerprint.ts";
 import type { BlockRecord, Box, PageRecord, Snapshot, TextLine } from "../../core/types.ts";
-import { declined, makeFinding, num, paintsNothing, renderedBox, targetEvaluation } from "../shared.ts";
+import { declined, makeFinding, num, pageFillShare, paintsNothing, renderedBox, targetEvaluation } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
 
 /** Box-coordinate slack for rounded geometry, in CSS px. A tolerance, not a threshold. */
@@ -132,7 +132,8 @@ function nextPageOpensWithRunningText(
  * or more. When what goes on to the next page is running text, such a page is full: the text
  * stopped because its next line did not fit. Net fill counts glyph boxes, not line boxes, so a
  * full page reads far below 1 — measured 0.34–0.36 at `line-height: 3` — and the rule reported
- * every middle page of a long paragraph set with generous leading.
+ * every middle page of a long paragraph set with generous leading. The LAST page of such a
+ * paragraph is judged by the height it occupies (`pageFillShare`), line spacing included.
  *
  * So a page is judged only when what it carries ENDS on it (`ends-on-page`): the next page does
  * not open with text running on from it. "Running on" is a text line of a block that continues
@@ -228,8 +229,9 @@ export const orphanedContinuationPage = defineRule(
       const onPage = flow.length > 0 ? flow : offFlowRecords(snapshot, page);
       const continuationOnly = onPage.length > 0 && onPage.every((f) => f.fragmentIndex > 0);
       const endsOnPage = onPage.length > 0 && !nextPageOpensWithRunningText(snapshot, page, linesByBlock);
-      const violated = continuationOnly && endsOnPage && page.fill.net < maxNetFill;
-      evaluations.push(targetEvaluation({ ruleId: "layout/orphaned-continuation-page", keyType: "page", nodeKey: page.nodeKey, sid: null, boxScreen: page.contentBox, status: "measured", measurements: [{ name: "continuation-only", value: continuationOnly, unit: null, operator: "=", threshold: true }, { name: "ends-on-page", value: endsOnPage, unit: null, operator: "=", threshold: true }, { name: "net-fill", value: page.fill.net, unit: "fill ratio", operator: "<", threshold: maxNetFill }], connective: "all", violated }));
+      const { share, measurements: fill } = pageFillShare(page.fill, maxNetFill);
+      const violated = continuationOnly && endsOnPage && share < maxNetFill;
+      evaluations.push(targetEvaluation({ ruleId: "layout/orphaned-continuation-page", keyType: "page", nodeKey: page.nodeKey, sid: null, boxScreen: page.contentBox, status: "measured", measurements: [{ name: "continuation-only", value: continuationOnly, unit: null, operator: "=", threshold: true }, { name: "ends-on-page", value: endsOnPage, unit: null, operator: "=", threshold: true }, ...fill], connective: "all", violated }));
       if (!violated) continue;
 
       const key = pageKey({
@@ -243,7 +245,8 @@ export const orphanedContinuationPage = defineRule(
           severity: "warn",
           message:
             `Page ${page.pageNumber} carries only content continued from an earlier page, which ends ` +
-            `there, and its net fill is ${(page.fill.net * 100).toFixed(1)} %; threshold ` +
+            `there, and its ${page.fill.occupied === undefined ? "net fill is" : "content covers"} ` +
+            `${(share * 100).toFixed(1)} %${page.fill.occupied === undefined ? "" : " of the page height"}; threshold ` +
             `${(maxNetFill * 100).toFixed(0)} %. Paginator opening: ${page.incomingBreakCause.kind} ` +
             `(${page.incomingBreakCause.determinedBy}). The avoidable cause and author intent are unknown.`,
           page: page.pageNumber,
@@ -253,7 +256,7 @@ export const orphanedContinuationPage = defineRule(
           sid: null,
           boxScreen: page.contentBox,
           source: null,
-          value: page.fill.net,
+          value: share,
           threshold: maxNetFill,
           unit: "fill ratio",
           ambiguity: key.ambiguous ? { groupSize: 2, resolvable: false } : null,
