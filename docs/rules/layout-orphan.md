@@ -13,7 +13,7 @@ The closing lines of a block on a page are fewer than the author asked for.
 
 ## Why
 
-The mirror of `layout/widow`, with the same permanent ceiling of `warn` for the same reason: CSS Fragmentation Level 3 §4.3 lets the browser drop the widow/orphan rule when no conforming split exists, so `lines < orphans` does not prove a defect.
+The mirror of `layout/widow`, with the same permanent ceiling of `warn` for the same reason: CSS Fragmentation Level 3 §4.4 lets the browser drop the widow/orphan rule when no conforming split exists, so `lines < orphans` does not prove a defect.
 
 ## Limits and known false alarms
 

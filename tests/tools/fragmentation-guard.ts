@@ -107,7 +107,7 @@ function sourceProse(source: string): string {
 
 /**
  * A property name as prose may spell it. Rule ids are removed first: `layout/widow` is a rule, and so
- * is "the widow/orphan rule" of CSS Fragmentation §4.3, which the spec says a browser may DROP.
+ * is "the widow/orphan rule" of CSS Fragmentation §4.4, which the spec says a browser may DROP.
  */
 const PROPERTY = String.raw`(?:widows|orphans|(?:widow|orphan)[ -](?:control|property|properties|setting|settings|value|values|handling)|widow\/orphan(?! rule)|widow and orphan(?! rule)|orphan and widow)`;
 

@@ -9,7 +9,7 @@ import { pagePlacement } from "../placement.ts";
  * layout/widow — the opening fragment of a block carries fewer lines than the author asked for.
  *
  * This rule is a warning, and it can never be an error. Not because the norm is vague, but
- * because CSS Fragmentation Level 3 §4.3 says in as many words that rule 3 — the widow/orphan
+ * because CSS Fragmentation Level 3 §4.4 says in as many words that rule 3 — the widow/orphan
  * rule — *is dropped* when keeping it would leave too few break points. So `lines < widows`
  * does not prove a defect on its own; it may be exactly the relaxation the specification
  * permits. To call it an error this rule would have to prove the relaxation was not warranted,

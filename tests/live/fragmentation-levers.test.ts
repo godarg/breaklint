@@ -193,7 +193,7 @@ describe("fragmentation levers under Paged.js, live", () => {
 
   /**
    * The reason both rules are warnings, measured. With widows + orphans > lines no split conforms,
-   * CSS Fragmentation Level 3 §4.3 lets the browser drop the rule, and `lines < widows` is then a
+   * CSS Fragmentation Level 3 §4.4 lets the browser drop the rule, and `lines < widows` is then a
    * permitted outcome rather than a defect. The pin also says WHICH half the browser dropped,
    * because the widow advice says it: it keeps `orphans` and relaxes `widows`.
    */
