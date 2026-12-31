@@ -68,6 +68,8 @@ function infraHint(event: InfraEvent): string {
     case "font-load-failed":
       return "a font did not load; check its @font-face URL and the network policy";
     case "pagination-aborted":
+      if (event.measured?.missingBlocks) return "Paged.js could not place what stands there; a table inside a table that runs over a page end is a common cause";
+      return "Paged.js did not finish; check the document's scripts and CSS for errors";
     case "after-rendered-missing":
       return "Paged.js did not finish; check the document's scripts and CSS for errors";
     case "checker-crashed":

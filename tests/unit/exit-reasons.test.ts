@@ -57,6 +57,10 @@ describe("stated exit reasons (since Report 6)", () => {
       { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} });
     const reasons = computeExitReasons({ inputsFound: 1, failOn: "error", documents: [outcome.report] });
     assert.deepEqual(reasons.map((reason) => [reason.code, reason.exitCode]), [["infrastructure/pagination-aborted", 3]]);
+    assert.match(reasons[0]!.hint, /did not finish/u);
+    const stopped = runDocument({ path: "broken.html", snapshot: null, infrastructure: [{ kind: "pagination-aborted", detail: "stopped", measured: { missingBlocks: 2, blocks: 9 } }] },
+      { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} });
+    assert.match(computeExitReasons({ inputsFound: 1, failOn: "error", documents: [stopped.report] })[0]!.hint, /could not place .* a table inside a table/u);
   });
 
   it("states content that printed nowhere as its own exit-4 cause, before any coverage floor", () => {

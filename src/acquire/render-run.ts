@@ -1604,8 +1604,8 @@ export function paginationStop(expectedSids: readonly string[], status: RuntimeI
   const inFlow = new Set(status.sids);
   const placed = new Set([...status.sids, ...(status.footnoteSids ?? []), ...(status.marginSids ?? []), ...(status.pageBoxSids ?? []).map(({ sid }) => sid)]);
   const end = expectedSids.findIndex((sid) => !placed.has(sid));
-  if (end <= 0 || expectedSids.slice(end).some((sid) => inFlow.has(sid))) return null;
-  // Up to there the flow has to be the one of the source.
+  if (end <= 0) return null;
+  // The flow has to be the one of the source up to there, and nothing more.
   const before = expectedSids.slice(0, end).filter((sid) => inFlow.has(sid));
   if ([...inFlow].some((sid, index) => sid !== before[index])) return null;
   return { missing: expectedSids.filter((sid) => !placed.has(sid)).length, first: expectedSids[end]! };
