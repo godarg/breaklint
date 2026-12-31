@@ -1,6 +1,7 @@
 /**
  * `compare` confirms a repair only of a target that can be seen, in a document whose content was all
- * there, and against a finding whose rule had met its floor. The same decisions with a browser:
+ * there, and against a finding whose rule had met its floor. It calls a finding new only where the
+ * report before could have shown it. The same decisions with a browser:
  * tests/unit/revision-comparison.test.ts.
  */
 import assert from "node:assert/strict";
@@ -9,7 +10,7 @@ import { describe, it } from "node:test";
 import { compareReports } from "../../src/api/compare.ts";
 import { DOCUMENT_DECLINE_ENV_IDS } from "../../src/core/enums.ts";
 import type { DocumentReport, Report, TargetEvaluation } from "../../src/core/types.ts";
-import { comparableReport, evaluationOf } from "../fixtures/comparable-reports.ts";
+import { comparableReport, evaluationOf, identityOf } from "../fixtures/comparable-reports.ts";
 
 const RULE = "layout/unbreakable-block-too-tall";
 const withRows = (report: Report, evaluations: TargetEvaluation[], change: (document: DocumentReport) => void = () => {}): Report => {
@@ -67,5 +68,60 @@ describe("what a repair is confirmed from", () => {
     const gone = (change?: (document: DocumentReport) => void) => withRows(comparableReport("after", []), [], change);
     assert.deepEqual(await outcome(broken(), gone()), ["unmatchable", "target-deleted-or-replaced"]);
     assert.deepEqual(await outcome(broken(), gone(lost)), INCOMPLETE);
+  });
+
+  it("nor is it new where the rule was below its floor before, or had declined that target", async () => {
+    const short = fixed({}, 100, (document) => { document.coverage[RULE]!.ok = false; });
+    assert.deepEqual(await outcome(short, broken()), INCOMPLETE);
+    assert.deepEqual(await outcome(fixed({}, 100, (document) => { delete document.coverage[RULE]; }), broken()), INCOMPLETE);
+    // A floor below 1 is met although this one target was never judged.
+    const declinedBefore = fixed({ status: "not-measured", reason: "env/multicolumn", predicate: { connective: "all", violated: null } });
+    assert.deepEqual(await outcome(declinedBefore, broken()), INCOMPLETE);
+    // Another target that was declined says nothing about this one.
+    const other = fixed({ status: "not-measured", reason: "env/multicolumn", stableIdentity: identityOf("other") });
+    assert.deepEqual(await outcome(other, broken()), ["new", "finding-observed"]);
+  });
+
+  it("nor when it may be a finding whose identity was ambiguous before", async () => {
+    const twice = comparableReport("before", [{ ambiguous: true, text: "Too tall." }]);
+    const candidates = [identityOf("target").value!, identityOf("elsewhere").value!];
+    const old = twice.documents[0]!.findings[0]!;
+    old.stableIdentity.candidates = candidates;
+    const results = async (before: Report) => (await compareReports(before, broken())).results.map((row) => [row.beforeRunFindingId !== null, row.status, ...row.reasons]);
+    const unmatched = [true, "unmatchable", "identity-ambiguous"];
+    assert.deepEqual(await results(twice), [unmatched, [false, "not-sufficiently-measured", "identity-ambiguous"]]);
+    old.stableIdentity.candidates = [candidates[1]!];
+    assert.deepEqual(await results(twice), [unmatched, [false, "new", "finding-observed"]], "a target that was no candidate is new");
+    old.stableIdentity.candidates = candidates;
+    old.ruleId = "layout/widow";
+    assert.deepEqual(await results(twice), [unmatched, [false, "new", "finding-observed"]], "a finding of another rule is no earlier form of it");
+  });
+
+  it("a report whose documents lack a part confirms nothing, and does not throw", async () => {
+    for (const part of ["coverage", "notMeasured", "infrastructure"] as const) {
+      const without = (document: DocumentReport) => { delete (document as Partial<DocumentReport>)[part]; };
+      assert.deepEqual(await outcome(broken(without), fixed()), INCOMPLETE, `${part} before`);
+      assert.deepEqual(await outcome(broken(), fixed({}, 100, without)), INCOMPLETE, `${part} after`);
+      assert.deepEqual(await outcome(fixed({}, 100, without), broken()), INCOMPLETE, `${part} before, a new finding`);
+    }
+  });
+
+  it("only a value of the right type is evidence", async () => {
+    const target = evaluationOf("target").targetRef;
+    assert.deepEqual(await outcome(broken(), fixed({ targetPainted: "false" as never })), UNSEEN);
+    assert.deepEqual(await outcome(broken(), fixed({ targetRef: { ...target, boxScreen: { ...target.boxScreen!, width: "12" as never } } })), UNSEEN);
+    assert.deepEqual(await outcome(broken((document) => { document.coverage[RULE]!.ok = "false" as never; }), fixed()), INCOMPLETE);
+    assert.deepEqual(await outcome(broken(), fixed({}, 100, (document) => { document.coverage[RULE]!.ok = "false" as never; })), INCOMPLETE);
+  });
+
+  it("the order of the keys in a report file does not matter", async () => {
+    const reversed = (value: unknown): unknown => Array.isArray(value) ? value.map(reversed)
+      : value !== null && typeof value === "object" ? Object.fromEntries(Object.entries(value).reverse().map(([key, item]) => [key, reversed(item)])) : value;
+    assert.notEqual(JSON.stringify(reversed(fixed())), JSON.stringify(fixed()), "premise");
+    assert.deepEqual(await outcome(broken(), reversed(fixed()) as Report), ["resolved", "positive-target-measurement"]);
+    assert.deepEqual(await outcome(fixed(), reversed(broken()) as Report), ["new", "finding-observed"]);
+    const elsewhere = fixed();
+    elsewhere.environment.rasterizerVersion = "2";
+    assert.deepEqual(await outcome(broken(), reversed(elsewhere) as Report), ["not-sufficiently-measured", "environment-incompatible-or-unknown"], "another value still does");
   });
 });

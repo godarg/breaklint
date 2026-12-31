@@ -278,10 +278,17 @@ async function runCompare(argv: readonly string[]): Promise<number> {
   // missing scope compared nothing: two different documents handed in by mistake used to end 0.
   const unscoped = (result: ReportComparison["results"][number]) => result.reasons.includes("scope-incompatible-or-unknown") &&
     !(result.beforeRunFindingId !== null && result.afterRunFindingIds.length > 0);
-  const withoutIdentity = comparison.results.filter((result) => result.status === "unmatchable").length;
+  const deleted = comparison.results.filter((result) => result.reasons.includes("target-deleted-or-replaced")).length;
+  const withoutIdentity = comparison.results.filter((result) => result.status === "unmatchable").length - deleted;
   const withoutScope = comparison.results.filter((result) => result.status !== "unmatchable" && unscoped(result)).length;
-  if (comparison.results.length > 0 && withoutIdentity + withoutScope === comparison.results.length) {
-    const why = withoutScope === 0
+  if (comparison.results.length > 0 && withoutIdentity + deleted + withoutScope === comparison.results.length) {
+    const why = deleted === comparison.results.length
+      ? `the target of ${deleted === 1 ? "the compared finding is" : `each of the ${deleted} compared findings is`} not in the after report, so nothing shows that it was repaired (exit 4).\n`
+      : deleted > 0
+      ? `none of the ${comparison.results.length} compared finding(s) could be matched (exit 4): ${[
+        ...(withoutIdentity > 0 ? [`${withoutIdentity} carry no stable identity`] : []), `${deleted} name a target that is not in the after report`,
+        ...(withoutScope > 0 ? [`${withoutScope} have no document of the same comparison scope in the other report`] : [])].join(", ")}.\n`
+      : withoutScope === 0
       ? `none of the ${comparison.results.length} compared finding(s) carries a stable identity, so no result could be matched (exit 4). ` +
         "compare needs producer-bound reports (checkProducedDocuments); findings of a plain CLI run are always unmatchable.\n"
       : `none of the ${comparison.results.length} compared finding(s) could be matched (exit 4): ${withoutIdentity} carry no stable identity and ` +

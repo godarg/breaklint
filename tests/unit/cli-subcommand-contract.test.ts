@@ -36,7 +36,7 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { cleanReportState, findingsReportState, infrastructureReportState, insufficientCoverageReportState } from "../fixtures/report-states.ts";
-import { comparableReport, type FindingSpec } from "../fixtures/comparable-reports.ts";
+import { comparableReport, evaluationOf, identityOf, type FindingSpec } from "../fixtures/comparable-reports.ts";
 import type { Report } from "../../src/core/types.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -193,6 +193,14 @@ describe("C1: a subcommand reads only a breaklint report of a readable version",
       ["report7-text-comparison-negative", (r) => { r.documents[0].textComparison = { lostTotal: -1 }; }, /documents\[0\]\.textComparison\.lostTotal/u],
       ["report7-text-comparison-reason", (r) => { r.documents[0].textComparison = { lostTotal: 0, reason: {} }; }, /documents\[0\]\.textComparison\.reason/u],
       ["verdict-unknown", (r) => { r.runVerdict = "fine"; }, /runVerdict/u],
+      ["clean-with-exit-code-4", (r) => { r.runVerdict = "clean"; r.summary.exitReasons = []; r.exitCode = 4; }, /exitCode 4 does not belong to the verdict "clean"/u],
+      ["findings-with-exit-code-0", (r) => { r.exitCode = 0; }, /exitCode 0 does not belong to the verdict "findings"/u],
+      // What `compare` rests a confirmed repair on.
+      ["coverage-ok-string", (r) => { r.documents[0].coverage[Object.keys(r.documents[0].coverage)[0]!].ok = "false"; }, /coverage\[".*"\]\.ok/u],
+      ["target-painted-string", (r) => { r.documents[0].evaluations[0].targetPainted = "false"; }, /evaluations\[0\]\.targetPainted/u],
+      ["target-box-string", (r) => { r.documents[0].evaluations.find((e: any) => e.targetRef.boxScreen).targetRef.boxScreen.width = "12"; }, /evaluations\[\d+\]\.targetRef\.boxScreen\.width/u],
+      ["not-measured-without-rule", (r) => { r.documents[0].notMeasured = [{ scope: "document", reason: "env/content-not-printed", count: 1 }]; }, /documents\[0\]\.notMeasured\[0\]\.ruleId/u],
+      ["not-measured-without-scope", (r) => { r.documents[0].notMeasured = [{ ruleId: null, reason: "env/content-not-printed", count: 1 }]; }, /documents\[0\]\.notMeasured\[0\]\.scope/u],
       ["active-rules-missing", (r) => { delete r.config.activeRules; }, /config\.activeRules/u],
       // A damaged archive: the coverage decline list holds a non-object the projections read.
       ["coverage-not-measured-null", (r) => { const first = Object.keys(r.documents[0].coverage)[0]!; r.documents[0].coverage[first].notMeasured = [null]; r.documents[0].coverage[first].notMeasuredCount = 1; }, /coverage\[".*"\]\.notMeasured\[0\]/u],
@@ -462,10 +470,35 @@ describe("C4/C5: the exit contract of compare, context and bundle", () => {
       ["another page finding instead of the old one", comparableReport("b", [target, page]), comparableReport("a", [target, { text: "another page" }]), 4, /1 finding\(s\) that cannot/u],
       ["one target became two", comparableReport("b", [target, added, page]), comparableReport("a", [target, target, added, page]), 4, /0 new finding\(s\), 1 finding\(s\)/u],
       ["two targets became one", comparableReport("b", [target, target, added]), comparableReport("a", [target, added]), 0, /^$/u],
+      // Two old findings of one target meet one after it: only one of them is used up.
+      ["two targets became one, and one that may be the other", comparableReport("b", [target, target, added, { ...unnamed, text: target.text }]), comparableReport("a", [target, added, { ...unnamed, text: target.text }, { ...unnamed, text: target.text }]), 0, /^$/u],
       ["another browser version, nothing new", comparableReport("b", [target]), comparableReport("a", [target], "Chrome/153.0.0.0"), 0, /^$/u],
       ["the same, and the wording around the target changed", comparableReport("b", [target]), comparableReport("a", [{ ...target, text: "Reworded." }], "Chrome/153.0.0.0"), 0, /^$/u],
       ["another browser version and one more", comparableReport("b", [target]), comparableReport("a", [target, added], "Chrome/153.0.0.0"), 4, /0 new finding\(s\), 1 finding\(s\)/u],
     ];
+    // Each case holds one finding that is matched for certain, so the pairing decides alone.
+    const second = (report: Report, findings: readonly FindingSpec[]): Report => {
+      const added = comparableReport(`${report.runId}-2`, findings).documents[0]!;
+      added.comparisonScope!.documentId = "2".repeat(64);
+      return { ...report, documents: [...report.documents, added] };
+    };
+    cases.push(["a page finding moved to another document", second(comparableReport("b", [target, page]), []), second(comparableReport("a", [target]), [page]), 4, /0 new finding\(s\), 1 finding\(s\)/u]);
+    const underAnotherRule = comparableReport("b", [target, page]);
+    underAnotherRule.documents[0]!.findings[1]!.ruleId = "layout/orphaned-continuation-page";
+    cases.push(["the same fingerprint under another rule", underAnotherRule, comparableReport("a", [target, page]), 4, /0 new finding\(s\), 1 finding\(s\)/u]);
+    const wasBroken = comparableReport("b", [target, added]), repaired = comparableReport("a", [target, { ...unnamed, text: added.text }]);
+    wasBroken.documents[0]!.evaluations = [evaluationOf("added", {}, 1300)];
+    repaired.documents[0]!.evaluations = [evaluationOf("added")];
+    cases.push(["a repaired finding, and one like it that cannot be classified", wasBroken, repaired, 4, /0 new finding\(s\), 1 finding\(s\)/u]);
+    // The identity of the unchanged finding was ambiguous before, when another element shared its id.
+    const shared = comparableReport("b", [target, { ambiguous: true, text: added.text }]);
+    shared.documents[0]!.findings[1]!.stableIdentity.candidates = [identityOf("added").value!, identityOf("elsewhere").value!];
+    cases.push(["an id that is no longer used twice", shared, comparableReport("a", [target, added]), 0, /^$/u]);
+    // The rule could not measure anything before: whatever it finds now may have been there.
+    const unmeasured = comparableReport("b", [target]);
+    unmeasured.documents[0]!.coverage["layout/unbreakable-block-too-tall"]!.ok = false;
+    cases.push(["a rule that measured too little before", unmeasured, comparableReport("a", [target, added]), 4, /0 new finding\(s\), 1 finding\(s\)/u]);
+
     for (const [index, [label, before, after, exit, message]] of cases.entries()) {
       const files = [writeJson(join(dir, `${index}-before.json`), before), writeJson(join(dir, `${index}-after.json`), after)];
       const result = run(["compare", ...files, "--fail-on-new"]);
@@ -475,6 +508,13 @@ describe("C4/C5: the exit contract of compare, context and bundle", () => {
       assert.equal(without.status, 0, `${label}: without the option nothing changes\n${show(without)}`);
       assert.equal(without.stdout, result.stdout, `${label}: the comparison itself is the same`);
     }
+    // A target that is gone had an identity, so the message must not blame the identity.
+    const gone = [writeJson(join(dir, "gone-before.json"), comparableReport("b", [target])), writeJson(join(dir, "gone-after.json"), comparableReport("a", []))];
+    const deleted = run(["compare", ...gone]);
+    assert.equal(deleted.status, 4, show(deleted));
+    assert.match(deleted.stderr, /^breaklint: the target of the compared finding is not in the after report, so nothing shows that it was repaired \(exit 4\)\.\n$/u);
+    const mixed = [writeJson(join(dir, "mixed-before.json"), comparableReport("b", [target, page])), gone[1]!];
+    assert.match(run(["compare", ...mixed]).stderr, /none of the 2 compared finding\(s\) could be matched \(exit 4\): 1 carry no stable identity, 1 name a target that is not in the after report\.\n$/u);
     // Nothing in this report can be matched at all: that check stands in front, with and without the option.
     const pages = writeJson(join(dir, "pages.json"), comparableReport("p", [page]));
     assert.match(run(["compare", pages, pages, "--fail-on-new"]).stderr, /no result could be matched \(exit 4\)/u);
