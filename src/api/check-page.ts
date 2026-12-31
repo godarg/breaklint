@@ -391,6 +391,103 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       };
     };
 
+    // Declared truncation: text-overflow and -webkit-line-clamp say that text may be left out. Each
+    // excuses only the text it shortens itself, on its own edge; a cut anywhere else stays a defect.
+    const visibleRects = (text: Node): DOMRect[] => {
+      if ((text.textContent ?? "").trim().length === 0) return [];
+      const range = document.createRange(); range.selectNodeContents(text);
+      return [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+    };
+    // Whether an element is part of the lines around it (`blocks`: or a plain block among them, whose
+    // lines a clamp counts). A picture, a control or a box with its own layout is not.
+    const inLines = (el: Element, blocks: boolean): boolean => {
+      if (REPLACED_TAGS.has(el.localName)) return false;
+      const s = getComputedStyle(el);
+      if (s.display === "inline" || s.display === "contents") return true;
+      return blocks && (s.display === "block" || s.display === "list-item") && s.overflowX === "visible" && s.overflowY === "visible" && s.float === "none" && (s.position === "static" || s.position === "relative");
+    };
+    const flowsInto = (from: Element | null, box: Element, blocks: boolean): boolean => {
+      for (let el = from; el !== box; el = el.parentElement) if (!el || !inLines(el, blocks)) return false;
+      return true;
+    };
+    // text-overflow is not inherited and works on the lines of its own block container, at their end.
+    const ELLIPSIS_BOXES = new Set(["block", "inline-block", "list-item", "flow-root", "table-cell", "table-caption"]);
+    const ellipsisEdge = (style: CSSStyleDeclaration): keyof Edges | null => {
+      if (style.textOverflow === "clip" || !ELLIPSIS_BOXES.has(style.display)) return null;
+      const rtl = style.direction === "rtl";
+      return style.writingMode === "horizontal-tb" ? (rtl ? "left" : "right") : rtl !== (style.writingMode === "sideways-lr") ? "top" : "bottom";
+    };
+    const past = (edges: Edges, rect: Edges, side: keyof Edges): boolean => side === "left" || side === "top" ? rect[side] < edges[side] : rect[side] > edges[side];
+    // A line clamp needs display: -webkit-box and -webkit-box-orient: vertical. Where it works, Chrome
+    // computes the display as flow-root (inline-block for -webkit-inline-box); without the
+    // orientation it does nothing. The lines after the last one kept are laid out below it and still
+    // painted, so the clamp accounts for a cut only where the edge lies between these two: padding or
+    // a height that shows part of the next line, or that cuts a kept one, is a defect.
+    const CLAMP_DISPLAYS = new Set(["flow-root", "inline-block", "-webkit-box", "-webkit-inline-box"]);
+    const LINE_EDGE_TOLERANCE_PX = 0.5;
+    type Line = { top: number; bottom: number };
+    const clampByBox = new Map<Element, { last: Line; next: Line } | null>();
+    const readClamp = (box: Element): { last: Line; next: Line } | null => {
+      const s = getComputedStyle(box);
+      const kept = Number(s.getPropertyValue("-webkit-line-clamp"));
+      if (!(kept > 0) || s.getPropertyValue("-webkit-box-orient") !== "vertical" || !CLAMP_DISPLAYS.has(s.display) || s.writingMode !== "horizontal-tb") return null;
+      const scale = box instanceof HTMLElement && box.offsetHeight > 0 ? box.getBoundingClientRect().height / box.offsetHeight : 1;
+      const parts: Line[] = [];
+      const walker = document.createTreeWalker(box, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (part) => part instanceof Element && !inLines(part, true) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+      for (let part = walker.nextNode(); part; part = walker.nextNode()) {
+        const rects = part instanceof HTMLBRElement ? [...part.getClientRects()] : part instanceof Text ? visibleRects(part) : [];
+        for (const rect of rects) {
+          // The rectangle is the font's box; the line is as high as line-height says, around it.
+          const half = (Number.parseFloat(getComputedStyle(part.parentElement!).lineHeight) * scale || rect.height) / 2;
+          const middle = (rect.top + rect.bottom) / 2;
+          parts.push({ top: middle - half, bottom: middle + half });
+        }
+      }
+      parts.sort((a, b) => a.top + a.bottom - b.top - b.bottom);
+      const lines: Line[] = [];
+      for (const part of parts) {
+        const line = lines.at(-1);
+        if (line && (part.top + part.bottom) / 2 < line.bottom) { line.top = Math.min(line.top, part.top); line.bottom = Math.max(line.bottom, part.bottom); }
+        else lines.push({ ...part });
+      }
+      const last = lines[kept - 1], next = lines[kept];
+      return last && next ? { last, next } : null;
+    };
+    const clampedAt = (box: Element, bottom: number): boolean => {
+      const clamp = clampByBox.has(box) ? clampByBox.get(box)! : readClamp(box);
+      clampByBox.set(box, clamp);
+      return clamp !== null && bottom >= clamp.last.bottom - LINE_EDGE_TOLERANCE_PX && bottom <= clamp.next.top + LINE_EDGE_TOLERANCE_PX;
+    };
+    /** Whether all that the edges of `cutter` take from `part`, a piece of `target`, is text a declaration shortens. */
+    const declaredTruncation = (target: Element, cutter: Element, edges: Edges, part: Edges): boolean => {
+      if ((target.textContent ?? "").trim().length === 0) return false;
+      const rest = { ...edges };
+      const end = ellipsisEdge(getComputedStyle(cutter));
+      if (end && past(edges, part, end) && flowsInto(target, cutter, false)) rest[end] = end === "left" || end === "top" ? -OPEN_EDGE_PX : OPEN_EDGE_PX;
+      if (past(edges, part, "bottom")) {
+        let box: Element | null = target;
+        while (box && box !== cutter && !clampedAt(box, edges.bottom)) box = box.parentElement;
+        if (box && flowsInto(target, box, true) && clampedAt(box, edges.bottom)) rest.bottom = OPEN_EDGE_PX;
+      }
+      return contained(rest, part) === "none";
+    };
+    /** Whether only text that the element's own text-overflow shortens makes it wider than its box. */
+    const ellipsisOverflow = (node: Element, style: CSSStyleDeclaration): boolean => {
+      const end = ellipsisEdge(style);
+      const own = clipEdges(node, style);
+      if (!own || (end !== "left" && end !== "right")) return false;
+      const edges = { ...own.cuts, left: Math.max(own.cuts.left, own.scrolls.left), right: Math.min(own.cuts.right, own.scrolls.right) };
+      let shortened = false;
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      for (let part = walker.nextNode(); part; part = walker.nextNode()) {
+        const isText = part instanceof Text;
+        if (!(isText ? visibleRects(part) : [(part as Element).getBoundingClientRect()]).some((rect) => past(edges, rect, end))) continue;
+        if (!flowsInto(isText ? part.parentElement : part as Element, node, false)) return false;
+        shortened ||= isText;
+      }
+      return shortened;
+    };
+
     // SVG text whose own box lies outside the capture area, but which an enclosing clipping SVG
     // viewport inside the capture area cuts: a label cut off at the screen edge. It stays a
     // candidate for web/svg-text-overflows-viewport instead of being excluded as off-viewport.
@@ -456,8 +553,12 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       const hasDirectText = directTextNodes.some((t) => (t.textContent ?? "").trim().length > 0);
       const ownClip = state === "candidate" ? clipEdges(node, style) : null;
       let clipped: "none" | "partial" | "outside" = "none";
-      let clipByAllowed = false;
-      if (ownClip && directTextNodes.some((text) => { const range = document.createRange(); range.selectNodeContents(text); return [...range.getClientRects()].some((textRect) => contained(ownClip.cuts, textRect) !== "none"); })) { clipped = "partial"; clipByAllowed = isSelf(node, options.allowed); }
+      let clipByAllowed = false; let clipByTruncation = false;
+      const cutText = ownClip ? directTextNodes.flatMap(visibleRects).filter((textRect) => contained(ownClip.cuts, textRect) !== "none") : [];
+      if (ownClip && cutText.length > 0) {
+        clipped = "partial"; clipByAllowed = isSelf(node, options.allowed);
+        clipByTruncation = !clipByAllowed && cutText.every((textRect) => declaredTruncation(node, node, ownClip.cuts, textRect));
+      }
       // SVG text is measured against the SVG viewports that clip it (content box of the outer
       // <svg>, x/y/width/height of a nested <svg>), in client CSS pixels, before the generic
       // ancestor classification. Clipping by an SVG viewport is decided by that rule alone (one
@@ -492,21 +593,24 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       // The first box that is not an allowed scroll container and cuts the visible part of the
       // target decides. An allowed scroll container exempts only the clipping it causes: the search
       // goes on with the part it shows, so a second clip further out is still found, and an own
-      // clip of the target is not overruled by it. Each axis counts for itself: one that scrolls
-      // (overflow auto or scroll) hides nothing a reader cannot scroll to, so it narrows the visible
-      // part without a finding, and an entry it has scrolled away can still be cut on the other axis.
+      // clip of the target is not overruled by it. Text shortened by declaration is treated the same.
+      // Each axis counts for itself: one that scrolls (overflow auto or scroll) hides nothing a reader
+      // cannot scroll to, so it narrows the visible part without a finding, and an entry it has
+      // scrolled away can still be cut on the other axis.
       let visiblePart: Edges = domRect;
       while (state === "candidate" && ancestor && box) {
         const clip = clipEdges(ancestor, getComputedStyle(ancestor));
         if (clip) {
           const outcome = contained(clip.cuts, visiblePart);
           if (outcome !== "none") {
-            if (!isSelf(ancestor, options.allowed)) {
-              clipped = outcome; clipByAllowed = false;
+            const allowed = isSelf(ancestor, options.allowed);
+            const truncation = !allowed && declaredTruncation(node, ancestor, clip.cuts, visiblePart);
+            if (!allowed && !truncation) {
+              clipped = outcome; clipByAllowed = false; clipByTruncation = false;
               if (outcome === "outside") { state = "not-measured"; reason = "evidence/target-clipped-outside"; }
               break;
             }
-            if (clipped === "none") { clipped = outcome; clipByAllowed = true; }
+            if (clipped === "none") { clipped = outcome; clipByAllowed = allowed; clipByTruncation = truncation; }
             if (outcome === "outside") break;
           }
           // Content scrolled out of a scroll container is intended, not missing evidence.
@@ -566,6 +670,9 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
 
       const svgTextOverflowPx = state === "candidate" && svgClipped ? Math.round(Math.max(0, svgViewportOverflow) * 100) / 100 : 0;
 
+      // Inside an <svg>, scrollWidth is in CSS pixels and clientWidth in user units; the pair
+      // measures viewBox scaling, not overflow. SVG content is web/svg-text-overflows-viewport's.
+      const horizontalOverflow = svgInterior ? 0 : Math.max(0, node.scrollWidth - node.clientWidth);
       const fontSizePx = Number.parseFloat(style.fontSize) || 0;
       const className = typeof node.className === "string" ? node.className : node.getAttribute("class") ?? "";
       // Text the browser does not render cannot be in the screenshot: it stays out of the stability
@@ -586,10 +693,8 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
           paintSignature: JSON.stringify([targetPaintSignature, ancestorSignature]),
           ancestorSignatureComplete: targetAncestorSignatureComplete, box, coordinateSystem: coordSystem,
           state, reason, paint, transform: transform(style), clipped,
-          // Inside an <svg>, scrollWidth is in CSS pixels and clientWidth in user units; the pair
-          // measures viewBox scaling, not overflow. SVG content is web/svg-text-overflows-viewport's.
-          horizontalOverflow: svgInterior ? 0 : Math.max(0, node.scrollWidth - node.clientWidth), svgInterior,
-          allowedScroll: isSelf(node, options.allowed), clipByAllowed, svgViewportCut, overlay,
+          horizontalOverflow, svgInterior, overflowByTruncation: state === "candidate" && horizontalOverflow > 0 && ellipsisOverflow(node, style),
+          allowedScroll: isSelf(node, options.allowed), clipByAllowed, clipByTruncation, svgViewportCut, overlay,
           sourceContainer: containerIndex(node), scroll: { x: sx, y: sy },
         },
       };

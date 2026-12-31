@@ -882,4 +882,64 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
     const cut = await inspect(`<div style="width:12px;overflow:hidden">${icon('fill="none"', '<path id="ink" stroke="#000" d="M4 4h16v16H4z"/>')}</div>`, "icon-cut");
     assert.ok(cut.report.findings.some((f) => f.ruleId === "web/content-clipped" && f.target.selector === "#icon"), JSON.stringify(outcome(cut.report)));
   });
+
+  const cutLine = "width:80px;overflow:hidden;white-space:nowrap;";
+  const truncated = "target/declared-truncation";
+  it("excludes declared truncation on its own edge only", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const excluded = (report: ScreenReport, selector: string) => report.evaluations.filter((e) => e.target.selector === selector && e.reason === truncated).map((e) => e.ruleId);
+    const own = await inspect(`<div id="line" style="${cutLine}text-overflow:ellipsis">long text that <b id="part">goes on</b> <i id="gone">and on</i></div>`, "ellipsis");
+    assert.deepEqual(outcome(own.report), { exit: 0, findings: [], reasons: { "#line": truncated, "#part": truncated, "#gone": truncated } });
+    assert.deepEqual(excluded(own.report, "#line"), ["web/unexpected-horizontal-overflow", "web/content-clipped"]);
+    const cell = await inspect(`<table style="table-layout:fixed;width:80px"><tr><td id="cell" style="${cutLine}text-overflow:ellipsis">long text that goes on</td></tr></table>`, "ellipsis-cell");
+    assert.deepEqual(outcome(cell.report), { exit: 0, findings: [], reasons: { "#cell": truncated } });
+    const rtl = await inspect(`<div id="line" dir="rtl" style="${cutLine}text-overflow:ellipsis">long text that goes on</div>`, "ellipsis-rtl");
+    assert.deepEqual(outcome(rtl.report), { exit: 0, findings: [], reasons: { "#line": truncated } });
+
+    // The same text without the declaration, cut at another edge, cut again further out, or in a
+    // flex container, whose text the property does not reach.
+    for (const [name, html, findings] of [
+      ["ellipsis-none", `<div id="line" style="${cutLine}">long text that goes on</div>`, ["web/unexpected-horizontal-overflow #line", "web/content-clipped #line"]],
+      ["ellipsis-below", '<div id="line" style="width:80px;height:20px;line-height:20px;overflow:hidden;text-overflow:ellipsis">long text that goes on</div>', ["web/content-clipped #line"]],
+      ["ellipsis-start", `<div id="line" style="${cutLine}text-overflow:ellipsis;text-indent:-40px">long text</div>`, ["web/content-clipped #line"]],
+      ["ellipsis-outer", `<div style="width:50px;overflow:hidden"><div id="line" style="${cutLine}text-overflow:ellipsis">long text that goes on</div></div>`, ["web/content-clipped #line"]],
+      ["ellipsis-flex", `<div id="line" style="${cutLine}display:flex;text-overflow:ellipsis">long text that goes on</div>`, ["web/unexpected-horizontal-overflow #line", "web/content-clipped #line"]],
+    ] as const) {
+      const found = outcome((await inspect(html, name)).report);
+      assert.equal(found.exit, 1, name);
+      for (const finding of findings) assert.ok(found.findings.includes(finding), `${name}: ${JSON.stringify(found)}`);
+    }
+  });
+
+  it("lets an ellipsis on an ancestor excuse neither a block child nor an image", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const block = await inspect(`<div id="line" style="${cutLine}text-overflow:ellipsis"><div id="block">long text that goes on</div></div>`, "ellipsis-block-child");
+    assert.deepEqual(outcome(block.report), { exit: 1, findings: ["web/unexpected-horizontal-overflow #line", "web/unexpected-horizontal-overflow #block"], reasons: {} });
+    const wide = await inspect(`<div id="line" style="${cutLine}text-overflow:ellipsis">text<div id="block" style="width:200px">a wide block</div></div>`, "ellipsis-wide-block-child");
+    assert.deepEqual(outcome(wide.report), { exit: 1, findings: ["web/unexpected-horizontal-overflow #line", "web/content-clipped #block"], reasons: {} });
+    const image = await inspect(`<div id="line" style="${cutLine}text-overflow:ellipsis">text <img id="image" alt="" width="200" height="10" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22200%22 height=%2210%22/%3E"></div>`, "ellipsis-image");
+    assert.deepEqual(outcome(image.report), { exit: 1, findings: ["web/unexpected-horizontal-overflow #line", "web/content-clipped #image"], reasons: {} });
+  });
+
+  it("excludes the lines a working line clamp drops, and reports a clamp that does not work", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const words = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen";
+    const clamp = "width:120px;line-height:20px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;";
+    const works = await inspect(`<div id="box" style="${clamp}">${words} <b id="gone">fifteen</b></div>`, "clamp");
+    assert.deepEqual(outcome(works.report), { exit: 0, findings: [], reasons: { "#box": truncated, "#gone": truncated } });
+    const paragraphs = await inspect(`<div id="box" style="${clamp}"><p style="margin:0">one two</p><p style="margin:0"><span id="words">${words}</span></p><p id="third" style="margin:0">more</p></div>`, "clamp-paragraphs");
+    assert.deepEqual(outcome(paragraphs.report), { exit: 0, findings: [], reasons: { "#words": truncated, "#third": truncated } });
+    for (const [name, html, target] of [
+      ["clamp-no-display", `<div id="box" style="${clamp}display:block;height:40px">${words}</div>`, "#box"],
+      ["clamp-no-orient", `<div id="box" style="${clamp}-webkit-box-orient:horizontal;height:40px">${words}</div>`, "#box"],
+      // The next line shows in the padding, or a lower maximum height cuts before the ellipsis.
+      ["clamp-padding", `<div id="box" style="${clamp}padding-bottom:12px">${words}</div>`, "#box"],
+      ["clamp-max-height", `<div id="box" style="${clamp}max-height:20px">${words}</div>`, "#box"],
+      ["clamp-image", `<div style="${clamp}">${words}<img id="image" alt="" width="60" height="60" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E"></div>`, "#image"],
+    ] as const) {
+      const { report } = await inspect(html, name);
+      assert.notEqual(report.exitCode, 0, name);
+      assert.ok(report.evaluations.some((e) => e.ruleId === "web/content-clipped" && e.target.selector === target && (e.predicate.violated === true || e.reason === "evidence/target-clipped-outside")), `${name}: ${JSON.stringify(outcome(report))}`);
+    }
+  });
 });
