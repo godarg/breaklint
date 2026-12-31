@@ -197,18 +197,42 @@ describe("the bounded PDF task", () => {
     assert.match(out, /^crashed the PDF reader could not be run: Error: spawn EMFILE$/mu);
   });
 
+  // In a container without an init process a dead child stays in the table as a zombie.
+  const zombie = (pid: number): boolean => process.platform === "linux" && /^State:\s+Z/mu.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+  const there = (pid: number): boolean => { try { process.kill(pid, 0); return !zombie(pid); } catch { return false; } };
+  /** Waits until the child and its folder are gone, and stops a child that stays. */
+  const endsByItself = async (pid: number): Promise<void> => {
+    for (const until = Date.now() + 20_000; (there(pid) || readdirSync(temporary).length > 0) && Date.now() < until;) await new Promise((next) => setTimeout(next, 20));
+    const left = there(pid);
+    if (left) process.kill(pid, "SIGKILL");
+    const folders = readdirSync(temporary);
+    for (const folder of folders) rmSync(join(temporary, folder), { recursive: true });
+    assert.deepEqual({ left, folders }, { left: false, folders: [] }, "20 s after its parent ended");
+  };
+
+  it("a child whose parent ends while it starts notices as well", async () => {
+    // Before the child looks around, somebody else is its parent already.
+    for (const delay of [0, 5, 20]) {
+      const { stdout, stderr } = spawnSync(process.execPath, host(`
+        import { spawn } from "node:child_process";
+        import { writeSync } from "node:fs";
+        await run({ mode: "endless" }, { spawn: (...args) => {
+          const child = spawn(...args);
+          writeSync(1, String(child.pid));
+          if (${delay} === 0) process.exit(0);
+          setTimeout(() => process.exit(0), ${delay});
+          return child;
+        } });`), { encoding: "utf8", timeout: 60_000, env: process.env });
+      assert.match(stdout, /^\d+$/u, stderr);
+      await endsByItself(Number(stdout));
+    }
+  });
+
   it("a child whose parent is gone ends by itself and removes the folder", async () => {
     const parent = spawn(process.execPath, host(`await run(${JSON.stringify({ mode: "endless", marker })});`), { stdio: "ignore", env: process.env });
     const pid = await startedChild(new Promise((next) => { parent.once("close", next); }));
     parent.kill("SIGKILL");
-    const until = Date.now() + 20_000;
-    // In a container without an init process a dead child stays in the table as a zombie.
-    const zombie = (): boolean => process.platform === "linux" && /^State:\s+Z/mu.test(readFileSync(`/proc/${pid}/status`, "utf8"));
-    const there = (): boolean => { try { process.kill(pid, 0); return !zombie(); } catch { return false; } };
-    while ((there() || readdirSync(temporary).length > 0) && Date.now() < until) await new Promise((next) => setTimeout(next, 20));
-    const left = there();
-    if (left) process.kill(pid, "SIGKILL");
-    assert.equal(left, false, "the child was still reading 20 s after its parent ended");
+    await endsByItself(pid);
   });
 
   it("reads without the optional @napi-rs/canvas", async () => {
@@ -375,6 +399,10 @@ describe("the bounded PDF task", () => {
 
   it("a task that fails beside its result has no result", async () => {
     for (const mode of ["failing beside", "failing later"]) refused(await testTask({ mode }), "crashed", /^the PDF reader ended without a result: TypeError: a page was not read$/u);
+    // The cause is said in every run: lost to a race of two events, it was missing in one of eight.
+    for (let round = 0; round < 10; round += 1) {
+      for (const result of await Promise.all(["failing beside", "failing later", "failing beside", "failing later"].map((mode) => testTask({ mode })))) refused(result, "crashed", /: TypeError: a page was not read$/u);
+    }
     refused(await testTask({ mode: "two results" }), "crashed", /^the PDF reader ended without a result$/u);
   });
 
@@ -449,6 +477,15 @@ describe("the bounded PDF task", () => {
     const result = await running;
     assert.ok(result.ok, JSON.stringify(result));
     assert.deepEqual(result.value.map((file) => file.pages), [1, 1]);
+    // An array over a buffer that grows after the call keeps the size that was checked.
+    const small = pages(1), limits = { fileBytes: small.length };
+    const growing = new Uint8Array(new (ArrayBuffer as unknown as new (length: number, options: object) => ArrayBuffer)(small.length, { maxByteLength: small.length * 3 }));
+    growing.set(small);
+    let staged = 0;
+    const started = runBoundedPdfTask<CountPagesResult>(base({ delivered: pages(1), reference: growing }, { limits }), { fromDir: ROOT, ...watched((_child, folder) => { staged = statSync(join(folder, "input-1.pdf")).size; }) });
+    (growing.buffer as unknown as { resize(length: number): void }).resize(small.length * 2);
+    assert.ok((await started).ok);
+    assert.equal(staged, small.length);
     const twice = base({});
     twice.files = [{ name: "delivered", bytes: pages(1) }, { name: "delivered", bytes: pages(1) }];
     await assert.rejects(runBoundedPdfTask(twice, { fromDir: ROOT }), TypeError);

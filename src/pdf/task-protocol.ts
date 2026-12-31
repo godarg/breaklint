@@ -14,6 +14,8 @@ export interface PdfTaskJob {
   params: unknown;
   limits: PdfTaskLimits;
   readerHeapMb: number;
+  /** Who started the child and waits for it. Written here because the child cannot tell a parent that already died from the process that took its place. */
+  parentPid: number;
   /** Epoch milliseconds. */
   endsAt: number;
 }

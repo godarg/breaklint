@@ -48,7 +48,10 @@ export type PdfTaskFailure = (typeof PDF_TASK_FAILURES)[number];
 
 export interface PdfTaskInput {
   task: PdfTaskName;
-  /** One or more, each with a name of its own. */
+  /**
+   * One or more, each with a name of its own. The bytes are not copied, because they can be hundreds of
+   * megabytes: they must stay as they are until the result is there.
+   */
   files: { name: string; bytes: Uint8Array }[];
   /** JSON. */
   params: unknown;
@@ -217,7 +220,7 @@ async function readColumn(path: string, size: number): Promise<Uint8Array> {
  */
 export async function runBoundedPdfTask<T>(input: PdfTaskInput, dependencies: PdfTaskDependencies = {}): Promise<PdfTaskResult<T>> {
   const limits = pdfTaskLimits(input.limits);
-  // What is checked here is what is written below, whatever the caller does to its list meanwhile.
+  // The names and the arrays checked here are those written below, whatever the caller does to its list meanwhile.
   const given = input.files.map(({ name, bytes }) => ({ name, bytes }));
   if (given.length === 0) throw new TypeError("a PDF task needs at least one PDF");
   if (new Set(given.map(({ name }) => name)).size !== given.length) throw new TypeError("two PDFs of one task have the same name");
@@ -252,18 +255,20 @@ async function run<T>(input: PdfTaskInput, limits: PdfTaskLimits, dependencies: 
 
   const early = stopped();
   if (early) return early;
-  for (const file of input.files) {
+  // Views of a fixed length: one over a buffer that grows would grow past the size that is checked.
+  const given = input.files.map(({ name, bytes }) => ({ name, bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength) }));
+  for (const file of given) {
     const refused = refuseFile(file.name, file.bytes, limits.fileBytes);
     if (refused) return refused;
   }
   const reader = findReader(resolve(dependencies.fromDir ?? process.cwd()));
   if (typeof reader !== "string") return reader;
-  const files = input.files.map(({ name }, index) => ({ name, file: `input-${index}.pdf` }));
+  const files = given.map(({ name }, index) => ({ name, file: `input-${index}.pdf` }));
   const job: PdfTaskJob = {
     task: input.task, taskModule: dependencies.taskModule ?? null, readerRoot: reader, files, params: input.params, limits,
-    readerHeapMb: dependencies.readerHeapMb ?? READER_HEAP_MB, endsAt,
+    readerHeapMb: dependencies.readerHeapMb ?? READER_HEAP_MB, parentPid: process.pid, endsAt,
   };
-  const staged = [...input.files.map(({ bytes }, index) => ({ file: files[index]!.file, bytes })), { file: "job.json", bytes: JSON.stringify(job) }];
+  const staged = [...given.map(({ bytes }, index) => ({ file: files[index]!.file, bytes })), { file: "job.json", bytes: JSON.stringify(job) }];
 
   const folder = temporary.folder = mkdtempSync(join(tmpdir(), "breaklint-pdf-")); // mode 0700
   for (const { file, bytes } of staged) {
