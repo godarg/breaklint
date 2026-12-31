@@ -1677,8 +1677,6 @@ function integritySourceWithCapability(expectedSids: readonly string[], capabili
           const added = type === "childList" ? P.mutationAddedNodes(record) : [];
           let own = type === "childList" && added.length > 0 && P.mutationRemovedCount(record) === 0;
           for (let i = 0; own && i < added.length; i += 1) own = isOwn(added[i]);
-          // Set by the resource barrier; it says when a file is asked for, not what the document holds.
-          if (type === "attributes" && P.mutationAttributeName(record) === "loading") own = true;
           if (!own && (parseDone || type === "attributes" || P.mutationRemovedCount(record) > 0)) {
             prePaginationScriptMutations += 1;
           }
@@ -2269,14 +2267,9 @@ export async function awaitNetworkQuiet(
   return false;
 }
 
-/**
- * Waits for fonts and images. A `loading="lazy"` image far below the window is asked for now: the
- * browser would wait for scrolling that never comes, and both this barrier and Paged.js, which waits
- * for the images of each page, stayed open until the driver's limit. Chrome's own print loads them too.
- */
+/** Waits for fonts and images. `launchBrowser()` has the browser load `loading="lazy"` images at once. */
 const RESOURCE_BARRIER_SOURCE = `(async () => {
   const P = window.__blPrimitives;
-  for (const lazy of P.all(document, 'img[loading="lazy" i]')) P.setAttr(lazy, "loading", "eager");
   const fonts = P.fonts();
   await P.fontsReady(fonts);
   const failedFonts = P.fontFaces(fonts).filter((face) => P.fontStatus(face) === "error")
