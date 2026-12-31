@@ -21,7 +21,8 @@
  * `{"event":"created","folder":"<its folder>"}`, so that a copied corpus is not a new one.
  *
  * A failure of the machine is not a result. The run then stops without a line for that document,
- * and the same command continues it. What a changed corpus or build makes worthless stays so.
+ * and the same command continues it. What a changed corpus or build makes worthless stays so: both
+ * are checked around every document and when the run ends, also by a signal.
  *
  * A regression run compares exit code, reasons and lost passages of every document. A report lists
  * at most 50 lost passages; beyond them only the number is compared.
@@ -83,12 +84,15 @@ function physicalPath(path) {
 }
 const tally = (values) => Object.fromEntries([...new Set(values)].sort().map((value) => [value, values.filter((v) => v === value).length]));
 
+/** Digest by file name, from the bytes of `FROZEN.sha256`. */
+const frozenDigests = (list) => new Map(list.toString("utf8").split("\n").filter(Boolean).map((line) => [line.slice(66), line.slice(0, 64)]));
+
 /** Compares every file of the corpus with `FROZEN.sha256` and returns the digest of that list. */
 export function checkFrozen(corpus) {
   const listPath = join(corpus, "FROZEN.sha256");
   if (!existsSync(listPath)) throw new Refusal(`the corpus is not frozen: ${listPath} is missing`);
   const list = readFileSync(listPath);
-  const frozen = new Map(list.toString("utf8").split("\n").filter(Boolean).map((line) => [line.slice(66), line.slice(0, 64)]));
+  const frozen = frozenDigests(list);
   const problems = [];
   for (const entry of readdirSync(corpus, { recursive: true, withFileTypes: true })) {
     // Finder writes .DS_Store into any folder it shows; no document reads it.
@@ -114,10 +118,11 @@ const templateOf = (row) => row.template ?? row.stylesheet_group.replace(/^(wiki
  */
 export function selectDocuments(corpus, split) {
   const taken = {};
+  const frozen = frozenDigests(readFileSync(join(corpus, "FROZEN.sha256")));
   const chosen = jsonLines(join(corpus, "manifest.jsonl"))
     .filter((row) => row.split === split)
     .sort((a, b) => (a.id < b.id ? -1 : 1))
-    .map((row) => ({ id: row.id, file: join(corpus, row.file), template: templateOf(row) }))
+    .map((row) => ({ id: row.id, file: join(corpus, row.file), sha256: frozen.get(row.file), template: templateOf(row) }))
     .filter(({ template }) => (taken[template] = (taken[template] ?? 0) + 1) <= MAX_PER_TEMPLATE);
   const eligiblePath = join(dirname(corpus), "eligible.json");
   const eligible = existsSync(eligiblePath) ? JSON.parse(readFileSync(eligiblePath, "utf8")).corpora?.[basename(corpus)] : undefined;
@@ -197,6 +202,10 @@ export function mayUseHoldout(corpus, run, continuing) {
   } else if (uses.length > 0) {
     throw new Refusal(`package ${run.package} has used this holdout on ${uses[0].at} (${uses[0].out}); a second use is not possible`);
   }
+  // A seal is found by its --out. Behind the name of an earlier run, whose folder was moved away, this
+  // run would measure everything and then find a seal that is not its own.
+  const earlier = all.find((entry) => entry.out === run.out);
+  if (earlier) throw new Refusal(`the ledger has a run of package ${earlier.package} in this --out (${earlier.at}); choose another folder: ${run.out}`);
   return true;
 }
 
@@ -212,16 +221,16 @@ export const useHoldout = (corpus, run, continuing, prepare) => exclusively(`${l
 
 /** Closes a holdout run: its lines become read-only, and the ledger gets their path and digest. */
 export function sealHoldout(corpus, run, lines, invalid) {
-  if (sealedLines(corpus, run.out)) return;
+  if (sealedLines(corpus, run)) return;
   chmodSync(lines, 0o400);
   enterInLedger(corpus, { event: "sealed", ...settingsOf(run), out: run.out, lines, linesSha256: sha256(readFileSync(lines)), valid: invalid === null, ...(invalid ? { reason: invalid } : {}) });
 }
 
-/** The lines of a run that was sealed already, or null. */
-export function sealedLines(corpus, out) {
-  const seal = readLedger(corpus).find((entry) => entry.event === "sealed" && entry.out === out);
+/** The lines of this run, if it was sealed already, or null. */
+export function sealedLines(corpus, run) {
+  const seal = readLedger(corpus).find((entry) => entry.event === "sealed" && entry.out === run.out && entry.package === run.package && entry.distSha256 === run.distSha256);
   if (!seal) return null;
-  if (!seal.valid) throw new Refusal(`the results in ${out} do not count: ${seal.reason}`);
+  if (!seal.valid) throw new Refusal(`the results in ${run.out} do not count: ${seal.reason}`);
   return unchangedLines(seal);
 }
 
@@ -263,6 +272,9 @@ export function outcomeOf(exit, report) {
   // A count that is missing would pass every comparison below, and every document would be finished.
   for (const [name, count] of Object.entries({ visible, flow, matched, lost, lostTotal })) {
     if (!Number.isInteger(count) || count < 0) throw new Refusal(`the report has no usable count "${name}" in textComparison`);
+  }
+  if (!["complete", "partial"].includes(comparison.status) || flow > visible || lost > flow || matched + lost > visible) {
+    throw new Refusal("the text comparison in the report contradicts itself");
   }
   if (comparison.lost?.length !== Math.min(50, lostTotal)) throw new Refusal("the report does not list the lost passages it counts");
   const judged = visible > 0 ? (matched + lost) / visible : null;
@@ -478,9 +490,35 @@ async function withWorkFolder({ lock, lockWaitMs }, use) {
   }
 }
 
-/** One document, or a refusal when the machine failed instead of the document. */
+/** What of the build under test is no longer what the run began with, or null. */
+function buildChange({ cli, distSha256, peers }) {
+  const now = buildIdentity(cli);
+  if (now.distSha256 !== distSha256) return "dist/ changed during the run";
+  return same(now.peers, peers) ? null : "a renderer peer changed during the run";
+}
+
+/** Why the results of a run do not count, or null: the whole corpus and the build are as they were. */
+function whyInvalid(run) {
+  try {
+    if (checkFrozen(run.corpus) !== run.frozenSha256) return "FROZEN.sha256 changed during the run";
+    return buildChange(run);
+  } catch (error) { return error.message; }
+}
+
+/**
+ * One document, or a refusal when the machine failed instead of the document. The document and the
+ * build are looked at around every measurement: a run can be killed, and what was wrong then can be
+ * restored before it continues.
+ */
 async function measure(run, document, lines, work) {
+  const unchanged = () => {
+    if (sha256(readFileSync(document.file)) !== document.sha256) throw new Refusal(`a document changed during the run${run.split === "holdout" ? "" : `: ${document.id}`}`);
+    const change = buildChange(run);
+    if (change) throw new Refusal(change);
+  };
+  unchanged();
   const result = await runCli(run, document.file, work);
+  unchanged();
   const messages = () => (run.split === "holdout" ? "" : `: ${readFileSync(join(work, "messages.txt"), "utf8").trim()}`);
   // The files exist and the probe accepted the options, so no document can be the reason.
   if (result.exit === 2) throw new Refusal(`the CLI called the invocation invalid (exit 2)${messages()}`);
@@ -518,7 +556,7 @@ async function main(options) {
   if (holdout) mayUseHoldout(corpus, run, started);
   const linesPath = join(out, "documents.jsonl");
   // A sealed run is over. Its lines are read again, never measured again.
-  const sealed = holdout && started ? sealedLines(corpus, out) : null;
+  const sealed = holdout && started ? sealedLines(corpus, run) : null;
   const lines = sealed ?? storedLines(linesPath, documents);
 
   if (!sealed) {
@@ -536,22 +574,19 @@ async function main(options) {
     if (holdout) await useHoldout(corpus, run, started, prepare);
     else prepare();
 
-    try {
-      await measureDocuments(run, documents, lines, linesPath);
-    } catch (error) {
-      if (holdout) enterInLedger(corpus, { event: "stopped", ...settingsOf(run), out, reason: stop.signal.aborted ? stop.signal.reason : error.message });
-      throw error;
+    let failure = null;
+    try { await measureDocuments(run, documents, lines, linesPath); } catch (error) { failure = error; }
+    // Also after a stop: the lines written so far are taken over by whoever continues the run.
+    const invalid = whyInvalid(run);
+    if (failure && !invalid) {
+      if (holdout) enterInLedger(corpus, { event: "stopped", ...settingsOf(run), out, reason: stop.signal.aborted ? stop.signal.reason : failure.message });
+      throw failure;
     }
-
-    let invalid = null;
-    try {
-      const { distSha256, peers } = buildIdentity(cli);
-      if (checkFrozen(corpus) !== run.frozenSha256) invalid = "FROZEN.sha256 changed during the run";
-      else if (distSha256 !== run.distSha256) invalid = "dist/ changed during the run";
-      else if (!same(peers, run.peers)) invalid = "a renderer peer changed during the run";
-    } catch (error) { invalid = error.message; }
-    // Kept, or a start with the restored files would find every line and call the run done.
-    if (invalid) writeFileSync(join(out, "void.json"), `${JSON.stringify({ reason: invalid })}\n`);
+    if (invalid) {
+      // Kept, or a start with the restored files would find the lines and go on.
+      writeFileSync(join(out, "void.json"), `${JSON.stringify({ reason: invalid })}\n`);
+      appendFileSync(linesPath, "", { mode: 0o600 });
+    }
     if (holdout) sealHoldout(corpus, run, linesPath, invalid);
     if (invalid) throw new Refusal(`${invalid}. The results do not count.`);
   }
@@ -579,6 +614,7 @@ async function start() {
     await exclusively(`${options.out}.running`, () => main(options));
   } catch (error) {
     if (stop.signal.aborted) {
+      if (error instanceof Refusal) console.error(`corpus-measure: ${error.message}`);
       process.exitCode = 128 + constants.signals[stop.signal.reason];
       return;
     }

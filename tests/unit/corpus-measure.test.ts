@@ -34,6 +34,8 @@ interface Order {
   unavailable?: string;
   pages?: number;
   declines?: [string, number][];
+  /** Instead of `partial`. */
+  status?: string;
   /** A field of the comparison that the report leaves out. */
   drop?: string;
   browser?: string;
@@ -74,7 +76,7 @@ if (order.hang && process.env.FAKE_HANG) {
 if (order.silent !== undefined) { console.error(isProbe ? "the fake is broken" : "TEXT OF THE DOCUMENT"); process.exit(order.silent); }
 const { visible = 1000, matched, flow = visible, lost = [] } = order;
 const textComparison = order.unavailable ? { status: "unavailable", reason: order.unavailable, characters: {} } : matched === undefined ? undefined
-  : { status: "partial", reason: null, lostTotal: lost.length, lost: lost.map((text) => ({ sid: "s1", text, characters: 1, before: null, pageBefore: 1, pageAfter: 1 })),
+  : { status: order.status ?? "partial", reason: null, lostTotal: lost.length, lost: lost.map((text) => ({ sid: "s1", text, characters: 1, before: null, pageBefore: 1, pageAfter: 1 })),
     characters: { visible, flow, matched, lost: lost.length, missing: 0, unclear: visible - matched - lost.length, unread: 0 } };
 if (order.unlisted) textComparison.lost = [];
 if (order.drop) { delete textComparison[order.drop]; delete textComparison.characters[order.drop]; }
@@ -206,6 +208,18 @@ describe("the corpus runner", () => {
       assert.match(result.stderr, /no usable count/u);
     }
     assert.match(measure(bench({ a: { exit: 4, matched: 999, lost: ["A"], unlisted: true } }), "out", DEV).stderr, /does not list the lost passages/u);
+    // Nor when the counts cannot all be true, or the comparison has a status nobody knows.
+    for (const [order, why] of [
+      [{ visible: 1, flow: 500, matched: 1 }, "more text in the flow than is visible"],
+      [{ visible: 1000, matched: 1001 }, "more found than there was"],
+      [{ visible: 1000, matched: 1000, lost: ["A"] }, "found and lost"],
+      [{ visible: 1000, flow: 500, matched: 100, lost: Array.from({ length: 501 }, () => "A") }, "more lost than the flow holds"],
+      [{ matched: 1000, status: "fine" }, "an unknown status"],
+    ] as const) {
+      const result = measure(bench({ a: { exit: 0, ...order } as Order }, "holdout"), "out", HOLDOUT_C);
+      assert.equal(result.status, 2, why);
+      assert.match(result.stderr, /contradicts itself/u, why);
+    }
   });
 
   it("takes the first five of a template, and counts all Wikipedia editions as one, and all Wikisource editions", () => {
@@ -256,7 +270,7 @@ describe("the corpus runner", () => {
         const again = measure(set, "out", more);
         assert.equal(again.status, 2, `${name}: the void run was accepted after the file was restored`);
         assert.match(again.stderr, /do not count/u);
-        assert.equal(runs(set).length, 2);
+        assert.equal(runs(set).length, 1, `${name}: a document was measured after the change`);
         if (split === "holdout") {
           assert.deepEqual(ledger(set).map(({ event, valid }) => [event, valid]), [["opened", undefined], ["sealed", false]]);
           rmSync(join(set.root, "out/void.json"));
@@ -264,6 +278,44 @@ describe("the corpus runner", () => {
         }
       }
     }
+  });
+
+  it("does not carry a result over a stop when the corpus had changed, though it is restored before the run continues", async () => {
+    // Document a changes the next one, b changes itself, and a changes another file of the corpus.
+    for (const [by, name] of [["a", "holdout/b.html"], ["b", "holdout/b.html"], ["a", "holdout/style.css"]] as const) {
+      const set = bench({ a: { exit: 0, matched: 1000 }, b: { exit: 0, matched: 1000 }, c: { exit: 0, matched: 1000, hang: true } }, "holdout");
+      const file = join(set.corpus, name), label = `${by} changes ${name}`, document = name.endsWith(".html");
+      if (!document) {
+        writeFileSync(file, "p {}");
+        freeze(set, `${readFileSync(join(set.corpus, "FROZEN.sha256"), "utf8")}${digest("p {}")}  ${name}\n`);
+      }
+      rewrite(set, `holdout/${by}.html`, JSON.stringify({ exit: 0, matched: 1000, write: [file, JSON.stringify({ exit: 3 })] }));
+      const original = readFileSync(file);
+      const run = begin(set, "out", HOLDOUT_C);
+      if (!document) await until(() => runs(set).length === 3);
+      // A changed document ends the run by itself, before a line about it is stored. Another file is noticed at the end, here a signal.
+      const { code, stderr } = await (document ? run.ended : run.stop());
+      assert.equal(code, document ? 2 : 143, label);
+      assert.match(stderr, /changed\. The results do not count/u, label);
+      assert.deepEqual(json(join(set.root, "out/documents.jsonl")).map(({ id }) => id), document ? ["a"] : ["a", "b"], label);
+      assert.deepEqual(ledger(set).map(({ event, valid }) => [event, valid]), [["opened", undefined], ["sealed", false]], label);
+      writeFileSync(file, original);
+      const again = measure(set, "out", HOLDOUT_C);
+      assert.equal(again.status, 2, `${label}: ${again.stdout}`);
+      assert.match(again.stderr, /do not count/u, label);
+    }
+  });
+
+  it("refuses an --out that the ledger names for an earlier run, before the holdout is used", () => {
+    const set = bench({ a: { exit: 0, matched: 1000 } }, "holdout");
+    assert.equal(measure(set, "out", HOLDOUT_C).status, 0);
+    renameSync(join(set.root, "out"), join(set.root, "kept"));
+    const refused = measure(set, "out", HOLDOUT_E);
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /the ledger has a run of package C in this --out .*choose another folder/u);
+    assert.deepEqual([events(set), runs(set).length], [["opened", "sealed"], 1], "package E has used the holdout");
+    const elsewhere = measure(set, "e", HOLDOUT_E);
+    assert.equal(elsewhere.status, 0, elsewhere.stderr);
   });
 
   it("stops before the first document when the build, its options or the browser cannot measure", () => {
