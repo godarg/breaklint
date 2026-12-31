@@ -1658,6 +1658,8 @@ export function paginationStop(expectedSids: readonly string[], status: RuntimeI
   if (status.sidMutations > 0 || (status.displacedSids ?? []).length > 0) return null;
   const inFlow = new Set(status.sids);
   const placed = new Set([...status.sids, ...(status.footnoteSids ?? []), ...(status.marginSids ?? []), ...(status.pageBoxSids ?? []).map(({ sid }) => sid)]);
+  const known = new Set(expectedSids);
+  if ([...placed].some((sid) => !known.has(sid))) return null;
   const end = expectedSids.findIndex((sid) => !placed.has(sid));
   if (end <= 0) return null;
   // The flow has to be the one of the source up to there, and nothing more.
@@ -3453,10 +3455,13 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     catch (closeError) { cleanup = `; owned page cleanup failed: ${closeError instanceof Error ? closeError.message : String(closeError)}`; }
     const failedAcquisition = acquisition ?? currentAcquisition();
     const failedRequests = failedAcquisition.resources.filter(resource => resource.outcome !== "loaded");
+    // Without source ids a block is matched by its text, and one that Paged.js cut short matches nothing.
+    const unmatched = !context.options.sourceMapInjection && error instanceof Error && error.message.startsWith("sid-less ");
     const failureEvents: InfraEvent[] = error instanceof OperationalBoundaryFailure ? error.events : [{
       kind: error instanceof FontLoadFailure ? "font-load-failed" : "checker-crashed",
       detail: captured
         ? `captured document acquisition failed at the browser/driver boundary; private error details withheld${cleanup ? "; owned page cleanup failed" : ""}`
+        : unmatched ? `a block on the pages could not be matched to the source by its text; run without --no-source-map, which finds the place${cleanup}`
         : `live acquisition failed at the browser/driver boundary: ${error instanceof Error ? error.message : String(error)}${cleanup}`,
       measured: { stage: "measure" },
     }];

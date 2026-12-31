@@ -247,6 +247,7 @@ describe("the live path fails closed at its process boundary", () => {
     for (const [why, sids, over] of [
       ["complete", expected], ["nothing on a page", []], ["a hole in the middle", ["a", "b", "d", "e"]], ["another order", ["b", "a", "c"]],
       ["changed ids", ["a", "b"], { sidMutations: 1 }], ["a displaced element", ["a", "b"], { displacedSids: ["c"] }], ["an unknown id", ["a", "x", "b"]],
+      ["an unknown id in the margin", ["a", "b"], { marginSids: ["zz"] }], ["an unknown id in a page box", ["a", "b"], { pageBoxSids: [{ sid: "zz", page: 1, beforeArea: true }] }],
     ] as [string, string[], object?][]) assert.equal(paginationStop(expected, status(sids, over)), null, why);
   });
 
