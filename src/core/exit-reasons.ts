@@ -63,6 +63,7 @@ function infraHint(event: InfraEvent): string {
   if (residue) return residue;
   switch (event.kind) {
     case "render-unstable":
+      if (event.measured?.stage === "pdf-page-count") return "the PDF and the measured pages differ; a fixed height or overflow on html or body is a common cause";
       return "the PDF did not reproduce the measured layout; read the event's drift sample before changing the document";
     case "font-load-failed":
       return "a font did not load; check its @font-face URL and the network policy";

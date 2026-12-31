@@ -3125,6 +3125,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       options: {
         outDir: context.options.outDir,
         documentKey,
+        expectedPages: snapshot.pages.length,
         binding: context.options.evidenceBinding && context.options.sourceMapInjection,
         blankPages,
         blankPageContentBoxes,
