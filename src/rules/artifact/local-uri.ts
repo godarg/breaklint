@@ -51,7 +51,7 @@ export const localUri = defineRule(
       const scheme = ref.scheme.toLowerCase();
       // Before the scheme: a URL parser reads the drive letter as a scheme and finds none in a share.
       const raw = ref.rawValue.trim();
-      const isNetworkShare = /^\\\\[^\\/]+[\\/]/u.test(raw);
+      const isNetworkShare = /^\\\\[^\\/]+[\\/]/u.test(raw) || (scheme === "file" && /^file:\/\/[^/]/u.test(ref.resolvedUri));
       const isWindowsPath = isNetworkShare || /^[A-Za-z]:[\\/]/u.test(raw);
       // A data: URI carries its own content; a relative path travels with the document. A path that
       // starts with one slash can be a normal link on a web server.

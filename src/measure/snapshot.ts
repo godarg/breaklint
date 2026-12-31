@@ -153,6 +153,22 @@ function textOf(node: Node): string {
   return ((node as { childNodes?: Node[] }).childNodes ?? []).map(textOf).join("");
 }
 
+/**
+ * The identity of a file on a network share, `\\server\share\x` or `file://server/share/x`: null for
+ * anything else. No path of this machine leads there. On macOS and Linux the first form is a relative
+ * file name, and resolved as one its identity held the folder of the document; the second cannot be
+ * resolved at all.
+ */
+function shareUri(value: string): string | null {
+  if (!/^(?:\\\\|file:[\\/]{2})[^\\/]+[\\/]/iu.test(value)) return null;
+  try {
+    const url = new URL(value.startsWith("\\") ? `file:${value}` : value);
+    return url.hostname === "" ? null : url.href;
+  } catch {
+    return value.replaceAll("\\", "/").replace(/^(?:file:)?/iu, "file:");
+  }
+}
+
 function uriParts(
   rawValue: string,
   file: string,
@@ -160,6 +176,10 @@ function uriParts(
 ): Omit<UriRef, "nodeKey" | "requested"> {
   const trimmed = rawValue.trim();
   const absolute = /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(trimmed);
+  const share = shareUri(trimmed);
+  if (share !== null) {
+    return { attribute: "", rawValue: trimmed, resolvedUri: share, scheme: absolute ? "file" : "", origin: absolute ? "file://" : "", insideDistributionRoot: false };
+  }
   let scheme = "";
   let origin = "";
   let resolvedUri = trimmed;
@@ -190,6 +210,20 @@ function uriParts(
   };
 }
 
+/**
+ * What a `url()` or `@import` string names, its escapes resolved (CSS Syntax 3, §4.3.7). A Windows path
+ * written with single backslashes is kept as written: CSS reads its backslashes as escapes too, so the
+ * file is missing, and the path in the source is what the author has to find.
+ */
+function cssString(written: string): string {
+  if (/^\s*(?:[A-Za-z]:|\\\\[^\\/]+)\\(?!\\)/u.test(written)) return written;
+  return written.replace(/\\(?:([0-9a-f]{1,6})\s?|\r?\n|([^]))/giu, (_all, hex?: string, char?: string) => {
+    if (hex === undefined) return char ?? "";
+    const code = Number.parseInt(hex, 16);
+    return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? "\ufffd" : String.fromCodePoint(code);
+  });
+}
+
 function cssUriParts(
   text: string,
   file: string,
@@ -198,7 +232,7 @@ function cssUriParts(
 ): SourceModel["uriRefs"] {
   const refs: SourceModel["uriRefs"] = [];
   const add = (raw: string): void => {
-    const value = raw.trim();
+    const value = cssString(raw).trim();
     if (value.length > 0) refs.push({ ...uriParts(value, file, distributionRoot), attribute });
   };
   // Quoted @import without url(). url(...) imports are covered exactly once by the second loop.
