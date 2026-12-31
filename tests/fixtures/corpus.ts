@@ -457,6 +457,26 @@ export function loadCorpus(): CorpusEntry[] {
         blocks: [block("t1", { tag: "table", box: box(48, 48, 399, 848), effectiveStyle: style({ breakInside: "avoid-column" }) })],
       }),
     },
+    {
+      name: "too-tall-clean-one-hundredth",
+      kind: "clean",
+      about: "layout/unbreakable-block-too-tall",
+      complication:
+        "A block whose recorded height is 0.01 px above the page's. Both heights are rounded to two " +
+        "decimals, so the two may be equal.",
+      snapshot: snapshot({
+        blocks: [block("t1", { tag: "table", box: box(48, 48, 399, 606.01), effectiveStyle: style({ breakInside: "avoid" }) })],
+      }),
+    },
+    {
+      name: "too-tall-trigger-three-hundredths",
+      kind: "trigger",
+      about: "layout/unbreakable-block-too-tall",
+      complication: "The same block 0.03 px above the page's height: more than two rounded numbers explain.",
+      snapshot: snapshot({
+        blocks: [block("t1", { tag: "table", box: box(48, 48, 399, 606.03), effectiveStyle: style({ breakInside: "avoid" }) })],
+      }),
+    },
 
     // ------------------------------------------------ layout/heading-at-page-bottom
     {

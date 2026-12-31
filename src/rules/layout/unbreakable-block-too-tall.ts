@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import {
-  boxlessDeclined, declined, hasLayoutBox, isNotRendered, layoutOutOfScope, makeFinding, notRenderedEvaluation, num, pageByNumber, renderingOf, sourceOf,
+  boxlessDeclined, declined, exceedsRounding, hasLayoutBox, isNotRendered, layoutOutOfScope, makeFinding, notRenderedEvaluation, num, pageByNumber, renderingOf, sourceOf,
   targetEvaluation,
 } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
@@ -303,9 +303,15 @@ export const unbreakableBlockTooTall = defineRule(
       // Two printed fragments are summed too when Paged.js left a copy of the element beside a page
       // (TWO PRINTED FRAGMENTS AFTER A COPY, header).
       const summable = fragmentCount >= 3 || (fragmentCount === 2 && block.sid !== null && residueSids.has(block.sid));
-      const blockHeight = summable ? flow!.height : block.box.height;
-      evaluations.push(targetEvaluation({ ruleId: "layout/unbreakable-block-too-tall", keyType: "block", nodeKey: block.nodeKey, sid: block.sid, fragmentIndex: block.fragmentIndex, boxScreen: block.box, status: "measured", measurements: [{ name: "block-height", value: blockHeight, unit: "px", operator: ">", threshold: limit }], violated: blockHeight > limit }));
-      if (blockHeight <= limit) continue;
+      const blockHeight = summable ? Number(flow!.height.toFixed(2)) : block.box.height;
+      // Every height in the comparison was rounded to 0.01 px: the page's and one per piece summed.
+      // Within that rounding the block may be exactly as tall as the page, and the recorded
+      // threshold names the height that would have been reported.
+      const roundedTerms = (summable ? fragmentCount : 1) + 1;
+      const violated = exceedsRounding(blockHeight, limit, roundedTerms);
+      const threshold = !violated && blockHeight > limit ? Number((limit + 0.005 * roundedTerms).toFixed(3)) : limit;
+      evaluations.push(targetEvaluation({ ruleId: "layout/unbreakable-block-too-tall", keyType: "block", nodeKey: block.nodeKey, sid: block.sid, fragmentIndex: block.fragmentIndex, boxScreen: block.box, status: "measured", measurements: [{ name: "block-height", value: blockHeight, unit: "px", operator: ">", threshold }], violated }));
+      if (!violated) continue;
 
       findings.push(
         makeFinding({

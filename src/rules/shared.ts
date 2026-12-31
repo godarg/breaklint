@@ -465,6 +465,15 @@ export function num(value: unknown, fallback: number): number {
 }
 
 /**
+ * Whether a difference of snapshot values exceeds a limit by more than their rounding to two
+ * decimals explains. Each recorded number is off by up to 0.005 px, so `roundedTerms` of them by up
+ * to half as many hundredths. Compared in whole hundredths: 118.01 - 118 is not 0.01 in a double.
+ */
+export function exceedsRounding(value: number, limit: number, roundedTerms: number): boolean {
+  return Math.round((value - limit) * 100) > roundedTerms / 2;
+}
+
+/**
  * Whether a block record has a box of its own: not zero in both dimensions.
  *
  * Both dimensions, never one. An empty paragraph is laid out with the full column width and no

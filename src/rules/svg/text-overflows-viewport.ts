@@ -1,5 +1,5 @@
 import { defineRule } from "../../core/rule.ts";
-import { declined, makeFinding, num, targetEvaluation } from "../shared.ts";
+import { declined, exceedsRounding, makeFinding, num, targetEvaluation } from "../shared.ts";
 import { SNAPSHOT_ROUNDING_PX } from "../../core/enums.ts";
 
 /**
@@ -184,13 +184,14 @@ export const textOverflowsViewport = defineRule(
       const permitted = num(ctx.options.maxOvershootPx, 0);
       for (const [textIndex, text] of svg.texts.entries()) {
         const b = text.boxScreen;
-        const overshoot = Math.max(
+        // In the two decimals the snapshot holds: the sums of doubles below carry further digits.
+        const overshoot = Number(Math.max(
           vp.x - b.x,
           vp.y - b.y,
           b.x + b.width - (vp.x + vp.width),
           b.y + b.height - (vp.y + vp.height),
-        );
-        const violated = overshoot > permitted + SNAPSHOT_ROUNDING_PX;
+        ).toFixed(2));
+        const violated = exceedsRounding(overshoot, permitted, 2);
         evaluations.push(targetEvaluation({ ruleId: "svg/text-overflows-viewport", keyType: "svg-text", nodeKey: svg.nodeKey, sid: text.sourceAddressKey ?? null, occurrenceKey: `${svg.nodeKey}:${textIndex}`, boxScreen: b, status: "measured", measurements: [{ name: "viewport-overshoot", value: overshoot, unit: "px", operator: ">", threshold: permitted + SNAPSHOT_ROUNDING_PX }], violated }));
         // The two boxes come from different APIs — the viewport from getBoundingClientRect, the
         // target from CTM-transformed getBBox corners — and the collector stores both rounded to
@@ -220,7 +221,7 @@ export const textOverflowsViewport = defineRule(
             sid: text.sourceAddressKey ?? null,
             boxScreen: b,
             source: text.sourceAddressKey ? snapshot.source.map[text.sourceAddressKey] ?? null : null,
-            value: Number(overshoot.toFixed(2)),
+            value: overshoot,
             threshold: permitted,
             unit: "px",
             proofSource: "A",
