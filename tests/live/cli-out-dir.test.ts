@@ -55,12 +55,11 @@ function assertEvidenceIn(dir: string, report: { documents: { evidence: { path: 
   }
 }
 
-describe("the CLI evidence directory, live", () => {
+describe("the CLI evidence directory, live", { skip: optional && missing.length > 0 && `missing: ${missing.join(", ")}` }, () => {
   let root = "";
 
-  before((t) => {
+  before(() => {
     if (missing.length > 0) {
-      if (optional) return (t as { skip(message: string): void }).skip(`missing: ${missing.join(", ")}`);
       assert.fail(`the evidence-directory check requires ${missing.join(", ")}`);
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-out-dir-"));

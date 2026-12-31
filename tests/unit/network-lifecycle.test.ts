@@ -93,8 +93,10 @@ describe("public CDP network lifecycle", () => {
       { type: "Fetch", route: "/fonts/original.woff2", declared: false },
       { type: "Stylesheet", route: "/styles.css", declared: true },
       { type: "Script", route: "/assets/nav.js", declared: true },
+      // Declared by its name; the browser asks for it percent-encoded.
+      { type: "Stylesheet", route: "/übersicht neu.css", declared: true },
     ]) {
-      const uri = "http://127.0.0.1:1234" + control.route;
+      const uri = new URL(control.route, "http://127.0.0.1:1234").href;
       const { page, tracker } = await setup(new Page(), new Set(control.declared ? [control.route] : []));
       try {
         start(page, "denied", uri, { type: control.type });
@@ -106,6 +108,13 @@ describe("public CDP network lifecycle", () => {
         assert.equal(await awaitNetworkQuiet(tracker, 350), true);
       } finally { await close(tracker); }
     }
+  });
+  it("records the role of a request under the name the server looks up", async () => {
+    const { page, tracker } = await setup();
+    try {
+      for (const name of ["mein%20stil.css", "50%.css"]) page.emit("request", { ...request(`http://127.0.0.1:1234/${name}`), resourceType: () => "stylesheet" });
+      assert.deepEqual([...tracker.localRequestRoles.keys()], ["/mein stil.css", "/50%.css"]);
+    } finally { await close(tracker); }
   });
   it("keeps other cancellation and resource failure cases fatal", async () => {
     for (const control of [

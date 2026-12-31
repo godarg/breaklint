@@ -15,14 +15,13 @@ const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missingBrowser = resolveBrowser().path === null;
 
-describe("screen checkPage host-page adapter, live", () => {
+describe("screen checkPage host-page adapter, live", { skip: optional && missingBrowser && "missing browser" }, () => {
   let browser: BrowserLike | null = null;
   let profile: string | null = null;
   const output = mkdtempSync(join(tmpdir(), "breaklint-screen-check-"));
 
-  before(async (t) => {
+  before(async () => {
     if (missingBrowser) {
-      if (optional) return (t as { skip(message: string): void }).skip("missing browser");
       assert.fail("screen adapter regression requires browser");
     }
     const launched = await launchBrowser(REPO);

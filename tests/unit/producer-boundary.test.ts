@@ -31,6 +31,15 @@ describe("host-controlled producer FD3 boundary", () => {
       ],
     );
     assert.deepEqual([...nested.keys()].sort(), ["/build/styles.css", "/build/theme.css"]);
+    // The server looks routes up decoded, so the closure holds them decoded.
+    const encoded = capturedResourceClosure(
+      '<link rel="stylesheet" href="mein%20stil.css">', "größe #1/print.html",
+      [
+        { logicalPath: "größe #1/mein stil.css", bytes: Buffer.from('p{background:url("bild größe.png")}'), role: "dependency" },
+        { logicalPath: "größe #1/bild größe.png", bytes: Buffer.from(""), role: "dependency" },
+      ],
+    );
+    assert.deepEqual([...encoded.keys()].sort(), ["/größe #1/bild größe.png", "/größe #1/mein stil.css"]);
   });
 
   it("accepts exactly one current complete record only after exit 0, EOF, code binding and copy bytes agree", async () => {
