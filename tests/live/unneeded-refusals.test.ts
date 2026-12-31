@@ -68,6 +68,15 @@ describe("ordinary documents are not refused for a fault of the tools, live", { 
     assert.equal(loaded.length, 8, shown);
   });
 
+  it("the attribute loading stays the author's, for styles and scripts", () => {
+    // Asked for at once by the browser and not by a changed attribute: three images of 150 mm stand on
+    // a page each. Read as `eager` they would not be displayed at all.
+    const { status, shown, report } = run(document_(`${PLAIN} img { width: 20mm } img[loading="lazy"] { display: block; width: 50mm; height: 150mm } img[loading="eager"] { display: none }`,
+      `${[0, 1, 2].map((i) => `<img loading="lazy" src="bild-${i}.svg" alt="">`).join("\n")}\n<p>${TEXT}</p>`), "--no-evidence-binding");
+    assert.equal(status, 0, shown);
+    assert.equal(report.pagesAnalysed, 3);
+  });
+
   it("a footer that stands on every page by position: absolute, on coloured pages", () => {
     // After its print layout Chrome reports the footer and all it holds without the offset of their page.
     const page = (n: number): string => `<section class="page"><h2>Seite ${n}</h2><p>${TEXT}</p><footer><span>Guia</span><b>0${n}</b></footer></section>`;
@@ -81,10 +90,16 @@ describe("ordinary documents are not refused for a fault of the tools, live", { 
 
   it("Paged.js stops before the end at a table in a table in a table: refused, with the place", () => {
     const row = (left: string, right: string): string => `<table><tbody><tr><td>${left}</td><td>${right}</td></tr></tbody></table>`;
-    const html = document_(PLAIN, `${row("<p>1.</p>", row("<p>a)</p>", row("<p>i)</p>", `<p>${TEXT.repeat(15)}</p>`)))}\n<p>Der erste Absatz danach.</p>\n<p>Der zweite.</p>`);
+    // Thirty times the text: with 12 to 15 it depended on the font whether the page ended inside.
+    const html = document_(PLAIN, `${row("<p>1.</p>", row("<p>a)</p>", row("<p>i)</p>", `<p>${TEXT.repeat(30)}</p>`)))}\n<p>Der erste Absatz danach.</p>\n<p>Der zweite.</p>`);
     const { status, shown, report } = run(html);
     assert.equal(status, 3, shown);
     assert.deepEqual(report.summary.exitReasons.map(({ code, detail }) => [code, detail]), [["infrastructure/pagination-aborted",
       "Paged.js stopped before the end of the document: 2 of 21 blocks are on no page, the first in line 6"]]);
+    // Without source ids the place is not known, and the way to it is said.
+    const blind = run(html, "--no-source-map");
+    assert.equal(blind.status, 3, blind.shown);
+    assert.deepEqual(blind.report.summary.exitReasons.map(({ detail }) => detail),
+      ["a block on the pages could not be matched to the source by its text; run without --no-source-map, which finds the place"]);
   });
 });

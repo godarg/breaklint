@@ -102,7 +102,7 @@ describe("the CLI evidence directory, live", { skip: optional && missing.length 
       // Named by the document, never requested by the browser: read all the same.
       "logo-2x.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="navy"/></svg>\n',
       "my logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"/>\n',
-      // Blocked while rendering, and the author's all the same: known from the CSS, and from the request.
+      // Read through an @import without a blank; and blocked while rendering, known from the request.
       "tight.css": "h2 { color: navy; }\n",
       "data.json": '{"chapters":3}\n',
       "unrelated.css": "body { color: red; }\n",
@@ -122,13 +122,15 @@ describe("the CLI evidence directory, live", { skip: optional && missing.length 
     writeFileSync(join(cwd, "encoded.html"), DOCUMENT.replace("</body>", '<img src="my%20logo.svg" width="40" height="40" alt=""></body>'));
     writeFileSync(join(cwd, "tight.html"), DOCUMENT.replace("</head>", '<style>@import"tight.css";</style></head>'));
     writeFileSync(join(cwd, "script.html"), DOCUMENT.replace("</head>", '<script>fetch("data" + ".json").catch(() => {});</script></head>'));
+    // UTF-16 is refused before anything is measured, and its stylesheet is the user's all the same.
+    writeFileSync(join(cwd, "utf16.html"), Buffer.from(`\ufeff${DOCUMENT.replace("</head>", '<link rel="stylesheet" href="style.css"></head>')}`, "utf16le"));
     const check = (out: string, doc = "doc.html") => spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--no-evidence-binding", "--format", "json", "--out", out, doc], {
       cwd, encoding: "utf8", timeout: 300_000,
     });
     for (const [out, doc] of [
       ["style.css"], ["base.css"], ["print.js"], ["logo.svg"], ["logo-2x.svg"], ["hard.json"], ["new/../style.css"],
       ["style.css", "broken.html"], ["style.css", "sub/outside.html"], ["style.css", "file-url.html"], ["my logo.svg", "encoded.html"],
-      ["tight.css", "tight.html"], ["data.json", "script.html"],
+      ["tight.css", "tight.html"], ["data.json", "script.html"], ["style.css", "utf16.html"],
     ] as const) {
       const run = check(out, doc);
       const file = out === "hard.json" || out === "new/../style.css" ? "style.css" : out;

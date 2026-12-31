@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
 
-import { CLI, falseCleanSuite, script, SVG, TEXT, type Case, type LiveReport } from "../fixtures/false-clean.ts";
+import { falseCleanSuite, script, SVG, TEXT, type Case, type LiveReport } from "../fixtures/false-clean.ts";
 
 const CANVAS = "coverage/canvas-content-lost";
 const PAGES = "infrastructure/render-unstable";
@@ -32,6 +32,15 @@ const CASES: Case[] = [
   // Chrome without a graphics card may offer no WebGL; a bitmap renderer cannot be read back either.
   { row: "19: a canvas whose drawing cannot be read, beside one that nobody drew on", body: `<canvas width="80" height="40"></canvas>${canvas('const g = c.getContext("webgl"); if (g) { g.clearColor(1, 0, 0, 1); g.clear(g.COLOR_BUFFER_BIT); } else c.getContext("bitmaprenderer");')}`,
     exit: 4, code: CANVAS, names: [/: canvas 2 \(in the <div> of line 1, cannot be read\)$/u], repair: { doc: { body: SVG } } },
+  // Late: once Paged.js has built its pages, and only for the print. The chart draws on its own canvas, not on the clone.
+  { row: "17b: a canvas that a script draws on after the pages are made", body: canvas(`const wait = setInterval(() => { if (!document.querySelector(".pagedjs_page canvas")) return; clearInterval(wait); ${BAR} }, 1);`),
+    exit: 4, code: CANVAS, names: [/^1 canvas drawing is not in the PDF: canvas 1 \(in the <div> of line 1\)$/u], repair: { doc: { body: SVG } } },
+  { row: "17c: a canvas that is drawn for the print", body: canvas(`addEventListener("beforeprint", () => { ${BAR} });`),
+    exit: 4, code: CANVAS, names: [/^1 canvas drawing is not in the PDF: canvas 1 /u], repair: { doc: { body: SVG } } },
+  { row: "17d: a drawing that reaches the page hides none that does not", body: `${canvas(BAR)}<div><canvas id="e" width="80" height="40"></canvas></div>${script(`const wait = setInterval(() => { const all = document.querySelectorAll(".pagedjs_page canvas"); if (all.length < 2) return; clearInterval(wait); { const c = all[1]; ${BAR} } }, 1);`)}`,
+    exit: 4, code: CANVAS, names: [/^1 canvas drawing is not in the PDF: canvas 1 \(/u], repair: { doc: { body: SVG } } },
+  { row: "19b: a canvas that gets its WebGL context late", body: canvas('addEventListener("beforeprint", () => { if (!c.getContext("webgl")) c.getContext("bitmaprenderer"); });'),
+    exit: 4, code: CANVAS, names: [/^1 canvas drawing is not in the PDF: canvas 1 \(in the <div> of line 1, cannot be read\)$/u], repair: { doc: { body: SVG } } },
   { row: "22: five pages measured and one printed", head: "<style>html, body { height: 100%; overflow: hidden }</style>", body: LONG,
     exit: 3, code: PAGES, names: [/^the PDF has 1 page, but \d+ were measured$/u], repair: { doc: { body: LONG } } },
   { row: "23: the same with evidence marks", args: [], head: "<style>html, body { height: 100%; overflow: hidden }</style>", body: LONG,
@@ -42,17 +51,17 @@ const CASES: Case[] = [
     exit: 4, code: REQUESTED, names: [/^layout\/table-column-drift was requested/u], repair: { doc: { body: table(false) } } },
 ];
 
-falseCleanSuite("what is missing in the PDF is no clean run, live", CASES, ({ root, page, run }) => {
-  it("rows 21 and 21b: a canvas nobody drew on, one without a bitmap, and drawings that are not shown", async () => {
-    const { status, shown, report } = await run({ body: '<canvas width="80" height="40"></canvas><canvas width="0" height="40" style="width: 80px; height: 40px"></canvas>' +
+falseCleanSuite("what is missing in the PDF is no clean run, live", CASES, ({ root, cli, page, run }) => {
+  it("rows 21 and 21b: a canvas nobody drew on, one without a bitmap, and drawings that are not shown", () => {
+    const { status, shown, report } = run({ body: '<canvas width="80" height="40"></canvas><canvas width="0" height="40" style="width: 80px; height: 40px"></canvas>' +
       '<canvas class="h" width="80" height="40" style="position: absolute; left: -9999px"></canvas><canvas class="h" width="80" height="40" style="opacity: 0"></canvas>' +
       script(`for (const c of document.querySelectorAll(".h")) { ${BAR} }`) }, {}, false);
     assert.equal(status, 0, shown);
     assert.deepEqual(report.summary.exitReasons, []);
   });
 
-  it("row 27: a requested rule without a place in the document does not end the run", async () => {
-    const { status, shown, report } = await run({ body: LONG }, {}, false, ["--no-evidence-binding", "--only", "layout/widow,figure/caption-separated"]);
+  it("row 27: a requested rule without a place in the document does not end the run", () => {
+    const { status, shown, report } = run({ body: LONG }, {}, false, ["--no-evidence-binding", "--only", "layout/widow,figure/caption-separated"]);
     assert.equal(status, 0, shown);
     assert.equal(report.documents[0]!.coverage["figure/caption-separated"]!.candidates, 0);
     assert.ok(report.documents[0]!.coverage["layout/widow"]!.measured > 0);
@@ -65,7 +74,7 @@ falseCleanSuite("what is missing in the PDF is no clean run, live", CASES, ({ ro
     writeFileSync(join(folder, "late.css"), late);
     writeFileSync(join(folder, "a.html"), page({}));
     writeFileSync(join(folder, "c.html"), page({ head: '<link rel="stylesheet" href="late.css">' }));
-    const all = (...args: string[]) => spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--no-evidence-binding", "--document-timeout-ms", "30000", "--format", "json", ...args,
+    const all = (...args: string[]) => spawnSync(process.execPath, [cli(), "--no-evidence-binding", "--document-timeout-ms", "30000", "--format", "json", ...args,
       ...["a", "b", "c"].map((name) => join(folder, `${name}.html`))], { cwd: root(), encoding: "utf8", timeout: 300_000 });
     writeFileSync(join(folder, "b.html"), page({ body: script("for (;;);") }));
     const stopped = all();
