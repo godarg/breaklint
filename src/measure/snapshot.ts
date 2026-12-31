@@ -1313,12 +1313,13 @@ export const SNAPSHOT_SOURCE = `(() => {
     return groups.length > 0 && groups.every((line) => line.clipped);
   };
   // Whether an element's own clip or clip-path leaves nothing of its box, or cannot be computed, or
-  // its content is skipped: content-visibility: hidden, whose text still answers with boxes
-  // (BlockRecord.clippedAway). Its overflow is left out: it clips the content, not the box.
+  // its content is skipped (BlockRecord.clippedAway): by its own content-visibility: hidden, by that of
+  // an ancestor or by a closed <details>. Skipped text still answers with boxes and counts as a visible
+  // line. Its overflow is left out: it clips the content, not the box.
   const clippedAway = (el, s) => {
     const b = P.rect(el);
     if (!(b.width > 0 && b.height > 0)) return false;
-    return s.contentVisibility === "hidden" || (effect(s.clipPath) && outsideClip(b, clipPathRegion(el, s)))
+    return s.contentVisibility === "hidden" || P.skipped(el) === true || (effect(s.clipPath) && outsideClip(b, clipPathRegion(el, s)))
       || ((s.position === "absolute" || s.position === "fixed") && !!s.clip && s.clip !== "auto" && outsideClip(b, clipPropertyRegion(el, s)));
   };
   fragments.forEach((item, sourceOrder) => {

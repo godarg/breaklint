@@ -213,9 +213,9 @@ export interface BlockRecord {
   clipped?: boolean;
   /**
    * True when the element's own `clip` or `clip-path` leaves nothing of its box or cannot be computed,
-   * or `content-visibility: hidden` skips its content (Snapshot 9, optional; absent means neither, or
-   * not recorded). Read only for `TargetEvaluation.targetPainted`; `clipped` speaks of the elements
-   * around it.
+   * or its content is skipped: by `content-visibility: hidden` on it or around it, or by a closed
+   * `<details>` (Snapshot 9, optional; absent means neither, or not recorded). Read only for
+   * `TargetEvaluation.targetPainted`; `clipped` speaks of what the elements around it cut away.
    */
   clippedAway?: boolean;
   /**

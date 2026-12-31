@@ -408,6 +408,13 @@ const PRIMITIVES_TEMPLATE = `(() => {
           opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true,
         }) === true;
       },
+      // Whether an ancestor skips the content this element belongs to: content-visibility: hidden, which
+      // also stands on the slot of a closed <details>, where no selector and no parent leads. False as
+      // well for an element without a box; null when the browser cannot answer.
+      skipped: (el) => {
+        if (typeof checkVisibilityFn !== "function") return null;
+        return call.call(checkVisibilityFn, el) !== true;
+      },
       replaced: (el) => {
         const tag = el.tagName;
         if (tag === "IMG") return { source: call.call(imageCurrentSrcGet, el) || call.call(imageSrcGet, el) || "",

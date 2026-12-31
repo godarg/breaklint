@@ -98,7 +98,8 @@ it("the real host producer + renderer + Git revisions confirm a preserved target
     assert.equal(after.findings.length, 0); assert.ok(after.documents.flatMap((document) => document.evaluations).some(e => e.stableIdentity?.status === "unique" && e.predicate.violated === false));
     // The old field is Reports 4 to 6 only: under stamp 7 it names nothing, whatever the other side is.
     const restamped = (report: Report): Report => ({ ...asStoredReport6(report), schemaVersion: 7 });
-    assert.equal((await compareReports(asStoredReport6(before), asStoredReport6(after))).results[0]!.status, "resolved", "premise: two stored Reports 6 confirm the repair");
+    const [stored] = (await compareReports(asStoredReport6(before), asStoredReport6(after))).results;
+    assert.deepEqual([stored!.status, stored!.reasons], ["not-sufficiently-measured", ["target-not-positively-measured"]], "premise: two stored Reports 6 name the same environment; only that the target is shown, they cannot say");
     for (const [label, old, next] of [["6 against 7", asStoredReport6(before), restamped(after)], ["7 against 7", restamped(before), restamped(after)],
       ["7 against 6", restamped(before), asStoredReport6(after)]] as const) {
       const [row] = (await compareReports(old, next)).results;
@@ -185,17 +186,19 @@ it("the real host producer + renderer + Git revisions confirm a preserved target
 });
 
 /** A producer project in a Git repository of its own; only its stylesheet changes between two runs. */
-async function inProject(markup: string, body: (project: { style(css: string): void; commit(): void; check(only: string[], settings?: object): Promise<Report> }) => Promise<void>): Promise<void> {
+async function inProject(markup: string, body: (project: { write(markup: string): void; style(css: string): void; commit(): void; check(only: string[], settings?: object): Promise<Report> }) => Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "breaklint-project-"));
   try {
     mkdirSync(join(root, "source"));
     const [source, font, css] = ["source.html", "fixture.ttf", "styles.css"].map((name) => join(root, "source", name)) as [string, string, string];
     const program = join(root, "producer.cjs");
     writeFileSync(font, fontBytes); writeFileSync(program, fixture);
-    writeFileSync(source, `<!doctype html><html><head><link rel="icon" href="data:,blank"><link rel="stylesheet" href="styles.css"><style>@font-face{font-family:BoundFixture;src:url(data:font/ttf;base64,${fontBytes.toString("base64")})}*{font-family:BoundFixture}@page{size:A4;margin:10mm}body{margin:0}</style></head><body>\n${markup}\n</body></html>`);
+    const write = (content: string) => writeFileSync(source, `<!doctype html><html><head><link rel="icon" href="data:,blank"><link rel="stylesheet" href="styles.css"><style>@font-face{font-family:BoundFixture;src:url(data:font/ttf;base64,${fontBytes.toString("base64")})}*{font-family:BoundFixture}@page{size:A4;margin:10mm}body{margin:0}</style></head><body>\n${content}\n</body></html>`);
+    write(markup);
     const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
     let run = 0;
     await body({
+      write,
       style: (text) => writeFileSync(css, text),
       commit: () => { git("init", "-q"); git("add", "source", "producer.cjs"); git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "baseline"); },
       check: async (only, settings = {}) => {
@@ -234,6 +237,22 @@ it("a block is not repaired by any way of hiding that the measurements show", as
       assert.deepEqual(after.findings, []);
       const said = await outcomes(before, after);
       assert.deepEqual(states.map(([css], i) => [css, said.get(i + 2)]), states.map(([css, resolved]) => [css, resolved ? "resolved" : "target-not-positively-measured"]), keep);
+    }
+  });
+});
+
+it("a target that now lies in a closed details is not repaired; in an open one it is", async () => {
+  const target = (i: number) => `<div class="target" id="target-${i}">Total: ${i}</div>`;
+  await inProject([0, 1].map(target).join("\n"), async ({ write, style, commit, check }) => {
+    style(".target { break-inside: avoid; height: 1300px; overflow: auto }\n"); commit();
+    const before = await check(["layout/unbreakable-block-too-tall"]);
+    assert.equal(before.findings.length, 2, JSON.stringify(before.documents[0]!.infrastructure));
+    write(["", "open"].map((open, i) => `<details ${open}><summary>More</summary>${target(i)}</details>`).join("\n"));
+    for (const keep of ["break-inside: avoid; ", ""]) {
+      style(`.target { ${keep}height: 200px; overflow: auto }\n`);
+      const after = await check(["layout/unbreakable-block-too-tall"]);
+      assert.deepEqual(after.findings, []);
+      assert.deepEqual([...await outcomes(before, after)].sort(), [[2, "target-not-positively-measured"], [3, "resolved"]], keep);
     }
   });
 });
@@ -308,6 +327,9 @@ it("a target that was hidden is not repaired, whether break-inside: avoid was ke
       [`${kept}opacity: 0`, "", false], [`${removed}opacity: 0`, "", false], [removed, "opacity: 0", false],
       [`${kept}position: absolute; left: -9999px`, "", false], [`${removed}position: absolute; left: -9999px`, "", false],
       [`${removed}margin-top: 50px`, "height: 20px; overflow: hidden", false],
+      // The text of a skipped block still answers with boxes.
+      [kept, "content-visibility: hidden; height: 200px", false], [removed, "content-visibility: hidden; height: 200px", false],
+      [removed, "content-visibility: auto", true],
     ];
     for (const [target, frame, resolved] of states) {
       style(target, frame);

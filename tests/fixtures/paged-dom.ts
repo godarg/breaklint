@@ -288,6 +288,16 @@ export function fakePrimitives(document: FakeNode, hooks: {
       return [box];
     },
     painted: () => true,
+    // The browser's checkVisibility: an ancestor with content-visibility: hidden, or a closed details
+    // around anything but its first summary.
+    skipped: (node: FakeNode) => {
+      for (let child = node, at = node.parentNode; at; child = at, at = at.parentNode) {
+        if (at.nodeType !== 1) continue;
+        if (inlineStyle(at).contentVisibility === "hidden") return true;
+        if (at.tagName === "DETAILS" && !at.attributes.has("open") && child !== at.childNodes.find((item) => item.tagName === "SUMMARY")) return true;
+      }
+      return false;
+    },
     // The font's own space advance, as the canvas answers it in production: here a quarter of the
     // shorthand's pixel size plus the letter-spacing, so a test can tell it from any rendered range
     // (4 px per character above). Only a well-formed shorthand is answered — style, caps, weight,
