@@ -349,17 +349,21 @@ describe("--out keeps writing where it always wrote", () => {
     assert.match(other.stdout, /^breaklint: json report written to .*other\.json\n$/u, "every other target keeps its confirmation");
   });
 
-  it("/dev/stdout is refused when the shell appends it to an input", { skip: !existsSync("/dev/stdout") }, () => {
+  it("the name of any open file is refused when the shell appends that file to an input", { skip: !existsSync("/dev/stdout") }, () => {
     const dir = caseDir();
     const report = readFileSync(REPORT, "utf8");
     symlinkSync("/dev/stdout", join(dir, "link"));
+    symlinkSync("/dev/stderr", join(dir, "error-link"));
     for (const args of [["context", "r.json"], ["compare", "r.json", REPORT], ["render", "r.json", "--format", "json"]]) {
-      for (const target of ["/dev/stdout", "/dev/fd/1", "link"]) {
+      for (const [target, redirect] of [["/dev/stdout", ">>"], ["/dev/fd/1", ">>"], ["link", ">>"], ["/dev/stderr", "2>>"], ["/dev/fd/2", "2>>"], ["error-link", "2>>"], ["/dev/fd/7", "7>>"]]) {
         writeFileSync(join(dir, "r.json"), report);
-        const run = shell(dir, `${EXEC} >> r.json`, [...args, "--out", target]);
-        assert.ok(readFileSync(join(dir, "r.json"), "utf8") === report, `${args[0]} ${target}: the input was changed`);
-        assert.equal(run.status, 2, `${args[0]} ${target}: ${run.stderr}`);
-        assert.match(run.stderr, /--out would overwrite an input/u);
+        const run = shell(dir, `${EXEC} ${redirect} r.json`, [...args, "--out", target!]);
+        const now = readFileSync(join(dir, "r.json"), "utf8");
+        // Where stderr is the input itself, only the refusal can land in it, never a report.
+        const said = redirect === "2>>" ? now.slice(report.length) : run.stderr;
+        assert.ok(now === (redirect === "2>>" ? report + said : report), `${args[0]} ${target}: the input was changed`);
+        assert.equal(run.status, 2, `${args[0]} ${target}: ${said.slice(0, 300)}`);
+        assert.match(said, /^breaklint: --out would overwrite an input/u);
       }
     }
   });

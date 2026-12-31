@@ -49,8 +49,9 @@ export function assertOutputDestroysNothing(outFile: string, inputs: readonly Na
   } catch {
     return; // Such a path names no file. The writer resolves it the same way and reports the error.
   }
-  // macOS gives /dev/stdout another device number than the file behind it, so the open file is asked.
-  const output = isNamed(STDOUT_NAMES, outFile) ? stdoutIdentity() : fileIdentity(destination);
+  // macOS gives /dev/stdout and /dev/fd/7 another device number than the file behind them, so the open file is asked.
+  const descriptor = namedDescriptor(outFile);
+  const output = descriptor === null ? fileIdentity(destination) : openFileIdentity(descriptor);
   if (!output) return;
   for (const input of inputs) {
     const identity = fileIdentity(input.path);
@@ -205,46 +206,53 @@ function writeOver(path: string, bytes: Buffer): void {
   }
 }
 
-const STDOUT_NAMES = new Set(["/dev/stdout", "/dev/fd/1", "/proc/self/fd/1"]);
-const STDERR_NAMES = new Set(["/dev/stderr", "/dev/fd/2", "/proc/self/fd/2"]);
+const STDOUT = 1, STDERR = 2;
+const STANDARD_DEVICES: ReadonlyMap<string, number> = new Map([["/dev/stdin", 0], ["/dev/stdout", STDOUT], ["/dev/stderr", STDERR]]);
+
+function descriptorOf(path: string): number | null {
+  const number = /^\/(?:dev|proc\/self)\/fd\/(0|[1-9]\d*)$/u.exec(path)?.[1];
+  return STANDARD_DEVICES.get(path) ?? (number === undefined ? null : Number(number));
+}
 
 /**
- * Whether `--out` is one of these names, as given or at the end of its links. The links are followed
- * one by one, because macOS gives `/dev/stdout` a real path that does not exist. Never shortened as
- * text: `/dev/null/../stdout` names nothing, and the writer says so.
+ * The open file `--out` names by a device name such as `/dev/stdout` or `/dev/fd/7`, as given or at the
+ * end of its links; null when it names none. The links are followed one by one, because macOS gives
+ * `/dev/stdout` a real path that does not exist. Never shortened as text: `/dev/null/../stdout` names
+ * nothing, and the writer says so.
  */
-function isNamed(names: ReadonlySet<string>, outFile: string): boolean {
-  if (names.has(outFile)) return true;
+function namedDescriptor(outFile: string): number | null {
+  let descriptor = descriptorOf(outFile);
+  if (descriptor !== null) return descriptor;
   try {
     statSync(outFile);
     let path = outFile;
     for (let links = 0; links < 40; links += 1) {
       path = join(realpathSync.native(dirname(path)), basename(path));
-      if (names.has(path)) return true;
-      if (!lstatSync(path).isSymbolicLink()) return false;
+      if ((descriptor = descriptorOf(path)) !== null) return descriptor;
+      if (!lstatSync(path).isSymbolicLink()) return null;
       const next = readlinkSync(path);
       path = isAbsolute(next) ? next : `${dirname(path)}/${next}`;
-      if (names.has(path)) return true;
+      if ((descriptor = descriptorOf(path)) !== null) return descriptor;
     }
   } catch {
     // A new file, or a path that names none.
   }
-  return false;
+  return null;
 }
 
-function stdoutIdentity(): FileIdentity | null {
+function openFileIdentity(descriptor: number): FileIdentity | null {
   try {
-    const { dev, ino } = fstatSync(1, { bigint: true });
-    return { real: "/dev/stdout", dev, ino };
+    const { dev, ino } = fstatSync(descriptor, { bigint: true });
+    return { real: `/dev/fd/${descriptor}`, dev, ino };
   } catch {
-    return null; // No stdout at all.
+    return null; // Nothing is open there.
   }
 }
 
 /** Whether this file is the one the shell redirected stdout to. */
 function isStdoutFile(outFile: string): boolean {
   try {
-    const target = statSync(outputPath(outFile), { bigint: true }), own = stdoutIdentity();
+    const target = statSync(outputPath(outFile), { bigint: true }), own = openFileIdentity(STDOUT);
     return target.isFile() && own !== null && own.dev === target.dev && own.ino === target.ino;
   } catch {
     return false;
@@ -258,8 +266,9 @@ function isStdoutFile(outFile: string): boolean {
  * its place, not behind it.
  */
 function isOwnStdout(outFile: string): boolean {
-  if (isNamed(STDOUT_NAMES, outFile)) return true;
-  if (isNamed(STDERR_NAMES, outFile)) return false;
+  const descriptor = namedDescriptor(outFile);
+  if (descriptor === STDOUT) return true;
+  if (descriptor === STDERR) return false;
   try {
     const own = fstatSync(1, { bigint: true });
     const target = statSync(outputPath(outFile), { bigint: true });
