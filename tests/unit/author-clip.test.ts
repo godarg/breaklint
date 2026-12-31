@@ -12,7 +12,8 @@
  *   - K4: an atomic inline's box stands in for its text only where the inline-block clips it;
  *   - G2: an inline-block in flow never joins a positioned line;
  *   - V1 (hunt nine, red on 9a6341f): content-visibility: auto or hidden contains and clips;
- *   - V2 (hunt nine, red on 9a6341f): an out-of-flow record names the in-flow record it hangs from.
+ *   - V2 (hunt nine, red on 9a6341f): an out-of-flow record names the in-flow record it hangs from;
+ *   - R1 (review of B8): a record says when its own clip or clip-path leaves nothing of it.
  */
 
 import assert from "node:assert/strict";
@@ -147,6 +148,22 @@ describe("author clipping in the collector (re-audit seven)", () => {
     assert.deepEqual(["copy", "copy-p"].map(anchorOf), [null, null]);
     // A record in the flow has none.
     assert.deepEqual(["card", "inside"].map(anchorOf), [undefined, undefined]);
+  });
+
+  it("R1: says of a record that its own clip, clip-path or content-visibility leaves nothing of it", () => {
+    const own = (style: string, box = "20 20 400 80") => collect(`<section data-bl-sid="own" style="${style}" data-test-box="${box}"><p data-bl-sid="inside" data-test-box="${box}">inside</p></section>`)
+      .blocks.map((block) => block.clippedAway);
+    for (const style of ["clip-path: inset(100%)", "clip-path: inset(50%)", "position: absolute; clip: rect(0px, 0px, 0px, 0px)", "position: absolute; clip: rect(1px, 1px, 1px, 1px)",
+      "content-visibility: hidden",
+      // One that cannot be computed shows nothing for certain.
+      "clip-path: circle(0px)", "clip-path: polygon(0px 0px, 0px 0px, 0px 0px)"]) {
+      assert.deepEqual(own(style), [true, undefined], style);
+    }
+    assert.deepEqual(own("position: absolute; clip: rect(0px, 0px, 0px, 0px); overflow-x: hidden; overflow-y: hidden", "20 20 1 1"), [true, undefined], "the visually-hidden recipe");
+    for (const style of ["", "clip-path: inset(0px)", "clip-path: inset(10% 0px 0px 0px)", "overflow-x: hidden; overflow-y: hidden", "clip: rect(0px, 0px, 0px, 0px)", "position: absolute; clip: rect(0px, 400px, auto, 0px)"]) {
+      assert.deepEqual(own(style), [undefined, undefined], style);
+    }
+    assert.deepEqual(own("overflow-x: hidden; overflow-y: hidden", "20 20 400 0"), [undefined, undefined], "without a box there is nothing to clip; compare asks for a box");
   });
 
   it("K4: keeps the painted text of an atomic inline that lets it overflow, and stands its box in only where it clips", () => {

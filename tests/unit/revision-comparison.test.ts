@@ -184,6 +184,102 @@ it("the real host producer + renderer + Git revisions confirm a preserved target
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+/** A producer project in a Git repository of its own; only its stylesheet changes between two runs. */
+async function inProject(markup: string, body: (project: { style(css: string): void; commit(): void; check(only: string[], settings?: object): Promise<Report> }) => Promise<void>): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), "breaklint-project-"));
+  try {
+    mkdirSync(join(root, "source"));
+    const [source, font, css] = ["source.html", "fixture.ttf", "styles.css"].map((name) => join(root, "source", name)) as [string, string, string];
+    const program = join(root, "producer.cjs");
+    writeFileSync(font, fontBytes); writeFileSync(program, fixture);
+    writeFileSync(source, `<!doctype html><html><head><link rel="icon" href="data:,blank"><link rel="stylesheet" href="styles.css"><style>@font-face{font-family:BoundFixture;src:url(data:font/ttf;base64,${fontBytes.toString("base64")})}*{font-family:BoundFixture}@page{size:A4;margin:10mm}body{margin:0}</style></head><body>\n${markup}\n</body></html>`);
+    const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+    let run = 0;
+    await body({
+      style: (text) => writeFileSync(css, text),
+      commit: () => { git("init", "-q"); git("add", "source", "producer.cjs"); git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "baseline"); },
+      check: async (only, settings = {}) => {
+        const result = await checkProducedDocuments({ producer: { trust: "host-controlled-producer", id: "repair-fixture", executable: process.execPath, argv: [program, source, font, css], codeFiles: [{ id: "@fixture/producer", path: program }], producerOptions: {} },
+          options: { outputPaths: ["print.html"], only, outDir: join(root, `report-${run++}`), evidenceBinding: false, revision: { repositoryRoot: root, sourcePrefix: "source" }, ...settings } });
+        if (!result.ok) throw new Error(result.detail);
+        return result.report;
+      },
+    });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+
+/** What `compare` says of each finding of the earlier report, by the line its target stands on: `resolved`, or the reasons. */
+async function outcomes(before: Report, after: Report): Promise<Map<number, string>> {
+  const lines = new Map(before.documents[0]!.findings.map((finding) => [finding.runFindingId, finding.source!.line]));
+  return new Map((await compareReports(before, after)).results.map((row) => [lines.get(row.beforeRunFindingId!)!, row.status === "resolved" ? "resolved" : row.reasons.join()]));
+}
+
+it("a block is not repaired by any way of hiding that the measurements show", async () => {
+  const states: [css: string, resolved: boolean][] = [
+    ["height: 90px", true], ["height: 90px; overflow: hidden; border: 2px solid", true], ["height: 90px; clip-path: inset(5px)", true],
+    // The recipe for text meant for screen readers only, whole and without its clip.
+    ["position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0)", false],
+    ["position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap", false],
+    ["height: 90px; clip-path: inset(100%)", false], ["height: 90px; clip-path: inset(50%); border: 2px solid; background: silver", false],
+    ["height: 90px; clip-path: circle(0)", false], ["height: 90px; content-visibility: hidden", false],
+    ["height: 90px; overflow: hidden; text-indent: -9999px", false], ["height: 90px; font-size: 0", false],
+  ];
+  await inProject(states.map((_, i) => `<div class="target" id="target-${i}">Total: ${i}</div>`).join("\n"), async ({ style, commit, check }) => {
+    style(".target { break-inside: avoid; height: 1300px; overflow: auto }\n"); commit();
+    const before = await check(["layout/unbreakable-block-too-tall"]);
+    assert.equal(before.findings.length, states.length, JSON.stringify(before.documents[0]!.infrastructure));
+    for (const keep of ["break-inside: avoid; ", ""]) {
+      style(states.map(([css], i) => `#target-${i} { ${keep}${css} }`).join("\n"));
+      const after = await check(["layout/unbreakable-block-too-tall"]);
+      assert.deepEqual(after.findings, []);
+      const said = await outcomes(before, after);
+      assert.deepEqual(states.map(([css], i) => [css, said.get(i + 2)]), states.map(([css, resolved]) => [css, resolved ? "resolved" : "target-not-positively-measured"]), keep);
+    }
+  });
+});
+
+it("an SVG text is repaired only when all of it is shown, wherever its SVG lies", async () => {
+  // Each label is moved inside its SVG, which stays where it is.
+  const visible: [shift: number, frame: string, resolved: boolean][] = [
+    // Inside its SVG; left of it and still on the paper, whose margin is 10 mm wide.
+    [20, "", true], [-20, "", true],
+    // Cut by the edge of the paper, and off it on either side.
+    [-60, "", false], [-400, "", false], [9000, "", false],
+    // Cut by an element around the SVG, and not.
+    [-20, "overflow: hidden", false], [20, "overflow: hidden", true],
+  ];
+  const hidden: typeof visible = visible.map((_, i) => i === 0 ? [20, "width: 40px; overflow: hidden", false] : [20, "", true]);
+  await inProject(visible.map((_, i) => `<div id="frame-${i}"><svg width="200" height="100"><g id="shift-${i}"><text id="label-${i}" x="0" y="50" font-size="20">Label ${i}</text></g></svg></div>`).join("\n"), async ({ style, commit, check }) => {
+    const css = (overflow: string, states: typeof visible) => [`svg { overflow: ${overflow}; display: block }`, ...states.map(([shift, frame], i) => `#shift-${i} { transform: translateX(${shift}px) } #frame-${i} { ${frame} }`)].join("\n");
+    // The second rule measures something where the first has no question.
+    const rules = ["svg/text-overflows-viewport", "layout/unbreakable-block-too-tall"];
+    style(css("hidden", visible.map(() => [-60, "", false]))); commit();
+    const before = await check(rules);
+    assert.deepEqual(before.findings.map((finding) => finding.ruleId), visible.map(() => "svg/text-overflows-viewport"), JSON.stringify(before.documents[0]!.infrastructure));
+    for (const [overflow, states] of [["visible", visible], ["hidden", hidden]] as const) {
+      style(css(overflow, states));
+      const after = await check(rules);
+      assert.deepEqual(after.findings, [], overflow);
+      const said = await outcomes(before, after);
+      assert.deepEqual(states.map(([shift, frame], i) => [shift, frame, said.get(i + 2)]), states.map(([shift, frame, resolved]) => [shift, frame, resolved ? "resolved" : "target-not-positively-measured"]), overflow);
+    }
+  });
+});
+
+it("checkProducedDocuments passes on which rules were asked for: one that measured nothing ends with exit 4", async () => {
+  // The drift rule cannot follow a table whose cells span rows; the widow rule measures the paragraph.
+  const rows = Array.from({ length: 60 }, (_, i) => `<tr><td>Row ${i}</td><td>${i}</td></tr>`).join("");
+  await inProject(`<p>${"Prose that fills more than one line of the page. ".repeat(120)}</p><table><tbody><tr><td rowspan="2">Both</td><td>A</td></tr><tr><td>B</td></tr>${rows}</tbody></table>`, async ({ style, check }) => {
+    style("td { padding: 2px }\n");
+    const report = await check(["layout/table-column-drift", "layout/widow"], { failOn: "never", revision: undefined });
+    const { coverage } = report.documents[0]!;
+    assert.ok(coverage["layout/widow"]!.measured > 0, "premise: the other rule measures");
+    assert.ok(coverage["layout/table-column-drift"]!.candidates > 0 && coverage["layout/table-column-drift"]!.measured === 0, "premise: the rule applies and cannot measure");
+    assert.equal(report.exitCode, 4);
+    assert.deepEqual(report.summary.exitReasons!.map((reason) => reason.code), ["coverage/requested-rule-not-measured"]);
+  });
+});
+
 it("a target that was hidden is not repaired, whether break-inside: avoid was kept or removed; a shorter one is", async () => {
   const root = mkdtempSync(join(tmpdir(), "breaklint-hidden-git-"));
   try {
