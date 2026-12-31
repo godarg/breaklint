@@ -61,6 +61,7 @@ import {
   MAX_RESOURCE_BYTES,
   PAGINATION_TIMEOUT_MS,
   sampleParts,
+  type FreezeParts,
 } from "../measure/freeze.ts";
 import {
   PRIMITIVES_CHECK,
@@ -2066,10 +2067,11 @@ const SAMPLE_STEP_PX = 0.011;
 const POSITION_COMPONENTS: ReadonlySet<string> = new Set(["boxes", "svgGeometry", "replaced", "canvas"]);
 
 /**
- * True when every box that moved kept its size and moved by exactly the offset of its page's
+ * True when every box that differs kept its size and moved by exactly the offset of its page's
  * content: the stale coordinates described at `judgePostPdfOofDrift()`, seen on the boxes alone, so
- * it also covers a positioned `<footer>` with a source id and everything inside it. It says how the
- * boxes moved, not why; the caller asks the browser for a new layout as well.
+ * it also covers a positioned `<footer>` with a source id and everything inside it. All boxes of a
+ * page moved by the same distance, and a page without an offset has nothing a box could lose. It says
+ * how the boxes moved, not why; the caller asks the browser for a new layout as well.
  */
 export function movedByPageOffset(beforeBoxes: string, afterBoxes: string, pages: readonly PageOrigin[]): boolean {
   const before = beforeBoxes === "" ? [] : beforeBoxes.split(";");
@@ -2079,18 +2081,40 @@ export function movedByPageOffset(beforeBoxes: string, afterBoxes: string, pages
   let index = 0;
   let moved = 0;
   for (const [pageIndex, page] of pages.entries()) {
+    const allowance = printRoundingSum(heights, pageIndex) + OOF_ROUNDING_ALLOWANCE_PX;
+    let shift: { x: number; y: number } | null = null;
     for (const end = index + page.boxes; index < end; index += 1) {
       if (before[index] === after[index]) continue;
+      if (Math.hypot(page.x, page.y) <= allowance) return false;
       const was = parseBoxEntry(before[index]!);
       const is = parseBoxEntry(after[index]!);
       if (!was || !is || was.tag !== is.tag) return false;
       if (Math.abs(was.width - is.width) > SAMPLE_STEP_PX || Math.abs(was.height - is.height) > SAMPLE_STEP_PX) return false;
-      const allowance = printRoundingSum(heights, pageIndex) + OOF_ROUNDING_ALLOWANCE_PX;
-      if (Math.abs(was.x - is.x - page.x) > 1.5 || Math.abs(was.y - is.y - page.y) > allowance) return false;
+      const x = was.x - is.x;
+      const y = was.y - is.y;
+      if (Math.abs(x - page.x) > 1.5 || Math.abs(y - page.y) > allowance) return false;
+      shift ??= { x, y };
+      if (Math.abs(x - shift.x) > 0.5 || Math.abs(y - shift.y) > 0.5) return false;
       moved += 1;
     }
   }
   return moved > 0;
+}
+
+/**
+ * Whether nothing but stale coordinates tells the state after `page.pdf()` from the one before. Two
+ * proofs, each on its own evidence: the boxes moved by nothing but the offset of their page; and laid
+ * out again, from the same DOM and the same styles, everything stands where it was measured. A style,
+ * a script or a print layout that changed the document would still show. Content in an overflow column
+ * is laid out elsewhere in print, so that is never excused, nor is text or an image that changed.
+ */
+export async function onlyStaleCoordinates(page: PageLike, before: FreezeParts, after: FreezeParts, residue: FragmentainerReport): Promise<boolean> {
+  if (residue.count > 0 || !driftedComponents(before, after).every((component) => POSITION_COMPONENTS.has(component))) return false;
+  const unplaced = (part: string): string => part.replace(/-?[\d.]+(?:,-?[\d.]+){3}/gu, "");
+  if (unplaced(before.replaced) !== unplaced(after.replaced) || unplaced(before.canvas) !== unplaced(after.canvas)) return false;
+  if (!movedByPageOffset(before.boxes, after.boxes, await page.evaluate<PageOrigin[]>(PAGE_ORIGINS_SOURCE))) return false;
+  await page.evaluate<void>(LAYOUT_AGAIN_SOURCE);
+  return driftedComponents(before, await sampleParts(page)).length === 0;
 }
 
 export function integrityStatusSource(capability: string): string {
@@ -3215,17 +3239,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
           changed = false;
         }
       }
-      // Two conditions, each on its own evidence. The boxes moved by nothing but the offset of their
-      // page; and laid out again, from the same DOM and the same styles, everything stands where it was
-      // measured. A style, a script or a print layout that changed the document would still show. With
-      // content in an overflow column the print does lay it out elsewhere, so that is never excused.
-      if (changed && !nonBoxChanged && residueBefore.count === 0 && drifted.every((component) => POSITION_COMPONENTS.has(component))) {
-        const origins = await page.evaluate<PageOrigin[]>(PAGE_ORIGINS_SOURCE);
-        if (movedByPageOffset(beforeParts.boxes, afterParts.boxes, origins)) {
-          await page.evaluate<void>(LAYOUT_AGAIN_SOURCE);
-          changed = driftedComponents(beforeParts, await sampleParts(page)).length > 0;
-        }
-      }
+      if (changed && !nonBoxChanged) changed = !await onlyStaleCoordinates(page, beforeParts, afterParts, residueBefore);
       await verifyAnimationIntervention(page, `${stage}-pdf-after`);
       if (changed) {
         // `render-unstable`, not `checker-crashed`: nothing crashed. The PDF does not reproduce
