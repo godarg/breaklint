@@ -167,7 +167,7 @@ describe("layout/heading-at-page-bottom with an empty fragment after the heading
     assert.match(report.findings[0]!.message, /only an empty fragment of the box that follows/u);
     const row = report.evaluations.find((entry) => entry.ruleId === HEADING && entry.targetRef.nodeKey === "h1")!;
     assert.deepEqual(row.measurements.map((m) => [m.name, m.value]), [
-      ["following-block-count", 0], ["following-empty-fragment-count", 1],
+      ["following-block-count", 0], ["following-line-count", 0], ["following-empty-fragment-count", 1],
       ["printed-content-before-empty-fragment", 0], ["remaining-line-heights", 6.2],
     ]);
     assert.equal(row.predicate.violated, true);
@@ -201,5 +201,69 @@ describe("layout/heading-at-page-bottom with an empty fragment after the heading
     const snapshot = sample("heading-bottom-trigger-empty-stub");
     for (const block of snapshot.blocks) delete block.paint;
     assert.deepEqual(judge(snapshot, HEADING).findings, []);
+  });
+});
+
+describe("layout/heading-at-page-bottom and what follows the heading", () => {
+  const found = (snapshot: Snapshot) => judge(snapshot, HEADING).findings.map((finding) => finding.target.nodeKey);
+  const measured = (snapshot: Snapshot) => {
+    const row = judge(snapshot, HEADING).evaluations.find((entry) => entry.targetRef.nodeKey === "h1")!;
+    return Object.fromEntries(row.measurements.map((m) => [m.name, m.value]));
+  };
+
+  it("says that only empty elements follow, and counts them", () => {
+    const report = judge(sample("heading-bottom-trigger-empty-anchor"), HEADING);
+    assert.match(report.findings[0]!.message, /with 0\.20 of its own line heights left.* Only empty elements follow it on this page\./u);
+    assert.deepEqual(measured(sample("heading-bottom-trigger-empty-anchor")),
+      { "following-block-count": 0, "following-line-count": 0, "following-empty-block-count": 1, "other-printed-content-below": false, "remaining-line-heights": 0.2 });
+    assert.doesNotMatch(judge(sample("heading-bottom-trigger"), HEADING).findings[0]!.message, /empty elements/u);
+  });
+
+  it("does not take a block that prints something, or may, for an empty one", () => {
+    const anchor = (change: (block: BlockRecord, snapshot: Snapshot) => void) => {
+      const snapshot = sample("heading-bottom-trigger-empty-anchor");
+      change(snapshot.blocks[1]!, snapshot);
+      return found(snapshot);
+    };
+    assert.deepEqual(anchor(() => undefined), ["h1"], "the unchanged anchor is empty");
+    assert.deepEqual(anchor((block) => { block.box.height = 4; block.paint = { decoration: ["background-color"], inkElements: 0 }; }), [], "a coloured bar");
+    assert.deepEqual(anchor((block) => { block.box.height = 4; block.paint = { decoration: [], inkElements: 1 }; }), [], "an image inside it");
+    assert.deepEqual(anchor((block) => { block.box.height = 4; delete block.paint; }), [], "a Snapshot 5 to 7 does not know its paint");
+    assert.deepEqual(anchor((block) => { block.box.height = 4; block.lines = null; block.notMeasuredReason = "env/invalid-measurement"; }), [], "its lines were not measured");
+    // Text of an element without a record: the section around both holds its line.
+    assert.deepEqual(anchor((block, snapshot) => {
+      snapshot.blocks.unshift({ ...structuredClone(block), nodeKey: "section", sid: "s-section", tag: "section", box: { x: 48, y: 400, width: 399, height: 254 }, lines: [7] });
+      snapshot.textLines.push({ blockKey: "section", index: 7, box: { x: 48, y: 650, width: 90, height: 3 }, visible: true, ownText: true, width: 90, wordBoxes: null });
+    }), [], "a line of text without a record");
+  });
+
+  it("counts printed lines, not raised letters, hidden text or text set elsewhere", () => {
+    const one = (change: (line: Snapshot["textLines"][number]) => void) => {
+      const snapshot = sample("heading-bottom-clean-two-lines-overlapping-box");
+      change(snapshot.textLines.at(-1)!);
+      return [measured(snapshot)["following-line-count"], found(snapshot).length];
+    };
+    assert.deepEqual(one(() => undefined), [2, 0]);
+    // The second record of a line is a superscript: 3 px higher and smaller than the text beside it.
+    assert.deepEqual(one((line) => { line.box = { x: 300, y: 599, width: 6, height: 9 }; }), [1, 1], "a superscript is no second line");
+    assert.deepEqual(one((line) => { line.box = { ...line.box, y: 602.4 }; }), [1, 1], "two columns at one height are one line");
+    // Set solid, the letter boxes of two lines overlap a little.
+    assert.deepEqual(one((line) => { line.box = { ...line.box, y: 614 }; }), [2, 0], "lines set close together stay two");
+    assert.deepEqual(one((line) => { line.visible = false; }), [1, 1], "hidden text");
+    assert.deepEqual(one((line) => { line.outOfFlow = true; }), [1, 1], "a positioned note");
+    assert.deepEqual(one((line) => { line.clipped = true; }), [1, 1], "text its author cut away");
+    assert.deepEqual(one((line) => { line.box = { ...line.box, y: 660 }; }), [1, 1], "text below the page's content box");
+  });
+
+  it("does not count the heading's own lines, nor a copy of them in the section around it", () => {
+    const snapshot = sample("heading-bottom-trigger-one-line-overlapping-box");
+    const heading = snapshot.blocks[0]!;
+    heading.box = { ...heading.box, y: 520, height: 100 };
+    snapshot.textLines[0]!.box = { x: 48, y: 539, width: 200, height: 22 };
+    const second = { ...snapshot.textLines[0]!, index: 1, box: { x: 48, y: 579, width: 90, height: 22 } };
+    snapshot.textLines.push(second);
+    snapshot.blocks.unshift({ ...structuredClone(heading), nodeKey: "section", sid: "s-section", tag: "section", box: { x: 48, y: 400, width: 399, height: 254 } });
+    snapshot.textLines.push(...snapshot.textLines.map((line) => ({ ...line, blockKey: "section", ownText: false })));
+    assert.deepEqual([measured(snapshot)["following-line-count"], found(snapshot)], [1, ["h1"]]);
   });
 });

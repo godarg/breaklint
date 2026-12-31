@@ -2,11 +2,41 @@ import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import {
   boxlessDeclined, declined, hasLayoutBox, isEmptyLeadingFragment, isNotRendered, layoutOutOfScope, lineStateOf, makeFinding,
-  notRenderedEvaluation, num, pageByNumber, renderedBox, sourceOf, targetEvaluation,
+  notRenderedEvaluation, num, pageByNumber, paintsNothing, renderedBox, sourceOf, targetEvaluation,
 } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
+import type { Box, TextLine } from "../../core/types.ts";
 
 const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+
+/**
+ * With this many lines of text after it on its page, a heading introduces something there. Two is
+ * the initial value of `orphans`, below which a break would leave too little of the paragraph.
+ */
+const LINES_THAT_START_A_SECTION = 2;
+
+/**
+ * How many printed lines a set of line boxes makes. The snapshot holds one box per record and
+ * height: a section's copy of its paragraph's line, a superscript, the line of a second column.
+ * Boxes that share at least half the height of the lower one stand on one line, as in the
+ * collector; the letter boxes of two lines set solid overlap less.
+ */
+function printedLineCount(boxes: readonly Box[]): number {
+  let count = 0;
+  let top = 0;
+  let bottom = 0;
+  for (const box of [...boxes].sort((a, b) => a.y - b.y)) {
+    const end = box.y + box.height;
+    if (count > 0 && Math.min(bottom, end) - box.y >= 0.5 * Math.min(box.height, bottom - top)) {
+      bottom = Math.max(bottom, end);
+      continue;
+    }
+    count += 1;
+    top = box.y;
+    bottom = end;
+  }
+  return count;
+}
 
 /**
  * layout/heading-at-page-bottom — a heading sits at the foot of a page and its section starts
@@ -54,6 +84,15 @@ export const headingAtPageBottom = defineRule(
       const list = byPage.get(b.page) ?? [];
       list.push(b);
       byPage.set(b.page, list);
+    }
+    const pageOfKey = new Map([...byPage].flatMap(([page, blocks]) => blocks.map((b) => [b.nodeKey, page] as const)));
+    const linesByPage = new Map<number, TextLine[]>();
+    for (const line of snapshot.textLines) {
+      const page = line.visible ? pageOfKey.get(line.blockKey) : undefined;
+      if (page === undefined) continue;
+      const list = linesByPage.get(page) ?? [];
+      list.push(line);
+      linesByPage.set(page, list);
     }
 
     for (const block of snapshot.blocks) {
@@ -124,7 +163,9 @@ export const headingAtPageBottom = defineRule(
       // over, so the heading is stranded however much room is left below it. Without
       // `BlockRecord.paint` (Snapshot 5–7) a fragment's content is unknown and it counts, as before.
       const stubs = following.filter((b) => isEmptyLeadingFragment(snapshot, b));
-      const below = following.filter((b) => !stubs.includes(b));
+      // Nor is a block that prints nothing at all: an empty anchor, a hidden element.
+      const empty = following.filter((b) => !stubs.includes(b) && paintsNothing(snapshot, b));
+      const below = following.filter((b) => !stubs.includes(b) && !empty.includes(b));
       const pageBottom = page.contentBox.y + page.contentBox.height;
       const remaining = pageBottom - (box.y + box.height);
       const lineHeight = block.lineHeight > 0 ? block.lineHeight : block.effectiveStyle.fontSize * 1.2;
@@ -136,24 +177,43 @@ export const headingAtPageBottom = defineRule(
       // whose lowest band must end within the heading's own box.
       const headingBottom = box.y + box.height;
       const stubTop = Math.min(...stubs.map((b) => renderedBox(snapshot, b)?.y ?? pageBottom));
-      const onPageKeys = new Set(onPage.map((b) => b.nodeKey));
-      const lineBetween = snapshot.textLines.some((line) => line.visible && onPageKeys.has(line.blockKey)
-        && line.box.y >= headingBottom - 0.5 && line.box.y < stubTop - 0.5);
+      const pageLines = linesByPage.get(block.page) ?? [];
+      const linesBelow = pageLines.filter((line) => line.box.y >= headingBottom - 0.5);
+      const lineBetween = linesBelow.some((line) => line.box.y < stubTop - 0.5);
       const inkBottom = page.contentBox.y + page.fill.vertical * page.contentBox.height;
       // fill.vertical is rounded to 1/100 of the content height.
       const inkBelow = page.fill.vertical > 0 && inkBottom > headingBottom + 0.005 * page.contentBox.height + 0.5;
       const strandedByStub = below.length === 0 && stubs.length > 0 && !lineBetween && !inkBelow;
-      const violated = below.length === 0 && (strandedByStub || remainingInLines < minLineHeights);
+      // Beside an empty block, content without a record of its own may be what follows.
+      const contentBelow = empty.length > 0 && (inkBelow || linesBelow.some((line) => line.blockKey !== block.nodeKey));
+      // The heading's box can reach below its letters (a tall line-height), and a paragraph pulled up
+      // into it is no following block. So the lines after the heading's last own line are counted:
+      // printed in the flow, on this page.
+      const ownLines = pageLines.filter((line) => line.blockKey === block.nodeKey);
+      const lettersBottom = ownLines.length > 0 ? Math.max(...ownLines.map((line) => line.box.y + line.box.height)) : headingBottom;
+      const lineCount = printedLineCount(pageLines.filter((line) => line.blockKey !== block.nodeKey
+        && line.outOfFlow !== true && line.clipped !== true
+        && line.box.y >= lettersBottom - 0.5 && line.box.y < pageBottom).map((line) => line.box));
+      const violated = below.length === 0 && lineCount < LINES_THAT_START_A_SECTION && !contentBelow
+        && (strandedByStub || remainingInLines < minLineHeights);
       const followingEmpty = { name: "following-empty-fragment-count", value: stubs.length, unit: "blocks", operator: ">", threshold: 0 } as const;
+      const followingContent = [
+        { name: "following-block-count", value: below.length, unit: "blocks", operator: "=", threshold: 0 },
+        { name: "following-line-count", value: lineCount, unit: "lines", operator: "<", threshold: LINES_THAT_START_A_SECTION },
+        ...(empty.length === 0 ? [] : [
+          { name: "following-empty-block-count", value: empty.length, unit: "blocks", operator: null, threshold: null },
+          { name: "other-printed-content-below", value: contentBelow, unit: null, operator: "=", threshold: false },
+        ] as const),
+      ] as const;
       const measurements = strandedByStub
         ? [
-          { name: "following-block-count", value: below.length, unit: "blocks", operator: "=", threshold: 0 },
+          ...followingContent,
           followingEmpty,
           { name: "printed-content-before-empty-fragment", value: 0, unit: "items", operator: "=", threshold: 0 },
           { name: "remaining-line-heights", value: remainingInLines, unit: "line heights", operator: null, threshold: null },
         ] as const
         : [
-          { name: "following-block-count", value: below.length, unit: "blocks", operator: "=", threshold: 0 },
+          ...followingContent,
           { name: "remaining-line-heights", value: remainingInLines, unit: "line heights", operator: "<", threshold: minLineHeights },
         ] as const;
       if (below.length > 0) {
@@ -170,7 +230,8 @@ export const headingAtPageBottom = defineRule(
           `of its own line heights) does not count. Keep that box together, or let its first lines stay ` +
           `with it (layout/empty-box-fragment). `
         : `This heading ends page ${block.page} with ${remainingInLines.toFixed(2)} of its own ` +
-          `line heights left; the threshold is ${minLineHeights}. Heuristic: the threshold is a ` +
+          `line heights left; the threshold is ${minLineHeights}. ` +
+          (empty.length > 0 ? "Only empty elements follow it on this page. " : "") + `Heuristic: the threshold is a ` +
           `chosen default, not a calibrated one. `;
       findings.push(
         makeFinding({

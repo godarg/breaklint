@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { pageKey } from "../../core/fingerprint.ts";
 import type { BlockRecord, Box, PageRecord, Snapshot, TextLine } from "../../core/types.ts";
-import { declined, makeFinding, num, renderedBox, targetEvaluation } from "../shared.ts";
+import { declined, makeFinding, num, paintsNothing, renderedBox, targetEvaluation } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
 
 /** Box-coordinate slack for rounded geometry, in CSS px. A tolerance, not a threshold. */
@@ -16,27 +16,6 @@ const EDGE_TOLERANCE_PX = 1;
  * (`pagePlacement`). Each carries its index in the element's printed chain.
  */
 type FlowBlock = { block: BlockRecord; box: Box; fragmentIndex: number };
-const VISIBLE_LINE_KEYS = new WeakMap<object, Set<string>>();
-/**
- * Whether a record paints nothing: no visible line and no ink (an ink element or a decoration of
- * its own box), whatever its height. Such a fragment does not OPEN a page by being renumbered
- * first in its element's printed chain: Paged.js left a figure's copy beside page 18, a 0 px
- * fragment of it on page 19 and the figure on page 20, and page 19 — blank — is a continuation
- * page (measured on a fuzzed document, 2026-12-21; 0.11.1 reported it). A fragment of 1 px — a
- * padding or border edge left at the split, nothing painted in it — is as empty (sixth audit
- * round). Without paint facts (`paint`, absent on Snapshot 5–7) or without measured lines
- * (`lines: null`, as `fragmentContent` reads it: unmeasured lines are no evidence of emptiness,
- * re-audit seven) only a fragment of no height is known to paint nothing.
- */
-function paintsNothing(snapshot: Snapshot, block: BlockRecord): boolean {
-  let visible = VISIBLE_LINE_KEYS.get(snapshot.textLines);
-  if (visible === undefined) {
-    visible = new Set(snapshot.textLines.filter((line) => line.visible).map((line) => line.blockKey));
-    VISIBLE_LINE_KEYS.set(snapshot.textLines, visible);
-  }
-  const ink = block.paint !== undefined && (block.paint.inkElements > 0 || block.paint.decoration.length > 0);
-  return !visible.has(block.nodeKey) && !ink && ((block.paint !== undefined && block.lines !== null) || block.box.height === 0);
-}
 
 function flowBlocks(snapshot: Snapshot, page: PageRecord): FlowBlock[] {
   const top = page.contentBox.y;

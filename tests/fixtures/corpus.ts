@@ -554,6 +554,57 @@ export function loadCorpus(): CorpusEntry[] {
         });
       })(),
     },
+    {
+      name: "heading-bottom-trigger-empty-anchor",
+      kind: "trigger",
+      about: "layout/heading-at-page-bottom",
+      complication:
+        "The stranded heading with an empty anchor under it: a block of its own that prints nothing. " +
+        "Counted as what follows the heading, it silenced the rule.",
+      snapshot: snapshot({
+        blocks: [
+          block("h1", { tag: "h2", box: box(48, 630, 399, 20), lineHeight: 20, paint: NO_PAINT }),
+          block("a1", { tag: "div", box: box(48, 650, 399, 0), lines: [], paint: NO_PAINT }),
+        ],
+        textLines: [{ ...line("h1", 0), box: box(48, 632, 200, 16) }],
+      }),
+    },
+    {
+      name: "heading-bottom-clean-image-beside-empty-anchor",
+      kind: "clean",
+      about: "layout/heading-at-page-bottom",
+      complication:
+        "An empty anchor and then a bare <img>, which has no record of its own. The heading has 1.7 of " +
+        "its line heights left, and the page's ink reaches 640 px (fill.vertical 0.977): the image follows it.",
+      snapshot: snapshot({
+        pages: [page(1, { fill: { vertical: 0.977, topGap: 0.02, net: 0.7, area: 1 } })],
+        blocks: [
+          block("h1", { tag: "h2", box: box(48, 600, 399, 20), lineHeight: 20, paint: NO_PAINT }),
+          block("a1", { tag: "div", box: box(48, 620, 399, 0), lines: [], paint: NO_PAINT }),
+        ],
+        textLines: [{ ...line("h1", 0), box: box(48, 602, 200, 16) }],
+      }),
+    },
+    ...[2, 1].map((count): CorpusEntry => ({
+      name: count === 2 ? "heading-bottom-clean-two-lines-overlapping-box" : "heading-bottom-trigger-one-line-overlapping-box",
+      kind: count === 2 ? "clean" : "trigger",
+      about: "layout/heading-at-page-bottom",
+      complication: count === 2
+        ? "A heading whose line box is three times its letters, and a paragraph pulled up into it: the " +
+          "paragraph's box starts above the heading's lower edge, so no block follows by box geometry. Two of " +
+          "its lines print below the heading's letters."
+        : "The same heading with one line of the paragraph on the page. One line is no start of a section.",
+      snapshot: snapshot({
+        blocks: [
+          block("h1", { tag: "h2", box: box(48, 560, 399, 60), lineHeight: 60 }),
+          block("p1", { box: box(48, 600, 399, count * 20), lineHeight: 20, lines: Array.from({ length: count }, (_, i) => i) }),
+        ],
+        textLines: [
+          { ...line("h1", 0), box: box(48, 579, 200, 22) },
+          ...Array.from({ length: count }, (_, i) => ({ ...line("p1", i), box: box(48, 602 + i * 20, 399, 16) })),
+        ],
+      }),
+    })),
 
     // --------------------------------------------------------- layout/empty-box-fragment
     {

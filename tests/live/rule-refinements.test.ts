@@ -1,0 +1,98 @@
+/**
+ * Documents on which a rule used to say the wrong thing, checked as a user checks them: through the
+ * command line, by exit code and by the findings in the JSON report.
+ *
+ * Each fixture in tests/fixtures/ holds the case and its control side by side, and its header says
+ * what makes it hard. A finding is matched to its case by the `id` on the source line it names, never
+ * by its position in the report. Prerequisites FAIL rather than skip, as everywhere in the live suite.
+ */
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { resolveBrowser, resolvePackageRoot } from "../../src/acquire/browser.ts";
+import type { Report } from "../../src/core/types.ts";
+
+const REPO = fileURLToPath(new URL("../..", import.meta.url));
+const CLI = join(REPO, "src/cli/index.ts");
+const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
+const missing = [
+  resolveBrowser().path ? null : "a browser",
+  resolvePackageRoot("pagedjs", REPO) ? null : "pagedjs",
+  resolvePackageRoot("pdfjs-dist", REPO) ? null : "pdfjs-dist",
+  resolvePackageRoot("puppeteer-core", REPO) ? null : "puppeteer-core",
+].filter((value): value is string => value !== null);
+
+const fixture = (name: string): string => readFileSync(join(REPO, "tests/fixtures", name), "utf8");
+
+describe("refined rules on rendered documents, live", { skip: optional && missing.length > 0 && `missing: ${missing.join(", ")}` }, () => {
+  let root = "";
+
+  before(() => {
+    if (missing.length > 0) assert.fail(`this suite cannot run without: ${missing.join(", ")}`);
+    root = mkdtempSync(join(tmpdir(), "breaklint-refined-"));
+    symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"));
+  });
+
+  after(() => {
+    if (root) rmSync(root, { recursive: true, force: true });
+  });
+
+  /** Runs one rule over a document, warnings included in the gate; `found` names the ids of the reported lines. */
+  function check(ruleId: string, html: string): { code: number | null; document: Report["documents"][number]; found: (string | null)[] } {
+    writeFileSync(join(root, "doc.html"), html);
+    const run = spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--no-evidence-binding", "--only", ruleId,
+      "--fail-on", "warn", "--format", "json", "doc.html"], { cwd: root, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
+    assert.ok(run.status === 0 || run.status === 1, `the run ended ${run.status}, not a measured 0 or 1:\n${run.stdout.slice(0, 2000)}${run.stderr}`);
+    const document = (JSON.parse(run.stdout) as Report).documents[0]!;
+    const lines = html.split("\n");
+    return { code: run.status, document,
+      found: document.findings.map((finding) => /<(?:h2|p)[^>]* id="([^"]+)"/u.exec(lines[(finding.source?.line ?? 0) - 1] ?? "")?.[1] ?? null) };
+  }
+
+  it("a block that asks only not to be split between columns may split between pages", () => {
+    const rule = "layout/unbreakable-block-too-tall";
+    const html = fixture("avoid-column.html");
+    const columns = check(rule, html);
+    assert.deepEqual([columns.code, columns.document.findings.length], [0, 0]);
+    assert.ok(columns.document.evaluations.some((row) => row.reason === "rule/non-initial-fragment"), "premise: the block is split over pages");
+    // The same block with a promise about pages is still the error it was.
+    const pages = check(rule, html.replace('style="break-inside: avoid-column"', 'style="break-inside: avoid-page"'));
+    assert.deepEqual([pages.code, pages.document.findings.map((finding) => finding.severity)], [1, ["error"]]);
+  });
+
+  it("paths on a Windows drive or network share are local, a path from the root of a site is not", () => {
+    const { code, document } = check("artifact/local-uri", fixture("windows-paths.html"));
+    assert.equal(code, 1);
+    assert.deepEqual(document.findings.map((finding) => /href="([^"]+)"/u.exec(finding.message)?.[1]),
+      ["C:\\build\\out\\drive.pdf", "d:/build/out/drive.pdf", "\\\\fileserver\\share\\network.pdf", "file:///build/out/file.pdf"]);
+  });
+
+  it("word gaps are measured in right-to-left text, and not across words where the direction changes", () => {
+    const { code, found } = check("type/excessive-word-spacing", fixture("rtl-word-gaps.html"));
+    assert.deepEqual([code, found], [1, ["rtl-wide", "ltr-wide"]]);
+  });
+
+  it("an empty anchor or a hidden element after a heading is no content, an image is", () => {
+    const { code, found, document } = check("layout/heading-at-page-bottom", fixture("heading-empty-anchor.html"));
+    assert.deepEqual([code, found], [1, ["anchor", "hidden", "control"]]);
+    const measured = document.evaluations.filter((row) => row.status === "measured");
+    assert.equal(measured.length, 4);
+    const room = measured.map((row) => row.measurements.find((m) => m.name === "remaining-line-heights")!.value as number);
+    assert.ok(room.every((value) => value < 2), `premise: every heading has less than two lines of room: ${room.join(", ")}`);
+  });
+
+  it("two lines of text after a heading are enough, one is not, whatever the heading's box covers", () => {
+    const { code, found, document } = check("layout/heading-at-page-bottom", fixture("heading-overlapping-box.html"));
+    assert.deepEqual([code, found], [1, ["one-line"]]);
+    const values = (name: string) => document.evaluations.filter((row) => row.status === "measured")
+      .map((row) => row.measurements.find((m) => m.name === name)!.value);
+    assert.deepEqual(values("following-block-count"), [0, 0], "premise: by its box, no block follows either heading");
+    assert.deepEqual(values("following-line-count"), [2, 1]);
+  });
+});
