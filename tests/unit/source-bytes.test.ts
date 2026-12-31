@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -29,6 +30,38 @@ describe("bounded source byte capture", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
       rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("two dots are refused as a path component, not as the start of a name", () => {
+    const root = mkdtempSync(join(tmpdir(), "breaklint-bounded-source-"));
+    try {
+      mkdirSync(join(root, "part.."));
+      for (const name of ["..chapter.html", "part../one.html"]) {
+        writeFileSync(join(root, name), name);
+        assert.equal(captureBoundedSourceFile(root, name, 1024).toString(), name);
+      }
+      for (const name of ["..", "../part../one.html", "part../../../one.html"]) assert.throws(() => captureBoundedSourceFile(root, name, 1024), /unsafe .*relative path/u);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("a file that gives fewer or more bytes than the size it reports is refused", () => {
+    const root = mkdtempSync(join(tmpdir(), "breaklint-bounded-source-"));
+    const real = fs.readSync;
+    const reading = (read: typeof fs.readSync): void => { fs.readSync = read; syncBuiltinESMExports(); };
+    try {
+      writeFileSync(join(root, "document.html"), "<p>whole</p>");
+      // Its end comes after four bytes.
+      reading(((fd: number, buffer: Buffer, offset: number, length: number, position: number) => position >= 4 ? 0 : real(fd, buffer, offset, Math.min(length, 4 - position), position)) as typeof fs.readSync);
+      assert.throws(() => captureBoundedSourceFile(root, "document.html", 1024), /changed while captured/u);
+      // One byte beyond the reported size, as every file under /proc has.
+      reading(((_fd: number, buffer: Buffer, offset: number, length: number) => { buffer.fill(0x61, offset, offset + length); return length; }) as typeof fs.readSync);
+      assert.throws(() => captureBoundedSourceFile(root, "document.html", 1024), /changed while captured/u);
+      reading(real);
+      assert.equal(captureBoundedSourceFile(root, "document.html", 1024).toString(), "<p>whole</p>");
+    } finally {
+      reading(real);
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });
@@ -123,6 +156,18 @@ describe("source coordinates", () => {
     for (let n = 1; n <= lookups; n++) {
       const offset = Math.floor((text.length * n) / lookups);
       assert.equal(coordinateAtUtf8Byte(text, utf16OffsetToUtf8Byte(text, offset)).column, offset + 1);
+      assert.ok(performance.now() - started < 1_500, `1.5 s were over after ${n} of ${lookups} lookups`);
+    }
+  });
+
+  // On its own, because copying the text before the offset is fast enough to hide in the test above.
+  it("UTF-16 lookups do not copy the text before them", () => {
+    const text = "ä€".repeat(524_288); // 1 Mi units, five bytes for every two
+    const lookups = 20_000;
+    const started = performance.now();
+    for (let n = 1; n <= lookups; n++) {
+      const pairs = Math.floor((524_288 * n) / lookups);
+      assert.equal(utf16OffsetToUtf8Byte(text, pairs * 2), pairs * 5);
       assert.ok(performance.now() - started < 1_500, `1.5 s were over after ${n} of ${lookups} lookups`);
     }
   });

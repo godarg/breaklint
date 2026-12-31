@@ -53,7 +53,8 @@ export function captureBoundedSourceFile(root: string, relativePath: string, max
   for (const part of relativePath.split("/")) {
     current = resolve(current, part);
     const rel = relative(rootReal, current);
-    if (rel === "" || rel.startsWith("..") || rel.includes(`..${sep}`)) throw new Error(`${label} path escapes root`);
+    // Whole components: `..chapter.html` is an ordinary name.
+    if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`)) throw new Error(`${label} path escapes root`);
     const stat = stableStat(current);
     components.push({ path: current, stat });
   }
@@ -74,6 +75,8 @@ export function captureBoundedSourceFile(root: string, relativePath: string, max
       offset += count;
     }
     if (offset > maxBytes) throw new Error(`${label} exceeds byte limit while captured: ${relativePath}`);
+    // Also a file that never had the size it reports, as under /proc.
+    if (offset !== Number(beforeFd.size)) throw new Error(`${label} changed while captured: ${relativePath}`);
     const afterFd = fstatSync(fd, { bigint: true });
     const afterLeaf = stableStat(leaf.path);
     const rootAfter = stableStat(rootPath);
