@@ -30,7 +30,7 @@ import { runDocument } from "../../src/core/engine.ts";
 import type { BlockRecord, Snapshot, TargetEvaluation, TextLine } from "../../src/core/types.ts";
 import { halfEmptyPage } from "../../src/rules/layout/half-empty-page.ts";
 import { orphanedContinuationPage } from "../../src/rules/layout/orphaned-continuation-page.ts";
-import { loadCorpus } from "../fixtures/corpus.ts";
+import { listingItsLines, loadCorpus } from "../fixtures/corpus.ts";
 
 const corpusSnapshot = (name: string): Snapshot => {
   const entry = loadCorpus().find((item) => item.name === name);
@@ -40,7 +40,7 @@ const corpusSnapshot = (name: string): Snapshot => {
 
 function run(snapshot: Snapshot, rule = orphanedContinuationPage) {
   return runDocument(
-    { path: "fill.html", snapshot, infrastructure: [] },
+    { path: "fill.html", snapshot: listingItsLines(snapshot), infrastructure: [] },
     { failOn: "never", activeRules: [rule], optionsByRule: {}, coverageFloors: {} },
   ).report;
 }

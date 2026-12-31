@@ -598,13 +598,11 @@ describe("a record with no layout box is never measured, and never anchors a pag
       const target = name === "too-tall-trigger"
         ? snapshot.blocks.find((block) => /avoid/u.test(block.effectiveStyle.breakInside))!
         : snapshot.blocks.find((block) => /^h[1-6]$/u.test(block.tag))!;
-      assert.ok((target.lines ?? []).length > 0 && target.display === "block", "premise: a block-level target with recorded lines");
+      assert.ok(target.lines !== null && target.display === "block", "premise: a block-level target whose lines were measured");
       // The printed lines, where the box was: what the browser records for `overflow: visible`.
-      // (The corpus snapshot references the lines without carrying their geometry.)
-      if (!snapshot.textLines.some((line) => line.blockKey === target.nodeKey)) {
-        snapshot.textLines = [...snapshot.textLines, ...(target.lines ?? []).map((index) => ({
-          blockKey: target.nodeKey, index, box: { ...target.box }, visible: true, ownText: true, width: target.box.width, wordBoxes: null,
-        }))];
+      if (target.lines.length === 0) {
+        target.lines = [0];
+        snapshot.textLines = [...snapshot.textLines, { blockKey: target.nodeKey, index: 0, box: { ...target.box }, visible: true, ownText: true, width: target.box.width, wordBoxes: null }];
       }
       target.box = { ...target.box, width: 0, height: 0 };
       const zero = runDocument({ path: "d.html", snapshot, infrastructure: [] }, engine).report;

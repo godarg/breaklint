@@ -121,6 +121,14 @@ function run(blockKey: string, text: string, over: Partial<TextRun> = {}): TextR
   return { blockKey, text, nodeType: "text", ancestorTags: ["p", "body"], lang: "de", excluded: false, ...over };
 }
 
+/** Every block names the lines recorded for it, as the collector writes them; one without line boxes (`null`) stays so. */
+export function listingItsLines(snapshot: Snapshot): Snapshot {
+  return { ...snapshot, blocks: snapshot.blocks.map((item) => {
+    const lines = snapshot.textLines.filter((entry) => entry.blockKey === item.nodeKey).map((entry) => entry.index);
+    return item.lines === null || JSON.stringify(item.lines) === JSON.stringify(lines) ? item : { ...item, lines };
+  }) };
+}
+
 function snapshot(parts: {
   pages?: PageRecord[];
   blocks?: BlockRecord[];
@@ -131,7 +139,7 @@ function snapshot(parts: {
   figureIndex?: Snapshot["figureIndex"];
   tableIndex?: Snapshot["tableIndex"];
 }): Snapshot {
-  return {
+  return listingItsLines({
     schemaVersion: SNAPSHOT_SCHEMA_VERSION,
     meta: {
       renderer: null,
@@ -167,7 +175,7 @@ function snapshot(parts: {
     uriRefs: parts.uriRefs ?? [],
     resources: [],
     notMeasured: [],
-  };
+  });
 }
 
 function svgWith(texts: SvgRecord["texts"], over: Partial<SvgRecord> = {}): SvgRecord {

@@ -643,9 +643,14 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
   if (files !== undefined && (!Array.isArray(files) || !files.every(record))) missing.add("Snapshot.source.files");
   const pageNumbers = new Set<unknown>(snapshot.pages.map((page) => page.pageNumber));
   if (pageNumbers.size !== snapshot.pages.length || ![...pageNumbers].every((n) => Number.isSafeInteger(n) && Number(n) >= 1)) missing.add("PageRecord.pageNumber");
+  // A block names its lines by index. One that lost them was measured, and showed nothing to find.
+  const lineKeys = new Set(snapshot.textLines.map((line) => JSON.stringify([line.blockKey, line.index])));
   for (const block of snapshot.blocks ?? []) {
     const b = block as unknown as Record<string, unknown>;
     if (!pageNumbers.has(b.page)) missing.add("BlockRecord.page");
+    if (b.lines !== null && (!Array.isArray(b.lines) || !b.lines.every((index) => lineKeys.has(JSON.stringify([b.nodeKey, index]))))) missing.add("BlockRecord.lines");
+    // A side that is missing compares as "not too large", and the target counts as measured.
+    if (!box(b.box)) missing.add("BlockRecord.box");
     if (typeof b.display !== "string" || b.display === "") missing.add("BlockRecord.display");
     if (!Number.isSafeInteger(b.marginCopies) || Number(b.marginCopies) < 0) missing.add("BlockRecord.marginCopies");
     if (typeof b.float !== "string" || b.float === "") missing.add("BlockRecord.float");
@@ -671,6 +676,7 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
   for (const line of snapshot.textLines ?? []) {
     const l = line as unknown as Record<string, unknown>;
     if (!blockKeys.has(l.blockKey)) missing.add("TextLine.blockKey");
+    if (!box(l.box)) missing.add("TextLine.box");
     if (typeof l.ownText !== "boolean") missing.add("TextLine.ownText");
     // Optional (Snapshot 8): absent is in flow; present, a boolean.
     if (l.outOfFlow !== undefined && typeof l.outOfFlow !== "boolean") missing.add("TextLine.outOfFlow");
@@ -680,12 +686,16 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
     const v = svg as unknown as Record<string, unknown>;
     if (!pageNumbers.has(v.page)) missing.add("SvgRecord.page");
     if (!Array.isArray(v.texts) || !v.texts.every(record)) missing.add("SvgRecord.texts");
+    // Every text of a measurable SVG is listed or counted as one that could not be measured.
+    else if (svg.measurable && svg.textTargetCount > svg.texts.length + svg.unreadableTargets + svg.unsupportedTargets + svg.notRenderedTargets) missing.add("SvgRecord.texts");
+    if (!box(v.viewportScreen)) missing.add("SvgRecord.viewportScreen");
     // Optional (Snapshot 8): absent is none; present, a boolean.
     if (v.outOfFlowAncestor !== undefined && typeof v.outOfFlowAncestor !== "boolean") missing.add("SvgRecord.outOfFlowAncestor");
     if (v.clipped !== undefined && typeof v.clipped !== "boolean") missing.add("SvgRecord.clipped");
     // Optional (Snapshot 9): absent is unknown; null says that nothing clips the SVG.
     if (v.clipScreen !== undefined && v.clipScreen !== null && !box(v.clipScreen)) missing.add("SvgRecord.clipScreen");
     for (const text of Array.isArray(v.texts) ? v.texts : []) {
+      if (record(text) && !box(text.boxScreen)) missing.add("SvgTextTarget.boxScreen");
       if (record(text) && text.inkScreen !== undefined && !box(text.inkScreen)) missing.add("SvgTextTarget.inkScreen");
       if (record(text) && text.clipped !== undefined && typeof text.clipped !== "boolean") missing.add("SvgTextTarget.clipped");
     }

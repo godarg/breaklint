@@ -26,7 +26,7 @@ import { RULES_BY_ID } from "../../src/rules/index.ts";
 import { judgePrint, judgeTableFragment, pagePlacement, printedFigureBodyFragments, printedTableFragments, settlePlacement } from "../../src/rules/placement.ts";
 import { declined, targetEvaluation } from "../../src/rules/shared.ts";
 import { defineRule } from "../../src/core/rule.ts";
-import { loadCorpus } from "../fixtures/corpus.ts";
+import { listingItsLines, loadCorpus } from "../fixtures/corpus.ts";
 
 const PAGE_W = 793.69;
 const PAGE_H = 1122.52;
@@ -98,7 +98,7 @@ function chart(nodeKey: string, pageNumber: number, x: number, sid: string): Svg
 }
 
 function snapshot(pages: PageRecord[], blocks: BlockRecord[], textLines: TextLine[] = blocks.filter((b) => b.tag === "td").map(line), svg: SvgRecord[] = []): Snapshot {
-  return {
+  return listingItsLines({
     schemaVersion: SNAPSHOT_SCHEMA_VERSION,
     meta: {
       renderer: null, browserVersion: "", layoutSource: { engine: "pagedjs", version: "0.4.3" }, platform: "", locale: "en-US", inputIdentity: null,
@@ -113,7 +113,7 @@ function snapshot(pages: PageRecord[], blocks: BlockRecord[], textLines: TextLin
       },
     },
     pages, blocks, textLines, textRuns: [], svg, uriRefs: [], resources: [], notMeasured: [],
-  };
+  });
 }
 
 const AVOID = { breakInside: "avoid" } as const;
@@ -2270,8 +2270,9 @@ describe("re-audit six (2026-12-21)", () => {
   });
 
   it("G6: reports a placement that fails as one checker-crashed event and runs no rule unsettled", () => {
-    const broken = { ...paragraph(), box: null as unknown as Box };
-    const report = run(snapshot([page(1, { isLast: true })], [broken], []));
+    // A snapshot that lacks a part is refused before; here the placement itself fails.
+    const broken = Object.defineProperty(page(1, { isLast: true }), "pageBox", { get() { throw new Error("no page box"); } });
+    const report = run(snapshot([broken], [paragraph()], []));
     assert.equal(report.verdict, "infrastructure");
     assert.deepEqual(report.infrastructure.filter((event) => event.kind === "checker-crashed").map((event) => event.measured), [{ stage: "placement" }]);
   });

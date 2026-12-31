@@ -125,7 +125,7 @@ describe("Paket 1: tables with simple regular colspan rows", () => {
     const block = snapshot.blocks[0]!;
     snapshot.blocks = [1, 2].map(n => ({
       ...block, tag: "table", sid: "s-table", nodeKey: `t${n}`, page: n,
-      authorId: "grid", blockSignature: "Group Name Value Section Alpha 1", fragmentIndex: n - 1, fragmentCount: 2,
+      lines: [], authorId: "grid", blockSignature: "Group Name Value Section Alpha 1", fragmentIndex: n - 1, fragmentCount: 2,
     }));
     // The lines and text of the block these two replace.
     snapshot.textLines = []; snapshot.textRuns = [];

@@ -14,7 +14,7 @@ function sample(repeated = false, drift = 0) {
   snapshot.pages = [{ ...page, pageNumber: 1, isLast: false }, { ...page, nodeKey: "p2", pageNumber: 2, isLast: true }];
   const block = snapshot.blocks[0]!;
   snapshot.blocks = [1, 2].map(n => ({ ...block, tag: "table", sid: "s-table", nodeKey: `t${n}`, page: n,
-    authorId: "ledger", blockSignature: "Name Value Alpha 1 Beta 2", fragmentIndex: n - 1, fragmentCount: 2 }));
+    lines: [], authorId: "ledger", blockSignature: "Name Value Alpha 1 Beta 2", fragmentIndex: n - 1, fragmentCount: 2 }));
   // The lines and text of the block these two replace.
   snapshot.textLines = []; snapshot.textRuns = [];
   const cells = (sid: string, words: string[], shift = 0) => words.map((text, i) => ({ sid: `${sid}-${i}`, tag: sid === "head" ? "th" : "td", text,
@@ -89,7 +89,7 @@ function grouped(opts: { headerOnlyLead?: boolean; innerShift?: number; outerShi
   snapshot.pages = [{ ...page, pageNumber: 1, isLast: false }, { ...page, nodeKey: "p2", pageNumber: 2, isLast: true }];
   const block = snapshot.blocks[0]!;
   snapshot.blocks = [1, 2].map(n => ({ ...block, tag: "table", sid: "s-grp", nodeKey: `g${n}`, page: n,
-    authorId: "grouped", blockSignature: "Q1 Q2 a b c d", fragmentIndex: n - 1, fragmentCount: 2 }));
+    lines: [], authorId: "grouped", blockSignature: "Q1 Q2 a b c d", fragmentIndex: n - 1, fragmentCount: 2 }));
   snapshot.textLines = []; snapshot.textRuns = [];
   const head = { sid: "head", cells: ["Q1", "Q2"].map((text, i) => ({ sid: `head-${i}`, tag: "th", text,
     box: { x: 48 + i * 180, y: 48, width: 180, height: 24 }, visible: true, colSpan: 2, rowSpan: 1 })) };
