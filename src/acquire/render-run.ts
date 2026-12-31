@@ -91,6 +91,7 @@ import { openRasterizer, type OpenRasterizerResult } from "../render/rasterizer.
 import { collisionDetail, detectCollision, type CollisionSource } from "../source/collision.ts";
 import { figureBodyIdentity, figureIndexTreeFingerprint } from "../source/figure-index.ts";
 import { injectSourceIds } from "../source/inject.ts";
+import { physicalPath } from "../api/output-path.ts";
 import { captureBoundedSourceFile, decodeUtf8Strict, StrictUtf8Error } from "../source/bytes.ts";
 import { closeRendererOwnedResourcesBounded } from "./renderer-cleanup.ts";
 
@@ -2417,7 +2418,7 @@ async function openContentPage(
 /**
  * The file an input path names. Resolved once, by the operating system: `path.resolve()` turns
  * `link/../x.html` into `./x.html`, while the system follows `link` first. The file name itself is
- * not resolved, so an input that is a symlink is still refused.
+ * not resolved, so an input that is a symlink is still refused; a folder above it may be one.
  */
 function inputFile(path: string): string {
   return join(realpathSync.native(dirname(path)), basename(path));
@@ -2893,7 +2894,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       return { path, snapshot: null, infrastructure, acquisition };
     }
     mkdirSync(context.options.outDir, { recursive: true });
-    const documentKey = documentArtifactKey(path, ordinal, context.runId);
+    const documentKey = documentArtifactKey(file, ordinal, context.runId);
     const reconciledPdf = async (stage: "baseline" | "marked"): Promise<Uint8Array> => {
       await verifyAnimationIntervention(page, `${stage}-pdf-before`);
       const beforeParts = await sampleParts(page);
@@ -3122,7 +3123,9 @@ export async function renderDocuments(
     layoutSource,
     pagedjsSource,
     rasterizer: rasterizerResult.rasterizer,
-    options,
+    // Resolved once: `mkdir` follows `link/../proof` as the system does, `join()` for the files in
+    // it shortens the path first. Where this path cannot exist, creating it says so.
+    options: { ...options, outDir: physicalPath(options.outDir) },
     blocked,
     contentPages,
     injectSourceIds: dependencies.injectSourceIds ?? injectSourceIds,
