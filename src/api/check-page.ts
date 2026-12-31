@@ -139,6 +139,7 @@ export interface SampleInput { maxTargets: number; allowed: string[]; overlays: 
 export async function samplePage(page: StructuralPage, input: SampleInput): Promise<RawSample> {
   const sampled: BrowserRawSample = await page.evaluate(async (options) => {
     type Box = { x: number; y: number; width: number; height: number };
+    type Edges = { left: number; top: number; right: number; bottom: number };
     const sx = window.scrollX;
     const sy = window.scrollY;
     const coordSystem: "css-viewport-pixels" | "css-document-pixels" = options.fullPage ? "css-document-pixels" : "css-viewport-pixels";
@@ -146,7 +147,7 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       Number.isFinite(r.x) && Number.isFinite(r.y) && r.width >= 0 && r.height >= 0
         ? { x: options.fullPage ? r.x + sx : r.x, y: options.fullPage ? r.y + sy : r.y, width: r.width, height: r.height }
         : null;
-    const contained = (outer: DOMRect, inner: DOMRect): "none" | "partial" | "outside" => {
+    const contained = (outer: Edges, inner: Edges): "none" | "partial" | "outside" => {
       const left = Math.max(outer.left, inner.left), top = Math.max(outer.top, inner.top), right = Math.min(outer.right, inner.right), bottom = Math.min(outer.bottom, inner.bottom);
       if (right <= left || bottom <= top) return "outside";
       return left === inner.left && top === inner.top && right === inner.right && bottom === inner.bottom ? "none" : "partial";
@@ -334,7 +335,7 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
     // for a nested <svg>, its x/y/width/height, which are in the user space of its parent element
     // (a transformed <g> included), mapped through that parent's screen CTM. null when the browser
     // cannot provide the mapping.
-    const svgViewport = (svg: SVGSVGElement): { left: number; top: number; right: number; bottom: number } | null => {
+    const svgViewport = (svg: SVGSVGElement): Edges | null => {
       const owner = svg.ownerSVGElement;
       if (!owner) {
         const r = svg.getBoundingClientRect(); const st = getComputedStyle(svg);
@@ -348,6 +349,42 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       const corners = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([cx, cy]) => [ctm.a * cx! + ctm.c * cy! + ctm.e, ctm.b * cx! + ctm.d * cy! + ctm.f]);
       const xs = corners.map((c) => c[0]!), ys = corners.map((c) => c[1]!);
       return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+    };
+
+    // Where an element's own overflow ends its content, per axis: `cuts` holds the edges that hide it
+    // (hidden, clip), `scrolls` those a reader can scroll past (auto, scroll); an axis without such an
+    // edge is open. null when both are. The edges are those of the padding box, where the
+    // content ends and the border begins. overflow-clip-margin moves them, and only where both axes
+    // say `clip`.
+    const OPEN_EDGE_PX = 1e9;
+    // offsetWidth is a whole number and a transform is computed in floats, so an edge moved in from
+    // the border box is known to about this much. Without it, content that ends at the border is cut.
+    const EDGE_SLACK_PX = 0.1;
+    const clipEdges = (el: Element, style: CSSStyleDeclaration): { cuts: Edges; scrolls: Edges } | null => {
+      const hides = (value: string): boolean => value === "hidden" || value === "clip";
+      if (style.overflowX === "visible" && style.overflowY === "visible") return null;
+      const rect = el.getBoundingClientRect();
+      let area: Edges | null = el instanceof SVGSVGElement ? svgViewport(el) : null;
+      if (!area) {
+        const px = (name: string): number => Number.parseFloat(style.getPropertyValue(name)) || 0;
+        // Collapsed borders are shared: half of the computed width lies inside this box.
+        const shared = style.borderCollapse === "collapse" && /^(?:inline-)?table(?:-cell)?$/u.test(style.display) ? 0.5 : 1;
+        const margin = style.overflowX === "clip" && style.overflowY === "clip" ? style.getPropertyValue("overflow-clip-margin") : "";
+        const marginPx = Number(/([\d.]+)px/u.exec(margin)?.[1] ?? 0);
+        const inset = (side: "left" | "top" | "right" | "bottom"): number => {
+          const css = (margin.includes("border-box") ? 0 : px(`border-${side}-width`) * shared) + (margin.includes("content-box") ? px(`padding-${side}`) : 0) - marginPx;
+          if (css === 0) return 0;
+          const [drawn, laidOut] = !(el instanceof HTMLElement) ? [0, 0] : side === "left" || side === "right" ? [rect.width, el.offsetWidth] : [rect.height, el.offsetHeight];
+          return css * (laidOut > 0 && Math.abs(drawn - laidOut) > 0.5 ? drawn / laidOut : 1) - EDGE_SLACK_PX;
+        };
+        area = { left: rect.left + inset("left"), top: rect.top + inset("top"), right: rect.right - inset("right"), bottom: rect.bottom - inset("bottom") };
+      }
+      const box = area;
+      const where = (x: boolean, y: boolean): Edges => ({ left: x ? box.left : -OPEN_EDGE_PX, top: y ? box.top : -OPEN_EDGE_PX, right: x ? box.right : OPEN_EDGE_PX, bottom: y ? box.bottom : OPEN_EDGE_PX });
+      return {
+        cuts: where(hides(style.overflowX), hides(style.overflowY)),
+        scrolls: where(style.overflowX !== "visible" && !hides(style.overflowX), style.overflowY !== "visible" && !hides(style.overflowY)),
+      };
     };
 
     // SVG text whose own box lies outside the capture area, but which an enclosing clipping SVG
@@ -413,10 +450,10 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
 
       const directTextNodes = [...node.childNodes].filter((child): child is Text => child.nodeType === Node.TEXT_NODE);
       const hasDirectText = directTextNodes.some((t) => (t.textContent ?? "").trim().length > 0);
-      const ownClip = [style.overflow, style.overflowX, style.overflowY].some((value) => value === "hidden" || value === "clip");
+      const ownClip = state === "candidate" ? clipEdges(node, style) : null;
       let clipped: "none" | "partial" | "outside" = "none";
       let clipByAllowed = false;
-      if (state === "candidate" && ownClip && box && directTextNodes.some((text) => { const range = document.createRange(); range.selectNodeContents(text); return [...range.getClientRects()].some((textRect) => contained(domRect, textRect) !== "none"); })) { clipped = "partial"; clipByAllowed = isSelf(node, options.allowed); }
+      if (ownClip && directTextNodes.some((text) => { const range = document.createRange(); range.selectNodeContents(text); return [...range.getClientRects()].some((textRect) => contained(ownClip.cuts, textRect) !== "none"); })) { clipped = "partial"; clipByAllowed = isSelf(node, options.allowed); }
       // SVG text is measured against the SVG viewports that clip it (content box of the outer
       // <svg>, x/y/width/height of a nested <svg>), in client CSS pixels, before the generic
       // ancestor classification. Clipping by an SVG viewport is decided by that rule alone (one
@@ -451,28 +488,29 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       // The first box that is not an allowed scroll container and cuts the visible part of the
       // target decides. An allowed scroll container exempts only the clipping it causes: the search
       // goes on with the part it shows, so a second clip further out is still found, and an own
-      // clip of the target is not overruled by it. A scroll container (overflow auto or scroll)
-      // hides nothing a reader cannot scroll to, so it narrows the visible part without a finding.
-      let visiblePart: DOMRect = domRect;
+      // clip of the target is not overruled by it. Each axis counts for itself: one that scrolls
+      // (overflow auto or scroll) hides nothing a reader cannot scroll to, so it narrows the visible
+      // part without a finding, and an entry it has scrolled away can still be cut on the other axis.
+      let visiblePart: Edges = domRect;
       while (state === "candidate" && ancestor && box) {
-        const ps = getComputedStyle(ancestor); const axes = [ps.overflow, ps.overflowX, ps.overflowY];
-        const clip = axes.some((v) => v === "hidden" || v === "clip");
-        const scrolls = !clip && axes.some((v) => v === "auto" || v === "scroll");
-        if (clip || scrolls) {
-          const ancestorRect = ancestor.getBoundingClientRect();
-          const outcome = contained(ancestorRect, visiblePart);
+        const clip = clipEdges(ancestor, getComputedStyle(ancestor));
+        if (clip) {
+          const outcome = contained(clip.cuts, visiblePart);
           if (outcome !== "none") {
-            if (clip && !isSelf(ancestor, options.allowed)) {
+            if (!isSelf(ancestor, options.allowed)) {
               clipped = outcome; clipByAllowed = false;
               if (outcome === "outside") { state = "not-measured"; reason = "evidence/target-clipped-outside"; }
               break;
             }
-            if (clip && clipped === "none") { clipped = outcome; clipByAllowed = true; }
-            // Content scrolled out of a scroll container is intended, not missing evidence.
+            if (clipped === "none") { clipped = outcome; clipByAllowed = true; }
             if (outcome === "outside") break;
-            const left = Math.max(ancestorRect.left, visiblePart.left), top = Math.max(ancestorRect.top, visiblePart.top);
-            visiblePart = new DOMRect(left, top, Math.min(ancestorRect.right, visiblePart.right) - left, Math.min(ancestorRect.bottom, visiblePart.bottom) - top);
           }
+          // Content scrolled out of a scroll container is intended, not missing evidence.
+          if (contained(clip.scrolls, visiblePart) === "outside") break;
+          visiblePart = {
+            left: Math.max(clip.cuts.left, clip.scrolls.left, visiblePart.left), top: Math.max(clip.cuts.top, clip.scrolls.top, visiblePart.top),
+            right: Math.min(clip.cuts.right, clip.scrolls.right, visiblePart.right), bottom: Math.min(clip.cuts.bottom, clip.scrolls.bottom, visiblePart.bottom),
+          };
         }
         ancestor = ancestor.parentElement;
       }

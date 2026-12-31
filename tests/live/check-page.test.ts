@@ -806,4 +806,63 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
     );
     assert.equal(roomy.report.runVerdict, "clean", clips(roomy.report));
   });
+
+  type ScreenReport = Awaited<ReturnType<typeof inspect>>["report"];
+  /** Exit code, findings as "rule selector", and why each named target was not measured by web/content-clipped. */
+  const outcome = (report: ScreenReport) => ({
+    exit: report.exitCode,
+    findings: report.findings.map((f) => `${f.ruleId} ${f.target.selector}`),
+    reasons: Object.fromEntries(report.evaluations.filter((e) => e.ruleId === "web/content-clipped" && e.reason !== null && /^#/u.test(e.target.selector)).map((e) => [e.target.selector, e.reason])),
+  });
+  const row = "margin:0;height:20px;line-height:20px";
+
+  it("judges each axis by its own overflow, at the padding box", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const list = (inner: string) => `<div id="list" style="width:100px;height:50px;overflow-x:hidden;overflow-y:auto">${inner}</div>`;
+    // The third row is half below the edge of an axis that scrolls: nothing is lost.
+    const scrolls = await inspect(list(`<p id="r1" style="${row}">one</p><p id="r2" style="${row}">two</p><p id="r3" style="${row}">three</p>`), "axis-scrolls");
+    assert.deepEqual(outcome(scrolls.report), { exit: 0, findings: [], reasons: {} });
+    // The same list cuts a row that is too wide, also when that row is half scrolled out.
+    const wide = await inspect(list(`<p style="${row}">one</p><p style="${row}">two</p><p id="wide" style="${row};width:300px">three, and wider than the list</p>`), "axis-cuts");
+    assert.deepEqual(outcome(wide.report), { exit: 1, findings: ["web/unexpected-horizontal-overflow #list", "web/content-clipped #wide"], reasons: {} });
+    // clip on one axis leaves the other open; own text follows the same rule.
+    const open = await inspect(`<div style="width:200px;height:20px;overflow-x:clip"><p id="tall" style="margin:0;height:60px">text</p></div><div id="own" style="width:200px;height:20px;margin-top:60px;overflow-x:clip">one<br>two<br>three</div>`, "axis-open");
+    assert.deepEqual(outcome(open.report), { exit: 0, findings: [], reasons: {} });
+    const ownCut = await inspect('<div id="own" style="width:200px;height:20px;overflow-y:clip">one<br>two<br>three</div>', "axis-own-cut");
+    assert.deepEqual(outcome(ownCut.report), { exit: 1, findings: ["web/content-clipped #own"], reasons: {} });
+
+    // Content behind a border is cut there; overflow-clip-margin moves the edge, but only with clip on both axes.
+    const framed = (css: string, height: number) => `<div style="width:100px;height:40px;border:8px solid #888;${css}"><p id="in" style="margin:0;height:${height}px">text</p></div>`;
+    for (const [css, height, cut] of [
+      ["overflow:hidden", 46, true], ["overflow:hidden", 40, false], ["overflow:hidden;padding-bottom:6px", 46, false],
+      ["overflow:clip;overflow-clip-margin:10px", 46, false], ["overflow:clip;overflow-clip-margin:4px", 46, true], ["overflow:hidden;overflow-clip-margin:10px", 46, true],
+      ["overflow-x:visible;overflow-y:clip;overflow-clip-margin:10px", 46, true], ["overflow:clip;padding-bottom:6px;overflow-clip-margin:content-box", 46, true],
+    ] as const) {
+      const { report } = await inspect(framed(css, height), "padding-box");
+      assert.deepEqual(outcome(report), { exit: cut ? 1 : 0, findings: cut ? ["web/content-clipped #in"] : [], reasons: {} }, `${css}, ${height}px`);
+    }
+    // Content that ends exactly at the border is whole: in a scaled box at a fraction of a pixel, and in a cell with shared borders.
+    const exact = await inspect(
+      '<div style="transform:translate(3.3px,1.7px) scale(.7);transform-origin:0 0;width:100.3px"><div style="height:40.4px;border:9px solid #888;overflow:hidden"><p id="scaled" style="margin:0;height:40.4px">text</p></div></div>' +
+      '<table style="border-collapse:collapse"><tr><td style="border:7px solid #888;padding:0;overflow:hidden"><p id="cell" style="margin:0;width:100px;height:20px">text</p></td></tr></table>',
+      "padding-box-exact",
+    );
+    assert.deepEqual(outcome(exact.report), { exit: 0, findings: [], reasons: {} });
+  });
+
+  it("takes an entry scrolled out of a list for neither a defect nor missing evidence", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const rows = [1, 2, 3, 4, 5, 6].map((n) => `<p id="r${n}" style="${row}">entry ${n}</p>`).join("");
+    const card = (inner: string) => `<div style="width:200px;overflow:hidden;border-radius:8px"><div style="height:50px;overflow-x:hidden;overflow-y:auto">${inner}</div></div>`;
+    const list = await inspect(card(rows), "scrolled-away");
+    assert.deepEqual(outcome(list.report), { exit: 0, findings: [], reasons: {} });
+    assert.ok(list.report.evaluations.some((e) => e.target.selector === "#r6" && e.status === "measured"));
+    // An entry too wide for the list is cut wherever the list is scrolled to.
+    const cut = await inspect(card(`${rows}<p id="wide" style="${row};width:300px">an entry that is wider than the list</p>`), "scrolled-away-cut");
+    assert.ok(cut.report.findings.some((f) => f.ruleId === "web/content-clipped" && f.target.selector === "#wide"), JSON.stringify(outcome(cut.report)));
+    // The same entries in a box that hides them on that axis cannot be reached by anyone.
+    const hidden = await inspect(`<div style="height:40px;overflow-x:auto;overflow-y:hidden">${rows}</div>`, "hidden-away");
+    assert.equal(hidden.report.exitCode, 4);
+    assert.equal(outcome(hidden.report).reasons["#r6"], "evidence/target-clipped-outside");
+  });
 });
