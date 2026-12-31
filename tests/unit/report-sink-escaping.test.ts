@@ -104,12 +104,13 @@ describe("C6: report values are escaped where the bundle view writes them", () =
     }
   });
 
-  it("an exit code that is not one of the documented codes is shown as unavailable (both paths)", () => {
+  it("an exit code that is not one of the documented codes makes the report invalid, and is not shown (both paths)", () => {
     for (const exitCode of [7, 1.5, -1, "0", tag("exit")]) {
       const report = JSON.parse(readFileSync(join(FIXTURES, "report5-v0.10.0-demo.json"), "utf8")) as Record<string, any>;
       report.exitCode = exitCode;
       for (const html of [renderReport(report), bundleHtml(report)]) {
-        assert.match(html, /Verdict \/ exit<\/dt><dd>findings \/ unavailable<\/dd>/u, `exit code ${JSON.stringify(exitCode)}`);
+        assert.match(html, /Legacy or invalid report/u, `exit code ${JSON.stringify(exitCode)}`);
+        assert.match(html, /Verdict \/ exit<\/dt><dd>unavailable \/ unavailable<\/dd>/u, `exit code ${JSON.stringify(exitCode)}`);
         assert.doesNotMatch(html, INJECTED);
       }
     }

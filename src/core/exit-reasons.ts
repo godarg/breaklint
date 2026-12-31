@@ -14,7 +14,7 @@
 
 import { EXIT_CODE_BY_VERDICT, IS, SUPPORTED_PDFJS_VERSION, VERDICT_PRECEDENCE } from "./enums.ts";
 import type { DocumentDeclineEnvId, FailOn, RunVerdict, TextUnavailableReason } from "./enums.ts";
-import { documentDeclines, isGatingFinding, requestedButUnmeasured, requestedRuleGap } from "./engine.ts";
+import { aggregateVerdict, documentDeclines, isGatingFinding, requestedButUnmeasured, requestedRuleGap } from "./engine.ts";
 import type { DocumentReport, ExitReason, Finding, InfraEvent, Report, TargetEvaluation } from "./types.ts";
 
 /** The subset of a report this derivation reads. */
@@ -238,6 +238,26 @@ export function exitReasonsOf(report: Pick<Report, "summary" | "inputsFound" | "
   const stated = report.summary?.exitReasons;
   if (Array.isArray(stated)) return stated;
   return computeExitReasons({ inputsFound: report.inputsFound, documents: report.documents ?? [], failOn: report.config?.failOn ?? "error" });
+}
+
+/**
+ * What a report says about its verdict that cannot all be true, or null. In every report breaklint has
+ * written, the exit code belongs to the verdict, the verdict is the strongest of its documents, and
+ * (since Report 6) the causes named are those of that verdict. One that was changed or cut since can
+ * read as a pass, so neither the command line nor the context pack reads it.
+ */
+export function verdictContradiction(report: Pick<Report, "schemaVersion" | "runVerdict" | "exitCode" | "documents" | "summary">): string | null {
+  const { runVerdict } = report, stated = JSON.stringify(runVerdict);
+  if (report.exitCode !== EXIT_CODE_BY_VERDICT[runVerdict]) return `exitCode ${String(report.exitCode)} does not belong to the verdict ${stated}`;
+  const strongest = aggregateVerdict(report.documents.map((document) => document.verdict), report.documents.length);
+  if (strongest !== runVerdict) return `runVerdict ${stated} is not the verdict of its documents, ${JSON.stringify(strongest)}`;
+  if (report.schemaVersion < 6) return null;
+  const reasons = report.summary.exitReasons!;
+  if (reasons.length === 0) return runVerdict === "clean" ? null : `summary.exitReasons names no cause for the verdict ${stated}`;
+  if (runVerdict === "clean") return `summary.exitReasons names a cause for exit code ${String(reasons[0]!.exitCode)} beside the verdict "clean"`;
+  if (aggregateVerdict(reasons.map((item) => item.verdict), 1) !== runVerdict) return `summary.exitReasons names its strongest cause for another verdict than ${stated}`;
+  const wrong = reasons.findIndex((item) => item.exitCode !== EXIT_CODE_BY_VERDICT[item.verdict]);
+  return wrong < 0 ? null : `summary.exitReasons[${wrong}].exitCode does not belong to its verdict`;
 }
 
 /** Target decisions of a document report: `documents[].evaluations`, or the legacy root copy. */

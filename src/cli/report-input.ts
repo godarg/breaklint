@@ -12,8 +12,10 @@
  * is required is exactly what the three subcommands read, so a field that no projection consumes
  * is not checked. This is not the full report schema (that remains a registered follow-up).
  */
-import { EXIT_CODE_BY_VERDICT, FAIL_ON_VALUES, LAYOUT_ENGINES, READABLE_REPORT_SCHEMA_VERSIONS, REPORT_MODES, RUN_VERDICTS, SEVERITIES } from "../core/enums.ts";
-import type { RunVerdict } from "../core/enums.ts";
+import { isDeepStrictEqual } from "node:util";
+
+import { FAIL_ON_VALUES, LAYOUT_ENGINES, READABLE_REPORT_SCHEMA_VERSIONS, REPORT_MODES, RUN_VERDICTS, SEVERITIES } from "../core/enums.ts";
+import { verdictContradiction } from "../core/exit-reasons.ts";
 import { isLayoutSource } from "../core/layout-source.ts";
 import type { Report } from "../core/types.ts";
 import { READABLE_SCREEN_REPORT_SCHEMA_VERSIONS, type ReadableScreenReport } from "../web/types.ts";
@@ -155,7 +157,6 @@ function documentReport(report: Rec): void {
   for (const key of ["runId"]) text(report[key], key);
   oneOf(report.runVerdict, RUN_VERDICTS, "runVerdict");
   oneOf(report.exitCode, EXIT_CODES, "exitCode");
-  if (report.exitCode !== EXIT_CODE_BY_VERDICT[report.runVerdict as RunVerdict]) fail(`exitCode ${String(report.exitCode)}`, `does not belong to the verdict ${JSON.stringify(report.runVerdict)}`);
   text(record(report.tool, "tool").version, "tool.version");
   const config = record(report.config, "config");
   text(config.fingerprint, "config.fingerprint");
@@ -173,8 +174,6 @@ function documentReport(report: Rec): void {
   } else {
     if (report.evaluations !== undefined) throw new ShapeError("evaluations: since Report 6 evaluations stand only in documents[].evaluations");
     const reasons = array(record(report.summary, "summary").exitReasons, "summary.exitReasons");
-    // Every writer names at least one cause for an exit code other than 0; without one the report was cut.
-    if (reasons.length === 0 && report.runVerdict !== "clean") fail("summary.exitReasons", `names no cause for the verdict ${JSON.stringify(report.runVerdict)}`);
     reasons.forEach((item, index) => {
       const path = `summary.exitReasons[${index}]`;
       const reason = record(item, path);
@@ -190,6 +189,7 @@ function documentReport(report: Rec): void {
     const path = `documents[${index}]`;
     const document = record(item, path);
     text(document.path, `${path}.path`);
+    oneOf(document.verdict, RUN_VERDICTS, `${path}.verdict`);
     array(document.findings, `${path}.findings`).forEach((finding, inner) => documentFinding(finding, `${path}.findings[${inner}]`));
     array(document.evaluations, `${path}.evaluations`).forEach((evaluation, inner) => documentEvaluation(evaluation, `${path}.evaluations[${inner}]`));
     array(document.infrastructure, `${path}.infrastructure`).forEach((event, inner) => {
@@ -213,6 +213,13 @@ function documentReport(report: Rec): void {
       array(coverage.notMeasured, declines).forEach((event, inner) => notMeasuredEntry(event, `${declines}[${inner}]`));
     }
   });
+  const contradiction = verdictContradiction(report as unknown as Report);
+  if (contradiction !== null) throw new ShapeError(contradiction);
+  // The root list is the documents' lists, one after another. `compare` reads those and every other
+  // projection the root, so a finding that only one of them holds would be shown here and missed there.
+  const names = (findings: Report["findings"]) => findings.map(({ runFindingId, ruleId, severity, fingerprint }) => JSON.stringify([runFindingId, ruleId, severity, fingerprint])).sort();
+  const { findings, documents } = report as unknown as Report;
+  if (!isDeepStrictEqual(names(findings), names(documents.flatMap((document) => document.findings)))) fail("findings", "and documents[].findings do not hold the same findings");
 }
 
 function screenTarget(value: unknown, path: string): void {

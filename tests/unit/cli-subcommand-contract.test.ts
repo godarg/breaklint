@@ -195,6 +195,15 @@ describe("C1: a subcommand reads only a breaklint report of a readable version",
       ["verdict-unknown", (r) => { r.runVerdict = "fine"; }, /runVerdict/u],
       ["clean-with-exit-code-4", (r) => { r.runVerdict = "clean"; r.summary.exitReasons = []; r.exitCode = 4; }, /exitCode 4 does not belong to the verdict "clean"/u],
       ["findings-with-exit-code-0", (r) => { r.exitCode = 0; }, /exitCode 0 does not belong to the verdict "findings"/u],
+      ["clean-beside-a-failed-document", (r) => { r.runVerdict = "clean"; r.exitCode = 0; }, /runVerdict "clean" is not the verdict of its documents, "findings"/u],
+      ["document-verdict-missing", (r) => { delete r.documents[0].verdict; }, /documents\[0\]\.verdict/u],
+      ["clean-beside-its-causes", (r) => { r.runVerdict = "clean"; r.exitCode = 0; r.documents[0].verdict = "clean"; }, /summary\.exitReasons names a cause for exit code 1 beside the verdict "clean"/u],
+      ["causes-of-another-verdict", (r) => { r.runVerdict = "infrastructure"; r.exitCode = 3; r.documents[0].verdict = "infrastructure"; }, /summary\.exitReasons names its strongest cause for another verdict than "infrastructure"/u],
+      ["cause-with-another-exit-code", (r) => { r.summary.exitReasons[0].exitCode = 0; }, /summary\.exitReasons\[0\]\.exitCode/u],
+      // `compare` reads the documents' lists, the other projections the root list.
+      ["document-findings-lost", (r) => { r.documents[0].findings = []; }, /findings and documents\[\]\.findings do not hold the same findings/u],
+      ["root-finding-lost", (r) => { r.findings.pop(); }, /findings and documents\[\]\.findings do not hold the same findings/u],
+      ["document-finding-weakened", (r) => { r.documents[0].findings = r.documents[0].findings.map((f: any) => ({ ...f, severity: "info" })); }, /findings and documents\[\]\.findings do not hold the same findings/u],
       // What `compare` rests a confirmed repair on.
       ["coverage-ok-string", (r) => { r.documents[0].coverage[Object.keys(r.documents[0].coverage)[0]!].ok = "false"; }, /coverage\[".*"\]\.ok/u],
       ["target-painted-string", (r) => { r.documents[0].evaluations[0].targetPainted = "false"; }, /evaluations\[0\]\.targetPainted/u],
@@ -480,7 +489,7 @@ describe("C4/C5: the exit contract of compare, context and bundle", () => {
     const second = (report: Report, findings: readonly FindingSpec[]): Report => {
       const added = comparableReport(`${report.runId}-2`, findings).documents[0]!;
       added.comparisonScope!.documentId = "2".repeat(64);
-      return { ...report, documents: [...report.documents, added] };
+      return { ...report, documents: [...report.documents, added], findings: [...report.findings, ...added.findings] };
     };
     cases.push(["a page finding moved to another document", second(comparableReport("b", [target, page]), []), second(comparableReport("a", [target]), [page]), 4, /0 new finding\(s\), 1 finding\(s\)/u]);
     const underAnotherRule = comparableReport("b", [target, page]);

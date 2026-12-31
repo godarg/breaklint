@@ -143,7 +143,7 @@ export function cleanReportState(): Report {
 }
 
 /** A handwritten state edits verdict and documents, so its stated exit causes are recomputed. */
-function restate(report: Report): Report {
+export function restate(report: Report): Report {
   report.summary.exitReasons = computeExitReasons({ inputsFound: report.inputsFound, documents: report.documents, failOn: report.config.failOn });
   return report;
 }

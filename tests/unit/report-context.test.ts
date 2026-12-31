@@ -13,7 +13,7 @@ import { asStoredReport4, asStoredReport5 } from "../fixtures/legacy-reports.ts"
 import type { Report } from "../../src/core/types.ts";
 import type { PublicScreenReportV1 } from "../../src/web/types.ts";
 import type { ReportComparison } from "../../src/api/compare.ts";
-import { findingsReportState } from "../fixtures/report-states.ts";
+import { findingsReportState, restate } from "../fixtures/report-states.ts";
 
 function clone(): Report { return JSON.parse(JSON.stringify(findingsReportState())) as Report; }
 function digest(bytes: Buffer): string { return createHash("sha256").update(bytes).digest("hex"); }
@@ -142,13 +142,14 @@ describe("bounded public report views", () => {
   it("keeps typed infrastructure and nonmeasurement reasons visible without leaking host paths", () => {
     const report = clone();
     report.findings = [];
-    report.runVerdict = "infrastructure";
+    report.runVerdict = report.documents[0]!.verdict = "infrastructure";
     report.exitCode = 3;
     report.documents[0]!.infrastructure.push({
       kind: "checker-crashed",
       detail: "paint unavailable at /private/render-host",
       measured: { backend: "paint", input: "/private/render-host/input.html" },
     });
+    restate(report);
     report.documents[0]!.notMeasured.push({ scope: "document", ruleId: "layout/widow", reason: "env/pixel-oracle-unavailable", target: null, count: 2 });
     const context = createContextPack(report);
     const html = renderReport(report);
@@ -170,13 +171,14 @@ describe("bounded public report views", () => {
   it("withholds a host path that follows an opening bracket", () => {
     const report = clone();
     report.findings = [];
-    report.runVerdict = "infrastructure";
+    report.runVerdict = report.documents[0]!.verdict = "infrastructure";
     report.exitCode = 3;
     report.documents[0]!.infrastructure.push({
       kind: "checker-crashed",
       detail: "render failed (/private/host/doc.html) near [C:\\Users\\owner\\x.pdf] and </private/tag>",
       measured: null,
     });
+    restate(report);
     const context = createContextPack(report);
     const crashed = context.diagnostics.items.find((item) => item.kind === "checker-crashed");
     assert.ok(crashed);
@@ -324,6 +326,28 @@ describe("bounded public report views", () => {
     assert.equal(unmeasured.declinedCount, 4);
     assert.equal(unmeasured.candidateCount, 5);
     assert.equal(unmeasured.reason, "env/pixel-oracle-unavailable");
+    assert.equal(context.run.notMeasuredCount, context.whatWasNotMeasured!.reduce((sum, item) => sum + item.declinedCount, 0));
+    assert.deepEqual([context.selection.complete, context.selection.reason], [false, "measurement-coverage-incomplete"]);
+  });
+
+  it("a report that lost one copy of its declines is as incomplete as the whole one", () => {
+    const whole = createContextPack(clone());
+    assert.ok(whole.run.notMeasuredCount > 0, "premise");
+    const lost: [string, (document: ReturnType<typeof clone>["documents"][number]) => void][] = [
+      ["the document's list", (document) => { document.notMeasured = []; }],
+      ["the lists of the rules", (document) => { for (const row of Object.values(document.coverage)) row.notMeasured = []; }],
+      ["both lists", (document) => { document.notMeasured = []; for (const row of Object.values(document.coverage)) row.notMeasured = []; }],
+      ["the coverage rows", (document) => { document.coverage = {}; }],
+    ];
+    for (const [what, damage] of lost) {
+      const report = clone();
+      report.documents.forEach(damage);
+      const context = createContextPack(report);
+      assert.equal(context.run.notMeasuredCount, whole.run.notMeasuredCount, what);
+      assert.deepEqual([context.selection.complete, context.selection.reason], [false, whole.selection.reason], what);
+      if (what !== "both lists") assert.deepEqual(context.whatWasNotMeasured!.map(({ ruleId, reason, declinedCount }) => JSON.stringify([ruleId, reason, declinedCount])).sort(),
+        whole.whatWasNotMeasured!.map(({ ruleId, reason, declinedCount }) => JSON.stringify([ruleId, reason, declinedCount])).sort(), what);
+    }
   });
 
   it("counts and lists what the whole document was declined for, which no rule's row carries", () => {
@@ -332,6 +356,7 @@ describe("bounded public report views", () => {
     for (const row of Object.values(document.coverage)) Object.assign(row, { notMeasured: [], notMeasuredCount: 0, measured: row.candidates });
     document.notMeasured = [{ scope: "document", ruleId: null, reason: "env/image-not-loaded", target: null, count: 2 }];
     Object.assign(report, { runVerdict: "insufficient-coverage", exitCode: 4 });
+    document.verdict = "insufficient-coverage";
     report.summary.exitReasons = [{ code: "coverage/image-not-loaded", verdict: "insufficient-coverage", exitCode: 4, ruleId: null, document: document.path, count: 2, detail: "2 images did not load", hint: "correct the path" }];
     const context = createContextPack(report);
     assert.equal(context.run.notMeasuredCount, 2);

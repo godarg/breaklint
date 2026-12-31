@@ -24,7 +24,7 @@ import { renderReport, writeReportBundle } from "../../src/api/bundle.ts";
 import { createContextPack } from "../../src/api/context.ts";
 import { comparableReport } from "../fixtures/comparable-reports.ts";
 import { demoReport } from "../fixtures/exit-reason-reports.ts";
-import { asStoredReport5, asStoredReport6 } from "../fixtures/legacy-reports.ts";
+import { asStoredReport4, asStoredReport5, asStoredReport6 } from "../fixtures/legacy-reports.ts";
 
 const FIXTURES = fileURLToPath(new URL("../fixtures/reports/", import.meta.url));
 const LEGACY = "legacy-or-invalid-report-cannot-establish-source-or-repair-claims";
@@ -190,14 +190,21 @@ describe("C1: a stamped report without the parts a projection reads is legacy or
       ["causes that are no list", { summary: summary(undefined) }],
       ["clean with exit code 4", { runVerdict: "clean", exitCode: 4, summary: summary([]) }],
       ["a verdict with exit code 0", { exitCode: 0 }],
+      ["clean above a failed document", { runVerdict: "clean", exitCode: 0, summary: summary([]) }],
+      ["clean above its causes", { runVerdict: "clean", exitCode: 0, documents: current.documents.map((document) => ({ ...document, verdict: "clean" })) }],
     ] as const) {
       const report = { ...current, ...change };
       assert.equal(createContextPack(report).selection.reason, LEGACY, label);
       assert.match(renderReport(report), /Legacy or invalid report/u, label);
     }
-    assert.notEqual(createContextPack({ ...current, runVerdict: "clean", exitCode: 0, summary: summary([]) }).selection.reason, LEGACY, "a clean report names no cause");
-    // Reports 4 and 5 have no exitReasons.
-    assert.notEqual(createContextPack(asStoredReport5(current)).selection.reason, LEGACY);
+    const passed = { ...current, runVerdict: "clean" as const, exitCode: 0 as const, summary: summary([]), documents: current.documents.map((document) => ({ ...document, verdict: "clean" as const })) };
+    assert.notEqual(createContextPack(passed).selection.reason, LEGACY, "a clean report names no cause");
+    // Reports 4 and 5 have no exitReasons, and are held to the rest.
+    for (const stored of [asStoredReport5, asStoredReport4]) {
+      const five = stored(current);
+      assert.notEqual(createContextPack(five).selection.reason, LEGACY);
+      for (const change of [{ exitCode: 0 }, { runVerdict: "clean", exitCode: 4 }, { runVerdict: "clean", exitCode: 0 }]) assert.equal(createContextPack({ ...five, ...change }).selection.reason, LEGACY, JSON.stringify(change));
+    }
   });
 
   it("the page of a report that cannot be read shows no comparison either", () => {
