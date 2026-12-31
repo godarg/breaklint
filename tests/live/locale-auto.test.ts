@@ -75,10 +75,9 @@ function liveRun(file: string, extra: readonly string[] = []): { status: number 
   return { status: run.status, report: JSON.parse(readFileSync(join(root, out), "utf8")) as LiveReport, stderr: run.stderr };
 }
 
-describe("locale auto on rendered documents, live", () => {
-  before((t) => {
+describe("locale auto on rendered documents, live", { skip: optional && missing.length > 0 && `missing: ${missing.join(", ")}` }, () => {
+  before(() => {
     if (missing.length > 0) {
-      if (optional) return (t as { skip(message: string): void }).skip(`missing: ${missing.join(", ")}`);
       assert.fail(`the locale check requires ${missing.join(", ")}`);
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-locale-auto-"));
