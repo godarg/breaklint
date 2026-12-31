@@ -256,6 +256,8 @@ export function fakePrimitives(document: FakeNode, hooks: {
     children: (node: FakeNode | null) => (node ? [...node.childNodes] : []),
     nodeType: (node: FakeNode) => node.nodeType,
     parent: (node: FakeNode) => node.parentNode,
+    // Authored, like the boxes: `data-test-shadow` on an element that has a shadow tree.
+    shadowHost: (node: FakeNode) => node.attributes.has("data-test-shadow"),
     startsWith: (value: unknown, prefix: string) => String(value).startsWith(prefix),
     byId: (id: string) => descendants(document).find((node) => node.attributes.get("id") === id) ?? null,
     rect: (node: FakeNode) => boxOf(node),

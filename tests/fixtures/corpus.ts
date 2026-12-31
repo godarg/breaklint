@@ -606,6 +606,87 @@ export function loadCorpus(): CorpusEntry[] {
       }),
     })),
 
+    ...(() => {
+      // The same stranded heading each time, 1.7 of its line heights above the page end, in a column of
+      // its own; what differs is the text that stands beside it. None of it is the heading's section.
+      const heading = block("h1", { tag: "h2", box: box(198, 600, 249, 20), lineHeight: 20 });
+      const headingLine = { ...line("h1", 0), box: box(198, 602, 200, 16) };
+      const lines = (key: string, x: number, width: number, ownText = true) =>
+        Array.from({ length: 14 }, (_, i): TextLine => ({ ...line(key, i), box: box(x, 430 + i * 16, width, 14), width, ownText }));
+      const indices = Array.from({ length: 14 }, (_, i) => i);
+      const cases: [string, string, BlockRecord[], TextLine[]][] = [
+        ["sidebar", "a sidebar to its left, before it in the source, runs on below it, in one section with it",
+          [block("both", { tag: "section", box: box(48, 430, 399, 224), lines: [...indices, 14] }),
+            block("side", { tag: "aside", box: box(48, 430, 160, 224), lines: indices }), heading],
+          [...lines("both", 48, 160, false), { ...headingLine, blockKey: "both", index: 14, ownText: false }, ...lines("side", 48, 160)]],
+        ["right-column", "a column to its right, after it in the source, runs on below it",
+          [{ ...heading, box: box(48, 600, 249, 20) }, block("side", { tag: "aside", box: box(317, 430, 130, 224), lines: indices })], lines("side", 317, 130)],
+        ["float-note", "a float inside the measure of the heading, after it in the source, holds paragraphs",
+          [heading, block("note", { tag: "aside", float: "right", box: box(317, 430, 130, 224), lines: indices }),
+            block("notetext", { box: box(317, 430, 130, 224), lines: indices })], [...lines("note", 317, 130, false), ...lines("notetext", 317, 130)]],
+        ["absolute-note", "an absolutely positioned note over the measure of the heading holds paragraphs",
+          [heading, block("note", { tag: "aside", position: "absolute", box: box(317, 430, 130, 224), lines: indices }),
+            block("notetext", { outOfFlowAncestor: true, box: box(317, 430, 130, 224), lines: indices })], [...lines("note", 317, 130, false), ...lines("notetext", 317, 130)]],
+      ];
+      return cases.map(([name, what, blocks, textLines]): CorpusEntry => ({
+        name: `heading-bottom-trigger-beside-${name}`, kind: "trigger", about: "layout/heading-at-page-bottom",
+        complication: `A heading alone at the foot of its page: ${what}. Counted as lines that follow the heading, they silenced the rule.`,
+        snapshot: snapshot({ blocks, textLines: [{ ...headingLine, box: { ...headingLine.box, x: blocks.find((b) => b.nodeKey === "h1")!.box.x } }, ...textLines] }),
+      }));
+    })(),
+    {
+      name: "heading-bottom-clean-bare-text",
+      kind: "clean",
+      about: "layout/heading-at-page-bottom",
+      complication:
+        "A heading and two lines of bare text in one <div>. The text has no record of its own, only the " +
+        "<div> has, and that begins before the heading.",
+      snapshot: snapshot({
+        blocks: [
+          block("d1", { tag: "div", box: box(48, 600, 399, 52), lines: [0, 1, 2] }),
+          block("h1", { tag: "h2", box: box(48, 600, 399, 20), lineHeight: 20 }),
+        ],
+        textLines: [
+          { ...line("d1", 0), box: box(48, 602, 200, 16), ownText: false },
+          { ...line("d1", 1), box: box(48, 621, 399, 14) },
+          { ...line("d1", 2), box: box(48, 637, 300, 14) },
+          { ...line("h1", 0), box: box(48, 602, 200, 16) },
+        ],
+      }),
+    },
+    {
+      name: "heading-bottom-clean-hidden-heading",
+      kind: "clean",
+      about: "layout/heading-at-page-bottom",
+      complication:
+        "A heading with `visibility: hidden` before an empty anchor. It takes up room and prints nothing, " +
+        "so it ends no page.",
+      snapshot: snapshot({
+        blocks: [
+          block("h1", { tag: "h2", box: box(48, 630, 399, 20), lineHeight: 20, paint: NO_PAINT }),
+          block("a1", { tag: "div", box: box(48, 650, 399, 0), lines: [], paint: NO_PAINT }),
+        ],
+        textLines: [{ ...line("h1", 0), box: box(48, 632, 200, 16), visible: false }],
+      }),
+    },
+    {
+      name: "heading-bottom-trigger-overhanging-letters",
+      kind: "trigger",
+      about: "layout/heading-at-page-bottom",
+      complication:
+        "A large heading set tighter than its letters, before an empty anchor. The letters end 7 px below " +
+        "the heading's own box; read as something printed below it, they silenced the rule.",
+      snapshot: snapshot({
+        // 48 + 0.987 * 606 = 646.1: the lower edge of the letters.
+        pages: [page(1, { fill: { vertical: 0.987, topGap: 0.02, net: 0.7, area: 1 } })],
+        blocks: [
+          block("h1", { tag: "h2", box: box(48, 585, 399, 54), lineHeight: 54, paint: NO_PAINT }),
+          block("a1", { tag: "div", box: box(48, 639, 399, 0), lines: [], paint: NO_PAINT }),
+        ],
+        textLines: [{ ...line("h1", 0), box: box(48, 578, 300, 68) }],
+      }),
+    },
+
     // --------------------------------------------------------- layout/empty-box-fragment
     {
       name: "empty-box-fragment-trigger",
@@ -1273,8 +1354,8 @@ export function loadCorpus(): CorpusEntry[] {
       kind: "clean",
       about: "type/excessive-word-spacing",
       complication:
-        "A note that opens the paragraph in the source and is positioned beside the line's right end. " +
-        "Sorted from left to right, the space between line and note is the widest gap of the line.",
+        "A raised note over a long word, and the next word at the natural distance from the long one. " +
+        "From the end of the note, the way there is 24 spaces.",
       snapshot: snapshot({
         blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify" }), spaceWidth: 4.2, lines: [0] })],
         textLines: [

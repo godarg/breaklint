@@ -2,10 +2,10 @@ import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import {
   boxlessDeclined, declined, hasLayoutBox, isEmptyLeadingFragment, isNotRendered, layoutOutOfScope, lineStateOf, makeFinding,
-  notRenderedEvaluation, num, pageByNumber, paintsNothing, renderedBox, sourceOf, targetEvaluation,
+  LINE_OWNERSHIP_TOLERANCE_PX, notRenderedEvaluation, num, pageByNumber, paintsNothing, renderedBox, sourceOf, targetEvaluation, within,
 } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
-import type { Box, TextLine } from "../../core/types.ts";
+import type { BlockRecord, Box, TextLine } from "../../core/types.ts";
 
 const HEADINGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 
@@ -36,6 +36,35 @@ function printedLineCount(boxes: readonly Box[]): number {
     bottom = end;
   }
   return count;
+}
+
+/** Placed beside the flow by its author: a float, an absolutely or fixed positioned box. */
+const isBesideFlow = (block: BlockRecord): boolean =>
+  block.float !== "none" || block.position === "absolute" || block.position === "fixed";
+
+/**
+ * Which of a page's lines belong to what a heading introduces, as far as the snapshot can say: they
+ * stand under the heading, not beside it (a sidebar, the next column), and their record comes after it
+ * in the source and in the same flow, not in a float or a positioned note. The heading's own container
+ * comes before it; of its lines only its own text counts, the rest is recorded with the blocks inside.
+ */
+function linesUnderHeading(heading: BlockRecord, box: Box, onPage: readonly BlockRecord[], pageLines: readonly TextLine[]): TextLine[] {
+  const at = onPage.indexOf(heading);
+  const order = new Map(onPage.map((block, index) => [block.nodeKey, { block, index }]));
+  const linesOf = (key: string) => pageLines.filter((line) => line.blockKey === key);
+  const holds = (outer: readonly TextLine[], inner: Box) => outer.some((line) => within(inner, line.box, LINE_OWNERSHIP_TOLERANCE_PX));
+  // What comes after the heading cannot contain it, so a float there stands beside it. The blocks
+  // inside such a float say nothing about it, but its own record repeats their lines.
+  const beside = onPage.slice(at + 1).filter(isBesideFlow).flatMap((block) => linesOf(block.nodeKey));
+  const own = linesOf(heading.nodeKey)[0]?.box ?? box;
+  const containers = new Set(onPage.slice(0, at).filter((block) => holds(linesOf(block.nodeKey), own)).map((block) => block.nodeKey));
+  return pageLines.filter((line) => {
+    const { block, index } = order.get(line.blockKey)!;
+    if (block === heading || line.outOfFlow === true || line.clipped === true) return false;
+    if (line.box.x >= box.x + box.width || line.box.x + line.box.width <= box.x) return false;
+    if (index < at) return line.ownText && containers.has(block.nodeKey);
+    return (block.outOfFlowAncestor === true) === (heading.outOfFlowAncestor === true) && !holds(beside, line.box);
+  });
 }
 
 /**
@@ -105,10 +134,11 @@ export const headingAtPageBottom = defineRule(
         evaluations.push(notRenderedEvaluation("layout/heading-at-page-bottom", block));
         continue;
       }
-      // A heading with no box of its own whose recorded lines are all invisible prints nothing
-      // either: excluded as not visible, like any other hidden target, not declined against
-      // coverage — which turned a document with one hidden `display: contents` heading into exit 4.
-      if (!hasLayoutBox(block.box)) {
+      // A heading whose recorded lines are all invisible prints nothing either, whether it takes up room
+      // (`visibility: hidden`) or has no box of its own: excluded as not visible, like any other hidden
+      // target, not declined against coverage — which turned a document with one hidden
+      // `display: contents` heading into exit 4. An image shown in it is printed.
+      if (!hasLayoutBox(block.box) || !((block.paint?.inkElements ?? 0) > 0)) {
         const lines = lineStateOf(snapshot, block);
         if (lines.recorded && lines.total > 0 && lines.visible === 0) {
           evaluations.push(targetEvaluation({
@@ -163,8 +193,9 @@ export const headingAtPageBottom = defineRule(
       // over, so the heading is stranded however much room is left below it. Without
       // `BlockRecord.paint` (Snapshot 5–7) a fragment's content is unknown and it counts, as before.
       const stubs = following.filter((b) => isEmptyLeadingFragment(snapshot, b));
-      // Nor is a block that prints nothing at all: an empty anchor, a hidden element.
-      const empty = following.filter((b) => !stubs.includes(b) && paintsNothing(snapshot, b));
+      // Nor is a block that prints nothing at all: an empty anchor, a hidden element. Where its paint or
+      // its lines were not recorded, it counts, as before.
+      const empty = following.filter((b) => !stubs.includes(b) && b.paint !== undefined && b.lines !== null && paintsNothing(snapshot, b));
       const below = following.filter((b) => !stubs.includes(b) && !empty.includes(b));
       const pageBottom = page.contentBox.y + page.contentBox.height;
       const remaining = pageBottom - (box.y + box.height);
@@ -176,24 +207,23 @@ export const headingAtPageBottom = defineRule(
       // heading and above the first stub, and the page's ink (text and images, PageRecord.fill),
       // whose lowest band must end within the heading's own box.
       const headingBottom = box.y + box.height;
-      const stubTop = Math.min(...stubs.map((b) => renderedBox(snapshot, b)?.y ?? pageBottom));
       const pageLines = linesByPage.get(block.page) ?? [];
+      // Large letters set tight reach below the heading's box; that ink is still the heading's.
+      const ownLines = pageLines.filter((line) => line.blockKey === block.nodeKey);
+      const lettersBottom = ownLines.length > 0 ? Math.max(...ownLines.map((line) => line.box.y + line.box.height)) : headingBottom;
+      const stubTop = Math.min(...stubs.map((b) => renderedBox(snapshot, b)?.y ?? pageBottom));
       const linesBelow = pageLines.filter((line) => line.box.y >= headingBottom - 0.5);
       const lineBetween = linesBelow.some((line) => line.box.y < stubTop - 0.5);
       const inkBottom = page.contentBox.y + page.fill.vertical * page.contentBox.height;
       // fill.vertical is rounded to 1/100 of the content height.
-      const inkBelow = page.fill.vertical > 0 && inkBottom > headingBottom + 0.005 * page.contentBox.height + 0.5;
+      const inkBelow = page.fill.vertical > 0 && inkBottom > Math.max(headingBottom, lettersBottom) + 0.005 * page.contentBox.height + 0.5;
       const strandedByStub = below.length === 0 && stubs.length > 0 && !lineBetween && !inkBelow;
       // Beside an empty block, content without a record of its own may be what follows.
       const contentBelow = empty.length > 0 && (inkBelow || linesBelow.some((line) => line.blockKey !== block.nodeKey));
       // The heading's box can reach below its letters (a tall line-height), and a paragraph pulled up
-      // into it is no following block. So the lines after the heading's last own line are counted:
-      // printed in the flow, on this page.
-      const ownLines = pageLines.filter((line) => line.blockKey === block.nodeKey);
-      const lettersBottom = ownLines.length > 0 ? Math.max(...ownLines.map((line) => line.box.y + line.box.height)) : headingBottom;
-      const lineCount = printedLineCount(pageLines.filter((line) => line.blockKey !== block.nodeKey
-        && line.outOfFlow !== true && line.clipped !== true
-        && line.box.y >= lettersBottom - 0.5 && line.box.y < pageBottom).map((line) => line.box));
+      // into it is no following block. So the lines after the heading's last own line are counted.
+      const lineCount = printedLineCount(linesUnderHeading(block, box, onPage, pageLines)
+        .filter((line) => line.box.y >= lettersBottom - 0.5 && line.box.y < pageBottom).map((line) => line.box));
       const violated = below.length === 0 && lineCount < LINES_THAT_START_A_SECTION && !contentBelow
         && (strandedByStub || remainingInLines < minLineHeights);
       const followingEmpty = { name: "following-empty-fragment-count", value: stubs.length, unit: "blocks", operator: ">", threshold: 0 } as const;
@@ -231,7 +261,9 @@ export const headingAtPageBottom = defineRule(
           `with it (layout/empty-box-fragment). `
         : `This heading ends page ${block.page} with ${remainingInLines.toFixed(2)} of its own ` +
           `line heights left; the threshold is ${minLineHeights}. ` +
-          (empty.length > 0 ? "Only empty elements follow it on this page. " : "") + `Heuristic: the threshold is a ` +
+          (empty.length > 0 && lineCount === 0 ? "Only elements without recorded text or images follow it on this page. A keep on the " +
+            "heading alone holds it to them: move their id to the heading, or give them 'break-after: avoid' as well. " : "") +
+          `Heuristic: the threshold is a ` +
           `chosen default, not a calibrated one. `;
       findings.push(
         makeFinding({

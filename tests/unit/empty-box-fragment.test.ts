@@ -15,8 +15,10 @@ import { describe, it } from "node:test";
 import { exitCodeFor, runDocument } from "../../src/core/engine.ts";
 import type { BlockRecord, Snapshot } from "../../src/core/types.ts";
 import { resolveConfig } from "../../src/config/resolve.ts";
+import { SNAPSHOT_SOURCE, type RawSnapshot } from "../../src/measure/snapshot.ts";
 import { RULES_BY_ID } from "../../src/rules/index.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
+import { evaluatePayload, pagedDocument, pagedPage } from "../fixtures/paged-dom.ts";
 
 const corpus = loadCorpus();
 const sample = (name: string): Snapshot => structuredClone(corpus.find((entry) => entry.name === name)!.snapshot);
@@ -213,10 +215,53 @@ describe("layout/heading-at-page-bottom and what follows the heading", () => {
 
   it("says that only empty elements follow, and counts them", () => {
     const report = judge(sample("heading-bottom-trigger-empty-anchor"), HEADING);
-    assert.match(report.findings[0]!.message, /with 0\.20 of its own line heights left.* Only empty elements follow it on this page\./u);
+    assert.match(report.findings[0]!.message, /with 0\.20 of its own line heights left.* Only elements without recorded text or images follow it on this page\. A keep on the heading alone holds it to them: move their id to the heading, or give them 'break-after: avoid' as well\./u);
     assert.deepEqual(measured(sample("heading-bottom-trigger-empty-anchor")),
       { "following-block-count": 0, "following-line-count": 0, "following-empty-block-count": 1, "other-printed-content-below": false, "remaining-line-heights": 0.2 });
-    assert.doesNotMatch(judge(sample("heading-bottom-trigger"), HEADING).findings[0]!.message, /empty elements/u);
+    assert.doesNotMatch(judge(sample("heading-bottom-trigger"), HEADING).findings[0]!.message, /Only elements|move their id/u);
+    // One line of text and an empty element: the sentence would contradict the recorded line.
+    const both = sample("heading-bottom-trigger-one-line-overlapping-box");
+    both.blocks.push({ ...structuredClone(sample("heading-bottom-trigger-empty-anchor").blocks[1]!), box: { x: 48, y: 620, width: 399, height: 0 } });
+    assert.deepEqual([measured(both)["following-line-count"], measured(both)["following-empty-block-count"], found(both)], [1, 1, ["h1"]]);
+    assert.doesNotMatch(judge(both, HEADING).findings[0]!.message, /Only elements|move their id/u);
+  });
+
+  it("knows no block for empty without its paint and its lines, whatever its height", () => {
+    for (const change of [(block: BlockRecord) => { delete block.paint; }, (block: BlockRecord) => { block.lines = null; block.notMeasuredReason = "env/invalid-measurement"; }]) {
+      const snapshot = sample("heading-bottom-trigger-empty-anchor");
+      change(snapshot.blocks[1]!);
+      assert.deepEqual([found(snapshot), measured(snapshot)["following-block-count"]], [[], 1]);
+    }
+  });
+
+  it("records a shadow tree with a box as something printed, on the element itself or inside it", () => {
+    // The real payload over the fake page tree: no text of a shadow tree is recorded as a line.
+    const ink = (content: string) => evaluatePayload<RawSnapshot>(SNAPSHOT_SOURCE, pagedDocument([pagedPage({
+      pageBox: [0, 0, 500, 700], contentBox: [20, 20, 460, 660], content })])).blocks[0]!.paint!.inkElements;
+    const outer = (inner: string, attributes = "") => `<div data-bl-sid="s1" data-test-box="20 20 200 20" ${attributes}>${inner}</div>`;
+    assert.equal(ink(outer("")), 0);
+    assert.equal(ink(outer(`<x-n data-test-shadow data-test-box="20 20 90 20"></x-n>`)), 1);
+    assert.equal(ink(outer("", "data-test-shadow")), 1, "the block itself has the shadow tree");
+    assert.equal(ink(outer(`<x-n data-test-shadow style="display: contents"></x-n>`)), 1, "a host without a box of its own");
+    assert.equal(ink(outer(`<x-n data-test-box="20 20 90 20"></x-n>`)), 0, "no shadow tree");
+    assert.equal(ink(outer(`<x-n data-test-shadow data-test-box="20 20 200 0"></x-n>`)), 0, "a shadow tree that takes up no room");
+    assert.equal(ink(outer(`<x-n data-test-shadow data-test-box="20 20 90 20" style="visibility: hidden"></x-n>`)), 0, "hidden");
+  });
+
+  it("excludes a heading of which nothing is visible, and keeps one that shows a word or an image", () => {
+    const heading = (change: (snapshot: Snapshot) => void) => {
+      const snapshot = sample("heading-bottom-clean-hidden-heading");
+      change(snapshot);
+      const report = judge(snapshot, HEADING);
+      const row = report.evaluations.find((entry) => entry.targetRef.nodeKey === "h1")!;
+      return [row.status, row.reason, report.coverage[HEADING]!.candidates, report.findings.length];
+    };
+    assert.deepEqual(heading(() => undefined), ["excluded", "rule/target-not-visible", 0, 0]);
+    // Without the anchor too: this half was reported before empty elements were looked at.
+    assert.deepEqual(heading((snapshot) => { snapshot.blocks.pop(); }), ["excluded", "rule/target-not-visible", 0, 0]);
+    assert.deepEqual(heading((snapshot) => { snapshot.textLines[0]!.visible = true; }), ["measured", null, 1, 1], "a visible word in it");
+    assert.deepEqual(heading((snapshot) => { snapshot.blocks[0]!.paint = { decoration: [], inkElements: 1 }; }), ["measured", null, 1, 1], "a visible image in it");
+    assert.deepEqual(heading((snapshot) => { snapshot.textLines.pop(); snapshot.blocks[0]!.lines = []; }), ["measured", null, 1, 1], "no line at all says nothing about visibility");
   });
 
   it("does not take a block that prints something, or may, for an empty one", () => {
@@ -244,8 +289,12 @@ describe("layout/heading-at-page-bottom and what follows the heading", () => {
       return [measured(snapshot)["following-line-count"], found(snapshot).length];
     };
     assert.deepEqual(one(() => undefined), [2, 0]);
-    // The second record of a line is a superscript: 3 px higher and smaller than the text beside it.
-    assert.deepEqual(one((line) => { line.box = { x: 300, y: 599, width: 6, height: 9 }; }), [1, 1], "a superscript is no second line");
+    // The second record of a line is a superscript: 3 px higher and smaller than the text beside it,
+    // and both below the heading's letters, which end at 601.
+    const raised = sample("heading-bottom-clean-two-lines-overlapping-box");
+    raised.textLines.at(-2)!.box = { x: 48, y: 605, width: 399, height: 16 };
+    raised.textLines.at(-1)!.box = { x: 300, y: 602, width: 6, height: 9 };
+    assert.deepEqual([measured(raised)["following-line-count"], found(raised).length], [1, 1], "a superscript is no second line");
     assert.deepEqual(one((line) => { line.box = { ...line.box, y: 602.4 }; }), [1, 1], "two columns at one height are one line");
     // Set solid, the letter boxes of two lines overlap a little.
     assert.deepEqual(one((line) => { line.box = { ...line.box, y: 614 }; }), [2, 0], "lines set close together stay two");
@@ -265,5 +314,25 @@ describe("layout/heading-at-page-bottom and what follows the heading", () => {
     snapshot.blocks.unshift({ ...structuredClone(heading), nodeKey: "section", sid: "s-section", tag: "section", box: { x: 48, y: 400, width: 399, height: 254 } });
     snapshot.textLines.push(...snapshot.textLines.map((line) => ({ ...line, blockKey: "section", ownText: false })));
     assert.deepEqual([measured(snapshot)["following-line-count"], found(snapshot)], [1, ["h1"]]);
+  });
+
+  it("counts the text under the heading in its own flow, wherever that flow lies", () => {
+    const lines = (change: (snapshot: Snapshot) => void) => {
+      const snapshot = sample("heading-bottom-clean-two-lines-overlapping-box");
+      change(snapshot);
+      return [measured(snapshot)["following-line-count"], found(snapshot).length];
+    };
+    const [, paragraph] = sample("heading-bottom-clean-two-lines-overlapping-box").blocks;
+    assert.deepEqual(lines((snapshot) => { snapshot.blocks[1]!.position = "absolute"; }), [0, 1], "a positioned paragraph");
+    assert.deepEqual(lines((snapshot) => { snapshot.blocks[1]!.float = "left"; }), [0, 1], "a floated paragraph");
+    assert.deepEqual(lines((snapshot) => { snapshot.blocks[1]!.outOfFlowAncestor = true; }), [0, 1], "a paragraph in a positioned element without a record");
+    // The slide or the panel that is positioned holds the heading too: the two are one flow.
+    assert.deepEqual(lines((snapshot) => { for (const block of snapshot.blocks) block.outOfFlowAncestor = true; }), [2, 0], "both in one positioned panel");
+    assert.deepEqual(lines((snapshot) => {
+      snapshot.blocks.unshift({ ...structuredClone(paragraph!), nodeKey: "column", sid: "s-column", tag: "div", float: "left", box: { x: 48, y: 400, width: 399, height: 254 } });
+      snapshot.textLines.push(...snapshot.textLines.map((line) => ({ ...line, blockKey: "column", ownText: false })));
+    }), [2, 0], "both in one floated column");
+    assert.deepEqual(lines((snapshot) => { snapshot.blocks.reverse(); }), [0, 1], "a paragraph that stands before the heading in the source");
+    for (const line of [0, 1]) assert.deepEqual(lines((snapshot) => { snapshot.textLines.at(-1 - line)!.box.x = 460; }), [1, 1], "a line beside the heading, not under it");
   });
 });

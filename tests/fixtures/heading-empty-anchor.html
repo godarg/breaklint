@@ -1,10 +1,14 @@
 <!doctype html>
 <!--
-  Four headings at the foot of a page, each with less than two of its lines of room left.
+  Headings at the foot of a page, each with less than two of its lines of room left.
 
   THE COMPLICATION is what stands between the heading and the page end: an empty anchor, an element
   that is hidden, nothing (the control), and an empty anchor followed by an image. The first three
-  headings are stranded. The fourth is not, although an image has no block record of its own.
+  headings are stranded. The fourth is not, although an image has no block record of its own; nor are
+  the two before an element whose text is in a shadow tree, open or closed, which no record holds. A
+  hidden heading ends no page. Large letters set tight reach below their own box, and nothing else does.
+  The last two show the repair: `break-after: avoid` on the heading alone holds it to the empty element
+  after it, on that element too it holds the heading to its text.
 
   Geometry is font-independent: 220px of page content, 20px lines, and the paragraph after each
   heading needs both of its lines on one page (`orphans: 2`).
@@ -26,4 +30,21 @@ img { display: block; }
 <h2 id="control">Heading control</h2><p>first line after control<br>second line after control</p>
 <p class="case">case image</p><div style="height: 150px"></div>
 <h2 id="image">Heading image</h2><div id="target-2"></div><img alt="" width="60" height="8" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='8'%3E%3Crect width='60' height='8'/%3E%3C/svg%3E"><p>first line after image<br>second line after image</p>
+<p class="case">case shadow</p><div style="height: 150px"></div>
+<h2 id="shadow">Heading shadow</h2><div><x-open></x-open></div><p>first line after shadow<br>second line after shadow</p>
+<p class="case">case closed</p><div style="height: 150px"></div>
+<h2 id="closed">Heading closed</h2><div><x-closed></x-closed></div><p>first line after closed<br>second line after closed</p>
+<p class="case">case unseen</p><div style="height: 150px"></div>
+<h2 id="unseen" style="visibility: hidden">Heading unseen</h2><div id="target-3"></div><p>first line after unseen<br>second line after unseen</p>
+<p class="case">case tight</p><div style="height: 110px"></div>
+<h2 id="tight" style="font: bold 60px/54px serif">Tagh</h2><div id="target-4"></div><p>first line after tight<br>second line after tight</p>
+<p class="case">case held</p><div style="height: 150px"></div>
+<h2 id="held" style="break-after: avoid">Heading held</h2><div id="target-5"></div><p>first line after held<br>second line after held</p>
+<p class="case">case moved</p><div style="height: 150px"></div>
+<h2 id="moved" style="break-after: avoid">Heading moved</h2><div id="target-6" style="break-after: avoid"></div><p>first line after moved<br>second line after moved</p>
+<script>
+for (const mode of ["open", "closed"]) customElements.define("x-" + mode, class extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode }).innerHTML = "<b>text in a shadow tree</b>"; }
+});
+</script>
 </body></html>

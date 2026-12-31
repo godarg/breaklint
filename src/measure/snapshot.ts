@@ -1249,14 +1249,21 @@ export const SNAPSHOT_SOURCE = `(() => {
   const listMarker = (el, st) => st.display === "list-item" && !P.hasAttr(el, "data-split-from")
     && ((st.listStyleType || "none") !== "none" || (st.listStyleImage || "none") !== "none");
   // Everything else a fragment without a visible line can print: generated content (::before and
-  // ::after labels, icon-font glyphs), a list marker, and a descendant box that paints — a bar of a
-  // CSS chart, a background figure. A descendant that is itself a fragment of a box broken here
+  // ::after labels, icon-font glyphs), a list marker, a shadow tree, and a descendant box that paints
+  // — a bar of a CSS chart, a background figure. A descendant that is itself a fragment of a box broken here
   // (data-split-to/-from) does not count: an empty frame inside an empty frame is still empty.
   // Counted only where no line is visible, the only case in which it decides anything.
+  // An element with a shadow tree prints text and images no query of the document reaches: its box is
+  // all there is to see of them, so a host with a box counts.
+  const shadowInk = (el, s) => {
+    if (!P.shadowHost(el)) return false;
+    const r = P.rect(el);
+    return s.display === "contents" || (r.width > 0 && r.height > 0);
+  };
   const otherInk = (el, s) => {
     let count = 0;
     if (!faded(el) && s.visibility !== "hidden" && s.visibility !== "collapse") {
-      if (generatedContent(el)) count += 1;
+      if (generatedContent(el) || shadowInk(el, s)) count += 1;
       if (listMarker(el, s)) count += 1;
     }
     const visit = (node) => {
@@ -1266,7 +1273,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         if (cs.display === "none") continue;
         const r = P.rect(child);
         if (shown(child) && !splitPart(child) && (r.width > 0 || r.height > 0 || cs.display === "contents")) {
-          if ((r.width > 0 && r.height > 0 && decorationOf(child, cs).length > 0) || generatedContent(child) || listMarker(child, cs)) count += 1;
+          if ((r.width > 0 && r.height > 0 && decorationOf(child, cs).length > 0) || generatedContent(child) || listMarker(child, cs) || shadowInk(child, cs)) count += 1;
         }
         visit(child);
       }

@@ -274,7 +274,7 @@ export function inFlowBlock(block: Pick<BlockRecord, "display" | "float" | "posi
   return block.position !== "absolute" && block.position !== "fixed";
 }
 
-function within(inner: Box, outer: Box, tolerance: number): boolean {
+export function within(inner: Box, outer: Box, tolerance: number): boolean {
   return inner.x >= outer.x - tolerance && inner.y >= outer.y - tolerance &&
     inner.x + inner.width <= outer.x + outer.width + tolerance &&
     inner.y + inner.height <= outer.y + outer.height + tolerance;

@@ -132,6 +132,8 @@ const PRIMITIVES_TEMPLATE = `(() => {
   // turned into a data property throws while the primitives are being installed, and then nothing
   // is measured at all.
   const outerHtmlGet = getter(Element.prototype, "outerHTML");
+  const shadowRootGet = getter(Element.prototype, "shadowRoot");
+  const localNameGet = getter(Element.prototype, "localName");
   // Whether an element is actually painted, answered by the browser rather than reassembled from
   // individual properties. checkVisibility covers display:none, visibility, content-visibility AND
   // opacity — including opacity INHERITED from an ancestor, which a computed-style read on the
@@ -268,6 +270,14 @@ const PRIMITIVES_TEMPLATE = `(() => {
       nodeType: (node) => call.call(nodeTypeOf, node),
       parent: (node) => call.call(parentOf, node),
       next: (node) => call.call(nextOf, node),
+      // Whether an element has a shadow tree: an open one, or most likely a closed one, which answers
+      // null like none — a defined custom element without a child of its own. A closed tree on any
+      // other element cannot be told from outside.
+      shadowHost: (el) => {
+        if (call.call(shadowRootGet, el) !== null) return true;
+        return call.call(closestFn, el, ":defined") === el && call.call(sliceFn, call.call(childrenOf, el)).length === 0
+          && /-/u.test(call.call(localNameGet, el));
+      },
       children: (node) => (node ? call.call(sliceFn, call.call(childrenOf, node)) : []),
       create: (tag) => call.call(createElementFn, document, tag),
       append: (parent, child) => call.call(appendChildFn, parent, child),
@@ -551,7 +561,7 @@ export const PRIMITIVES_CHECK = `(() => {
     return { ok: false, reason: "the primitive references are replaceable, so they prove nothing" };
   }
   for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds",
-    "outerHtml", "painted", "byId", "replaced", "canvas", "spaceAdvance", "styleSheets", "sheetHref", "sheetRules", "ruleCssText", "nestedRules",
+    "outerHtml", "painted", "shadowHost", "byId", "replaced", "canvas", "spaceAdvance", "styleSheets", "sheetHref", "sheetRules", "ruleCssText", "nestedRules",
     "rects", "setAttr", "setText", "nodeType", "parent", "next", "create", "append", "remove", "setCssText",
     "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityPreviewFigureTree",
     "integrityStatus", "installCollector", "collectorResult", "lockPagination", "lockPreviewer",
