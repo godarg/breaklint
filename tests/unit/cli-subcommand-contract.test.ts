@@ -7,14 +7,15 @@
  *
  * The exit contract of the subcommands:
  *   0  the requested output was written completely
- *   1  `compare --fail-on-new` and at least one comparison result is `new`
+ *   1  `compare --fail-on-new`, at least one finding is new and every other one is known to be old
  *   2  invalid invocation or input: unknown option, a file that is not a breaklint report of a
  *      readable version, an output that would overwrite an input or an HTML file that is not a
  *      breaklint report, a non-empty bundle directory
  *   3  the output could not be written (I/O), or `compare`'s after report is `infrastructure`
  *   4  `compare`'s after report is `insufficient-coverage`, or findings exist and none of them
  *      can be matched (no stable identity, or no document of the same comparison scope in the
- *      other report), so the comparison states nothing about a repair
+ *      other report), so the comparison states nothing about a repair; or `--fail-on-new` and a
+ *      finding of the after report cannot be classified as new or old
  * A failed or incomplete BEFORE report is a warning on stderr; it does not change the exit code.
  *
  * Real report fixtures (tests/fixtures/reports/, written by the named released builds, minified):
@@ -35,6 +36,7 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { cleanReportState, findingsReportState, infrastructureReportState, insufficientCoverageReportState } from "../fixtures/report-states.ts";
+import { comparableReport, type FindingSpec } from "../fixtures/comparable-reports.ts";
 import type { Report } from "../../src/core/types.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -443,6 +445,41 @@ describe("C4/C5: the exit contract of compare, context and bundle", () => {
     assert.equal(run(["compare", none, none, "--repository"]).status, 2);
   });
 
+  it("compare --fail-on-new: 1 when every new finding is known to be new, 4 when one may be, 0 for an unchanged project", () => {
+    const dir = caseDir("c45-fail-on-new");
+    const target: FindingSpec = { id: "target", text: "A block that is too tall." };
+    const added: FindingSpec = { id: "added", text: "Another block." };
+    const page: FindingSpec = { text: "page that begins with the summary" };
+    const unnamed: FindingSpec = { ambiguous: true, text: "Two blocks share this id." };
+    const cases: [label: string, before: Report, after: Report, exit: number, message: RegExp][] = [
+      ["against itself, with a page finding", comparableReport("b", [target, page]), comparableReport("a", [target, page]), 0, /^$/u],
+      ["a page finding that went away", comparableReport("b", [target, page]), comparableReport("a", [target]), 0, /^$/u],
+      ["only a new one", comparableReport("b", [target]), comparableReport("a", [target, added]), 1, /breaklint: 1 new finding\(s\) \(--fail-on-new, exit 1\)/u],
+      ["only one that may be new", comparableReport("b", [target]), comparableReport("a", [target, unnamed]), 4, /breaklint: 0 new finding\(s\), 1 finding\(s\) that cannot be classified as new or old \(--fail-on-new, exit 4\)/u],
+      ["both", comparableReport("b", [target]), comparableReport("a", [target, added, unnamed]), 4, /1 new finding\(s\), 1 finding\(s\) that cannot be classified/u],
+      // The pairing counts: one old page finding accounts for one, not for every finding like it.
+      ["a second page finding like the first", comparableReport("b", [target, page]), comparableReport("a", [target, page, page]), 4, /0 new finding\(s\), 1 finding\(s\)/u],
+      ["another page finding instead of the old one", comparableReport("b", [target, page]), comparableReport("a", [target, { text: "another page" }]), 4, /1 finding\(s\) that cannot/u],
+      ["one target became two", comparableReport("b", [target, added, page]), comparableReport("a", [target, target, added, page]), 4, /0 new finding\(s\), 1 finding\(s\)/u],
+      ["two targets became one", comparableReport("b", [target, target, added]), comparableReport("a", [target, added]), 0, /^$/u],
+      ["another browser version, nothing new", comparableReport("b", [target]), comparableReport("a", [target], "Chrome/153.0.0.0"), 0, /^$/u],
+      ["the same, and the wording around the target changed", comparableReport("b", [target]), comparableReport("a", [{ ...target, text: "Reworded." }], "Chrome/153.0.0.0"), 0, /^$/u],
+      ["another browser version and one more", comparableReport("b", [target]), comparableReport("a", [target, added], "Chrome/153.0.0.0"), 4, /0 new finding\(s\), 1 finding\(s\)/u],
+    ];
+    for (const [index, [label, before, after, exit, message]] of cases.entries()) {
+      const files = [writeJson(join(dir, `${index}-before.json`), before), writeJson(join(dir, `${index}-after.json`), after)];
+      const result = run(["compare", ...files, "--fail-on-new"]);
+      assert.equal(result.status, exit, `${label}\n${show(result)}`);
+      assert.match(result.stderr, message, label);
+      const without = run(["compare", ...files]);
+      assert.equal(without.status, 0, `${label}: without the option nothing changes\n${show(without)}`);
+      assert.equal(without.stdout, result.stdout, `${label}: the comparison itself is the same`);
+    }
+    // Nothing in this report can be matched at all: that check stands in front, with and without the option.
+    const pages = writeJson(join(dir, "pages.json"), comparableReport("p", [page]));
+    assert.match(run(["compare", pages, pages, "--fail-on-new"]).stderr, /no result could be matched \(exit 4\)/u);
+  });
+
   it("an output that cannot be written is 3 for every subcommand", () => {
     const dir = caseDir("c45-io");
     const blocker = join(dir, "blocker");
@@ -509,6 +546,6 @@ describe("C7: stated limits and complete help", () => {
     assert.match(run(["context", "--help"]).stdout, /80–1200/u);
     assert.match(run(["bundle", "--help"]).stdout, /1–100/u);
     assert.match(run(["compare", "--help"]).stdout, /--repository <dir>/u);
-    assert.match(run(["compare", "--help"]).stdout, /--fail-on-new/u);
+    assert.match(run(["compare", "--help"]).stdout, /--fail-on-new[^]*exit 4 when a finding of\s+the after report cannot be classified/u);
   });
 });

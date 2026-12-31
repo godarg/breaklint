@@ -464,6 +464,24 @@ function blockPaint(snapshot: Pick<Snapshot, "textLines">, block: BlockRecord): 
   return block.painted === false || hidden ? "unpainted" : "unknown";
 }
 
+const UNSEEN = new WeakMap<Snapshot, Set<string>>();
+/**
+ * The targets known to be invisible although they lie on their page, by key type and node key: a
+ * record that painted nothing (`blockPaint`), a record or an SVG that an ancestor of its author's
+ * clips away whole. Indexed once per snapshot. Unknown is not listed.
+ */
+function unseenTargets(snapshot: Snapshot): Set<string> {
+  let keys = UNSEEN.get(snapshot);
+  if (keys === undefined) {
+    keys = new Set([
+      ...snapshot.blocks.filter((block) => block.clipped === true || blockPaint(snapshot, block) === "unpainted").map((block) => `block\u0000${block.nodeKey}`),
+      ...snapshot.svg.filter((svg) => svg.clipped === true).map((svg) => `svg-text\u0000${svg.nodeKey}`),
+    ]);
+    UNSEEN.set(snapshot, keys);
+  }
+  return keys;
+}
+
 /**
  * Whether a snapshot records where its author put text and records: Snapshot 8 marks text under a
  * positioned element (`TextLine.outOfFlow`), records under a positioned ancestor
@@ -970,6 +988,10 @@ export function pagePlacement(snapshot: Snapshot): PagePlacement {
  *     coverage base. Any finding on it is withdrawn. Evaluations that already declined or excluded
  *     it keep their own reason.
  *
+ * It also writes `targetPainted: false` on the evaluation of every such target and of one that is on
+ * its page and invisible (`unseenTargets`). Status and counts do not depend on it; `compare` reads it,
+ * because a target that was hidden is not a target that was repaired.
+ *
  * A target is matched by the node key of the block record or SVG it names; page, resource and
  * generated targets are left as they are. The result's own books are checked again afterwards: a
  * settlement that does not add up throws, which the engine turns into `checker-crashed`.
@@ -985,9 +1007,15 @@ export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: Rul
   const withdrawn: { reason: string; target: string; count: number }[] = [];
   const outside = new Map<NotMeasured["scope"], number>();
   const offTargets = new Set<string>();
-  const evaluations: TargetEvaluation[] = result.evaluations.map((row) => {
-    const located = placement.target(row.targetRef.keyType, row.targetRef.nodeKey);
-    if (located === null || located.placement === "page") return row;
+  const unseen = unseenTargets(snapshot);
+  let marked = false;
+  const evaluations: TargetEvaluation[] = result.evaluations.map((evaluation) => {
+    const located = placement.target(evaluation.targetRef.keyType, evaluation.targetRef.nodeKey);
+    const off = located !== null && located.placement !== "page";
+    if (!off && !unseen.has(`${evaluation.targetRef.keyType}\u0000${evaluation.targetRef.nodeKey}`)) return evaluation;
+    const row: TargetEvaluation = { ...evaluation, targetPainted: false };
+    marked = true;
+    if (!off) return row;
     const where = located.placement;
     offTargets.add(`${row.targetRef.keyType}\u0000${row.targetRef.nodeKey}`);
     const count = row.targetCount ?? 1;
@@ -1018,7 +1046,7 @@ export function settlePlacement(rule: Pick<Rule, "id" | "declines">, result: Rul
     }
     return { ...row, status: "not-measured", reason: "env/target-outside-page", measurements, predicate: { connective: "all", violated: null } };
   });
-  if (offTargets.size === 0) return result;
+  if (offTargets.size === 0) return marked ? { ...result, evaluations } : result;
 
   // Matched first to the row that names the same target, then to rows that name none (aggregated),
   // and only then, so that the books still balance, to any row with the same reason.

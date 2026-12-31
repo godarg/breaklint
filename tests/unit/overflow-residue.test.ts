@@ -538,6 +538,30 @@ describe("rules read the printed records, not the copies beside the page", () =>
     }, snap);
     assert.deepEqual(settled.notMeasured.map((n) => [n.target?.nodeKey, n.count]), [["bl:s-a:0", 1]]);
   });
+
+  it("says of a target that is not visible on its page that it is not, and of no other", () => {
+    const at = (n: number) => box(44.84, top(1) + 52.91 + n * 70, 704, 60);
+    const style = (visibility: string) => ({ ...block("s", 0, 1, 1, at(0)).effectiveStyle, visibility });
+    const make = (sid: string, n: number, over: Partial<BlockRecord> = {}) => prose(block(sid, 0, 1, 1, at(n), over));
+    const shown = make("s-shown", 0);
+    // The collector's words for opacity: 0 on it or around it, visibility: hidden, and an author's clip.
+    const faded = make("s-faded", 1, { painted: false }), hidden = make("s-hidden", 2, { effectiveStyle: style("hidden") }), clipped = make("s-clipped", 3, { clipped: true });
+    // Hidden wrapper, visible line: it prints. A stored record that says nothing about paint: unknown.
+    const wrapper = make("s-wrapper", 4, { effectiveStyle: style("hidden") }), unknown = make("s-unknown", 5);
+    delete unknown.painted;
+    const away = make("s-away", 6, { box: box(-9000, top(1) + 400, 704, 60) });
+    const charts = [chart("svg:shown", 1, 100, "bt1"), { ...chart("svg:clipped", 1, 100, "bt2"), clipped: true }, chart("svg:away", 1, -9000, "bt3")];
+    const snap = snapshot([page(1, { isLast: true })], [shown, faded, hidden, clipped, wrapper, unknown, away], [line(shown), line(wrapper), line(away)], charts);
+    const report = run(snap);
+    const marked = (id: string) => report.evaluations.filter((e) => e.ruleId === id).map((e) => [e.targetRef.nodeKey, e.targetPainted]);
+    assert.deepEqual(marked("layout/unbreakable-block-too-tall"), [["bl:s-shown:0", undefined], ["bl:s-faded:0", false], ["bl:s-hidden:0", false], ["bl:s-clipped:0", false],
+      ["bl:s-wrapper:0", undefined], ["bl:s-unknown:0", undefined], ["bl:s-away:0", false]]);
+    assert.deepEqual(marked("svg/text-overflows-viewport"), [["svg:shown", undefined], ["svg:clipped", false], ["svg:away", false]]);
+    // Without the target off the page nothing is declined, and the marks still stand.
+    const onPage = run(snapshot([page(1, { isLast: true })], [shown, faded], [line(shown)]));
+    assert.deepEqual(onPage.evaluations.filter((e) => e.targetPainted === false).map((e) => e.targetRef.nodeKey).filter((key) => key !== "bl:s-faded:0"), []);
+    assert.ok(onPage.evaluations.some((e) => e.targetPainted === false));
+  });
 });
 
 /**

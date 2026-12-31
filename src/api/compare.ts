@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import type { Report, DocumentReport, DocumentRevision, StableTargetIdentity, Finding, TargetEvaluation } from "../core/types.ts";
 import { verifyGitAncestry } from "../source/revision.ts";
 import { inlineFontDigest } from "../source/font-identity.ts";
+import { documentDeclines } from "../core/engine.ts";
 import { READABLE_REPORT_SCHEMA_VERSIONS } from "../core/enums.ts";
 import { reportLayoutSource } from "../core/layout-source.ts";
 
@@ -93,6 +94,11 @@ function admissible(evaluation: TargetEvaluation): boolean {
   return (evaluation.ruleId === "layout/unbreakable-block-too-tall" && evaluation.reason === "rule/break-inside-not-avoid" && measured("break-inside-avoid", false) && measured("target-visible", true)) ||
     (evaluation.ruleId === "svg/text-overflows-viewport" && evaluation.reason === "env/svg-overflow-visible" && measured("svg-overflow-visible", true) && measured("svg-text-rendered", true));
 }
+/** Whether the target can be seen: an evaluation of a hidden one says nothing about a repair. */
+function positivelyVisible(evaluation: TargetEvaluation): boolean {
+  const box = evaluation.targetRef.boxScreen;
+  return !!box && box.width > 0 && box.height > 0 && evaluation.targetPainted !== false;
+}
 export async function compareReports(before: Report, after: Report, options: CompareReportsOptions = {}): Promise<ReportComparison> {
   if (Object.keys(options).some(k => k !== "revision") || (options.revision && (Object.keys(options.revision).some(k => k !== "repositoryRoot") || typeof options.revision.repositoryRoot !== "string"))) throw new TypeError("invalid comparison options");
   if ([before, after].some(report => !READABLE_REPORT_SCHEMA_VERSIONS.includes(report?.schemaVersion as number) || report?.profileKind !== "document" || !Array.isArray(report.documents))) throw new TypeError(`compareReports requires a document Report of schema ${READABLE_REPORT_SCHEMA_VERSIONS.join(" or ")}`);
@@ -103,7 +109,8 @@ export async function compareReports(before: Report, after: Report, options: Com
   const beforeScopes = scopeKeys(before), afterScopes = scopeKeys(after);
   const fullScope = beforeScopes.every((scope): scope is string => scope !== null) && afterScopes.every((scope): scope is string => scope !== null) &&
     new Set(beforeScopes).size === beforeScopes.length && JSON.stringify(beforeScopes) === JSON.stringify(afterScopes);
-  const positiveInfrastructure = (doc: DocumentReport) => doc.infrastructure.some(e => e.kind === "geometry-cross-check-passed") && doc.infrastructure.every(e => e.kind === "geometry-cross-check-passed") && !!doc.evidenceCoverage && (!doc.evidenceCoverage.required || doc.evidenceCoverage.status === "complete");
+  // A document decline (content lost, an image missing) means the page shown is not the page meant.
+  const positiveInfrastructure = (doc: DocumentReport) => documentDeclines(doc.notMeasured).length === 0 && doc.infrastructure.some(e => e.kind === "geometry-cross-check-passed") && doc.infrastructure.every(e => e.kind === "geometry-cross-check-passed") && !!doc.evidenceCoverage && (!doc.evidenceCoverage.required || doc.evidenceCoverage.status === "complete");
   const results: ComparisonResult[] = []; const matched = new Set<string>();
   for (const doc of before.documents) {
     const candidates = after.documents.filter(d => compatibleScope(doc, d));
@@ -151,10 +158,10 @@ export async function compareReports(before: Report, after: Report, options: Com
       if (!resourceCompatible(doc, next)) entry.reasons.push("resource-identity-incomplete-or-incompatible");
       // Both observations must be positively measured: a finding recorded under a failed or
       // incomplete baseline cannot be declared repaired by a clean later run.
-      if (!positiveInfrastructure(doc) || !positiveInfrastructure(next) || !next.coverage[finding.ruleId]?.ok || next.notMeasured.some(n => n.ruleId === finding.ruleId && !(n.reason === "env/svg-overflow-visible" && evaluations.every(admissible))) || (next.evidenceCoverage?.required && next.evidenceCoverage.status !== "complete")) entry.reasons.push("infrastructure-or-coverage-incomplete");
+      if (!positiveInfrastructure(doc) || !positiveInfrastructure(next) || !doc.coverage[finding.ruleId]?.ok || !next.coverage[finding.ruleId]?.ok || next.notMeasured.some(n => n.ruleId === finding.ruleId && !(n.reason === "env/svg-overflow-visible" && evaluations.every(admissible))) || (next.evidenceCoverage?.required && next.evidenceCoverage.status !== "complete")) entry.reasons.push("infrastructure-or-coverage-incomplete");
       const prior = doc.evaluations.filter(e => sameTarget(finding, e));
       if (prior.length === 0 || evaluations.length < prior.length || evaluations.some(e => (e.targetCount ?? 1) !== 1)) entry.reasons.push("target-parts-reduced");
-      if (evaluations.some(e => !(admissible(e) || (e.status === "measured" && e.predicate.violated === false && e.measurements.length > 0)) || (finding.evidence.bindsFinding && e.evidenceBound !== true))) entry.reasons.push("target-not-positively-measured");
+      if (evaluations.some(e => !(admissible(e) || (e.status === "measured" && e.predicate.violated === false && e.measurements.length > 0)) || !positivelyVisible(e) || (finding.evidence.bindsFinding && e.evidenceBound !== true))) entry.reasons.push("target-not-positively-measured");
       if (entry.reasons.length === 0) { entry.status = "resolved"; entry.reasons = ["positive-target-measurement"]; }
     }
   }
@@ -179,4 +186,34 @@ export async function compareReports(before: Report, after: Report, options: Com
     }
   }
   return { schemaVersion: 1, identityContract: "logical-source-value-v1", beforeRunId: before.runId, afterRunId: after.runId, results };
+}
+
+/**
+ * What `--fail-on-new` decides on, counted from the after report. Its findings without a unique
+ * identity on both sides (a page finding has none, and one target can become two) are paired with
+ * the before-findings nothing else accounts for: same document, same rule, same fingerprint, one for
+ * one. What is left over is on neither side for certain.
+ */
+export function newFindings(before: Report, after: Report, comparison: ReportComparison): { added: number; unclassified: number } {
+  const identities = (report: Report) => new Map(report.documents.flatMap((doc) => doc.findings.map((finding) => [finding.runFindingId, finding.stableIdentity])));
+  const old = identities(before), current = identities(after);
+  const settledBefore = new Set<string>(), settledAfter = new Set<string>();
+  for (const { status, beforeRunFindingId, afterRunFindingIds } of comparison.results) {
+    const sameTargetOnce = beforeRunFindingId !== null && afterRunFindingIds.length === 1 && unique(old.get(beforeRunFindingId)) && unique(current.get(afterRunFindingIds[0]!));
+    if (status !== "new" && status !== "persisting" && status !== "resolved" && !sameTargetOnce) continue;
+    if (beforeRunFindingId !== null) settledBefore.add(beforeRunFindingId);
+    for (const id of afterRunFindingIds) settledAfter.add(id);
+  }
+  // `delete`: a run id settles one finding, whatever a damaged report repeats.
+  const open = (report: Report, settled: Set<string>) => report.documents.flatMap((doc) => doc.findings.filter((finding) => !settled.delete(finding.runFindingId))
+    .map((finding) => { const scope = scopeTuple(doc); return scope && JSON.stringify([scope, finding.ruleId, finding.fingerprint]); }));
+  const unused = new Map<string, number>();
+  for (const key of open(before, settledBefore)) if (key !== null) unused.set(key, (unused.get(key) ?? 0) + 1);
+  let unclassified = 0;
+  for (const key of open(after, settledAfter)) {
+    const left = key === null ? 0 : unused.get(key) ?? 0;
+    if (left > 0) unused.set(key!, left - 1);
+    else unclassified += 1;
+  }
+  return { added: comparison.results.filter((result) => result.status === "new").length, unclassified };
 }

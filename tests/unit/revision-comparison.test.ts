@@ -183,3 +183,45 @@ it("the real host producer + renderer + Git revisions confirm a preserved target
     assert.equal((await compareReports(before, foreign)).results[0]!.status, "not-sufficiently-measured");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+it("a target that was hidden is not repaired, whether break-inside: avoid was kept or removed; a shorter one is", async () => {
+  const root = mkdtempSync(join(tmpdir(), "breaklint-hidden-git-"));
+  try {
+    mkdirSync(join(root, "source"));
+    const [source, font, css] = ["source.html", "fixture.ttf", "styles.css"].map((name) => join(root, "source", name)) as [string, string, string];
+    const program = join(root, "producer.cjs");
+    writeFileSync(font, fontBytes); writeFileSync(program, fixture);
+    writeFileSync(source, `<!doctype html><html><head><link rel="icon" href="data:,blank"><link rel="stylesheet" href="styles.css"><style>@font-face{font-family:BoundFixture;src:url(data:font/ttf;base64,${fontBytes.toString("base64")})}*{font-family:BoundFixture}@page{size:A4;margin:10mm}body{margin:0}</style></head><body><p>Geometry reference.</p><div id="frame"><div id="repair-target">Total: 42</div></div></body></html>`);
+    const style = (target: string, frame = "") => writeFileSync(css, `#repair-target { ${target} }\n#frame { ${frame} }\n`);
+    const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+    style("break-inside: avoid; height: 1300px; overflow: auto"); git("init", "-q"); git("add", "source", "producer.cjs");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "baseline");
+    let run = 0;
+    const check = async (): Promise<Report> => {
+      const result = await checkProducedDocuments({ producer: { trust: "host-controlled-producer", id: "repair-fixture", executable: process.execPath, argv: [program, source, font, css], codeFiles: [{ id: "@fixture/producer", path: program }], producerOptions: {} },
+        options: { outputPaths: ["print.html"], only: ["layout/unbreakable-block-too-tall"], outDir: join(root, `report-${run++}`), evidenceBinding: false, revision: { repositoryRoot: root, sourcePrefix: "source" } } });
+      if (!result.ok) throw new Error(result.detail);
+      return result.report;
+    };
+    const before = await check();
+    assert.deepEqual(before.findings.map((finding) => [finding.ruleId, finding.stableIdentity.status]), [["layout/unbreakable-block-too-tall", "unique"]], JSON.stringify(before.documents[0]!.infrastructure));
+    const kept = "break-inside: avoid; overflow: auto; height: 200px; ", removed = "overflow: auto; height: 200px; ";
+    const states: [target: string, frame: string, resolved: boolean][] = [
+      [kept, "", true], [removed, "", true],
+      [`${kept}display: none`, "", false], [`${removed}visibility: hidden`, "", false],
+      [`${kept}opacity: 0`, "", false], [`${removed}opacity: 0`, "", false], [removed, "opacity: 0", false],
+      [`${kept}position: absolute; left: -9999px`, "", false], [`${removed}position: absolute; left: -9999px`, "", false],
+      [`${removed}margin-top: 50px`, "height: 20px; overflow: hidden", false],
+    ];
+    for (const [target, frame, resolved] of states) {
+      style(target, frame);
+      const after = await check();
+      const name = `target { ${target} } around it { ${frame} }`;
+      const { results } = await compareReports(before, after);
+      const evaluations = JSON.stringify(after.documents[0]!.evaluations.filter((e) => e.stableIdentity?.status === "unique"));
+      assert.equal(results.length, 1, name);
+      assert.equal(results[0]!.status, resolved ? "resolved" : "not-sufficiently-measured", `${name}: ${JSON.stringify(results)} ${evaluations}`);
+      assert.ok(results[0]!.reasons.includes(resolved ? "positive-target-measurement" : "target-not-positively-measured"), `${name}: ${JSON.stringify(results)} ${evaluations}`);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

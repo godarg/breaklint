@@ -10,6 +10,7 @@
  * the repository (`revision.repositoryRoot`). Without `--repository` the CLI cannot pass one: the
  * new finding stays "not-sufficiently-measured" and the repair is never "resolved". With it, the
  * same files give "new" and "resolved", and `--fail-on-new` turns the new finding into exit 1.
+ * Without the repository `--fail-on-new` ends with exit 4: the finding may be new, and nobody checked.
  */
 
 import assert from "node:assert/strict";
@@ -112,12 +113,14 @@ describe("compare --repository and --fail-on-new on producer-bound reports, live
     assert.deepEqual(statuses(join(root, "repair-with.json")), ["resolved"]);
   });
 
-  it("--fail-on-new ends with exit 1 only when a result is new", () => {
+  it("--fail-on-new ends with exit 1 when a result is new, and with 4 when that could not be established", () => {
     const failing = compare([reports.clean, reports.broken, "--repository", root, "--fail-on-new"]);
     assert.equal(failing.status, 1, `${failing.stdout}${failing.stderr}`);
     assert.match(failing.stderr, /1 new finding/u);
-    // Without the ancestry read the same finding is not "new", so the flag has nothing to fail on.
-    assert.equal(compare([reports.clean, reports.broken, "--fail-on-new"]).status, 0);
+    // Without the ancestry read nobody knows whether the finding is new: not 0, which says none is.
+    const unread = compare([reports.clean, reports.broken, "--fail-on-new"]);
+    assert.equal(unread.status, 4, `${unread.stdout}${unread.stderr}`);
+    assert.match(unread.stderr, /0 new finding\(s\), 1 finding\(s\) that cannot be classified/u);
     // A repair is never a new finding.
     assert.equal(compare([reports.broken, reports.repaired, "--repository", root, "--fail-on-new"]).status, 0);
   });
