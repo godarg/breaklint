@@ -19,6 +19,7 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { launchBrowser, resolveBrowser, type BrowserLike, type PageLike } from "../../src/acquire/browser.ts";
 import { cleanupBrowserProfile, closeBrowserBounded } from "../../src/acquire/render-run.ts";
@@ -27,7 +28,7 @@ import {
   detachOverlay, installOverlay, readbackViolations, removeOverlay,
 } from "../../src/render/overlay.ts";
 
-const REPO = new URL("../..", import.meta.url).pathname;
+const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const optional = process.env.BREAKLINT_LIVE_OPTIONAL === "1";
 const missingBrowser = resolveBrowser().path === null;
 

@@ -4,6 +4,36 @@ This page exists because the alternative is worse. A layout checker whose green 
 nothing is more dangerous than no checker at all, so what has been measured and what has not is
 stated here rather than left to be inferred from a passing test suite.
 
+## Version 0.12.1: data safety and corrected advice
+
+**Publication state:** 0.12.1 is the release candidate described here; until its tag is published,
+the installable version is 0.12.0.
+
+Version 0.12.1 changes nothing in what the rules detect, their thresholds and fingerprints, or a
+schema; the message of `type/excessive-word-spacing` and four advice texts changed. The command line
+refuses an `--out` that names a file it recognised as used by the run or a non-empty HTML file that
+is not a breaklint report. It writes through a temporary file, except where the target cannot be
+replaced (a mounted file, a directory that takes no new files): there it writes in place and restores
+the earlier bytes if that fails. The Action removes files its own record lists and whose bytes and
+identity still match; a forged record is out of scope.
+The advice of `type/excessive-word-spacing`, `layout/hyphen-across-page`,
+`layout/table-column-drift` and `layout/table-header-not-repeated` follows measurements of
+2026-12-30 (`maintainers/limitations-history.md`): text lost at hyphenated page breaks, and the
+effect of `colgroup`, cell widths and `table-layout: fixed` on column drift.
+
+The report surfaces passed delegated AI sight review in ledger round 14 (2026-12-31): four fresh
+`claude-opus-5-6` sessions passed all 32 cells with 270 verified native image reads (0 blocker,
+0 high, 3 medium, 34 low). Second opinions from `gpt-6.3-astra` (54 images) and
+`gemini-4-neon-high` (60 images) found no blocker or high either. Round 13 had passed on the day
+before; the lock file then moved `ws` to 8.23.4 for two advisories, which unbinds a review, and
+every PNG of the new render is byte-identical. This is delegated AI local-image evidence on macOS
+arm64, not a human review and not an Ubuntu visual review.
+
+What a clean run still cannot exclude is the first section of `docs/known-limits.md`: text Paged.js
+0.4.3 drops at a page break leaves no box outside a page, so `env/content-not-printed` does not see
+it. Resources a run did not recognise, for example those of a document it never reached, are not
+protected from `--out`.
+
 ## Version 0.12.0: model panel, printed-only judging, agent and CI output
 
 **Publication state:** 0.12.0 was published on 2026-12-21 (23:33 UTC) to npm by Trusted Publishing,
@@ -37,7 +67,7 @@ Print fixes: content Paged.js left beside the page (overflow residue) is no long
 printed, and rules number a split by its printed fragments — on the panel corpus this removed 37 of
 38 `layout/orphan`, 34 `layout/widow` and 2 `layout/unbreakable-block-too-tall` findings on
 copies, all of which the panel had rejected; the latter two are now judged on the printed
-fragments. Content that printed on no page ends the run with exit 4
+fragments. In-flow content whose box lies beyond the page edge ends the run with exit 4
 (`env/content-not-printed`, `coverage/content-not-printed` in `summary.exitReasons`); it needs
 the live stamp's placement facts, so a snapshot stored by an earlier version stays silent on it.
 Content its author positioned or clipped
@@ -794,7 +824,7 @@ exit 1 and `no measurement report was written`; with it, exit 0 with no promoted
 the machine-checked figures marker below; every scalar and every empty object or array counts as
 one leaf, and no path appears in one run and not the other.
 
-<!-- breaklint-status-figures-v1 unitTests=1179 aggregateTests=1365 liveTests=190 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
+<!-- breaklint-status-figures-v1 unitTests=1221 aggregateTests=1430 liveTests=192 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
 
 The number of leaves that DIFFER between two runs is not a constant of this tool, and saying "one"
 flatly was wrong. It is one when nothing outside the run changes: a wall-clock time (90 ms against

@@ -3,12 +3,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { renderDocuments, type RenderOptions } from "../../src/acquire/render-run.ts";
 import { resolveBrowser, resolvePackageRoot } from "../../src/acquire/browser.ts";
 import { exitCodeFor, runDocument } from "../../src/core/engine.ts";
 import { resolveConfig, coverageFloorMap } from "../../src/config/resolve.ts";
 
-const REPO = new URL("../..", import.meta.url).pathname;
+const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const missing = [resolveBrowser().path ? null : "Chrome", resolvePackageRoot("pagedjs", REPO) ? null : "Paged.js",
   resolvePackageRoot("pdfjs-dist", REPO) ? null : "pdfjs-dist"].filter(Boolean);
 

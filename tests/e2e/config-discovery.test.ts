@@ -144,6 +144,10 @@ describe("configuration discovery from the working directory to the repository r
     const plain = demo(cwd, ["--config", "./cfg.json"]);
     assert.deepEqual(plain.report?.config.file, { path: "cfg.json", origin: "cli" });
     assert.equal(plain.report?.config.failOn, "never");
+    // A directory that does not exist has no parent to go up to; only an output creates it.
+    const absent = demo(cwd, ["--config", "absent/../cfg.json"]);
+    assert.equal(absent.status, 2, absent.stderr);
+    assert.match(absent.stderr, /--config absent\/\.\.\/cfg\.json: file not found/u);
   });
 
   it("never records a path that names a directory outside the working directory", () => {

@@ -26,6 +26,12 @@ published repair from this change set and binds the child CLI to the actual cons
 run `33320332110` completed the Node 22.13/24 consumer matrix, npm provenance verification and
 GitHub Release creation on 2026-08-30.
 
+Version 0.12.1 is a patch release: no schema, rule, threshold or fingerprint changes. An `--out`
+that would destroy a file the run depends on, and an Action `output-dir` holding files without the
+Action's own record, now end with exit 2. Advice texts are review inputs, so report-surface sight
+review for 0.12.1 is required before tagging: the delegated-review tests stay red until a round
+binds 0.12.1.
+
 Version 0.12.0 is a minor pre-1.0 release: the document report moves Report 5 → 6
 (`summary.exitReasons` is new, `summary.gateTriggeredBy` is always set, the root `Report.evaluations`
 copy is removed) and the measurement snapshot moves Snapshot 7 → 8 (per-fragment paint facts,

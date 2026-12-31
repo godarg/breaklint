@@ -52,8 +52,8 @@ intended, and each says what it does not cover:
   source tree before pagination. A multi-column `body` (including `column-count: 1` and
   `columns: 1`) or a nonempty `display: contents` heading produces a fatal diagnostic and exit 3.
   This is conservative: a short heading that happens to print in full is refused too. It does not
-  establish a general PDF/source text-completeness guarantee; other multicolumn and footnote
-  cases remain open in [known limits](docs/known-limits.md).
+  establish a general PDF/source text-completeness guarantee: hyphenated text, long code blocks,
+  other multicolumn and footnote cases can still lose text ([known limits](docs/known-limits.md)).
 - **No browser-wide file-access switch.** The document is served from a loopback origin instead. A
   test measures that a document loaded this way cannot read a neighbouring file, because removing
   the reason for a switch and leaving the switch in place is a mistake that was actually made here
@@ -79,15 +79,26 @@ run any other tool that executes code you did not write.
 
 ## Dependency-hygiene exception: Paged.js 0.4.3
 
-The stable Paged.js package still declares `@babel/polyfill`, which in turn retains the obsolete
-core-js 2 line. The current dependency audit reports no known vulnerability, and breaklint's
-measured integration loads Paged.js's browser bundle rather than importing those polyfill modules
-as application code. The available 0.5.0 beta retains the same polyfill dependency, while a larger
-unmeasured upgrade would cross the paginator trust boundary and invalidate the current live,
-visual, consumer and supply-chain evidence.
+Re-reviewed on 2026-12-30; the previous acceptance had run out on 2026-11-24.
+
+- **What is installed.** `pagedjs@0.4.3` declares `@babel/polyfill`, which npm installs as 7.12.1
+  together with `core-js` 2.6.12. Both are marked deprecated on npm, and `core-js` 2 is no longer
+  maintained.
+- **What of it runs.** breaklint loads one file of the package, `dist/paged.js`, into the page. That
+  file contains no code from `@babel/polyfill`, `core-js` or `regenerator-runtime`, and no source
+  file of Paged.js 0.4.3 imports `@babel/polyfill`. One path remains: at install time npm may run
+  the `postinstall` scripts of `core-js` (it prints an appeal for support) and of `es5-ext` (another
+  dependency of Paged.js; it prints a message in some time zones). `npm ci --ignore-scripts` skips
+  them.
+- **Advisories.** `npm audit` on 2026-12-30 reported 0 vulnerabilities, for this repository and for
+  a fresh install of the three documented peers.
+- **Why not 0.5.0.** Paged.js 0.5.0, stable since 2026-12-22, declares the same five dependencies, so
+  it would not remove the chain. In tests it also lost content that 0.4.3 prints in ordinary
+  documents: lines after `<br>`, form sections and photos; some documents with inline SVG did not
+  paginate. 0.4.3 loses text as well, in other places: see [known limits](docs/known-limits.md).
 
 This is a time-bounded dependency-hygiene risk acceptance, not a claim that obsolete transitive
-packages are desirable. Re-review is due by **2026-11-24**, or earlier if Paged.js publishes a
+packages are desirable. Re-review is due by **2027-03-31**, or earlier if Paged.js publishes a
 compatible stable release without the chain, an advisory reaches the installed runtime path, the
 bundle/import surface changes, or Node/browser support changes. Any replacement must pass the full
 live, visual, consumer, licence, advisory and release-integrity gates before the pin moves.

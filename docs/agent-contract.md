@@ -16,9 +16,9 @@ Always check the process exit code before inspecting findings. Never interpret m
 |:---:|:---|:---|:---|
 | **0** | `clean` | Every requested rule measured its candidates to its coverage floor and nothing gated reached its threshold. | **Success.** Document passes layout gates. |
 | **1** | `findings` | At least one non-experimental finding reached the gate set by `failOn`. | **Repair needed.** Inspect findings, locate source, apply remediation. |
-| **2** | `usage` | Invalid invocation: unknown option, invalid or unknown configuration, a missing input path, or an input that is not a `.html`/`.htm` file. **No report is written** — nothing on stdout, nothing at `--out`. | **Fix invocation.** Do not edit the document; correct the command line or the config file. |
+| **2** | `usage` | Invalid invocation: unknown option, invalid or unknown configuration, a missing input path, an input that is not a `.html`/`.htm` file, or an `--out` that would destroy a file of the user. **No report is written** — nothing on stdout, nothing at `--out`. | **Fix invocation.** Do not edit the document; correct the command line or the config file. When `--out` was refused, choose a new file name. |
 | **3** | `infrastructure` | The run could not measure: no renderer or driver, a font that failed to load, pagination aborted, a geometry cross-check that failed, an unstable render, a crashed checker. A failure before any document was measured (no renderer, for example) writes no report; a failure inside one document writes a report whose `documents[].exitReason` names it. | **Investigate setup.** Read stderr and `exitReason`; the document may be fine. |
-| **4** | `insufficient-coverage` | Nothing or too little was judged. `documents[].exitReason` says which: content printed on no page (`coverage/content-not-printed` in `summary.exitReasons`), a rule's declined candidates took it below its coverage floor (`<rule> below its coverage floor`), no rule measured a single candidate, the input was empty, or required evidence binding is incomplete. | **Do NOT treat as clean.** Even if `findings: []`, the checks did not run to completion. `summary.exitReasons` lists every cause in precedence order, including error findings (`gate/error`) that decide exit 1 once coverage is restored; `summary.gateTriggeredBy` names them too. |
+| **4** | `insufficient-coverage` | Nothing or too little was judged. `documents[].exitReason` says which: an in-flow block or ink beyond the page edge that prints on no page (`coverage/content-not-printed` in `summary.exitReasons`; text dropped at a page break is not detected, see `docs/known-limits.md`), a rule's declined candidates took it below its coverage floor (`<rule> below its coverage floor`), no rule measured a single candidate, the input was empty, or required evidence binding is incomplete. | **Do NOT treat as clean.** Even if `findings: []`, the checks did not run to completion. `summary.exitReasons` lists every cause in precedence order, including error findings (`gate/error`) that decide exit 1 once coverage is restored; `summary.gateTriggeredBy` names them too. |
 
 ### Critical Rule for Exit 4 (`insufficient-coverage`)
 When breaklint exits with code 4, the report may show zero findings (`findings: []`). **This is not a clean pass.**
@@ -90,7 +90,7 @@ checks require exact source/runtime row/cell membership and content, visible exi
 supported flow; they do not invent headers or accept a wrapper as cell geometry.
 
 Ten selected examples received human labels; the maintainers record their selection, results and
-limits in [`maintainers/evaluation-0.10.md`](https://github.com/godarg/breaklint/blob/v0.12.0/maintainers/evaluation-0.10.md).
+limits in [`maintainers/evaluation-0.10.md`](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/evaluation-0.10.md).
 Selected-example labels, rules adjusted from those labels, bounded validation and population
 calibration must be reported separately. `calibrated: false` remains the contract.
 

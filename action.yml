@@ -9,6 +9,7 @@
 # `uses: godarg/breaklint@<ref>` works; package.json `files` keeps it (and `action/`) out of the
 # npm package.
 name: breaklint
+author: godarg
 description: Layout checks for HTML-to-PDF documents, as a CI gate with SARIF, JUnit and Markdown output.
 branding:
   icon: book-open
@@ -49,7 +50,9 @@ inputs:
     description: >-
       Directory for breaklint.json, breaklint.sarif, breaklint.junit.xml, breaklint.md and the
       evidence/ folder. Defaults to $RUNNER_TEMP/breaklint-report. Set a distinct one for each
-      call when a job calls the Action more than once.
+      call when a job calls the Action more than once. A run replaces only the files an earlier run
+      recorded in .breaklint-action-manifest.json; a file of the same name without that record, or
+      changed since, ends with exit 2.
     required: false
     default: ""
   chrome-path:

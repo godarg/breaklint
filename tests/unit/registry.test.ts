@@ -8,6 +8,7 @@ import { resolveConfig } from "../../src/config/resolve.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
 import { generatedBlock, markerPairCount, pageNameFor, precedenceLines } from "../../tools/rule-docs.ts";
 import { IS, SEVERITIES } from "../../src/core/enums.ts";
+import { fixHint } from "../../src/report/agent.ts";
 import {
   defineRule, interactionProblems, type InteractionRelation, type InteractionScope, type RemediationInteraction,
   type RuleMeta,
@@ -551,6 +552,63 @@ describe("rule registry", () => {
       );
       for (const line of lines) assert.ok(text.includes(line), `docs/rules/${pageNameFor(rule)} lacks: ${line}`);
     }
+  });
+
+  /**
+   * Until 0.12.1 `type/excessive-word-spacing` recommended `hyphens: auto` and soft hyphens as plain
+   * fixes, and its finding message said "Hyphenation usually fixes this". Paged.js 0.4.3 drops text
+   * where a page ends inside a hyphenated word: in 40 generated German reports, 14 lost text with
+   * `hyphens: auto`, 14 with `&shy;` at the same positions, none with neither. So no text a reader
+   * or an agent gets may name either lever as a fix without that risk beside it.
+   */
+  it("no advice offers hyphenation, automatic or soft, without the Paged.js 0.4.3 text loss beside it", () => {
+    const spacing = RULES_BY_ID.get("type/excessive-word-spacing")!.remediation!.advice;
+    const boundary = RULES_BY_ID.get("layout/hyphen-across-page")!.remediation!.advice;
+    const risk = /Paged\.js 0\.4\.3 can (?:drop|lose) text/u;
+    const riskAt = spacing.search(risk);
+    assert.ok(riskAt !== -1, "the word-spacing advice does not name the text loss");
+    for (const lever of ["hyphens: auto", "&shy;"]) {
+      const at = spacing.indexOf(lever);
+      assert.ok(at > spacing.indexOf("text-align: left"), `${lever} is offered before left alignment`);
+      assert.ok(at > riskAt, `${lever} is named before the risk it carries`);
+    }
+    assert.deepEqual([...positiveLevers(spacing)], ["text-align"], "left alignment is the only CSS lever the advice proposes as a fix");
+    for (const [id, advice] of [["type/excessive-word-spacing", spacing], ["layout/hyphen-across-page", boundary]] as const) {
+      assert.match(advice, risk, `${id} does not name the text loss`);
+      assert.match(advice, /compare the printed text/iu, `${id} does not say how to find the loss`);
+    }
+    assert.match(fixHint(boundary), /Paged\.js 0\.4\.3 can drop text.*compare the printed text/u, "the agent hint omits the loss at the reported break");
+
+    const place = placeLabel({ ruleId: "type/excessive-word-spacing", field: "message" });
+    const messages = guardedUnits(ALL_RULES, REPO_ROOT).filter((unit) => unit.place === place).map((unit) => unit.text);
+    assert.ok(messages.length > 0, "no finding message was sampled; this guard has lost its subject");
+    for (const message of messages) assert.doesNotMatch(message, /hyphenat/iu, "the finding message offers hyphenation as a fix");
+  });
+
+  /**
+   * Measured with the CLI (2026-12-30). A `colgroup`, which this advice recommended until 0.12.1, and
+   * widths on `th` alone raised the drift on three tables: Paged.js 0.4.3 rebuilds only the ancestors
+   * of the next row on the next page, so neither the `colgroup` nor the header is there. Widths by
+   * column number with `table-layout: fixed` left no drift there, but where a row with a `colspan`
+   * cell comes first on a page they printed cells on top of each other, and the check, declined,
+   * reported nothing. So the advice leaves such rows out, warns of the fixed layout and says how to
+   * tell a repaired table from one that is no longer measured. A `display: table-header-group`
+   * changed neither table finding.
+   */
+  it("the table advice proposes widths that survive colspan rows, and no colgroup or table-header-group", () => {
+    const { advice } = RULES_BY_ID.get("layout/table-column-drift")!.remediation!;
+    const selectors = advice.match(/'[^']*:nth-child\([^']*\{[^']*'/gu) ?? [];
+    assert.ok(selectors.length > 0, "the advice shows no column selector; this guard has lost its subject");
+    for (const selector of selectors) assert.match(selector, /^'tr:not\(:has\(> \[colspan\]\)\) > :nth-child/u, "a column selector also matches rows with a colspan cell");
+    assert.match(advice, /spanning cell the sum of its columns/u);
+    assert.match(advice, /Do not add 'table-layout: fixed' to a table with 'colspan' cells/u);
+    assert.match(advice, /Do not rely on a 'colgroup'/u);
+    assert.match(advice, /no longer measured.*'Declined candidates'.*'documents\[\]\.notMeasured'/u);
+    // `--format agent` prints a cut of the advice: it must open with the column widths, not with
+    // the exception for spanning cells, which alone repairs nothing.
+    assert.match(fixHint(advice), /^Set one percentage width per column in every row without a 'colspan' cell: 'tr:not/u);
+    const header = RULES_BY_ID.get("layout/table-header-not-repeated")!.remediation!.advice;
+    assert.match(header, /'display: table-header-group' does not change that/u);
   });
 
   it("no advice and no rule page recommends block-level 'hyphens: none' for justified text", () => {

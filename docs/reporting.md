@@ -6,7 +6,10 @@ system or a coding agent.
 
 ## Choosing a format
 
-`--format` selects one format per run; `--out <file>` writes it to a file instead of stdout.
+`--format` selects one format per run; `--out <file>` writes it to a file instead of stdout and
+replaces an earlier report there. Exit 2, unchanged, if that file is a document, the
+configuration, a local file it recognised as used by a document (best effort), or a non-empty HTML
+file that is not a breaklint report (update with `--format html`).
 
 | Format | For | Contains |
 |---|---|---|
@@ -22,8 +25,7 @@ system or a coding agent.
 JSON is the truth. Every other format is deliberately lossy: it drops what its consumer cannot
 represent, such as coverage floors or declined candidates. Console, Markdown and `agent` count
 experimental findings per rule instead of listing them, and list gating findings first, errors
-before warnings. Capped Markdown says so; GitHub shows ten errors and ten warnings per step. If a
-projection and the JSON disagree, read the JSON.
+before warnings. Capped Markdown says so; GitHub shows ten errors and ten warnings per step.
 
 A live run also writes evidence to `--out-dir` (default `./breaklint-report`): one PNG per page and
 the checked PDF. The JSON report records each evidence file's byte length and SHA-256. Each
@@ -63,25 +65,24 @@ The four verdicts use different headings and sentences, not colour alone:
 
 Infrastructure and coverage failures say explicitly that the result is not clean. Findings that
 exist in either state are labelled partial: they do not describe everything a complete run might
-have found. An infrastructure run is always `Not trustworthy`; partial counters are reported as
-partial ("24 of 26 candidates measured before the checker failed"), never as `Coverage met`. A run
-in which no rule measured a candidate is `insufficient-coverage` and its summary says
-`Not established`, even though each zero-candidate rule is `ok: true` in the JSON. A rule with a
-real shortfall shows `Below required floor`.
+have found. An infrastructure run is always `Not trustworthy`; its counters are marked partial ("24
+of 26 candidates measured before the checker failed"), never as `Coverage met`. A run in which no
+rule measured a candidate is `insufficient-coverage` and its summary says `Not established`, even
+though each zero-candidate rule is `ok: true` in the JSON. A rule with a real shortfall shows `Below
+required floor`.
 
 **Next checks.** Up to three suggestions drawn from the report itself: an infrastructure or
 coverage failure first, then individual coverage shortfalls, then rule groups ordered by severity
 and rule id, experimental groups last. When a finding gates, one slot is always its rule group.
-A reading order, not a diagnosis.
 
-**Findings by rule** counts every finding without merging identities or claiming a common cause.
+**Findings by rule** counts every finding without merging identities.
 **Declined candidates** lists, by document, rule and scope, why candidates were not measured; the
 counts sum `documents[].notMeasured[].count`. Entries without a rule are labelled `no rule`.
-Declines stay visible when coverage meets its floor: meeting a floor does not erase what was not
-measured.
+Declines stay visible when coverage meets its floor.
 
-Overflow-column copies of printed content are `excluded` (`rule/overflow-residue`); content printed
-on no page is declined (`env/target-outside-page`); in the flow, exit 4 (`env/content-not-printed`).
+Overflow-column copies of printed content are `excluded` (`rule/overflow-residue`); other content
+beside the page is declined (`env/target-outside-page`); an in-flow block or ink beyond the page
+edge: exit 4 (`env/content-not-printed`). Lost text can go [unnoticed](known-limits.md).
 
 ## One finding
 
@@ -97,8 +98,8 @@ calibration and proof source
 evidence status and ambiguity
 ```
 
-An unknown source stays unknown; no filename or line is invented. Evidence is a link only when its
-path has the relative page-artifact form breaklint writes; any other reference is shown as text.
+An unknown source stays unknown. Evidence is a link only when its path has the relative
+page-artifact form breaklint writes; any other reference is shown as text.
 
 Every rule declares remediation advice, and no test shows any of it removing its finding
 (`remediation.tested: false`). The report says so once, under the Findings heading, with the count
@@ -112,7 +113,6 @@ It is a self-contained file for review, build artifacts and A4 printing.
 - **Offline and inert.** Inline CSS only: no scripts, external fonts, stylesheets, telemetry or
   network-loaded assets. Its Content Security Policy allows only the inline stylesheet and
   same-directory or `data:` images. Paths pass through the same redaction as every other reporter.
-  Keep the JSON beside it for the full machine-readable record.
 - **Readable on any screen.** Findings never use a table or horizontal scrolling. Coverage is one
   aligned table per document that becomes a two-line grid per row on narrow screens. Body text is
   16 CSS px; long paths wrap after a slash; commands and rule ids never break where a break would
@@ -166,17 +166,17 @@ untrusted-data notice and a fixed vocabulary of operations (`inspect-source`, `i
 `recheck-after-repair`), and keeps at most 30 typed diagnostics plus an omitted count. It contains
 no shell commands and no document-controlled executable parameters; host-local path tokens are
 withheld. For each matched target it keeps the report's status, reason, measurements and
-violation value rather than rebuilding a judgement from prose. `--max-findings` and `--max-text`
-bound its size; a value above the limit is reduced, and the CLI says so on stderr.
+violation value. `--max-findings` and `--max-text` bound its size; a value above the limit is
+reduced, and the CLI says so on stderr.
 
 **`bundle`** writes `report.json` (unchanged, canonical), `context.json`, `bundle.json` and
-`report.html` into a new or empty directory. A PNG or PDF from `--evidence-dir` becomes a link
-only when it is a regular file below that directory and its byte length and SHA-256 match the
-report's record; anything else is shown as unavailable evidence, never as a stale image.
+`report.html` into a new or empty directory. `writeReportBundle()` updates a used directory in
+place; with `overwrite: false` it throws a `TypeError` and writes nothing. A PNG or PDF
+from `--evidence-dir` becomes a link only when it is a regular file below that directory and its
+byte length and SHA-256 match the report's record; anything else is shown as unavailable.
 `bundle.json` lists every copied file with its digest. Without `--evidence-dir` no evidence is
 copied, and the CLI says so. A report from an older schema is shown as legacy and receives no
-new source or repair claim. Screen reports keep their own route, viewport and CSS coordinate
-semantics and never gain page or PDF claims.
+new source or repair claim.
 
 **`compare`** matches the findings of two document reports and writes a comparison in which each
 result is `new`, `persisting`, `resolved`, `unmatchable` or `not-sufficiently-measured`. A finding
@@ -193,7 +193,7 @@ kept unchanged. [`revision-comparison.md`](revision-comparison.md) describes the
 |---:|---|
 | 0 | the output was written completely |
 | 1 | `compare --fail-on-new` only: at least one result is `new` |
-| 2 | invalid invocation or input: unknown option, a file that is not a breaklint report of a readable version, an output that would overwrite an input, a non-empty bundle directory, a missing or unknown `render --format` |
+| 2 | invalid invocation or input: unknown option, a file that is not a breaklint report of a readable version, an output that would overwrite an input or an HTML file not written by breaklint, a non-empty bundle directory, a missing or unknown `render --format` |
 | 3 | the output could not be written, or the after report of `compare` is `infrastructure` |
 | 4 | `compare` only: the after report is `insufficient-coverage`, or findings exist and none can be matched: no stable identity, or no document of the same comparison scope |
 

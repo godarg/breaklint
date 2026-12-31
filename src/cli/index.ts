@@ -15,7 +15,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { readFileSync, existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, existsSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,9 +29,9 @@ import { parseArgs } from "./args.ts";
 import { CLI_SUBCOMMANDS, runSubcommand } from "./subcommands.ts";
 import type { Snapshot } from "../core/types.ts";
 import type { RenderEnvironment } from "../acquire/render-run.ts";
-import { err, flushOutput, notice, out } from "./out.ts";
-import { shownPath } from "../api/output-path.ts";
+import { err, flushOutput, out } from "./out.ts";
 import { loadConfigFile } from "./config-file.ts";
+import { assertOutputDestroysNothing, emitText, isIoError, type NamedInput } from "./output-file.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const VERSION = readPackageVersion();
@@ -64,8 +64,11 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   let config;
+  /** Every file this run reads for the user. `--out` must not be any of them, under any name. */
+  const readFiles: NamedInput[] = args.paths.map((path) => ({ label: "document", path }));
   try {
     const loaded = loadConfigFile(args.config);
+    if (loaded) readFiles.push({ label: "configuration file", path: loaded.path });
     config = resolveConfig({ file: loaded?.value, fileRecord: loaded?.record ?? null, cli: args });
   } catch (error) {
     if (error instanceof UsageError) {
@@ -120,6 +123,8 @@ export async function main(argv: string[]): Promise<number> {
         return 2;
       }
     }
+    // Before rendering: a refusal after minutes of work would be the same refusal.
+    if (args.outFile && !outputAllowed(args.outFile, readFiles, config.format)) return 2;
     // The live path needs a renderer. Saying which one, with a command that installs it, is
     // the difference between a tool that failed and a tool that told you how to proceed.
     const { renderDocuments } = await import("../acquire/render-run.ts");
@@ -136,6 +141,9 @@ export async function main(argv: string[]): Promise<number> {
       return rendered.fatal.exitCode;
     }
     inputs = rendered.documents;
+    // Which stylesheets, images and scripts a document uses is known only now.
+    // One at a time: a list of 150 000 files is more than one call takes as arguments.
+    if (args.outFile) for (const path of rendered.localResources) readFiles.push({ label: "a file the document uses,", path });
     liveEnvironment = rendered.environment;
   }
 
@@ -179,14 +187,27 @@ export async function main(argv: string[]): Promise<number> {
   });
 
   const rendered = render(report, config.format, { colour: process.stdout.isTTY === true });
-  if (args.outFile) {
-    mkdirSync(dirname(resolvePath(args.outFile)), { recursive: true });
-    writeFileSync(args.outFile, rendered);
-    notice(`breaklint: ${config.format} report written to ${shownPath(args.outFile)}\n`);
-  } else {
-    out(rendered);
+  if (args.outFile && !outputAllowed(args.outFile, readFiles, config.format)) return 2;
+  try {
+    emitText(rendered, args.outFile, `${config.format} report`);
+  } catch (error) {
+    if (!isIoError(error)) throw error;
+    err(`breaklint: the report could not be written: ${(error as Error).message}\n`);
+    return 3;
   }
   return report.exitCode;
+}
+
+/** False when writing the report to `outFile` would destroy a file of the user; stderr then says which. */
+function outputAllowed(outFile: string, readFiles: readonly NamedInput[], format: string): boolean {
+  try {
+    assertOutputDestroysNothing(outFile, readFiles, format);
+    return true;
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    err(`breaklint: ${error.message}\n`);
+    return false;
+  }
 }
 
 function loadDemoSnapshot(): {
@@ -246,7 +267,9 @@ options
                             (default console). json is the truth; every other format is a
                             lossy projection. agent: compact text for a coding agent; github:
                             GitHub Actions annotations.
-  --out <file>              Write the report to a file instead of stdout.
+  --out <file>              Write the report to a file instead of stdout. An earlier report is
+                            replaced; a file this run reads, or an HTML file that is not a
+                            breaklint report, is not (exit 2).
   --out-dir <dir>           Where a live run writes its evidence: one PNG per page and the
                             checked PDF (default ./breaklint-report). Not written by --demo.
   --fail-on <level>         error | warn | never   (default error)
@@ -273,7 +296,8 @@ exit codes
   0  checked, coverage met, nothing reached the threshold
   1  at least one non-experimental finding reached the threshold
   2  invalid invocation: unknown option, bad config, no input, an input path that does not
-     exist, is not a regular file or is not .html/.htm. No report is written.
+     exist, is not a regular file or is not .html/.htm, an --out that would destroy
+     one of your files. No report is written.
   3  infrastructure: no renderer, font failed, pagination aborted, checker crashed,
      or the output could not be written completely (the stdout reader closed early;
      with --out, a lost confirmation line keeps the verdict's code)

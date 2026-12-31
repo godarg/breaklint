@@ -8,7 +8,7 @@
 
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createConnection } from "node:net";
 import { once } from "node:events";
@@ -296,6 +296,52 @@ describe("the live path fails closed at its process boundary", () => {
       assert.ok(result.documents[0]!.infrastructure.some((event) => event.kind === "limit-exceeded"));
     } finally {
       rmSync(fixtureRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("reports files for --out to keep away from without serving them", async () => {
+    const root = mkdtempSync(join(tmpdir(), "breaklint-local-resources-"));
+    const real = realpathSync(root);
+    try {
+      const html = '<!doctype html><base href="images/"><base href="second/"><link rel="stylesheet" href="/style.css">' +
+        `<style>@import"inline.css";@import"it's.css";</style><p style='background:url("deco.png")'>x</p>` +
+        '<img src="photo.png" srcset="cat,dog.png 1x, a.png 2x,b.png">';
+      writeFileSync(join(root, "doc.html"), html);
+      writeFileSync(join(root, "style.css"), '@import"tight.css";@import "loose.css";p{color:red}');
+      for (const name of ["tight.css", "loose.css", "cat,dog.png"]) writeFileSync(join(root, name), "");
+      mkdirSync(join(root, "images"));
+      writeFileSync(join(root, "images/photo.png"), "");
+      // What is loaded decides what is measured, so this set is the one of 0.12.0.
+      assert.deepEqual([...discoverLocalAssets(html, join(root, "doc.html")).keys()].sort(), ["/loose.css", "/style.css"]);
+
+      const page = {
+        async goto(url: string) {
+          assert.equal((await fetch(new URL("/data/by%20script.json", url))).status, 403);
+          throw new Error("the unit page stops after its request");
+        },
+        async setContent() {}, async waitForFunction() {}, async emulateMediaType() {}, async setViewport() {},
+        async pdf() { return new Uint8Array(); }, on() {}, async evaluateOnNewDocument() {}, async setRequestInterception() {},
+        createCDPSession: emptyNetworkSession, async evaluate() { throw new Error("not reached"); }, async close() {},
+      } as unknown as PageLike;
+      const result = await renderDocuments([join(root, "doc.html")], OPTIONS, {
+        async launchBrowser() {
+          return { executablePath: "/fake", detail: "", browser: {
+            async newPage() { throw new Error("default context forbidden"); },
+            async createBrowserContext() { return { async newPage() { return page; }, async close() {} }; },
+            async version() { return "Fake/1"; }, async close() {},
+          } };
+        },
+        async openRasterizer() { return { rasterizer: null, detail: "unit" }; },
+      });
+      const found = new Set(result.localResources.map((path) => path.replace(real, "").replace(root, "")));
+      for (const name of [
+        "/style.css", "/tight.css", "/loose.css", "/data/by script.json",
+        "/images/inline.css", "/images/it's.css", "/images/deco.png", "/images/photo.png", "/images/cat,dog.png", "/images/a.png", "/images/b.png",
+        "/photo.png", "/cat,dog.png",
+      ]) assert.ok(found.has(name), `${name} is missing from ${[...found].join(" ")}`);
+      assert.equal([...found].some((name) => name.includes("second")), false, "only the first base counts");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

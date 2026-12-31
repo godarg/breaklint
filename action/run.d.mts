@@ -5,6 +5,8 @@ export const ALWAYS_FAILING_EXITS: readonly number[];
 export const EXIT_MEANING: Readonly<Record<number, string>>;
 export const REPORT_FILES: Readonly<{ json: string; sarif: string; junit: string; markdown: string }>;
 export const EVIDENCE_DIR: string;
+export const MANIFEST_FILE: string;
+export const PREVIOUS_DIR: string;
 export const SUMMARY_LIMIT_BYTES: number;
 
 export class ActionFailure extends Error {

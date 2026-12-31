@@ -15,19 +15,27 @@
  *   exit is evidence that the requested checks ran);
  * - no input can become a command, an option, or a workflow command;
  * - a failed run leaves no earlier run's SARIF behind to be uploaded as if it were this one;
+ * - only files an earlier run is proven to have written are removed, and only when breaklint is
+ *   about to run: `output-dir` may be a directory the user keeps files in;
+ * - what another process puts into `output-dir` meanwhile is neither written over nor claimed;
  * - an exit 0 or 1 without the report that says so is no verdict (node's own crash exit is 1).
  */
 
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,11 +46,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   ALWAYS_FAILING_EXITS,
   INPUT_DEFAULTS,
+  MANIFEST_FILE,
   PEERS,
+  PREVIOUS_DIR,
   REPORTER_MODULE,
   PUBLIC_FORMAT_EXPORT,
   REPORT_FILES,
   emitAnnotations,
+  expandPatterns,
   SUMMARY_LIMIT_BYTES,
   gateSentence,
   guardPath,
@@ -100,7 +111,7 @@ function fakePackage(dir: string, version = PACKAGE.version, reporter?: string, 
   writeFileSync(join(root, "dist", "report", "index.js"), reporter ??
     `export { render } from ${JSON.stringify(pathToFileURL(join(ROOT, "src/report/index.ts")).href)};\n`);
   writeFileSync(join(root, "dist", "cli", "index.js"), `
-import { appendFileSync, copyFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 // argv[0] is this script, so a test can see which CLI the Action started.
 const argv = process.argv.slice(1);
@@ -109,6 +120,21 @@ if (process.env.FAKE_RECORD) {
   appendFileSync(process.env.FAKE_RECORD, JSON.stringify({
     argv, cwd: process.cwd(), nodePath: process.env.NODE_PATH ?? null, chrome: process.env.BREAKLINT_CHROME ?? null,
   }) + "\\n");
+}
+// The names in FAKE_EVIDENCE are written into --out-dir, as a live run writes its page images
+// and, readable by the owner only, its checked PDF.
+for (const name of (process.env.FAKE_EVIDENCE ?? "").split(",").filter(Boolean)) {
+  const evidence = argv[argv.indexOf("--out-dir") + 1];
+  mkdirSync(evidence, { recursive: true });
+  writeFileSync(evidence + "/" + name, "evidence " + name, { mode: name.endsWith(".pdf") ? 0o600 : 0o666 });
+}
+// Another process at work during the run: FAKE_PLANT appears in the Action's output-dir
+// (FAKE_PLANT_DIR), as a link to FAKE_PLANT_TARGET or, without one, as a file of its own.
+if (process.env.FAKE_PLANT) {
+  const planted = process.env.FAKE_PLANT_DIR + "/" + process.env.FAKE_PLANT;
+  mkdirSync(planted.slice(0, planted.lastIndexOf("/")), { recursive: true });
+  if (process.env.FAKE_PLANT_TARGET) symlinkSync(process.env.FAKE_PLANT_TARGET, planted);
+  else writeFileSync(planted, "planted");
 }
 const exit = Number(process.env.FAKE_EXIT ?? "0");
 switch (process.env.FAKE_BEHAVIOUR ?? "report") {
@@ -304,6 +330,7 @@ describe("action.yml and the runner agree", () => {
     assert.match(yaml, /BREAKLINT_ACTION_INPUTS: \$\{\{ toJSON\(inputs\) \}\}/u);
     assert.doesNotMatch(yaml, /\$\{\{[^}]*\binputs\./u, "an input is interpolated somewhere in action.yml");
     assert.match(yaml, /using: composite/u);
+    assert.match(yaml, /^author: godarg$/mu);
   });
 
   it("maps every output the runner sets, and no other", () => {
@@ -398,23 +425,621 @@ describe("the step result follows breaklint's exit code", () => {
     assert.equal(killed.status, 3);
     assert.match(killed.stdout, /SIGKILL/u);
   });
+});
 
-  it("removes an earlier run's reports before running, so a failed run cannot pass them on", () => {
-    const outputDir = join(mkdtempSync(join(scratch, "out-")), "reports");
-    mkdirSync(join(outputDir, "evidence"), { recursive: true });
-    for (const name of Object.values(REPORT_FILES)) writeFileSync(join(outputDir, name), "stale");
-    writeFileSync(join(outputDir, "evidence", "old.png"), "stale");
-    writeFileSync(join(outputDir, "keep.txt"), "not ours");
-    const run = runAction({
-      inputs: { paths: "doc.html", "output-dir": outputDir },
-      env: { FAKE_BEHAVIOUR: "noreport", FAKE_EXIT: "3" },
+/** Every file and symlink under `dir`: relative path to content, or to `-> target` for a link. */
+function tree(dir: string, prefix = ""): Record<string, string> {
+  const found: Record<string, string> = {};
+  for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
+    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) Object.assign(found, { [`${path}/`]: "" }, tree(dir, path));
+    else found[path] = entry.isSymbolicLink() ? "-> link" : readFileSync(join(dir, path), "utf8");
+  }
+  return found;
+}
+
+describe("the Action removes only what an earlier run of it wrote", () => {
+  const REPORTS = Object.values(REPORT_FILES);
+
+  /** A workspace with one document, and an output directory below it. */
+  function place(): { workspace: string; runnerTemp: string; out: string } {
+    const workspace = mkdtempSync(join(scratch, "ws-"));
+    writeFileSync(join(workspace, "doc.html"), "<!doctype html><p>x</p>");
+    return { workspace, runnerTemp: mkdtempSync(join(scratch, "rt-")), out: join(workspace, "out") };
+  }
+
+  function run(at: { workspace: string; out: string }, inputs: Record<string, unknown> = {}, env: Record<string, string> = {}): ActionRun {
+    // Its own RUNNER_TEMP, so outputs, summary and records are this run's only.
+    return runAction({
+      workspace: at.workspace,
+      inputs: { paths: "doc.html", "output-dir": "out", ...inputs },
+      env: { FAKE_REPORT: reports.clean, FAKE_EXIT: "0", FAKE_EVIDENCE: "doc-page-001.png,doc-page-002.png", FAKE_PLANT_DIR: at.out, ...env },
     });
-    assert.equal(run.status, 3);
-    for (const name of Object.values(REPORT_FILES)) assert.equal(existsSync(join(outputDir, name)), false, `${name} survived`);
-    assert.equal(existsSync(join(outputDir, "evidence")), false);
-    assert.equal(readFileSync(join(outputDir, "keep.txt"), "utf8"), "not ours", "a file the Action does not own was touched");
-    assert.equal(run.outputs["sarif-file"], undefined);
-    assert.match(run.summary, /^# breaklint — no report \(exit 3\)/mu);
+  }
+
+  /** 0.12.0 leftovers: every report file and evidence/, without a manifest. */
+  function leftovers(out: string): void {
+    mkdirSync(join(out, "evidence"), { recursive: true });
+    for (const name of REPORTS) writeFileSync(join(out, name), "stale");
+    writeFileSync(join(out, "evidence", "old.png"), "stale");
+  }
+
+  function refused(result: ActionRun, exit: number, message: RegExp): void {
+    assert.equal(result.status, exit, `${result.stdout}${result.stderr}`);
+    assert.equal(result.records.length, 0, "breaklint was started");
+    assert.equal(result.outputs["exit-code"], String(exit));
+    assert.equal(result.outputs.verdict, "not-run");
+    for (const output of ["report-json", "sarif-file", "junit-file", "markdown-file", "evidence-dir"]) {
+      assert.equal(result.outputs[output], undefined, `${output} is set on a run that wrote no report`);
+    }
+    assert.match(result.stdout, message);
+    assert.match(result.summary, message);
+  }
+
+  it("records every file it wrote, and the next run replaces exactly those", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    mkdirSync(at.out);
+    writeFileSync(join(at.out, "keep.txt"), "not ours");
+    assert.equal(run(at).status, 0);
+    const manifest = JSON.parse(readFileSync(join(at.out, MANIFEST_FILE), "utf8")) as { files: Record<string, string> };
+    const written = [...REPORTS, "evidence/doc-page-001.png", "evidence/doc-page-002.png"];
+    assert.deepEqual(Object.keys(manifest.files).sort(), [...written].sort());
+    for (const [path, digest] of Object.entries(manifest.files)) {
+      assert.equal(digest, createHash("sha256").update(readFileSync(join(at.out, path))).digest("hex"), path);
+    }
+    // breaklint now stops before a report: nothing of the first run may be left to upload.
+    const second = run(at, {}, { FAKE_BEHAVIOUR: "noreport", FAKE_EXIT: "3", FAKE_EVIDENCE: "new.png" });
+    assert.equal(second.status, 3);
+    assert.equal(second.outputs["sarif-file"], undefined);
+    assert.match(second.summary, /^# breaklint — no report \(exit 3\)/mu);
+    assert.deepEqual(Object.keys(tree(at.out)).sort(), [MANIFEST_FILE, "evidence/", "evidence/new.png", "keep.txt"].sort());
+    assert.equal(readFileSync(join(at.out, "keep.txt"), "utf8"), "not ours", "a file the Action does not own was touched");
+    // A failed run's partial files are on record too, so the directory is not stuck.
+    assert.equal(run(at).status, 0);
+    assert.equal(existsSync(join(at.out, "evidence", "new.png")), false);
+  });
+
+  it("works in the default directory, twice in one job", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    for (const pass of [1, 2]) {
+      const result = runAction({ ...at, inputs: { paths: "doc.html" }, env: { FAKE_REPORT: reports.clean, FAKE_EXIT: "0", FAKE_EVIDENCE: "a.png" } });
+      assert.equal(result.status, 0, `call ${pass}: ${result.stdout}`);
+      assert.equal(result.outputs["output-dir"], join(at.runnerTemp, "breaklint-report"));
+    }
+  });
+
+  it("stops with exit 2 on leftovers without a record, and names path and remedy", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    leftovers(at.out);
+    const before = tree(at.out);
+    const result = run(at);
+    refused(result, 2, /breaklint\.json already exists, and no record shows that this Action wrote it \(releases before 0\.12\.1 and cancelled runs leave none\)/u);
+    assert.match(result.summary, /Delete it if it is left over from an earlier run, move it if you need it, or set 'output-dir' to another directory\./u);
+    assert.match(result.summary, /The same applies to: breaklint\.sarif, breaklint\.junit\.xml, breaklint\.md, evidence\./u);
+    assert.deepEqual(tree(at.out), before, "a file without proof of ownership was touched");
+    // Following the message is enough.
+    for (const name of [...REPORTS, "evidence"]) rmSync(join(at.out, name), { recursive: true });
+    assert.equal(run(at).status, 0);
+  });
+
+  it("keeps a user's own evidence/ or breaklint.md in the workspace root", BASH_GLOBSTAR_REQUIRED, () => {
+    for (const own of ["evidence/scan.png", "breaklint.md"]) {
+      const at = place();
+      mkdirSync(join(at.workspace, dirname(own)), { recursive: true });
+      writeFileSync(join(at.workspace, own), "mine");
+      refused(run(at, { "output-dir": "." }), 2, new RegExp(`${own.split("/")[0]!.replace(".", "\\.")} already exists`, "u"));
+      assert.equal(readFileSync(join(at.workspace, own), "utf8"), "mine");
+    }
+  });
+
+  it("stops with exit 2 when a recorded file was changed or evidence/ holds another file", BASH_GLOBSTAR_REQUIRED, () => {
+    for (const [path, message] of [
+      ["breaklint.md", /breaklint\.md was changed after this Action wrote it/u],
+      ["evidence/doc-page-001.png", /evidence\/doc-page-001\.png was changed after this Action wrote it/u],
+      ["evidence/notes.txt", /evidence\/notes\.txt was not written by this Action/u],
+      [MANIFEST_FILE, /\.breaklint-action-manifest\.json is not a record this Action can read/u],
+    ] as const) {
+      const at = place();
+      assert.equal(run(at).status, 0);
+      writeFileSync(join(at.out, path), "the user's own words");
+      for (const pass of [1, 2]) {
+        refused(run(at), 2, message);
+        assert.equal(readFileSync(join(at.out, path), "utf8"), "the user's own words", `${path}, pass ${pass}`);
+      }
+    }
+  });
+
+  it("removes nothing outside its own names, whatever a record claims", BASH_GLOBSTAR_REQUIRED, () => {
+    const digest = createHash("sha256").update("mine").digest("hex");
+    for (const claimed of [
+      "../outside.txt", "evidence/../../outside.txt", "keep.txt", "/etc/hosts", "evidence", "evidence/", "evidence//x", "evidence/./x",
+      "breaklint.json/x", "breaklint.json.previous", "breaklint-previous/breaklint.json", "breaklint-previous/keep.txt.previous", "__proto__",
+    ]) {
+      const at = place();
+      mkdirSync(at.out);
+      for (const file of [join(at.workspace, "outside.txt"), join(at.out, "keep.txt"), join(at.out, "breaklint.json")]) writeFileSync(file, "mine");
+      // One name this Action cannot have written spoils the record: its other entries prove nothing either.
+      writeFileSync(join(at.out, MANIFEST_FILE), `{"format":"breaklint-action-manifest/1","files":{"breaklint.json":"${digest}",${JSON.stringify(claimed)}:"${digest}"}}`);
+      const before = tree(at.out);
+      refused(run(at), 2, /\.breaklint-action-manifest\.json is not a record this Action can read/u);
+      assert.deepEqual(tree(at.out), before, claimed);
+      assert.equal(readFileSync(join(at.workspace, "outside.txt"), "utf8"), "mine", claimed);
+    }
+  });
+
+  it("reads no ownership out of a malformed record", BASH_GLOBSTAR_REQUIRED, () => {
+    const digest = createHash("sha256").update("mine").digest("hex");
+    const format = "breaklint-action-manifest/1";
+    for (const record of [
+      { format }, { format, files: 42 }, { format, files: null }, { format, files: "breaklint.json" }, { format, files: [] }, { format, files: [digest] },
+      { format, files: { "breaklint.json": 42 } }, { format, files: { "breaklint.json": digest.slice(1) } },
+      { format, files: { "breaklint.json": digest.toUpperCase() } }, { format, files: { "breaklint.json": digest, "breaklint.md": null } },
+      { format, files: { "breaklint.json": digest }, more: true }, { format: "breaklint-action-manifest/2", files: {} }, [], null, 42,
+    ]) {
+      const at = place();
+      mkdirSync(at.out);
+      writeFileSync(join(at.out, "breaklint.json"), "mine");
+      writeFileSync(join(at.out, MANIFEST_FILE), JSON.stringify(record));
+      const before = tree(at.out);
+      refused(run(at), 2, /\.breaklint-action-manifest\.json is not a record this Action can read/u);
+      assert.deepEqual(tree(at.out), before, JSON.stringify(record));
+    }
+  });
+
+  it("never follows a symlink out of output-dir", BASH_GLOBSTAR_REQUIRED, () => {
+    for (const link of ["evidence", "evidence/sub", "evidence/doc-page-001.png", "breaklint.json", "breaklint.sarif"]) {
+      const at = place();
+      const outside = mkdtempSync(join(scratch, "outside-"));
+      // The same bytes the record lists, so only the link itself speaks against removal.
+      assert.equal(run(at).status, 0);
+      const isDirectory = link === "evidence" || link === "evidence/sub";
+      const target = isDirectory ? outside : join(outside, "file");
+      if (link === "evidence") for (const [name, text] of Object.entries(tree(join(at.out, "evidence")))) writeFileSync(join(outside, name), text);
+      else writeFileSync(join(outside, "file"), existsSync(join(at.out, link)) ? readFileSync(join(at.out, link)) : "mine");
+      const before = tree(outside);
+      rmSync(join(at.out, link), { recursive: true, force: true });
+      symlinkSync(target, join(at.out, link));
+      refused(run(at), 2, new RegExp(link.replaceAll(".", "\\."), "u"));
+      assert.deepEqual(tree(outside), before, `${link}: a file outside output-dir was touched`);
+      // A dangling link is in the way as well: writing through it would create the file outside.
+      rmSync(outside, { recursive: true });
+      refused(run(at), 2, new RegExp(link.replaceAll(".", "\\."), "u"));
+      assert.equal(existsSync(outside), false);
+    }
+  });
+
+  it("never writes through or over what appears at a report's name during the run", BASH_GLOBSTAR_REQUIRED, () => {
+    // The real CLI writes the JSON of the last one: it replaces an existing file, so it must not see this one.
+    for (const [name, env] of [...REPORTS.map((file) => [file, {}] as const), ["evidence/doc-page-002.png", {}], [REPORT_FILES.json, { FAKE_BEHAVIOUR: "demo" }]] as const) {
+      for (const linked of [true, false]) {
+        const at = place();
+        const precious = join(mkdtempSync(join(scratch, "outside-")), "precious.txt");
+        writeFileSync(precious, "precious");
+        const result = run(at, {}, { ...env, FAKE_PLANT: name, ...(linked ? { FAKE_PLANT_TARGET: precious } : {}) });
+        assert.equal(result.status, 3, `${name}: ${result.stdout}`);
+        assert.equal(result.outputs.verdict, "infrastructure");
+        for (const output of ["report-json", "sarif-file"]) assert.equal(result.outputs[output], undefined);
+        assert.match(result.summary, new RegExp(`/out/${name.replaceAll(".", "\\.")} appeared while breaklint was running`, "u"));
+        assert.equal(readFileSync(precious, "utf8"), "precious", `${name}: written through a link`);
+        if (!linked) assert.equal(readFileSync(join(at.out, name), "utf8"), "planted", `${name}: overwritten`);
+        // Not on record as this Action's own, so the next run does not delete it either.
+        refused(run(at), 2, new RegExp(`${name.replaceAll(".", "\\.")} was not written by this Action`, "u"));
+        assert.ok(lstatSync(join(at.out, name)));
+      }
+    }
+  });
+
+  it("writes no evidence through a link that appears at evidence/ during the run", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    const outside = mkdtempSync(join(scratch, "outside-"));
+    const result = run(at, {}, { FAKE_PLANT: "evidence", FAKE_PLANT_TARGET: outside });
+    assert.equal(result.status, 3, result.stdout);
+    assert.match(result.summary, /\/out\/evidence appeared while breaklint was running/u);
+    assert.deepEqual(tree(outside), {});
+  });
+
+  it("does not claim a file that another process put there during the run", BASH_GLOBSTAR_REQUIRED, () => {
+    for (const name of ["breaklint.sarif", "breaklint.json", "evidence/notes.txt"]) {
+      const at = place();
+      const result = run(at, {}, { FAKE_BEHAVIOUR: "noreport", FAKE_EXIT: "3", FAKE_PLANT: name });
+      assert.equal(result.status, 3);
+      assert.match(result.summary, /ended before it wrote a report/u, `${name}: taken for breaklint's own report`);
+      refused(run(at), 2, new RegExp(`${name.replaceAll(".", "\\.")} was not written by this Action`, "u"));
+      assert.equal(readFileSync(join(at.out, name), "utf8"), "planted");
+    }
+    // The same beside the evidence of a run that gets through.
+    const at = place();
+    assert.equal(run(at, {}, { FAKE_PLANT: "evidence/notes.txt" }).status, 0);
+    refused(run(at), 2, /evidence\/notes\.txt was not written by this Action/u);
+    assert.equal(readFileSync(join(at.out, "evidence", "notes.txt"), "utf8"), "planted");
+  });
+
+  it("leaves no staging directory behind, however the run ends, and says where breaklint wrote", BASH_GLOBSTAR_REQUIRED, () => {
+    for (const [env, exit] of [
+      [{}, 0],
+      [{ FAKE_REPORT: reports.infrastructure, FAKE_EXIT: "3" }, 3],
+      [{ FAKE_REPORT: reports["insufficient-coverage"], FAKE_EXIT: "4" }, 4],
+      [{ FAKE_BEHAVIOUR: "noreport", FAKE_EXIT: "3" }, 3],
+      [{ FAKE_BEHAVIOUR: "signal" }, 3],
+      [{ FAKE_PLANT: "breaklint.json" }, 3],
+    ] as const) {
+      const result = run(place(), {}, env);
+      const written = result.records[0]!.argv[result.records[0]!.argv.indexOf("--out") + 1]!;
+      assert.equal(result.status, exit, result.stdout);
+      assert.equal(existsSync(dirname(written)), false, `${JSON.stringify(env)}: ${dirname(written)} is still there`);
+      assert.ok(result.stdout.includes(dirname(written)), "the log names a path of the staging directory without explaining it");
+      for (const text of [result.summary, JSON.stringify(result.outputs)]) assert.ok(!text.includes(dirname(written)), "a path that no longer exists was published");
+      if ("FAKE_REPORT" in env) assert.equal(readFileSync(result.outputs["report-json"]!, "utf8"), readFileSync(env.FAKE_REPORT, "utf8"));
+    }
+  });
+
+  it("writes its record neither through nor over what appears at that name, and says so", BASH_GLOBSTAR_REQUIRED, () => {
+    for (const linked of [true, false]) {
+      const at = place();
+      const precious = join(mkdtempSync(join(scratch, "outside-")), "precious.txt");
+      writeFileSync(precious, "precious");
+      const result = run(at, {}, { FAKE_PLANT: MANIFEST_FILE, ...(linked ? { FAKE_PLANT_TARGET: precious } : {}) });
+      assert.equal(result.status, 0, "the verdict of a finished run stands");
+      assert.match(result.stdout, /^::warning title=breaklint Action%3A no record of the files written::/mu);
+      assert.equal(readFileSync(precious, "utf8"), "precious", "the record was written through a link");
+      assert.equal(readFileSync(join(at.out, MANIFEST_FILE), "utf8"), linked ? "precious" : "planted");
+    }
+  });
+
+  it("keeps a started run's own files in place, and does not call them another run's", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    const noJson = join(at.runnerTemp, "no.json");
+    writeFileSync(noJson, "not JSON");
+    const result = run(at, {}, { FAKE_REPORT: noJson });
+    assert.equal(result.status, 3);
+    assert.match(result.summary, /wrote a report that is not JSON/u);
+    assert.doesNotMatch(result.stdout, /not from this run|of an earlier run/u);
+    assert.equal(readFileSync(join(at.out, "breaklint.json"), "utf8"), "not JSON");
+    assert.equal(existsSync(join(at.out, PREVIOUS_DIR)), false);
+  });
+
+  it("refuses a document or config that lies where it writes, instead of leaving it unchecked", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    mkdirSync(join(at.workspace, "docs"));
+    mkdirSync(join(at.workspace, "evidence"));
+    writeFileSync(join(at.workspace, "docs", "good.html"), "<p>good</p>");
+    writeFileSync(join(at.workspace, "evidence", "doc.html"), "<p>unchecked until 0.12.0</p>");
+    refused(run(at, { paths: "*/*.html", "output-dir": "." }), 2, /the document 'evidence\/doc\.html' is in the way: this Action replaces \S+\/evidence on every run/u);
+    // Named through a symlinked directory.
+    symlinkSync(join(at.workspace, "evidence"), join(at.workspace, "alias"));
+    refused(run(at, { paths: "alias/doc.html", "output-dir": "." }), 2, /the document 'alias\/doc\.html' is in the way/u);
+    assert.equal(readFileSync(join(at.workspace, "evidence", "doc.html"), "utf8"), "<p>unchecked until 0.12.0</p>");
+
+    const configured = place();
+    writeFileSync(join(configured.workspace, "breaklint.json"), "{}");
+    refused(run(configured, { "output-dir": ".", config: "breaklint.json" }), 2, /the config 'breaklint\.json' is in the way/u);
+    assert.equal(readFileSync(join(configured.workspace, "breaklint.json"), "utf8"), "{}");
+    // `link/..` is real/ to the file system, and the workspace to a program that folds the path first.
+    const folded = place();
+    mkdirSync(join(folded.workspace, "real", "sub"), { recursive: true });
+    symlinkSync("real/sub", join(folded.workspace, "link"));
+    for (const dir of [".", "real"]) writeFileSync(join(folded.workspace, dir, "breaklint.json"), "{}");
+    for (const out of [".", "real"]) {
+      refused(run(folded, { "output-dir": out, config: "link/../breaklint.json" }), 2, /the config 'link\/\.\.\/breaklint\.json' is in the way/u);
+    }
+    // The config breaklint would find by itself, kept in evidence/ behind a link.
+    const discovered = place();
+    mkdirSync(join(discovered.workspace, "evidence"));
+    writeFileSync(join(discovered.workspace, "evidence", "cfg.json"), "{}");
+    symlinkSync("evidence/cfg.json", join(discovered.workspace, "breaklint.config.json"));
+    refused(run(discovered, { "output-dir": "." }), 2, /evidence already exists/u);
+    assert.equal(readFileSync(join(discovered.workspace, "evidence", "cfg.json"), "utf8"), "{}");
+  });
+
+  it("leaves a path at which nothing exists to breaklint's own message", BASH_GLOBSTAR_REQUIRED, () => {
+    const env = { FAKE_BEHAVIOUR: "noreport", FAKE_EXIT: "2", FAKE_EVIDENCE: "" };
+    for (const inputs of [{ paths: "evidence/*.html" }, { paths: "breaklint.md/x.html" }, { config: "evidence/cfg.json" }]) {
+      const result = run(place(), { "output-dir": ".", ...inputs }, env);
+      assert.equal(result.status, 2);
+      assert.equal(result.records.length, 1, `breaklint was not asked: ${result.stdout}`);
+      assert.equal(result.outputs.verdict, "usage");
+      assert.doesNotMatch(result.stdout, /in the way/u);
+    }
+    // A dangling link is something: breaklint's output would be written where it points from.
+    const dangling = place();
+    symlinkSync("nowhere.html", join(dangling.workspace, "breaklint.md"));
+    refused(run(dangling, { "output-dir": ".", paths: "breaklint.md" }), 2, /the document 'breaklint\.md' is in the way/u);
+  });
+
+  /** An earlier run with its record, built by hand: usable where bash cannot expand paths. */
+  function earlier(out: string): Record<string, string> {
+    leftovers(out);
+    const files = Object.fromEntries([...REPORTS, "evidence/old.png"].map((path) => [path, createHash("sha256").update("stale").digest("hex")]));
+    writeFileSync(join(out, MANIFEST_FILE), JSON.stringify({ format: "breaklint-action-manifest/1", files }));
+    return files;
+  }
+
+  it("moves an earlier run's files aside when it fails before breaklint starts, and deletes none", () => {
+    for (const [inputs, env, exit] of [
+      [{ "chrome-path": "/no/such/chrome" }, {}, 2],
+      [{}, { BREAKLINT_CHROME: "/no/such/chrome" }, 3],
+      [{ "use-project-install": "false" }, { FAKE_NPM: "fail" }, 3],
+      // Refused inputs: output-dir is still readable, so its old report must not pass for new.
+      [{ "fail-on-exit": "1" }, {}, 2],
+    ] as const) {
+      const at = place();
+      const files = earlier(at.out);
+      writeFileSync(join(at.out, "keep.txt"), "not ours");
+      refused(run(at, inputs, env), exit, /The files of an earlier run were moved to \S+\/out\/breaklint-previous\./u);
+      const after = tree(at.out);
+      delete after[MANIFEST_FILE];
+      assert.deepEqual(Object.keys(after).sort(), [
+        "keep.txt", `${PREVIOUS_DIR}/`, `${PREVIOUS_DIR}/evidence/`, ...Object.keys(files).map((path) => `${PREVIOUS_DIR}/${path}.previous`),
+      ].sort());
+      // A later `always()` step that searches output-dir must not find a report by its extension.
+      assert.deepEqual(Object.keys(after).filter((path) => /\.(?:json|sarif|xml|md|png|pdf)$/u.test(path)), []);
+      // A second failure has nothing left to move and loses nothing.
+      assert.equal(run(at, inputs, env).status, exit);
+      const again = tree(at.out);
+      delete again[MANIFEST_FILE];
+      assert.deepEqual(again, after);
+    }
+  });
+
+  it("keeps the failure and the note about earlier files apart", () => {
+    const moved = place();
+    earlier(moved.out);
+    const result = run(moved, { "chrome-path": "/nope" });
+    // `%0A` is the runner's line break inside an annotation.
+    assert.match(result.stdout, /names no file: \/nope%0AThe files of an earlier run were moved to \S+\/out\/breaklint-previous\.$/mu);
+    assert.match(result.summary, /names no file: \/nope\nThe files of an earlier run were moved to /u);
+    const left = place();
+    leftovers(left.out);
+    assert.match(run(left, { "chrome-path": "/nope" }).summary, /names no file: \/nope\nThese files in \S+\/out are not from this run: /u);
+    // Without a note nothing is appended.
+    assert.match(run(place(), { "chrome-path": "/nope" }).stdout, /names no file: \/nope$/mu);
+  });
+
+  it("moves nothing through a symlink or over a file that is already there", () => {
+    const linked = place();
+    earlier(linked.out);
+    const outside = mkdtempSync(join(scratch, "outside-"));
+    symlinkSync(outside, join(linked.out, PREVIOUS_DIR));
+    refused(run(linked, { "chrome-path": "/no/such/chrome" }), 2, /are not from this run: breaklint\.json, /u);
+    assert.deepEqual(tree(outside), {}, "a file was moved out of output-dir");
+    assert.equal(readFileSync(join(linked.out, "breaklint.json"), "utf8"), "stale");
+
+    const taken = place();
+    earlier(taken.out);
+    mkdirSync(join(taken.out, PREVIOUS_DIR));
+    writeFileSync(join(taken.out, PREVIOUS_DIR, "breaklint.json.previous"), "mine");
+    refused(run(taken, { "chrome-path": "/no/such/chrome" }), 2, /are not from this run: breaklint\.json\./u);
+    assert.equal(readFileSync(join(taken.out, PREVIOUS_DIR, "breaklint.json.previous"), "utf8"), "mine");
+    assert.equal(readFileSync(join(taken.out, "breaklint.json"), "utf8"), "stale");
+  });
+
+  /** Runs `code` inside the runner when it reads the file ending in `suffix` for the nth time: another process between two of its steps. */
+  function meanwhile(suffix: string, nth: number, code: string): Record<string, string> {
+    const file = join(mkdtempSync(join(scratch, "race-")), "race.cjs");
+    writeFileSync(file, `
+const fs = require("node:fs");
+const { readFileSync, renameSync, writeFileSync } = fs;
+let left = ${nth};
+fs.readFileSync = (path, ...rest) => {
+  const bytes = readFileSync(path, ...rest);
+  if (String(path).endsWith(${JSON.stringify(suffix)}) && --left === 0) { ${code} }
+  return bytes;
+};
+require("node:module").syncBuiltinESMExports();
+`);
+    return { NODE_OPTIONS: `--require=${file}` };
+  }
+
+  /** Code for `meanwhile()`: an editor's save, which puts a new file in the place of the old one. */
+  function save(path: string): string {
+    return `writeFileSync(${JSON.stringify(`${path}~`)}, "my words"); renameSync(${JSON.stringify(`${path}~`)}, ${JSON.stringify(path)});`;
+  }
+
+  it("deletes no file that was replaced or changed after it was inspected", BASH_GLOBSTAR_REQUIRED, () => {
+    for (const change of [
+      save,
+      (path: string) => `writeFileSync(${JSON.stringify(path)}, "my words");`,
+      // The same file and the same length: only the time of the change tells.
+      (path: string) => `writeFileSync(${JSON.stringify(path)}, "my words".padEnd(fs.statSync(${JSON.stringify(path)}).size));`,
+    ]) {
+      const at = place();
+      assert.equal(run(at).status, 0);
+      const target = join(at.out, "breaklint.json");
+      // evidence/ is hashed after breaklint.json, and only then is anything deleted.
+      refused(run(at, {}, meanwhile("evidence/doc-page-002.png", 1, change(target))), 2,
+        /breaklint\.json was changed while the Action was clearing earlier reports, so it was left alone/u);
+      assert.equal(readFileSync(target, "utf8").trimEnd(), "my words");
+      refused(run(at), 2, /breaklint\.json was changed after this Action wrote it/u);
+      assert.equal(readFileSync(target, "utf8").trimEnd(), "my words");
+    }
+  });
+
+  it("deletes no file whose change only its change time tells, and none through a link that replaced evidence/", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    assert.equal(run(at).status, 0);
+    const target = join(at.out, "breaklint.json");
+    // A whole second, so that the race can set exactly the same modification time again.
+    utimesSync(target, 1_700_000_000, 1_700_000_000);
+    const sameLengthAndTime = `const size = fs.statSync(${JSON.stringify(target)}).size; writeFileSync(${JSON.stringify(target)}, "my words".padEnd(size)); fs.utimesSync(${JSON.stringify(target)}, 1700000000, 1700000000);`;
+    refused(run(at, {}, meanwhile("evidence/doc-page-002.png", 1, sameLengthAndTime)), 2, /breaklint\.json was changed while the Action was clearing/u);
+    assert.equal(readFileSync(target, "utf8").trimEnd(), "my words");
+
+    const linked = place();
+    assert.equal(run(linked).status, 0);
+    const evidence = join(linked.out, "evidence");
+    const kept = join(linked.workspace, "kept");
+    const swap = `renameSync(${JSON.stringify(evidence)}, ${JSON.stringify(kept)}); fs.symlinkSync(${JSON.stringify(kept)}, ${JSON.stringify(evidence)});`;
+    refused(run(linked, {}, meanwhile("evidence/doc-page-002.png", 1, swap)), 2, /evidence\/doc-page-001\.png was changed while the Action was clearing/u);
+    assert.deepEqual(readdirSync(kept).sort(), ["doc-page-001.png", "doc-page-002.png"], "files outside output-dir were deleted through the link");
+  });
+
+  it("deletes nothing through a link that replaced output-dir, and moves nothing through one that replaced breaklint-previous/", BASH_GLOBSTAR_REQUIRED, () => {
+    const swap = (path: string, kept: string) =>
+      `renameSync(${JSON.stringify(path)}, ${JSON.stringify(kept)}); fs.symlinkSync(${JSON.stringify(kept)}, ${JSON.stringify(path)});`;
+    for (const inputs of [{}, { "chrome-path": "/no/such/chrome" }]) {
+      const at = place();
+      assert.equal(run(at).status, 0);
+      const before = tree(at.out);
+      const kept = join(at.workspace, "kept");
+      const result = run(at, inputs, meanwhile("evidence/doc-page-002.png", 1, swap(at.out, kept)));
+      assert.equal(result.status, 2, result.stdout);
+      const after = tree(kept);
+      for (const path of Object.keys(before)) assert.equal(after[path], before[path], `${path} was changed or deleted through the link`);
+    }
+
+    const at = place();
+    assert.equal(run(at).status, 0);
+    const outside = join(at.workspace, "outside");
+    // breaklint.json is read a second time for its copy, when its place was already found free.
+    const result = run(at, { "chrome-path": "/no/such/chrome" }, meanwhile("/out/breaklint.json", 2, swap(join(at.out, PREVIOUS_DIR), outside)));
+    refused(result, 2, /are not from this run: [^:]*breaklint\.json/u);
+    assert.deepEqual(Object.keys(tree(outside)).filter((path) => !path.endsWith("/")), [], "a file was written outside output-dir");
+    assert.ok(existsSync(join(at.out, "breaklint.json")), "the original was deleted");
+  });
+
+  it("moves no file aside that was replaced after it was inspected, and records only what it moved", () => {
+    const at = place();
+    earlier(at.out);
+    const target = join(at.out, "breaklint.json");
+    refused(run(at, { "chrome-path": "/no/such/chrome" }, meanwhile("evidence/old.png", 1, save(target))), 2, /are not from this run: breaklint\.json\./u);
+    assert.equal(readFileSync(target, "utf8"), "my words");
+    assert.equal(existsSync(join(at.out, PREVIOUS_DIR, "breaklint.json.previous")), false);
+    const manifest = JSON.parse(readFileSync(join(at.out, MANIFEST_FILE), "utf8")) as { files: Record<string, string> };
+    assert.equal(manifest.files[`${PREVIOUS_DIR}/breaklint.json.previous`], undefined);
+    assert.ok(manifest.files[`${PREVIOUS_DIR}/breaklint.sarif.previous`]);
+
+    // Replaced later still: its bytes are already read for the copy, only the deletion is left.
+    const late = place();
+    earlier(late.out);
+    const saved = join(late.out, "breaklint.json");
+    refused(run(late, { "chrome-path": "/no/such/chrome" }, meanwhile("/out/breaklint.json", 2, save(saved))), 2, /are not from this run: breaklint\.json\./u);
+    assert.equal(existsSync(saved) && readFileSync(saved, "utf8"), "my words", "the user's file was deleted");
+  });
+
+  it("neither overwrites nor deletes a record that was replaced after it was read", BASH_GLOBSTAR_REQUIRED, () => {
+    for (const [inputs, message] of [
+      [{ "chrome-path": "/no/such/chrome" }, /breaklint-action-manifest\.json was changed by another process/u],
+      [{}, /breaklint-action-manifest\.json was changed while the Action was clearing earlier reports, so it was left alone/u],
+    ] as const) {
+      const at = place();
+      earlier(at.out);
+      const record = join(at.out, MANIFEST_FILE);
+      // The reports are hashed after the record is read, and before anything is moved or deleted.
+      refused(run(at, inputs, meanwhile("/out/breaklint.json", 1, save(record))), 2, message);
+      assert.equal(existsSync(record) && readFileSync(record, "utf8"), "my words", "the new file was lost");
+    }
+  });
+
+  it("keeps a file private that breaklint wrote for its owner only", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    const mode = (path: string) => (lstatSync(join(at.out, path)).mode & 0o777).toString(8);
+    assert.equal(run(at, {}, { FAKE_EVIDENCE: "doc-checked.pdf" }).status, 0);
+    assert.equal(mode("evidence/doc-checked.pdf"), "600", "published for others to read");
+    assert.equal(run(at, { "chrome-path": "/no/such/chrome" }).status, 2);
+    assert.equal(mode(`${PREVIOUS_DIR}/evidence/doc-checked.pdf.previous`), "600", "moved aside for others to read");
+  });
+
+  it("never records a backup that was already there as its own, even one with the same bytes", BASH_GLOBSTAR_REQUIRED, () => {
+    const copy = join(PREVIOUS_DIR, "breaklint.json.previous");
+    const failing = { "chrome-path": "/no/such/chrome" };
+    for (const during of [false, true]) {
+      const at = place();
+      assert.equal(run(at).status, 0);
+      const bytes = readFileSync(join(at.out, "breaklint.json"), "utf8");
+      mkdirSync(join(at.out, PREVIOUS_DIR));
+      // Kept by the user before the failure, or put there while the files are being moved.
+      if (!during) writeFileSync(join(at.out, copy), bytes);
+      const env = during ? meanwhile("/out/breaklint.json", 2, `writeFileSync(${JSON.stringify(join(at.out, copy))}, bytes);`) : {};
+      refused(run(at, failing, env), 2, /are not from this run: breaklint\.json\./u);
+      const manifest = JSON.parse(readFileSync(join(at.out, MANIFEST_FILE), "utf8")) as { files: Record<string, string> };
+      assert.equal(manifest.files[copy], undefined, "the user's backup is on record as the Action's");
+      assert.equal(run(at).status, 0);
+      assert.equal(readFileSync(join(at.out, copy), "utf8"), bytes, "the next run deleted the user's backup");
+    }
+  });
+
+  it("keeps a true record when it is killed while it moves files aside", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    assert.equal(run(at).status, 0);
+    const copy = join(at.out, PREVIOUS_DIR, "breaklint.json.previous");
+    const bytes = readFileSync(join(at.out, "breaklint.json"), "utf8");
+    mkdirSync(dirname(copy));
+    writeFileSync(copy, bytes);
+    const killed = run(at, { "chrome-path": "/no/such/chrome" }, meanwhile("/out/breaklint.junit.xml", 2, 'process.kill(process.pid, "SIGKILL");'));
+    assert.equal(killed.status, null);
+    const moved = join(at.out, PREVIOUS_DIR, "breaklint.sarif.previous");
+    assert.ok(existsSync(moved), "the run was killed before it moved anything");
+    // The next run removes what was moved and what was not, and keeps the user's own backup.
+    assert.equal(run(at).status, 0);
+    assert.equal(existsSync(moved), false);
+    assert.equal(readFileSync(copy, "utf8"), bytes, "the user's backup was deleted");
+  });
+
+  it("claims no place it was killed before it filled", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    assert.equal(run(at).status, 0);
+    const bytes = readFileSync(join(at.out, "breaklint.json"), "utf8");
+    const killed = run(at, { "chrome-path": "/no/such/chrome" }, meanwhile("/out/breaklint.json", 2, 'process.kill(process.pid, "SIGKILL");'));
+    assert.equal(killed.status, null);
+    const copy = join(at.out, PREVIOUS_DIR, "breaklint.json.previous");
+    assert.equal(existsSync(copy), false, "the run was killed too late for this test");
+    writeFileSync(copy, bytes);
+    assert.equal(run(at).status, 0);
+    assert.equal(readFileSync(copy, "utf8"), bytes, "the backup the user made was deleted");
+  });
+
+  it("moves the other files aside when one name is too long for its new place", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    // 250 bytes, which a file system takes; with `.previous` it is 259, which it does not.
+    const long = `${"x".repeat(246)}.png`;
+    assert.equal(run(at, {}, { FAKE_EVIDENCE: `${long},short.png` }).status, 0);
+    refused(run(at, { "chrome-path": "/no/such/chrome" }), 2, /are not from this run: evidence\/x+\.png\./u);
+    assert.ok(existsSync(join(at.out, "evidence", long)));
+    for (const moved of ["breaklint.json", "evidence/short.png"]) {
+      assert.ok(existsSync(join(at.out, PREVIOUS_DIR, `${moved}.previous`)), `${moved} was not moved`);
+    }
+    assert.equal(run(at).status, 0);
+  });
+
+  it("leaves no cut report when writing it fails, and does not get stuck on it", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    const file = join(mkdtempSync(join(scratch, "full-")), "full.cjs");
+    writeFileSync(file, `
+const fs = require("node:fs");
+const { openSync, writeFileSync, writeSync } = fs;
+let sarif = null;
+fs.openSync = (path, ...rest) => { const fd = openSync(path, ...rest); if (String(path).endsWith("/out/breaklint.sarif")) sarif = fd; return fd; };
+fs.writeFileSync = (to, ...rest) => {
+  if (to !== sarif) return writeFileSync(to, ...rest);
+  sarif = null;
+  writeSync(to, "{");
+  throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+};
+require("node:module").syncBuiltinESMExports();
+`);
+    const result = run(at, {}, { NODE_OPTIONS: `--require=${file}` });
+    assert.equal(result.status, 3, result.stdout);
+    assert.match(result.summary, /ENOSPC/u);
+    assert.equal(existsSync(join(at.out, "breaklint.sarif")), false);
+    assert.equal(run(at).status, 0);
+  });
+
+  it("clears what a failed run moved aside once a run gets through", BASH_GLOBSTAR_REQUIRED, () => {
+    const at = place();
+    assert.equal(run(at).status, 0);
+    assert.equal(run(at, { "chrome-path": "/no/such/chrome" }).status, 2);
+    writeFileSync(join(at.out, PREVIOUS_DIR, "mine.txt"), "mine");
+    assert.equal(run(at).status, 0);
+    assert.deepEqual(Object.keys(tree(at.out)).filter((path) => path.startsWith(PREVIOUS_DIR)).sort(), [`${PREVIOUS_DIR}/`, `${PREVIOUS_DIR}/mine.txt`]);
+  });
+
+  it("names leftovers it may not move when the setup fails, and leaves them", () => {
+    const at = place();
+    leftovers(at.out);
+    const before = tree(at.out);
+    refused(run(at, {}, { BREAKLINT_CHROME: "/no/such/chrome" }), 3,
+      /These files in \S+\/out are not from this run: breaklint\.json, breaklint\.sarif, breaklint\.junit\.xml, breaklint\.md, evidence\./u);
+    assert.deepEqual(tree(at.out), before);
   });
 });
 
@@ -439,6 +1064,23 @@ describe("no input becomes a command, an option or a workflow command", () => {
       "nope/*.html", "docs/{a,b}.html",
     ]);
     assert.equal(run.records[0]!.cwd, workspace);
+  });
+
+  it("checks two documents when '..' follows a symlink, and one document once", BASH_GLOBSTAR_REQUIRED, () => {
+    const workspace = mkdtempSync(join(scratch, "ws-"));
+    mkdirSync(join(workspace, "real", "sub"), { recursive: true });
+    writeFileSync(join(workspace, "x.html"), "<p>top</p>");
+    writeFileSync(join(workspace, "real", "x.html"), "<p>real</p>");
+    symlinkSync("real/sub", join(workspace, "link"));
+    symlinkSync("x.html", join(workspace, "alias.html"));
+    // breaklint folds `..` lexically when it renders: handed `link/../x.html`, it would check the
+    // top x.html twice. It gets the real location instead.
+    assert.deepEqual(expandPatterns(["x.html", "link/../x.html", "real/x.html", "real/../x.html"], workspace), ["x.html", "real/x.html"]);
+    assert.deepEqual(expandPatterns([`${workspace}/link/../x.html`], workspace), [join(workspace, "real", "x.html")]);
+    // A symlinked document is refused by breaklint with exit 3; dropping it would hide that.
+    assert.deepEqual(expandPatterns(["x.html", "alias.html"], workspace), ["x.html", "alias.html"]);
+    // The missing directory stays in the path, so breaklint reports the input as not found.
+    assert.deepEqual(expandPatterns(["x.html", "gone/../x.html"], workspace), ["x.html", "gone/../x.html"]);
   });
 
   it("keeps shell syntax, leading dashes and unknown inputs inert", BASH_GLOBSTAR_REQUIRED, () => {
@@ -644,7 +1286,11 @@ describe("the projections are breaklint's own, from one run", () => {
     const argv = run.records[0]!.argv;
     const outputDir = run.outputs["output-dir"]!;
     assert.equal(outputDir, join(run.runnerTemp, "breaklint-report"));
-    assert.deepEqual(argv.slice(1, 7), ["--format", "json", "--out", join(outputDir, "breaklint.json"), "--out-dir", join(outputDir, "evidence")]);
+    // breaklint writes into a directory only this run knows; what it wrote is then placed in output-dir.
+    const staging = dirname(argv[4]!);
+    assert.deepEqual(argv.slice(1, 7), ["--format", "json", "--out", join(staging, "breaklint.json"), "--out-dir", join(staging, "evidence")]);
+    assert.equal(dirname(staging), run.runnerTemp);
+    assert.notEqual(staging, outputDir);
     assert.deepEqual(argv.slice(7, -1), ["--fail-on", "warn", "--profile", "strict", "--config", "cfg.json", "--allow-network", "https://fonts.example"]);
     for (const [output, name] of [["report-json", "json"], ["sarif-file", "sarif"], ["junit-file", "junit"], ["markdown-file", "markdown"]] as const) {
       assert.equal(run.outputs[output], join(outputDir, REPORT_FILES[name]));
