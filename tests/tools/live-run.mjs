@@ -16,6 +16,7 @@ import { finished } from "node:stream/promises";
 import { run } from "node:test";
 import { tap } from "node:test/reporters";
 import { fileURLToPath } from "node:url";
+import { liveJobs, runPool } from "./live-pool.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const CHILD_FLAG = "--structured-child";
@@ -26,9 +27,9 @@ const TERMINATION_GRACE_MS = 2_000;
 
 const DEFAULT_SPECS = [
   { file: "tests/live/table-continuation.test.ts", suite: "source-bound table checks, live", leaves: 6 },
-  { file: "tests/live/network-lifecycle.test.ts", suite: "CDP lifecycle at the real HTTP boundary", leaves: 1 },
+  { file: "tests/live/network-lifecycle.test.ts", suite: "CDP lifecycle at the real HTTP boundary", leaves: 1, alone: true },
   { file: "tests/live/figure-checks.test.ts", suite: "source-bound figure checks, live", leaves: 10 },
-  { file: "tests/live/evidence.test.ts", suite: "evidence path, live", leaves: 19 },
+  { file: "tests/live/evidence.test.ts", suite: "evidence path, live", leaves: 19, alone: true },
   { file: "tests/live/check-page.test.ts", suite: "screen checkPage host-page adapter, live", leaves: 44 },
   { file: "tests/live/overlay-page-membership.test.ts", suite: "evidence overlay page membership, live", leaves: 3 },
   { file: "tests/live/measure.test.ts", suite: "the measurement probe, live", leaves: 9 },
@@ -160,7 +161,7 @@ function passValidation(marker, expected) {
   return null;
 }
 
-async function runOneFile(expected) {
+async function runOneFile(expected, whole) {
   const childEnv = { ...process.env };
   delete childEnv.NODE_TEST_CONTEXT;
   const child = spawn(process.execPath, [SELF, CHILD_FLAG, expected.file], {
@@ -169,7 +170,10 @@ async function runOneFile(expected) {
     env: childEnv,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  child.stdout.pipe(process.stdout, { end: false });
+  // Beside another file the output is kept and printed in one piece, so that two reports do not mix.
+  const output = [];
+  if (whole) child.stdout.on("data", (chunk) => output.push(chunk));
+  else child.stdout.pipe(process.stdout, { end: false });
   child.stderr.setEncoding("utf8");
 
   let stderrBuffer = "";
@@ -237,6 +241,7 @@ async function runOneFile(expected) {
     child.once("close", (code, signal) => resolve({ code, signal, error: null }));
   });
   clearTimeout(hardTimer);
+  if (whole) process.stdout.write(Buffer.concat(output));
   if (judgedTimer) clearTimeout(judgedTimer);
   if (escalationTimer) clearTimeout(escalationTimer);
   if (stderrBuffer) consumeLine(stderrBuffer.replace(/\r$/u, ""));
@@ -282,11 +287,11 @@ async function runParent() {
   let passedLeaves = 0;
   let passedSuites = 0;
   let failure = null;
-  for (const spec of specs) {
-    const outcome = await runOneFile(spec);
+  const jobs = liveJobs(process.env);
+  for (const { spec, outcome } of await runPool(specs, jobs, (one) => runOneFile(one, jobs > 1))) {
     if (outcome.validationError !== null) {
-      failure = `${spec.file}: ${outcome.validationError}`;
-      break;
+      failure ??= `${spec.file}: ${outcome.validationError}`;
+      continue;
     }
     passedLeaves += spec.leaves;
     passedSuites += 1;
