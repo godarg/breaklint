@@ -148,6 +148,9 @@ describe("refined rules on rendered documents, live", { skip: optional && missin
     // Seven lines leave one for the second page; the footer stands at its foot and belongs to the paragraph.
     const sparse = check(rule, html.replace(/<br>line 8 of 11.*?<\/p>/u, '<span style="position: absolute; bottom: 0; left: 0; line-height: 14px">footer</span></p>'));
     assert.deepEqual([sparse.code, sparse.document.findings.map((finding) => finding.page)], [1, [2]]);
+    // The same with a small chart for the line, whose units are a fiftieth of a pixel.
+    const chart = check(rule, html.replace(/<br>line 8 of 11.*?<\/p>/u, '<br><svg width="100" height="20" viewBox="0 0 5000 1000"><text x="200" y="800" style="font-size: 800px; line-height: 1.2">A chart</text></svg><span style="position: absolute; bottom: 0; left: 0; line-height: 14px">footer</span></p>'));
+    assert.deepEqual([chart.code, chart.document.findings.map((finding) => finding.page)], [1, [2]]);
   });
 
   it("an outer viewport cuts the text of an inner SVG that does not clip", () => {
@@ -196,5 +199,40 @@ ${svg("upright", 30, 60, '<text transform="translate(20 50) rotate(-90)" font-si
 ${svg("fits", 30, 90, '<text transform="translate(20 85) rotate(-90)" font-size="14"><tspan>Revenue 2026</tspan></text>')}
 </body></html>`);
     assert.deepEqual([cut.code, cut.document.findings.length, cut.document.coverage["svg/text-overflows-viewport"]?.measured], [1, 3, 4]);
+  });
+
+  it("labels with tight or unkerned letters, in groups and at angles are judged by what is cut", () => {
+    const label = (id: string, width: number, height: number, text: string, attrs = "") => `<svg id="${id}" width="${width}" height="${height}" ${attrs} style="display: block; overflow: hidden">${text}</svg>`;
+    const judge = (labels: string[]) => {
+      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Labels</title><style>@page { size: 600px 600px; margin: 40px; } body { margin: 0; font-family: serif; }</style></head><body>\n${labels.join("\n")}\n</body></html>`;
+      writeFileSync(join(root, "doc.html"), html);
+      const run = spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--no-evidence-binding", "--only", "svg/text-overflows-viewport", "--format", "json", "doc.html"],
+        { cwd: root, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
+      const document = (JSON.parse(run.stdout) as Report).documents[0]!;
+      return [run.status, document.findings.map((finding) => /<svg id="([^"]+)"/u.exec(html.split("\n")[(finding.source?.line ?? 0) - 1] ?? "")?.[1]), document.notMeasured.map((item) => item.reason)];
+    };
+    const icon = '<g transform="translate(40,20)"><svg width="16" height="16" overflow="visible"><circle cx="8" cy="8" r="6"/></svg></g>';
+    // Whole: a label and an icon in a shifted group, a turned label whose font box, not its F, leaves at the left,
+    // and a turned L with only the empty corner of its box outside.
+    assert.deepEqual(judge([
+      label("group", 300, 120, `<text x="5" y="15" font-size="12">Title</text>${icon}<g transform="translate(40,60)"><svg width="160" height="40" overflow="visible"><text x="8" y="18" font-size="12">Label</text></svg></g>`),
+      label("turned", 80, 60, '<text transform="translate(4.7 50) rotate(-30)" font-size="12">February</text>'),
+      label("corner", 40, 80, '<text transform="translate(10 30) rotate(45)" font-size="40">L</text>'),
+      label("turned-tspan", 80, 60, '<text transform="translate(4.7 50) rotate(-30)" font-size="12"><tspan>February</tspan></text>'),
+    ]), [0, [], []]);
+    // Cut, each at its last letter. Negative spacing leaves no space after it; the
+    // canvas kerns a long label that the SVG does not, and ends it earlier.
+    assert.deepEqual(judge([
+      label("tight", 100, 30, '<text x="101" y="20" text-anchor="end" font-size="20" letter-spacing="-4">Total</text>'),
+      label("tight-tspan", 100, 30, '<text x="101" y="20" text-anchor="end" font-size="20"><tspan letter-spacing="-4">Total</tspan></text>'),
+      label("unkerned", 480, 30, '<text x="483" y="20" text-anchor="end" font-size="14" style="font-kerning: none">Total greenhouse gas emissions of the transport sector, AVERAGE</text>'),
+      label("turned", 40, 60, '<text transform="translate(12 50) rotate(-30)" font-size="12">February</text>'),
+      label("turned-tspan", 40, 60, '<text transform="translate(12 50) rotate(-30)" font-size="12"><tspan>February</tspan></text>'),
+      label("group", 80, 120, '<g transform="translate(40,20) scale(2)"><svg width="160" height="60" overflow="visible"><text x="8" y="18" font-size="12">A long label</text></svg></g>'),
+    ]), [1, ["tight", "tight-tspan", "unkerned", "turned", "turned-tspan", "group"], []]);
+    // Letters of two sizes at an angle are not drawn, and only a corner of their box lies outside: nobody can tell.
+    assert.deepEqual(judge([label("sizes", 120, 60, '<text transform="translate(4.7 50) rotate(-30)" font-size="12">February<tspan dy="-4" font-size="8">2</tspan></text>')]), [4, [], ["env/svg-painted-bounds-unsupported"]]);
+    // A viewport that is itself turned has no box on the screen.
+    assert.deepEqual(judge([label("angle", 300, 120, '<g transform="translate(80,20) rotate(30)"><svg width="60" height="20"><text x="2" y="14" font-size="12">Label</text></svg></g>')]), [4, [], ["env/svg-viewport-geometry-unsupported"]]);
   });
 });

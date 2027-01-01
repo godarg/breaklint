@@ -244,6 +244,8 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const canvasWidthSet = setter(HTMLCanvasElement.prototype, "width");
   const canvasHeightSet = setter(HTMLCanvasElement.prototype, "height");
   const canvasFontSet = setter(CanvasRenderingContext2D.prototype, "font");
+  const canvasWidthSet = setter(HTMLCanvasElement.prototype, "width"), canvasHeightSet = setter(HTMLCanvasElement.prototype, "height");
+  const setTransformFn = CanvasRenderingContext2D.prototype.setTransform, fillTextFn = CanvasRenderingContext2D.prototype.fillText;
   const canvasLetterSpacingSet = setter(CanvasRenderingContext2D.prototype, "letterSpacing");
   const canvasLetterSpacingGet = getter(CanvasRenderingContext2D.prototype, "letterSpacing");
   const metricsWidthGet = getter(TextMetrics.prototype, "width");
@@ -484,16 +486,17 @@ const PRIMITIVES_TEMPLATE = `(() => {
           ],
         };
       },
-      // Where the baseline of an SVG text starts, in its own coordinates; null where it has no character.
-      svgTextStart: (el) => {
+      // Where the baseline of a character of an SVG text starts, in its own coordinates; null where it has none.
+      svgTextStart: (el, index) => {
         try {
-          const at = call.call(svgTextStartFn, el, 0);
+          const at = call.call(svgTextStartFn, el, index);
           return { x: call.call(svgPointXGet, at), y: call.call(svgPointYGet, at) };
         } catch (_) { return null; }
       },
       // The viewport an <svg> clips to, on the screen. The bounding rectangle is that for an outer SVG; for
       // one inside another SVG it is the box of its contents, which nothing in it can leave. There the
-      // viewport is x, y, width and height in the coordinates of the parent. Null where it cannot be read.
+      // viewport is x, y, width and height in the coordinates of the parent. Null where it cannot be read, or
+      // stands at an angle on the screen.
       svgViewport: (el) => {
         const parent = call.call(parentOf, el);
         if (!(parent instanceof SVGGraphicsElementCtor) || call.call(localNameGet, parent) === "foreignObject") return rectValue(call.call(rectFn, el));
@@ -504,6 +507,9 @@ const PRIMITIVES_TEMPLATE = `(() => {
           const x = length(svgXGet), y = length(svgYGet);
           const from = call.call(matrixTransformFn, new DOMPointCtor(x, y), matrix);
           const to = call.call(matrixTransformFn, new DOMPointCtor(x + length(svgWidthGet), y + length(svgHeightGet)), matrix);
+          const turn = call.call(matrixTransformFn, new DOMPointCtor(x + length(svgWidthGet), y), matrix);
+          const apart = (a, b) => a - b > 0.001 || b - a > 0.001;
+          if (apart(turn.y, from.y) || apart(turn.x, to.x)) return null;
           const left = from.x < to.x ? from.x : to.x, top = from.y < to.y ? from.y : to.y;
           return { x: left, y: top, width: from.x + to.x - 2 * left, height: from.y + to.y - 2 * top };
         } catch (_) { return null; }
@@ -581,6 +587,33 @@ const PRIMITIVES_TEMPLATE = `(() => {
         },
         sentinel: SPACE_FONT_SENTINEL,
       }),
+      // Where a glyph paints: the left and right end of every row of a drawing 128 px to the em, as x and y from
+      // the start of its baseline in pixels of the font's size. Drawn through a transform, so that a font with an
+      // optical size keeps the letters of that size. Null where it cannot be drawn or paints nothing.
+      glyphRows: (font, size, text) => {
+        try {
+          if (call.call(fontCheckFn, call.call(fontsGet, document), font, text) !== true) return null;
+          const canvas = call.call(createElementFn, document, "canvas"), em = 128, side = em * 4, x0 = em, y0 = em * 2.5;
+          call.call(canvasWidthSet, canvas, side); call.call(canvasHeightSet, canvas, side);
+          const context = call.call(canvasContextFn, canvas, "2d"), times = em / size;
+          call.call(setTransformFn, context, times, 0, 0, times, x0, y0);
+          call.call(canvasFontSet, context, SPACE_FONT_SENTINEL); call.call(canvasFontSet, context, font);
+          if (call.call(canvasFontGet, context) === SPACE_FONT_SENTINEL) return null;
+          call.call(fillTextFn, context, text, 0, 0);
+          const data = call.call(imageDataGet, call.call(imageDataFn, context, 0, 0, side, side)), points = [];
+          for (let y = 0; y < side; y += 1) {
+            let left = 0, right = side - 1;
+            while (left < side && data[(y * side + left) * 4 + 3] < 128) left += 1;
+            if (left === side) continue;
+            while (data[(y * side + right) * 4 + 3] < 128) right -= 1;
+            // Ink at the edge of the drawing goes on beyond it.
+            if (left === 0 || right === side - 1 || y === 0 || y === side - 1) return null;
+            const at = (y + 0.5 - y0) / times;
+            points[points.length] = [(left - x0) / times, at]; points[points.length] = [(right + 1 - x0) / times, at];
+          }
+          return points.length > 0 ? points : null;
+        } catch (_) { return null; }
+      },
       styleSheets: () => {
         const regular = call.call(sliceFn, call.call(styleSheetsGet, document));
         const adopted = adoptedStyleSheetsGet ? call.call(sliceFn, call.call(adoptedStyleSheetsGet, document)) : [];
@@ -689,7 +722,7 @@ export const PRIMITIVES_CHECK = `(() => {
   if (!d || d.writable === true || d.configurable === true) {
     return { ok: false, reason: "the primitive references are replaceable, so they prove nothing" };
   }
-  for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds", "svgViewport", "svgTextStart", "textInk",
+  for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds", "svgViewport", "svgTextStart", "textInk", "glyphRows",
     "outerHtml", "painted", "shadowHost", "byId", "replaced", "canvas", "spaceAdvance", "styleSheets", "sheetHref", "sheetRules", "ruleCssText", "nestedRules",
     "rects", "setAttr", "setText", "nodeType", "parent", "next", "create", "append", "remove", "setCssText",
     "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityLoadLazy", "integritySettleSource", "integrityWatchPrint", "integrityPrintChanges", "imageComplete", "holdAnimationEnds", "integrityPreviewFigureTree",

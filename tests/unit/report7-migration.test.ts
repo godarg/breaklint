@@ -172,9 +172,7 @@ it("every optional field of Report 7 and Snapshot 9, every decline id and every 
   const marked = /\((?:Snapshot 9|Report 7),[\s*]+optional(?:(?!\*\/)[^])*\*\/\s*(\w+)\?:/gu;
   const fields = sources.flatMap(({ text }) => [...text.matchAll(marked)].map((match) => match[1]!));
   assert.ok(fields.includes("targetPainted") && fields.includes("occupied"), "premise: the marks were found in both formats");
-  // Written by package D. Delete this list when it is merged.
-  const awaited = ["occupied", "inkScreen", "clipScreen", "unsupportedSpans"];
-  assert.deepEqual(fields.filter((field) => !awaited.includes(field) && !written(new RegExp(`(?<![.?\\w])${field}: `, "u"), ["core/types.ts", "core/enums.ts"])), []);
+  assert.deepEqual(fields.filter((field) => !written(new RegExp(`(?<![.?\\w])${field}: `, "u"), ["core/types.ts", "core/enums.ts"])), []);
 
   // The second list is in published versions already.
   const readers = ["core/enums.ts", "core/types.ts", "core/exit-reasons.ts", "report/exit.ts"];

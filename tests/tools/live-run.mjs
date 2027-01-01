@@ -49,8 +49,10 @@ const DEFAULT_SPECS = [
   { file: "tests/live/locale-auto.test.ts", suite: "locale auto on rendered documents, live", leaves: 4 },
   { file: "tests/live/cli-compare-repository.test.ts", suite: "compare --repository and --fail-on-new on producer-bound reports, live", leaves: 2 },
   { file: "tests/live/footnotes.test.ts", suite: "footnotes of Paged.js, live", leaves: 15 },
-  { file: "tests/live/rule-refinements.test.ts", suite: "refined rules on rendered documents, live", leaves: 13 },
+  { file: "tests/live/rule-refinements.test.ts", suite: "refined rules on rendered documents, live", leaves: 14 },
   { file: "tests/live/advice-pairs.test.ts", suite: "advice pairs, live", leaves: 37 },
+  { file: "tests/live/p2-silent-loss.test.ts", suite: "silent content loss boundaries", leaves: 1 },
+  { file: "tests/live/svg-validation-lab.test.ts", suite: "M3-0 SVG Validation Lab process contract", leaves: 1 },
 ];
 
 function structuredChildResult(file, terminal, state) {
