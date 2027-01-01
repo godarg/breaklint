@@ -135,4 +135,18 @@ describe("refined rules on rendered documents, live", { skip: optional && missin
     const wide = check("type/excessive-word-spacing", html.replace(/(<p id="in-columns">)[^<]*/u, "$1going on incomprehensibilities going on incomprehensibilities going on"));
     assert.deepEqual([wide.code, wide.found], [1, ["in-columns"]]);
   });
+
+  it("a page with wide line spacing is not nearly empty, one line and a footer are", () => {
+    const html = fixture("line-spacing-pages.html");
+    const rule = "layout/orphaned-continuation-page";
+    const full = check(rule, html);
+    const [second] = full.document.evaluations.filter((row) => row.targetRef.nodeKey === "page:2");
+    const value = (name: string) => second!.measurements.find((m) => m.name === name)!.value as number;
+    assert.ok(value("net-fill") < 0.5 && value("occupied-height") >= 0.5, `${value("net-fill")} and ${value("occupied-height")}`);
+    assert.deepEqual([value("continuation-only"), value("ends-on-page")], [true, true], "premise: only the fill decides");
+    assert.deepEqual([full.code, full.document.findings.length], [0, 0]);
+    // Seven lines leave one for the second page; the footer stands at its foot and belongs to the paragraph.
+    const sparse = check(rule, html.replace(/<br>line 8 of 11.*?<\/p>/u, '<span style="position: absolute; bottom: 0; left: 0; line-height: 14px">footer</span></p>'));
+    assert.deepEqual([sparse.code, sparse.document.findings.map((finding) => finding.page)], [1, [2]]);
+  });
 });

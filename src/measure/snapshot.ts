@@ -1591,6 +1591,21 @@ export const SNAPSHOT_SOURCE = `(() => {
     return area;
   };
 
+  // The line height text is set at: the largest from its parent up to the block around it, whose lines
+  // are never closer than its own. Cached per parent.
+  const lineHeightCache = new Map();
+  const lineHeightAt = (parent) => {
+    if (lineHeightCache.has(parent)) return lineHeightCache.get(parent);
+    let value = 0;
+    for (let at = parent; at && P.nodeType(at) === 1; at = P.parent(at)) {
+      const style = P.style(at, null);
+      value = Math.max(value, number(style.lineHeight, number(style.fontSize, 0) * 1.2));
+      if (style.display !== "inline" && style.display !== "contents") break;
+    }
+    value *= effectiveZoom(parent);
+    lineHeightCache.set(parent, value);
+    return value;
+  };
   const pages = pagesEls.map((page, index) => {
     const content = P.all(page, ".pagedjs_page_content")[0] || page;
     const cb = box(content);
@@ -1600,16 +1615,31 @@ export const SNAPSHOT_SOURCE = `(() => {
     const rectangles = [];
     for (const node of textNodes(content)) {
       if (!shown(P.parent(node))) continue;
-      for (const rect of P.range(node)) if (rect.width > 0 && rect.height > 0) rectangles.push(rect);
+      for (const rect of P.range(node)) if (rect.width > 0 && rect.height > 0) rectangles.push({ ...rect, lineHeight: lineHeightAt(P.parent(node)) });
     }
     for (const el of P.all(content, "img,svg,canvas,video,table")) {
       const style = P.style(el, null);
       if (style.display === "none" || !shown(el)) continue;
       rectangles.push(box(el));
     }
-    const measuredRects = rectangles.map((rect) => clipped(rect, cb)).filter(Boolean);
+    const measuredRects = [];
+    for (const rect of rectangles) { const inside = clipped(rect, cb); if (inside) measuredRects.push({ ...inside, lineHeight: rect.lineHeight || 0 }); }
     const merged = mergedBands(measuredRects);
     const netHeight = merged.reduce((sum, band) => sum + band[1] - band[0], 0);
+    // The same with the gaps closed that line spacing explains: no wider than the line height of the text
+    // on either side. At line-height: 3 a full page reads a third full by its letters alone. A footer far
+    // below the last line closes nothing.
+    const spacing = merged.map(() => 0);
+    let band = 0;
+    for (const rect of measuredRects.sort((a, b) => a.y - b.y)) {
+      while (rect.y > merged[band][1]) band += 1;
+      spacing[band] = Math.max(spacing[band], rect.lineHeight);
+    }
+    let occupiedHeight = netHeight;
+    for (let i = 1; i < merged.length; i += 1) {
+      const gap = merged[i][0] - merged[i - 1][1];
+      if (gap <= Math.max(spacing[i - 1], spacing[i])) occupiedHeight += gap;
+    }
     const first = merged[0] || null;
     const last = merged[merged.length - 1] || null;
     return { pageNumber: index + 1, nodeKey: "page:" + (index + 1), epoch: 0,
@@ -1622,6 +1652,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       fill: { vertical: cb.height > 0 && last ? round((last[1] - cb.y) / cb.height) : 0,
         topGap: cb.height > 0 && first ? round((first[0] - cb.y) / cb.height) : 0,
         net: cb.height > 0 ? round(netHeight / cb.height) : 0,
+        occupied: cb.height > 0 ? round(occupiedHeight / cb.height) : 0,
         area: cb.width > 0 && cb.height > 0 ? round(unionArea(measuredRects) / (cb.width * cb.height)) : 0 },
       notMeasured: [] };
   });
@@ -2249,7 +2280,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
         cascadeHint: null,
       },
       firstSemanticBlockKey: identity,
-      fill: page.blank ? { vertical: 0, topGap: 0, net: 0, area: 0 } : page.fill,
+      fill: page.blank ? { vertical: 0, topGap: 0, net: 0, occupied: 0, area: 0 } : page.fill,
     };
   });
 

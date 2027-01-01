@@ -30,7 +30,9 @@ import { runDocument } from "../../src/core/engine.ts";
 import type { BlockRecord, Snapshot, TargetEvaluation, TextLine } from "../../src/core/types.ts";
 import { halfEmptyPage } from "../../src/rules/layout/half-empty-page.ts";
 import { orphanedContinuationPage } from "../../src/rules/layout/orphaned-continuation-page.ts";
+import { SNAPSHOT_SOURCE, type RawSnapshot } from "../../src/measure/snapshot.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
+import { evaluatePayload, pagedDocument, pagedPage } from "../fixtures/paged-dom.ts";
 
 const corpusSnapshot = (name: string): Snapshot => {
   const entry = loadCorpus().find((item) => item.name === name);
@@ -541,5 +543,34 @@ describe("page-fill rules", () => {
       const text = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
       assert.equal(FALSE_CEILING.exec(text)?.[0] ?? null, null, `${file} still states a net-fill ceiling`);
     }
+  });
+});
+
+describe("the occupied height of a page, as the collector records it", () => {
+  /** Net fill and occupied height of a page whose content area is 1000 px high. */
+  const fill = (content: string): [number, number] => {
+    const raw = evaluatePayload<RawSnapshot>(SNAPSHOT_SOURCE, pagedDocument([pagedPage({ pageBox: [0, 0, 500, 1040], contentBox: [20, 20, 460, 1000], content })]));
+    return [raw.pages[0]!.fill.net, raw.pages[0]!.fill.occupied!];
+  };
+  /** One line of 20 px letters per top edge, in a block of the given line height. */
+  const text = (tops: number[], lineHeight: string, inner = "") => `<p data-bl-sid="p" style="line-height: ${lineHeight}" data-test-box="20 20 460 1000">` +
+    tops.map((top) => `<span style="display: inline; line-height: ${inner || lineHeight}" data-test-box="20 ${20 + top} 300 20">line</span>`).join("") + "</p>";
+  const fifteen = Array.from({ length: 15 }, (_, i) => 20 + i * 60);
+  const footer = `<div data-bl-sid="foot" style="position: absolute; line-height: 24px" data-test-box="20 1000 460 20">footer</div>`;
+
+  it("closes the gaps that line spacing leaves", () => {
+    assert.deepEqual(fill(text(fifteen, "60px")), [0.3, 0.86], "fifteen lines from 20 to 880");
+    assert.deepEqual(fill(text(fifteen, "60px", "20px")), [0.3, 0.86], "the block's lines are not set closer than its own line height");
+    assert.deepEqual(fill(text([0, 20, 40], "20px")), [0.06, 0.06], "nothing to close");
+  });
+
+  it("and no wider one: a footer, a large margin, pictures", () => {
+    assert.deepEqual(fill(text([0], "24px") + footer), [0.04, 0.04], "a line at the top and a footer 960 px below it");
+    assert.deepEqual(fill(text([0, 60, 120], "60px") + footer), [0.08, 0.16]);
+    assert.deepEqual(fill(text([0, 84], "60px")), [0.04, 0.04], "64 px apart at a line height of 60");
+    assert.deepEqual(fill(text([0, 80], "60px")), [0.04, 0.1], "60 px apart");
+    const picture = (top: number) => `<img data-test-box="20 ${20 + top} 300 100">`;
+    assert.deepEqual(fill(picture(0) + picture(120)), [0.2, 0.2], "two pictures have no line height");
+    assert.deepEqual(fill(picture(0) + text([130], "40px")), [0.12, 0.15], "text below a picture has one");
   });
 });
