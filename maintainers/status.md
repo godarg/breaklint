@@ -69,9 +69,6 @@ belong to no listed page or block, whose blocks name lines that are gone, whose 
 that lost its source or SVG texts. The CLI takes no snapshot from
 its user, so this concerns the demo and the test corpus.
 
-`src/pdf/` reads PDFs in a child process with limits of time, memory and size. Nothing in the
-product calls it yet, so `SECURITY.md` does not describe it.
-
 `tests/tools/corpus-measure.mjs` runs the CLI over a frozen corpus outside this repository and counts
 finished documents. A holdout can be used once per package; the ledger beside the corpora records
 every use. The document and the build are compared with what the run began with around every

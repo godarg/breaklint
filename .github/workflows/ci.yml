@@ -266,16 +266,6 @@ jobs:
           node "$GITHUB_WORKSPACE/tests/tools/installed-config-contract.mjs"
           echo "Node 22.13: the installed package behaves as documented"
 
-      # Nothing above starts the PDF reader. It has no public entry, so the check loads the shipped file.
-      # pdf.js needs `@napi-rs/canvas` only to draw; `--omit=optional` leaves it out, as it can be missing
-      # on a user's machine.
-      - name: the installed package reads a PDF on that version, without the optional canvas
-        run: |
-          reader=$(node -p "require('$GITHUB_WORKSPACE/package.json').peerDependencies['pdfjs-dist']")
-          cd /tmp/floor
-          npm i "pdfjs-dist@$reader" --omit=optional --no-audit --no-fund
-          node "$GITHUB_WORKSPACE/tests/tools/installed-pdf-reader.mjs"
-
   # The composite Action at the repository root (`action.yml`), run the way a consumer runs it
   # (`uses: ./`) over this repository's own fixtures, against the tarball this commit packs, with
   # the runner's own Chrome and the sandbox on. The arms that must fail run with
