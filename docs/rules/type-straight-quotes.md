@@ -15,6 +15,10 @@ A straight quotation mark or apostrophe appears in typeset prose.
 
 A warning and nothing stronger: the same characters are legitimate as the inch mark and the arc minute.
 
+<!-- begin generated basis: type/straight-quotes -->
+**Basis.** Typographic convention. No official rule against straight quotes found, and no controlled reader experiment found. **Limit.** Zero is our choice. **Sources.** [Butterick](https://practicaltypography.com/straight-and-curly-quotes.html); [Amtliches Regelwerk 2024, §79 and §80 (use, not shape)](https://www.rechtschreibrat.com/media/dummy_files/rfdr_amtliches-regelwerk_2024.pdf).
+<!-- end generated basis: type/straight-quotes -->
+
 ## Limits and known false alarms
 
 A digit immediately before the character exempts it. A program quotation inside `code` is excluded structurally, and so is text whose `lang` differs from the document's locale (by default its `<html lang>`, else `de-DE`; see [configuration](../configuration.md#locale)).

@@ -12,6 +12,10 @@ headers. This is measured context, not proof of the break cause.
 
 On in the default profile since 0.12.0, at coverage floor 0: declines are listed, never exit 4; strict runs it at floor 1. `calibrated: false`; source membership and PDF controls validate the bounded check, not population accuracy. Repair advice is untested.
 
+<!-- begin generated basis: layout/table-header-not-repeated -->
+**Basis.** Norm: the ISO/IEC drafting rules (2004 edition) repeat column headings on every page of a table. An experiment on phone screens points the same way; none found tested paper. **Limit.** No number. The CSS draft requires repetition only for a header that avoids breaks inside and takes at most a quarter of the page height. **Sources.** [ISO/IEC Directives 2 (2004), 6.6.6.5](https://open-std.org/Jtc1/sc34old/repository/0649.pdf); [CSS Tables 3 draft, §6.2](https://drafts.csswg.org/css-tables-3/); [Tensmeyer et al. 2023 (abstract)](https://doi.org/10.1145/3543507.3583506).
+<!-- end generated basis: layout/table-header-not-repeated -->
+
 ## Model panel
 
 <!-- begin generated model panel: layout/table-header-not-repeated -->

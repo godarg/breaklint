@@ -1,17 +1,18 @@
 # layout/table-column-drift
 
-This warning compares the left and right edges of continued data cells with the column edges of the first fragment, each relative to its own fragment's origin. Header cells supply the edges, the finest header row before a grouped one; data rows of the first fragment fill only edges the header does not show. An edge never observed is one declined candidate (`env/table-structure-unsupported`); the table's other edges are still compared. The largest displacement is compared with `maxColumnDriftPx` (default 2 CSS px), a chosen tolerance.
+Compares the left and right edges of continued data cells with the column edges of the first fragment, each relative to its fragment's origin. Header cells supply the edges, the finest row before a grouped one; data rows of the first fragment fill only missing edges. An edge never observed is one declined candidate (`env/table-structure-unsupported`); the others are still compared. The largest displacement is compared with `maxColumnDriftPx` (default 2 CSS px).
 
-The supported tables are those of [the missing-header check](layout-table-header-not-repeated.md): exact row and cell content, `rowSpan === 1`, regular `colspan` rows against an unspanned header row or a matching span layout, a visible initial header and single-column horizontal flow. Split data rows, irregular column spans, missing or unusable boxes, unsupported flow and source mismatch decline. A `rowspan` in the table header declines; the `detail` says `rowSpan > 1 in thead`. Legacy snapshots without the table inventory decline.
+The supported tables are those of [the missing-header check](layout-table-header-not-repeated.md): exact row and cell content, `rowSpan === 1`, regular `colspan` rows against an unspanned header row or a matching span layout, a visible initial header and single-column horizontal flow. Split data rows, irregular column spans, missing or unusable boxes, unsupported flow, source mismatch, a `rowspan` in the table header (`detail`: `rowSpan > 1 in thead`) and legacy snapshots without the table inventory decline.
 
-Cause and intent remain unknown, and a small difference can remain readable: inspect both page images.
+On by default since 0.12.0 at coverage floor 0: declines are listed, never exit 4; strict: floor 1. `calibrated: false`.
 
-On by default since 0.12.0 at coverage floor 0: declines are listed, never exit 4; strict: floor 1. `calibrated: false`. Repair advice is untested here.
+<!-- begin generated basis: layout/table-column-drift -->
+**Basis.** Follows from the CSS table model: one set of column widths per table. Applying it across pages is our inference; no controlled reader experiment found. **Limit.** 2 px is our choice; no source found gives a tolerance. **Sources.** [CSS 2, §17.5.2.1](https://www.w3.org/TR/CSS2/tables.html); [CSS Fragmentation 3, §5.1](https://www.w3.org/TR/css-break-3/).
+<!-- end generated basis: layout/table-column-drift -->
 
 ## What the advice rests on
 
-Largest drift in CSS px, generated tables, Paged.js 0.4.3. In the last three, a `colspan` row comes
-first on a page:
+Largest drift in CSS px, generated tables, Paged.js 0.4.3; in the last three a `colspan` row opens a page:
 
 | change | invoice | parts | plan | totals | subtotals | grouped header |
 |---|---|---|---|---|---|---|
@@ -20,8 +21,8 @@ first on a page:
 | advised widths | 0 | 0 | 0 | 0 | 0 | 0 |
 
 "Declined" and 325 printed cells on top of each other. The parts list needed
-`tr { break-inside: avoid; }`: without it a row split and the check declined the table. Text wider
-than its column still widens it (51 px left in one test).
+`tr { break-inside: avoid; }`: without it a row split and the table was declined. Text wider
+than its column still widens it (51 px left once).
 
 ## Model panel
 

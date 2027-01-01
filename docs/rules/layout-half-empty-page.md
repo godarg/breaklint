@@ -9,13 +9,13 @@
 
 ## What is checked
 
-This optional check reviews low glyph/visual-band coverage and unusually late starts. It
-records `net-fill`, `top-gap`, `bottom-space`, `minimum-recorded-line-height`,
+Reviews low glyph/visual-band coverage and unusually late starts.
+Records `net-fill`, `top-gap`, `bottom-space`, `minimum-recorded-line-height`,
 `natural-document-end` and `outgoing-paginator-break` in each measured evaluation.
 
 Low coverage can warn only when the page is not a natural document ending and its bottom space
 can fit at least twice the smallest positive line height recorded for a visible boxed block on that
-page. If no such line height exists, the guard is unavailable; the finding says so. Bottom space
+page; without one the guard is unavailable and the finding says so. Bottom space
 comes from the recorded vertical fill and content-box height, not the net ratio.
 A late start above `maxTopGap` can warn independently, including at document end.
 
@@ -23,12 +23,15 @@ A late start above `maxTopGap` can warn independently, including at document end
 
 Net fill sums merged glyph/visual bands rather than occupied line boxes, so leading and margins
 make a page look emptier than it is: full prose pages measured 0.58–0.72 at `line-height: 1.5` and
-0.34–0.36 at 3. That is why the rule is off by default.
+0.34–0.36 at 3. Hence off by default.
 
-The two-line-height guard prevents one bounded class of low-ratio warning. It does not
-prove that a following block could fit or that the gap is avoidable. The warning is experimental
-and never triggers exit 1, even when the finding gate is `warn`. Coverage requirements can still
-make the run insufficiently measured.
+The two-line-height guard does not prove that a following block could fit or that the gap is
+avoidable. The warning never triggers exit 1, even at `--fail-on warn`; coverage requirements can
+still end the run with exit 4.
+
+<!-- begin generated basis: layout/half-empty-page -->
+**Basis.** Recommendation in CSS to fill pages about equally, without a number. No controlled reader experiment found. **Limit.** Both limits are our choice; no source found gives one. **Sources.** [CSS Fragmentation 3, §4.5](https://www.w3.org/TR/css-break-3/); [GPO Style Manual, rule 2.7](https://www.govinfo.gov/content/pkg/GPO-STYLEMANUAL-2016/pdf/GPO-STYLEMANUAL-2016.pdf).
+<!-- end generated basis: layout/half-empty-page -->
 
 ## Accepted cases and explicit nonmeasurements
 
@@ -38,13 +41,11 @@ without a late start declines with `env/forced-break`. A late start remains meas
 the ending is forced.
 
 A chapter ending, title page or deliberate empty page needs design context the rule does not
-infer from CSS. The message names the bottom-space measurement and the paginator ending, and
-leaves avoidability and author intent unknown.
+infer from CSS.
 
 ## Calibration
 
-`calibrated: false`. Off in the default profile; `--profile strict`, `--only` and explicit
-configuration run it.
+`calibrated: false`. Off by default; `--profile strict`, `--only` and configuration run it.
 
 <!-- begin generated model panel: layout/half-empty-page -->
 **Model panel** (0.12.0): not supported; 12 of 39 confirmed, 1 undecided (95 % interval 0.19–0.46), median impact 2 of 3, 1 missed on probe pages. Not a calibration: [method](../model-panel.md).

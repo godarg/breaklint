@@ -19,6 +19,7 @@
  */
 
 import { INTERACTION_LEVERS, INTERACTION_SCOPES, type Rule } from "../src/core/rule.ts";
+import { basisFor } from "../src/rules/evidence-basis.ts";
 import { MODEL_PANEL, panelEntryFor, panelSummary, panelVerdict } from "../src/rules/model-panel.ts";
 
 export const BEGIN = (id: string) => `<!-- begin generated remediation: ${id} -->`;
@@ -84,6 +85,17 @@ export function panelBlock(rule: Pick<Rule, "id">): string {
   return `${PANEL_BEGIN(rule.id)}\n${panelBlockBody(rule)}\n${PANEL_END(rule.id)}`;
 }
 
+export const BASIS_BEGIN = (id: string) => `<!-- begin generated basis: ${id} -->`;
+export const BASIS_END = (id: string) => `<!-- end generated basis: ${id} -->`;
+
+/** What the rule is based on, rendered from `RULE_BASIS` (src/rules/evidence-basis.ts) and nothing else. */
+export function basisBlock(rule: Pick<Rule, "id">): string {
+  const entry = basisFor(rule.id);
+  const sources = (entry?.sources ?? []).map(({ title, url }) => `[${title}](${url})`).join("; ");
+  const body = entry === undefined ? "**Basis.** Not recorded." : `**Basis.** ${entry.label} **Limit.** ${entry.threshold} **Sources.** ${sources}.`;
+  return `${BASIS_BEGIN(rule.id)}\n${body}\n${BASIS_END(rule.id)}`;
+}
+
 export const TABLE_BEGIN = "<!-- begin generated model panel table -->";
 export const TABLE_END = "<!-- end generated model panel table -->";
 
@@ -143,12 +155,19 @@ function rewriteBlock(
   return { text: text.slice(0, from) + wanted + text.slice(to + end.length), status: "rewritten" };
 }
 
-/** Both generated blocks: the remediation and the model-panel line. */
+/** The generated blocks: what the rule is based on, the model-panel line and the remediation. */
 export function rewritePageText(text: string, rule: Rule): { text: string; status: PageStatus } {
-  const remediation = rewriteBlock(text, BEGIN(rule.id), END(rule.id), generatedBlock(rule));
-  if (remediation.status === "no-markers") return remediation;
-  const panel = rewriteBlock(remediation.text, PANEL_BEGIN(rule.id), PANEL_END(rule.id), panelBlock(rule));
-  if (panel.status === "no-markers") return panel;
-  const status = remediation.status === "current" && panel.status === "current" ? "current" : "rewritten";
-  return { text: panel.text, status };
+  let page = text;
+  let status: PageStatus = "current";
+  for (const [begin, end, wanted] of [
+    [BASIS_BEGIN(rule.id), BASIS_END(rule.id), basisBlock(rule)],
+    [PANEL_BEGIN(rule.id), PANEL_END(rule.id), panelBlock(rule)],
+    [BEGIN(rule.id), END(rule.id), generatedBlock(rule)],
+  ] as const) {
+    const block = rewriteBlock(page, begin, end, wanted);
+    if (block.status === "no-markers") return { text, status: "no-markers" };
+    if (block.status === "rewritten") status = "rewritten";
+    page = block.text;
+  }
+  return { text: page, status };
 }

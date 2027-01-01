@@ -13,30 +13,31 @@ Word gaps in a justified block are far wider than the natural space.
 
 ## Why
 
-The threshold is chosen. The natural space it multiplies is the block's own font's advance for one
-space, plus its `letter-spacing`, times its effective CSS `zoom`, measured with an off-document
-canvas once the font is loaded. A rendered space cannot serve: justification stretches it, and at a
-line end it collapses.
+The natural space is the block font's advance for one space, plus `letter-spacing`, times the
+effective CSS `zoom`, measured with an off-document canvas once the font is loaded, because
+justification stretches a rendered space.
 
 A font a canvas cannot reproduce (`font-variation-settings`, `font-size-adjust`, a numeric
 `font-stretch`, synthesised caps other than `small-caps`, a font not loaded yet) is measured from
 the word gaps on the unjustified last lines of justified blocks with the same font settings: their
-median, if all agree within 0.1 px or 3 %. Otherwise the block is declined.
+median, if all agree within 0.1 px or 3 %; otherwise it declines.
+
+<!-- begin generated basis: type/excessive-word-spacing -->
+**Basis.** Experiment: loosely justified text was read more slowly in several studies; hyphenated justified text was not in another. The limit of 3 is our choice. **Limit.** No experiment found varied the gap width, so none gives a limit. **Sources.** [Trollip & Sales 1986 (abstract)](https://doi.org/10.1177/001872088602800204); [Veytsman & Akhmadeeva 2017](https://tug.org/TUGboat/tb38-2/tb119veytsman-justify.pdf); [Akhmadeeva et al. 2016](https://tug.org/TUGboat/tb37-2/tb116akhmadeeva.pdf).
+<!-- end generated basis: type/excessive-word-spacing -->
 
 ## Limits and known false alarms
 
 - Blocks with an explicit `word-spacing`, and table cells, are out.
-- A block whose natural space can be read neither way is declined as `env/invalid-measurement`.
-  Where more than half of a document's justified blocks are declined, the run ends with exit 4.
+- A block readable neither way declines as `env/invalid-measurement`; more than half of a
+  document's justified blocks declined ends with exit 4.
 - Right-to-left text is not judged.
-- A gap set in an inline element in another font or size is measured against the block's natural
-  space (a monospace `<span>` in a serif paragraph read 2.41×).
-- A wrapper is measured on its own text only.
-- Hidden blocks and margin-box content are excluded; a block whose lines were not recorded is
-  declined.
-- **Hyphenation can cost text.** Of 40 generated German reports under Paged.js 0.4.3, 14 lost text
-  with `hyphens: auto`, 14 with `&shy;` at the same positions, 8 with `&shy;` only in words of 12
-  or more letters, none without hyphenation.
+- A gap in an inline element of another font or size is measured against the block's natural
+  space (monospace in serif read 2.41×). A wrapper is measured on its own text only.
+- Hidden blocks and margin-box content are excluded; unrecorded lines decline.
+- **Hyphenation can cost text.** Of 40 generated German reports, 14 lost text with
+  `hyphens: auto`, 14 with `&shy;` at those positions, 8 with `&shy;` only in words of 12 or more letters,
+  none without.
 
 ## Model panel
 
@@ -60,7 +61,7 @@ Justified text stretches the word gaps of this block past the uncalibrated thres
 
 ```html
 <p style="width: 400px; font-size: 16px; text-align: justify; line-height: 1.4;">
-  One Two PneumonoultramicroscopicsilicovolcanoconiosisIsAnExtremelyLongUnbrokenWordThatForcesALineBreak right after two words so that line one has a massive gap.
+  One Two PneumonoultramicroscopicsilicovolcanoconiosisIsAnExtremelyLongUnbrokenWordThatForcesALineBreak after two words.
 </p>
 ```
 
@@ -68,7 +69,7 @@ Justified text stretches the word gaps of this block past the uncalibrated thres
 
 ```html
 <p style="width: 400px; font-size: 16px; text-align: left; line-height: 1.4;">
-  One Two PneumonoultramicroscopicsilicovolcanoconiosisIsAnExtremelyLongUnbrokenWordThatForcesALineBreak right after two words so that line one has a massive gap.
+  One Two PneumonoultramicroscopicsilicovolcanoconiosisIsAnExtremelyLongUnbrokenWordThatForcesALineBreak after two words.
 </p>
 ```
 

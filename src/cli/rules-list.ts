@@ -1,6 +1,6 @@
 /**
- * `breaklint rules`: which rules exist, which run by default, and what a blind model panel said
- * about their findings.
+ * `breaklint rules`: which rules exist, which run by default, what each is based on, and what a
+ * blind model panel said about their findings.
  *
  * Until 0.12.0 the answer was spread over the README table, `docs/rules/` and the config schema.
  * An agent choosing `--only` or a person deciding whether to trust a warning needs it in one call,
@@ -13,6 +13,7 @@ import { dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { PROFILES } from "../config/contract.ts";
+import { basisFor, type RuleBasis } from "../rules/evidence-basis.ts";
 import { ALL_RULES } from "../rules/index.ts";
 import { MODEL_PANEL, panelEntryFor, panelSummary, panelVerdict, type PanelVerdict } from "../rules/model-panel.ts";
 import { UsageError } from "../config/resolve.ts";
@@ -30,6 +31,8 @@ export interface RuleListing {
   summary: string;
   /** The rule page of this release; null where the version names no release tag. */
   docs: string | null;
+  /** What the rule rests on, and the sources. Not a calibration. */
+  basis: RuleBasis | null;
   panel: { verdict: PanelVerdict; summary: string; medianImpact: number | null; missedOnProbes: number } | null;
 }
 
@@ -59,6 +62,7 @@ export function listRules(version: string): RulesResult {
         proofSource: rule.proofSource,
         summary: rule.summary,
         docs: ruleHelpUri(rule.id, version) ?? null,
+        basis: basisFor(rule.id) ?? null,
         panel: entry === undefined
           ? null
           : { verdict: panelVerdict(entry), summary: panelSummary(entry), medianImpact: entry.medianImpact, missedOnProbes: entry.missedOnProbes },
@@ -73,13 +77,16 @@ export function formatRules(result: RulesResult): string {
     const state = rule.defaultOn ? "on " : "off";
     const tag = rule.experimental ? " experimental" : "";
     const panel = rule.panel === null ? "not judged" : `${rule.panel.verdict}: ${rule.panel.summary}`;
-    return `  ${rule.id.padEnd(width)}  ${rule.severity.padEnd(5)}  ${state}${tag}\n  ${" ".repeat(width)}  ${panel}`;
+    const basis = (rule.basis?.basis ?? "unknown").padEnd(10);
+    return `  ${rule.id.padEnd(width)}  ${rule.severity.padEnd(5)}  ${state}  ${basis}${tag}`.trimEnd() + `\n  ${" ".repeat(width)}  ${panel}`;
   });
   const onCount = result.rules.filter((rule) => rule.defaultOn).length;
   return [
     `${result.rules.length} rules, ${onCount} on by default (profile default; strict runs all).`,
     `Model panel ${result.modelPanel.date} on ${result.modelPanel.release}: ${result.modelPanel.judges.join(", ")}.`,
     "A blind second reading of each rule's findings, not a calibration: docs/model-panel.md.",
+    "Experiment, norm or convention: what a rule is based on, not where its limit comes from. Reasons and",
+    "sources: each rule's page, or --json.",
     "",
     ...lines,
     "",
@@ -91,8 +98,9 @@ export function formatRules(result: RulesResult): string {
 export function rulesHelp(exitCodes: string): string {
   return `usage: breaklint rules [--json]
 
-Lists every rule with its severity, whether profile default runs it, and what a blind panel of
-three language models said about its findings on the maintainers' print corpus.
+Lists every rule with its severity, whether profile default runs it, what it is based on
+(experiment, norm or convention), and what a blind panel of three language models said about its
+findings on the maintainers' print corpus.
 
   --json            Print the list as JSON.
 

@@ -22,15 +22,17 @@ below the top of the next page's content.
 
 ## Why
 
-The threshold is chosen; `data-split-from` proves a fragment is a continuation, not a defect.
-`ends-on-page` is not chosen. When a block's text runs on and opens the next page, the page
-stopped because its next line did not fit, so it is full whatever its net fill reads. Anything
-else opening the next page means the page ended early, and it is judged.
+`data-split-from` proves a fragment is a continuation, not a defect.
+When a block's text runs on and opens the next page, the page stopped because its next line did
+not fit, so it is full whatever its net fill reads. Anything else there means it ended early.
+
+<!-- begin generated basis: layout/orphaned-continuation-page -->
+**Basis.** Typographic convention, derived from evenly filled pages; no source found names this case. No controlled reader experiment found. **Limit.** The limit is our choice; no source found gives one. **Sources.** [CSS Fragmentation 3, §4.5](https://www.w3.org/TR/css-break-3/); [Mittelbach 2018](https://www.latex-project.org/publications/2018-01-FMi-CI-Journal-28454894_as_submitted.pdf).
+<!-- end generated basis: layout/orphaned-continuation-page -->
 
 ## Limits and known false alarms
 
-- Declined after a forced incoming break, which is a paginator decision, not a verified author
-  intent. See [the break cause](../known-limits.md#the-break-cause-of-a-page-boundary).
+- Declined after a forced incoming break; see [the break cause](../known-limits.md#the-break-cause-of-a-page-boundary).
 - **At a large line height every tail page is reported, however full.** Net fill counts glyph
   boxes, not line boxes: a page filled to its last line reads about 0.51–0.54 at
   `line-height: 2` and 0.34–0.36 at `line-height: 3`, depending on the font.
@@ -58,8 +60,7 @@ A continuation page holds only a tiny trailing fragment of an earlier block. Tig
 ### Firing case (trigger)
 
 ```html
-<!-- The last two lines of a long paragraph overflow onto page 2, and the next chapter forces a
-     page break right after them: page 2 carries only the end of that paragraph -->
+<!-- Page 2 carries only the last two lines of the paragraph: the next chapter forces a break -->
 <style>
   h1 { margin-bottom: 4em; }
   p { line-height: 1.5; }
@@ -73,7 +74,7 @@ A continuation page holds only a tiny trailing fragment of an earlier block. Tig
 ### Non-firing case (remedied)
 
 ```html
-<!-- A tighter vertical margin above the paragraph on page 1 pulls its last two lines back -->
+<!-- A tighter margin on page 1 pulls those two lines back -->
 <style>
   h1 { margin-bottom: 0.5em; }
   p { line-height: 1.5; }

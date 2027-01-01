@@ -13,7 +13,11 @@ A text element lies outside its SVG's viewport and is not drawn.
 
 ## Why
 
-The second rule carrying `error`. Two directly measured boxes, a structural boundary. Both are normalised through `getScreenCTM()` before comparison: `getBBox()` returns local coordinates, and on a transformed group local (60, 0) is absolute (284.57, 70.78) — an error of 235.46 px. Comparing a local box against an absolute viewport is a different measurement, not an approximation.
+The second rule carrying `error`. Two directly measured boxes, a structural boundary. Both are normalised through `getScreenCTM()` before comparison: `getBBox()` returns local coordinates, and on a transformed group local (60, 0) is absolute (284.57, 70.78) — an error of 235.46 px.
+
+<!-- begin generated basis: svg/text-overflows-viewport -->
+**Basis.** Follows from the SVG specification: where the viewport clips, text outside it is not drawn. **Limit.** 0 px follows from that definition. **Sources.** [SVG 2, §3.11](https://www.w3.org/TR/SVG2/render.html).
+<!-- end generated basis: svg/text-overflows-viewport -->
 
 ## How the boxes are obtained
 

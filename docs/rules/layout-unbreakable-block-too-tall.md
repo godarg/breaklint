@@ -13,32 +13,34 @@ A block with `break-inside: avoid` is taller than the page it must fit on.
 
 ## Why
 
-One of two rules that carry `error`. Two directly measured heights, a structural boundary: a block taller than every page cannot keep its own promise not to break. That is arithmetic, not convention.
+One of two rules that carry `error`. Two directly measured heights, a structural boundary: a block taller than every page cannot keep its own promise not to break.
+
+<!-- begin generated basis: layout/unbreakable-block-too-tall -->
+**Basis.** Follows from the CSS specification: a block taller than the page cannot be kept whole. This shows an unmet request, not harm to readers. **Limit.** The page height, not a chosen number. **Sources.** [CSS Fragmentation 3, §4.4](https://www.w3.org/TR/css-break-3/).
+<!-- end generated basis: layout/unbreakable-block-too-tall -->
 
 ## Limits and known false alarms
 
 - Multi-column and vertical writing are declined rather than judged.
-- A fixed `height` or `min-height` near or above the page height can end the run with exit 3
-  (`geometry-cross-check-failed`) instead of this finding.
+- A fixed `height` or `min-height` near or above the page height can end with exit 3
+  (`geometry-cross-check-failed`) instead.
 - A split block is judged on all of its fragments, joined by source id. Fragments that cannot be
-  joined (no source id, for example after `--no-source-map`) are declined as
-  `env/invalid-measurement` and count against coverage.
+  joined (no source id, as after `--no-source-map`) decline as `env/invalid-measurement` and
+  count against coverage.
 - A block split into exactly two fragments is reported only if the first fragment alone exceeds
-  the page, unless Paged.js had moved it and left a copy beside an earlier page; from three
-  fragments on, and after such a move, the summed height is reported. See
-  [known limits](../known-limits.md).
-- Fragments are found by page structure, not coordinates: a fragment bleeding into the margin
-  still counts, while content in a page margin box is not measured. A copy Paged.js left in the
-  overflow column beside the page is not a fragment: it is excluded (`rule/overflow-residue`) and
-  not summed. Hidden blocks and
+  the page, unless Paged.js had moved it and left a copy beside an earlier page; after such a move,
+  and from three fragments on, the summed height is reported ([known limits](../known-limits.md)).
+- Fragments are found by page structure: one bleeding into the margin counts, content in a page
+  margin box does not. A copy Paged.js left in the
+  overflow column beside the page is excluded (`rule/overflow-residue`) and not summed. Hidden and
   `display: contents` blocks are outside coverage; a zero-size block that printed visible lines
-  anyway is declined.
+  is declined.
 - A block is judged at its first fragment that printed; hiding only that fragment does not hide
   the block.
 
 ## Calibration
 
-`calibrated: false`. The boundary is structural (the page's content box), not a fitted number.
+`calibrated: false`: the boundary is structural, not fitted.
 
 <!-- begin generated model panel: layout/unbreakable-block-too-tall -->
 **Model panel** (0.12.0): too few findings to judge; 0 of 2 confirmed (too few to judge), 3 missed on probe pages. Not a calibration: [method](../model-panel.md).
