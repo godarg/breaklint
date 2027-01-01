@@ -1009,15 +1009,28 @@ export function resourceFailureDetail(
   return `${identity} (${resource.status ?? "unknown status"})`;
 }
 
+/** `<link rel="prefetch">`: Chrome gives it no type of its own, and scripts cannot set this header. */
+function prefetches(headers: unknown): boolean {
+  return Object.entries(headers ?? {}).some(([name, value]) => name.toLowerCase() === "sec-purpose" && String(value).startsWith("prefetch"));
+}
+
+function namedAddress(url: string, localOrigin: string): string {
+  return resourceFailureDetail({ resolvedUri: url, status: null }, localRouteOf(url, localOrigin) ?? undefined).replace(/ \(unknown status\)$/u, "");
+}
+
 interface NetworkTracker {
   resources: ResourceRecord[];
   /** Browser-observed fetch roles, including local server requests and dynamic stylesheet loads. */
   localRequestRoles: Map<string, Set<string>>;
   redirects: { from: string; to: string; status: number }[];
   /** One page-owned public CDP session: requestId identifies a transport across redirect hops. */
-  inFlight: Map<string, { url: string; resourceType: string; preload: boolean; responseStatus?: number; responseUrl?: string }>;
-  /** Addresses of frames that were taken out of the document while loading, and did not load since. */
-  abandonedFrames: Set<string>;
+  inFlight: Map<string, { url: string; resourceType: string; preload: boolean; worker: boolean; frame: string | null; responseStatus?: number; responseUrl?: string }>;
+  /** By frame, what was cancelled while the frame loaded: settled when the frame is gone or has loaded a document. */
+  cancelledInFrame: Map<string, string[]>;
+  /** What failed so that the run cannot go on, for the message. */
+  failedTransports: { url: string; status: number | null }[];
+  /** Images asked for since the last print began. */
+  lateImages: Set<string>;
   close(): Promise<void>;
   pendingBodies: Set<Promise<void>>;
   afterRendered: boolean;
@@ -1053,7 +1066,7 @@ export async function configureNetwork(
 ): Promise<NetworkTracker> {
   const allowed = normalisedAllowedOrigins(options);
   const tracker: NetworkTracker = {
-    resources: [], localRequestRoles: new Map(), redirects: [], inFlight: new Map(), abandonedFrames: new Set(), close: async () => {}, pendingBodies: new Set(), afterRendered: false,
+    resources: [], localRequestRoles: new Map(), redirects: [], inFlight: new Map(), cancelledInFrame: new Map(), failedTransports: [], lateImages: new Set(), close: async () => {}, pendingBodies: new Set(), afterRendered: false,
     activityAfterRendered: 0, loadedBytes: 0, limitExceeded: null, errors: [],
   };
   if (!page.createCDPSession) throw new Error("the browser driver exposes no CDP network lifecycle session");
@@ -1068,19 +1081,28 @@ export async function configureNetwork(
     if (!session.on) throw new Error("the browser driver exposes no CDP network lifecycle events");
     const activity = (): void => { if (tracker.afterRendered) tracker.activityAfterRendered += 1; };
     const lifecycleError = (detail: string): void => { tracker.errors.push(`network lifecycle ${detail}`); activity(); };
+    const frames = new Set<string>();
+    const goneFrames = new Set<string>();
+    /** Frames that show a document by now. */
+    const shownFrames = new Set<string>();
+    /** Requests whose end says nothing: those of a frame that is gone, and `about:srcdoc`, whose start the browser never tells. */
+    const settled = new Set<string>();
     session.on("Network.requestWillBeSent", (payload: unknown) => {
-      const event = payload as { requestId?: unknown; request?: { url?: unknown; isLinkPreload?: unknown }; type?: unknown; redirectResponse?: unknown } | null;
+      const event = payload as { requestId?: unknown; loaderId?: unknown; frameId?: unknown; request?: { url?: unknown; headers?: unknown; isLinkPreload?: unknown }; type?: unknown; redirectResponse?: unknown } | null;
       if (!event || typeof event.requestId !== "string" || typeof event.request?.url !== "string") {
         lifecycleError("request event is malformed"); return;
       }
+      if (event.type === "Image") tracker.lateImages.add(namedAddress(event.request.url, localOrigin));
       // CDP reuses requestId for a redirect chain. A new hop replaces its predecessor but stays
       // pending; neither Puppeteer object identity nor a shared URL establishes transport identity.
       if (tracker.inFlight.has(event.requestId) && !event.redirectResponse) {
         lifecycleError("duplicate request ID without a redirect hop");
       }
       tracker.inFlight.set(event.requestId, { url: event.request.url,
-        resourceType: typeof event.type === "string" ? event.type.toLowerCase() : "unknown",
-        preload: event.request.isLinkPreload === true });
+        resourceType: prefetches(event.request.headers) ? "prefetch" : typeof event.type === "string" ? event.type.toLowerCase() : "unknown",
+        preload: event.request.isLinkPreload === true,
+        // The script of a worker belongs to no document, and its end is told to nobody here.
+        worker: event.type === "Script" && event.loaderId === "", frame: typeof event.frameId === "string" ? event.frameId : null });
       activity();
     });
     session.on("Network.responseReceived", payload => {
@@ -1097,9 +1119,17 @@ export async function configureNetwork(
       activity();
     });
     const terminal = (payload: unknown, failed: boolean): void => {
-      const event = payload as { requestId?: unknown; errorText?: unknown; canceled?: unknown } | null;
+      const event = payload as { requestId?: unknown; type?: unknown; errorText?: unknown; canceled?: unknown } | null;
       if (!event || typeof event.requestId !== "string") { lifecycleError("terminal event is malformed"); return; }
       const pending = tracker.inFlight.get(event.requestId);
+      if (!pending && settled.has(event.requestId)) { activity(); return; }
+      const aborted = failed && event.canceled === true && event.errorText === "net::ERR_ABORTED";
+      // An `about:srcdoc` that Paged.js took out while it was being read, which the browser tells next.
+      if (!pending && aborted && event.type === "Document") {
+        tracker.cancelledInFrame.set(`request ${event.requestId}`, ["about:srcdoc"]);
+        activity();
+        return;
+      }
       if (!pending) lifecycleError("terminal event has no observed request");
       tracker.inFlight.delete(event.requestId);
       // A cancelled, unread body of an observed loopback deny response is not an unknown
@@ -1111,32 +1141,56 @@ export async function configureNetwork(
       // relative and dynamic ones, remote requests, missing responses and failed successful
       // responses remain errors.
       let knownDenyCancellation = false;
-      // Paged.js takes a frame out and puts it on the next page while its file is still on the way: the
-      // browser cancels the first request and sends another. `awaitNetworkQuiet()` holds out for that one.
+      // Paged.js takes a frame out and puts it on the next page while it still loads: the browser cancels
+      // what was on the way and loads it anew in a new frame. Told by frame, because other frames can
+      // have the same address; `awaitNetworkQuiet()` holds out until the old one is gone.
       let movedFrame = false;
-      if (pending?.resourceType === "document" && pending.url.startsWith(`${localOrigin}/`)) {
-        movedFrame = failed && event.canceled === true && event.errorText === "net::ERR_ABORTED";
-        if (movedFrame) tracker.abandonedFrames.add(pending.url);
-        else if (!failed) tracker.abandonedFrames.delete(pending.url);
+      if (pending?.frame != null && frames.has(pending.frame) && pending.url.startsWith(`${localOrigin}/`)) {
+        movedFrame = aborted;
+        if (movedFrame && !goneFrames.has(pending.frame)) {
+          tracker.cancelledInFrame.set(pending.frame, [...tracker.cancelledInFrame.get(pending.frame) ?? [], pending.url]);
+        } else if (!failed && pending.resourceType === "document") tracker.cancelledInFrame.delete(pending.frame);
       }
-      if (failed && pending?.responseStatus === 403 && pending.responseUrl === pending.url &&
-          event.canceled === true && event.errorText === "net::ERR_ABORTED") {
+      if (failed && pending?.responseStatus === 403 && pending.responseUrl === pending.url && aborted) {
         try {
           const uri = new URL(pending.url);
           // Data preloaded for a script has no type of its own; Chromium on Linux cancels its unread body.
-          const data = ["fetch", "xhr", "eventsource"].includes(pending.resourceType) || (pending.preload && pending.resourceType === "other");
+          const data = ["fetch", "xhr", "eventsource", "prefetch"].includes(pending.resourceType) || (pending.preload && pending.resourceType === "other");
           const absent = ["stylesheet", "script"].includes(pending.resourceType) && absentRoutes.has(localRoute(uri.pathname));
           knownDenyCancellation = uri.origin === localOrigin && (data || absent);
         }
         catch { /* Malformed resource identity cannot establish the local-deny exception. */ }
       }
+      if (failed && pending && !knownDenyCancellation && !movedFrame) tracker.failedTransports.push({ url: pending.url, status: pending.responseStatus ?? null });
       if (failed && !knownDenyCancellation && !movedFrame) lifecycleError(`transport failed: ${typeof event.errorText === "string" ? event.errorText : "unknown failure"}`);
       activity();
     };
     session.on("Network.loadingFinished", payload => terminal(payload, false));
     session.on("Network.loadingFailed", payload => terminal(payload, true));
+    session.on("Page.frameAttached", payload => {
+      const { frameId } = (payload ?? {}) as { frameId?: unknown };
+      if (typeof frameId === "string") frames.add(frameId);
+    });
+    session.on("Page.frameDetached", payload => {
+      const { frameId, reason } = (payload ?? {}) as { frameId?: unknown; reason?: unknown };
+      // "swap": the frame goes on in another process.
+      if (typeof frameId !== "string" || reason === "swap") return;
+      goneFrames.add(frameId);
+      tracker.cancelledInFrame.delete(frameId);
+      const unstarted = [...tracker.cancelledInFrame.keys()].find((key) => key.startsWith("request "));
+      if (unstarted !== undefined && !shownFrames.has(frameId)) tracker.cancelledInFrame.delete(unstarted);
+      // Taken out before its request was let through, the browser reports no end of it.
+      for (const [id, request] of tracker.inFlight) if (request.frame === frameId) { tracker.inFlight.delete(id); settled.add(id); }
+      activity();
+    });
+    session.on("Page.frameNavigated", payload => {
+      const { frame } = (payload ?? {}) as { frame?: { id?: unknown; loaderId?: unknown; url?: unknown } };
+      if (typeof frame?.id === "string") shownFrames.add(frame.id);
+      if (frame?.url === "about:srcdoc" && typeof frame.loaderId === "string") settled.add(frame.loaderId);
+    });
     session.on("Disconnected", () => { if (!closing) lifecycleError("session disconnected before acquisition completed"); });
     await session.send("Network.enable");
+    await session.send("Page.enable");
   } catch (error) {
     try { await tracker.close(); }
     catch (cleanupError) { throw new Error(`${String(error)}; network session cleanup failed: ${String(cleanupError)}`); }
@@ -1159,7 +1213,8 @@ export async function configureNetwork(
       let respondEmptyFavicon = false;
       try {
         const url = new URL(request.url());
-        const resourceType = (request as RequestLike & { resourceType?: () => string }).resourceType?.() ?? "unknown";
+        const described = request as RequestLike & { resourceType?: () => string; headers?: () => unknown };
+        const resourceType = prefetches(described.headers?.()) ? "prefetch" : described.resourceType?.() ?? "unknown";
         if (url.origin === localOrigin) {
           // Unreferenced browser-default /favicon.ico fetches (resourceType "other", never
           // stylesheet/script/image/fetch and never named in HTML/CSS) receive 204 No Content
@@ -2364,7 +2419,7 @@ export async function awaitNetworkQuiet(
       const pause = new Promise<void>((resolveWait) => setTimeout(resolveWait, 250));
       await (signal ? abortable(pause, signal, "network quiet stable window") : pause);
       if (tracker.inFlight.size === 0 && tracker.pendingBodies.size === 0 && tracker.errors.length === 0 && tracker.activityAfterRendered === lastActivity) {
-        return tracker.abandonedFrames.size === 0;
+        return tracker.cancelledInFrame.size === 0;
       }
       lastActivity = tracker.activityAfterRendered;
     } else {
@@ -2374,6 +2429,17 @@ export async function awaitNetworkQuiet(
     }
   }
   return false;
+}
+
+/** What kept the network from getting quiet, by name; the message would otherwise only say that it did not. */
+function unsettledDetail(tracker: NetworkTracker, localOrigin: string): string {
+  const named = (url: string, note: string): string => `${namedAddress(url, localOrigin)} (${note})`;
+  const causes = [...new Set([
+    ...tracker.failedTransports.map(({ url, status }) => named(url, String(status ?? "failed"))),
+    ...[...tracker.inFlight.values()].map(({ url, worker }) => named(url, worker ? "a worker, whose requests breaklint cannot follow" : "no answer")),
+    ...[...tracker.cancelledInFrame.values()].flat().map((url) => named(url, "cancelled")),
+  ])];
+  return `network activity did not settle after afterRendered${causes.length === 0 ? "" : `: ${causes.slice(0, 4).join(", ")}${causes.length > 4 ? ` and ${causes.length - 4} more` : ""}`}`;
 }
 
 /** Waits for fonts and images, also for lazy ones, which are asked for now. */
@@ -2760,7 +2826,7 @@ async function openContentPage(
     if (!quiet) {
       throw new OperationalBoundaryFailure([{
         kind: "document-not-quiescent",
-        detail: "network activity did not settle after afterRendered",
+        detail: unsettledDetail(network, origin),
         measured: { stage: "post-pagination", inFlight: network.inFlight.size, pendingBodies: network.pendingBodies.size,
           inFlightKinds: [...network.inFlight.values()].map(request => {
             const kind = request.resourceType;
@@ -2808,12 +2874,13 @@ function inputFileOr(path: string): string {
 function localRouteOf(uri: string, origin: string): string | null {
   try {
     const url = new URL(uri);
-    return url.origin === origin ? localRoute(url.pathname) : null;
+    // A `blob:` has the origin of its page.
+    return url.origin === origin && url.protocol !== "blob:" ? localRoute(url.pathname) : null;
   } catch { return null; }
 }
 
 /** Roles that are judged elsewhere (a stylesheet, script or medium is required, a font has its barrier) or put nothing on paper. */
-const ROLES_WITHOUT_DATA: ReadonlySet<string> = new Set(["image", "stylesheet", "script", "media", "font", "texttrack", "manifest", "ping", "cspviolationreport"]);
+const ROLES_WITHOUT_DATA: ReadonlySet<string> = new Set(["image", "stylesheet", "script", "media", "font", "texttrack", "manifest", "prefetch", "ping", "cspviolationreport"]);
 
 /**
  * Images that did not load and local data that was refused: the page was measured, and part of what
@@ -3053,7 +3120,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     if (!initiallyQuiet) {
       infrastructure.push({
         kind: "document-not-quiescent",
-        detail: "network activity did not settle after afterRendered",
+        detail: unsettledDetail(opened.network, served.origin),
         measured: { inFlight: opened.network.inFlight.size, pendingBodies: opened.network.pendingBodies.size },
       });
     }
