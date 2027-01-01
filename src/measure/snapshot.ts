@@ -674,10 +674,11 @@ export const SNAPSHOT_SOURCE = `(() => {
   const STRETCH_KEYWORDS = { "50%": "ultra-condensed", "62.5%": "extra-condensed", "75%": "condensed",
     "87.5%": "semi-condensed", "100%": "normal", "112.5%": "semi-expanded", "125%": "expanded",
     "150%": "extra-expanded", "200%": "ultra-expanded" };
+  const zoomCache = new Map();
   const effectiveZoom = (el) => {
-    let zoom = 1;
-    for (let at = el; at && P.nodeType(at) === 1; at = P.parent(at)) zoom *= number(P.style(at, null).zoom, 1);
-    return zoom;
+    if (!el || P.nodeType(el) !== 1) return 1;
+    if (!zoomCache.has(el)) zoomCache.set(el, number(P.style(el, null).zoom, 1) * effectiveZoom(P.parent(el)));
+    return zoomCache.get(el);
   };
   // Variation settings a canvas reproduces: none, or only "wght" at the computed weight, which
   // says nothing the weight did not say. Any other axis (opsz, wdth, a custom one) or another
@@ -1001,14 +1002,15 @@ export const SNAPSHOT_SOURCE = `(() => {
     const own = P.style(parent, null);
     let value = false, style = own;
     for (let at = parent; ; style = P.style(at, null)) {
-      if (P.closest(at, SOURCE_BLOCK_SELECTOR) === at || (style.display !== "inline" && style.display !== "contents")) break;
+      if ((style.display !== "inline" && style.display !== "contents") || P.closest(at, SOURCE_BLOCK_SELECTOR) === at) break;
       const align = style.verticalAlign || "baseline";
       if (style.display === "inline" && ((align !== "baseline" && align !== "0px")
         || (style.position === "relative" && (nonzeroLength(style.top) || nonzeroLength(style.bottom))))) { value = true; break; }
       at = P.parent(at);
       if (!at || P.nodeType(at) !== 1) break;
     }
-    for (const name of ["fontSize", "fontFamily", "fontWeight", "fontStyle"]) if (own[name] !== style[name]) value = true;
+    // Without an inline element between them, both are the style of one element.
+    if (style !== own) for (const name of ["fontSize", "fontFamily", "fontWeight", "fontStyle"]) if (own[name] !== style[name]) value = true;
     shiftCache.set(parent, value);
     return value;
   };
@@ -1024,7 +1026,7 @@ export const SNAPSHOT_SOURCE = `(() => {
   // Only a block container has any; a flex or grid box ignores the properties.
   const columnsOf = (el, style) => {
     const count = parseInt(style.columnCount, 10), width = parseFloat(style.columnWidth);
-    if ((!(count > 1) && !(width > 0)) || !/^(?:block|flow-root|inline-block|list-item|table-cell|table-caption)$/u.test(style.display)) return null;
+    if (!/^(?:block|flow-root|inline-block|list-item|table-cell|table-caption)$/u.test(style.display)) return null;
     const first = P.rects(el)[0];
     if (!first || (style.writingMode && style.writingMode !== "horizontal-tb")) return null;
     // The content box of the element's first piece: computed lengths are unzoomed, rectangles zoomed.
@@ -1043,10 +1045,10 @@ export const SNAPSHOT_SOURCE = `(() => {
   // The columns the content of an element stands in. A box that spans all columns stands in none of them.
   const columnsAround = (el) => {
     if (columnCache.has(el)) return columnCache.get(el);
-    if (!el || P.nodeType(el) !== 1 || P.closest(el, PAGED_COLUMNS) === el) return null;
-    const style = P.style(el, null);
-    const around = style.columnSpan === "all" ? null : columnsAround(P.parent(el));
-    const value = columnsOf(el, style) || around;
+    if (!el || P.nodeType(el) !== 1) return null;
+    const style = P.style(el, null), declared = parseInt(style.columnCount, 10) > 1 || parseFloat(style.columnWidth) > 0;
+    const value = declared && P.closest(el, PAGED_COLUMNS) === el ? null
+      : (declared && columnsOf(el, style)) || (style.columnSpan === "all" ? null : columnsAround(P.parent(el)));
     columnCache.set(el, value);
     return value;
   };
