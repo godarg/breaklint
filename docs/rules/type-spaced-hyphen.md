@@ -16,7 +16,7 @@ A hyphen stands between spaces where the convention asks for a dash.
 Permanently a warning. The German orthography ruleset (§77, §81) distinguishes hyphen from dash by **function**, and a minus sign in `x - y = 0` is neither — about that case the ruleset says nothing at all.
 
 <!-- begin generated basis: type/spaced-hyphen -->
-**Basis.** German: the official spelling rules keep hyphen (§81) and dash (§77) apart. English: typographic convention. No controlled reader experiment found. **Limit.** Zero follows from the rules for German, mathematics and similar uses aside; for English it is our choice. **Sources.** [Amtliches Regelwerk 2024, §77 and §81](https://www.rechtschreibrat.com/media/dummy_files/rfdr_amtliches-regelwerk_2024.pdf); [GPO Style Manual, rule 8.64](https://www.govinfo.gov/content/pkg/GPO-STYLEMANUAL-2016/pdf/GPO-STYLEMANUAL-2016.pdf); [Butterick](https://practicaltypography.com/hyphens-and-dashes.html).
+**Basis.** German: the official spelling rules keep hyphen (§81) and dash (§77) apart. English: typographic convention. No controlled reader experiment found. **Limit.** Zero follows from the rules for German, mathematics and similar uses aside; for English it is breaklint's choice. **Sources.** [Amtliches Regelwerk 2024, §77 and §81](https://www.rechtschreibrat.com/media/dummy_files/rfdr_amtliches-regelwerk_2024.pdf); [GPO Style Manual, rule 8.64](https://www.govinfo.gov/content/pkg/GPO-STYLEMANUAL-2016/pdf/GPO-STYLEMANUAL-2016.pdf); [Butterick](https://practicaltypography.com/hyphens-and-dashes.html).
 <!-- end generated basis: type/spaced-hyphen -->
 
 ## Limits and known false alarms

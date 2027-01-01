@@ -16,7 +16,7 @@ A straight quotation mark or apostrophe appears in typeset prose.
 A warning and nothing stronger: the same characters are legitimate as the inch mark and the arc minute.
 
 <!-- begin generated basis: type/straight-quotes -->
-**Basis.** Typographic convention. No official rule against straight quotes found, and no controlled reader experiment found. **Limit.** Zero is our choice. **Sources.** [Butterick](https://practicaltypography.com/straight-and-curly-quotes.html); [Amtliches Regelwerk 2024, §79 and §80 (use, not shape)](https://www.rechtschreibrat.com/media/dummy_files/rfdr_amtliches-regelwerk_2024.pdf).
+**Basis.** Typographic convention. No official rule against straight quotes found, and no controlled reader experiment found. **Limit.** Zero is breaklint's choice. **Sources.** [Butterick](https://practicaltypography.com/straight-and-curly-quotes.html); [Amtliches Regelwerk 2024, §79 and §80 (use, not shape)](https://www.rechtschreibrat.com/media/dummy_files/rfdr_amtliches-regelwerk_2024.pdf).
 <!-- end generated basis: type/straight-quotes -->
 
 ## Limits and known false alarms
@@ -50,7 +50,7 @@ also why this rule ships with the severity it has.
 ## Remediation
 
 <!-- begin generated remediation: type/straight-quotes -->
-Straight typewriter quotation marks or apostrophes appear in running prose. Replace them with the curly pair for the language checked — '&bdquo;'/'&ldquo;' for German, '&ldquo;'/'&rdquo;' for English; the report's 'documents[].locale.resolved' names it (by default the root <html lang>, else 'de-DE') — or use the <q> tag with a matching CSS 'quotes' value; replace an apostrophe with '&rsquo;'. Text inside <code>, <pre>, <kbd>, <samp>, <var> and the tags named in the 'excludeTags' option is never measured.
+Straight typewriter quotation marks or apostrophes appear in running prose. Replace an apostrophe with '&rsquo;'. Replace quotation marks with the curly pair for the language checked — '&bdquo;'/'&ldquo;' for German, '&ldquo;'/'&rdquo;' for English; the report's 'documents[].locale.resolved' names it (by default the root <html lang>, else 'de-DE') — or use the <q> tag with a matching CSS 'quotes' value. Text inside <code>, <pre>, <kbd>, <samp>, <var> and the tags named in the 'excludeTags' option is never measured.
 <!-- end generated remediation: type/straight-quotes -->
 
 ## Examples

@@ -68,7 +68,7 @@ export const RULE_BASIS: Readonly<Record<string, RuleBasis>> = Object.freeze({
   "layout/heading-at-page-bottom": {
     basis: "convention", secondary: null, experiment: "none-found",
     label: "Typographic convention, built into LaTeX's headings. No controlled reader experiment found for headings at the page foot.",
-    threshold: "Two heading line heights are our choice. LaTeX normally keeps two text lines, another measure.",
+    threshold: "Two heading line heights are breaklint's choice. LaTeX normally keeps two text lines, another measure.",
     sources: [
       { title: "LaTeX kernel, ltsect", url: "https://raw.githubusercontent.com/latex3/latex2e/develop/base/ltsect.dtx" },
       { title: "Butterick", url: "https://practicaltypography.com/headings.html" },
@@ -77,7 +77,7 @@ export const RULE_BASIS: Readonly<Record<string, RuleBasis>> = Object.freeze({
   "layout/half-empty-page": {
     basis: "norm", secondary: "convention", experiment: "none-found",
     label: "Recommendation in CSS to fill pages about equally, without a number. No controlled reader experiment found.",
-    threshold: "Both limits are our choice; no source found gives one.",
+    threshold: "Both limits are breaklint's choice; no source found gives one.",
     sources: [
       { title: "CSS Fragmentation 3, §4.5", url: CSS_BREAK },
       { title: "GPO Style Manual, rule 2.7", url: GPO },
@@ -86,7 +86,7 @@ export const RULE_BASIS: Readonly<Record<string, RuleBasis>> = Object.freeze({
   "layout/orphaned-continuation-page": {
     basis: "convention", secondary: "norm", experiment: "none-found",
     label: "Typographic convention, derived from evenly filled pages; no source found names this case. No controlled reader experiment found.",
-    threshold: "The limit is our choice; no source found gives one.",
+    threshold: "The limit is breaklint's choice; no source found gives one.",
     sources: [
       { title: "CSS Fragmentation 3, §4.5", url: CSS_BREAK },
       { title: "Mittelbach 2018", url: PAGINATION },
@@ -95,7 +95,7 @@ export const RULE_BASIS: Readonly<Record<string, RuleBasis>> = Object.freeze({
   "layout/hyphen-across-page": {
     basis: "convention", secondary: "norm", experiment: "none-found",
     label: "Typographic convention. The CSS Text 4 draft lets authors forbid it and allows it by default. No controlled reader experiment found.",
-    threshold: "Zero is our choice; CSS and TeX permit the case.",
+    threshold: "Zero is breaklint's choice; CSS and TeX permit the case.",
     sources: [
       { title: "CSS Text 4, §6.3.5", url: CSS_TEXT },
       { title: "LaTeX kernel, ltplain", url: "https://raw.githubusercontent.com/latex3/latex2e/develop/base/ltplain.dtx" },
@@ -111,7 +111,7 @@ export const RULE_BASIS: Readonly<Record<string, RuleBasis>> = Object.freeze({
   "type/spaced-hyphen": {
     basis: "norm", secondary: "convention", experiment: "none-found",
     label: "German: the official spelling rules keep hyphen (§81) and dash (§77) apart. English: typographic convention. No controlled reader experiment found.",
-    threshold: "Zero follows from the rules for German, mathematics and similar uses aside; for English it is our choice.",
+    threshold: "Zero follows from the rules for German, mathematics and similar uses aside; for English it is breaklint's choice.",
     sources: [
       { title: "Amtliches Regelwerk 2024, §77 and §81", url: SPELLING },
       { title: "GPO Style Manual, rule 8.64", url: GPO },
@@ -121,7 +121,7 @@ export const RULE_BASIS: Readonly<Record<string, RuleBasis>> = Object.freeze({
   "type/straight-quotes": {
     basis: "convention", secondary: null, experiment: "none-found",
     label: "Typographic convention. No official rule against straight quotes found, and no controlled reader experiment found.",
-    threshold: "Zero is our choice.",
+    threshold: "Zero is breaklint's choice.",
     sources: [
       { title: "Butterick", url: "https://practicaltypography.com/straight-and-curly-quotes.html" },
       { title: "Amtliches Regelwerk 2024, §79 and §80 (use, not shape)", url: SPELLING },
@@ -130,7 +130,7 @@ export const RULE_BASIS: Readonly<Record<string, RuleBasis>> = Object.freeze({
   "type/short-last-line": {
     basis: "convention", secondary: "norm", experiment: "none-found",
     label: "Typographic convention; the CSS Text 4 draft names the case without a number. No controlled reader experiment found.",
-    threshold: "15 % of the line width matches published practice (Verna 2026). The extra 2 em condition is our choice; Verna argues against absolute widths.",
+    threshold: "15 % of the line width matches published practice (Verna 2026). The extra 2 em condition is breaklint's choice; Verna argues against absolute widths.",
     sources: [
       { title: "Verna 2026", url: "https://tug.org/TUGboat/tb47-2/tb146verna-lastline.pdf" },
       { title: "CSS Text 4, §5.4", url: CSS_TEXT },
@@ -138,7 +138,7 @@ export const RULE_BASIS: Readonly<Record<string, RuleBasis>> = Object.freeze({
   },
   "type/excessive-word-spacing": {
     basis: "experiment", secondary: "convention", experiment: "found",
-    label: "Experiment: loosely justified text was read more slowly in several studies; hyphenated justified text was not in another. The limit of 3 is our choice.",
+    label: "Experiment: loosely justified text was read more slowly in several studies; hyphenated justified text was not in another. The limit of 3 is breaklint's choice.",
     threshold: "No experiment found varied the gap width, so none gives a limit.",
     sources: [
       { title: "Trollip & Sales 1986 (abstract)", url: "https://doi.org/10.1177/001872088602800204" },
@@ -149,13 +149,13 @@ export const RULE_BASIS: Readonly<Record<string, RuleBasis>> = Object.freeze({
   "artifact/local-uri": {
     basis: "norm", secondary: null, experiment: "none-found",
     label: "Follows from the file URI standard: only the machine an address belongs to can be relied on to resolve it. The standard does not forbid such addresses.",
-    threshold: "Zero is our choice, as is treating drive and network paths alike; a local address can be intended.",
+    threshold: "Zero is breaklint's choice, as is treating drive and network paths alike; a local address can be intended.",
     sources: [{ title: "RFC 8089, §3", url: "https://www.rfc-editor.org/rfc/rfc8089.txt" }],
   },
   "figure/caption-separated": {
     basis: "convention", secondary: "experiment", experiment: "transferred",
     label: "Typographic convention. Learning studies, with mixed results, support text close to its picture; none found tested a page break.",
-    threshold: "Zero pages apart is our choice.",
+    threshold: "Zero pages apart is breaklint's choice.",
     sources: [
       { title: "ISO/IEC Directives 2 (2004), 6.6.5.4", url: ISO },
       { title: "Schroeder & Cenkci 2018 (abstract)", url: "https://doi.org/10.1007/s10648-018-9435-9" },
@@ -180,8 +180,8 @@ export const RULE_BASIS: Readonly<Record<string, RuleBasis>> = Object.freeze({
   },
   "layout/table-column-drift": {
     basis: "norm", secondary: "convention", experiment: "none-found",
-    label: "Follows from the CSS table model: one set of column widths per table. Applying it across pages is our inference; no controlled reader experiment found.",
-    threshold: "2 px is our choice; no source found gives a tolerance.",
+    label: "Follows from the CSS table model: one set of column widths per table. Applying it across pages is breaklint's inference; no controlled reader experiment found.",
+    threshold: "2 px is breaklint's choice; no source found gives a tolerance.",
     sources: [
       { title: "CSS 2, §17.5.2.1", url: "https://www.w3.org/TR/CSS2/tables.html" },
       { title: "CSS Fragmentation 3, §5.1", url: CSS_BREAK },

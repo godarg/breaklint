@@ -16,7 +16,7 @@ A word is split by a hyphen across a page boundary.
 Detected by the paginator's own class. Comparing characters would miss a document with another hyphen glyph and fire on a compound word that ends a line with its own hyphen.
 
 <!-- begin generated basis: layout/hyphen-across-page -->
-**Basis.** Typographic convention. The CSS Text 4 draft lets authors forbid it and allows it by default. No controlled reader experiment found. **Limit.** Zero is our choice; CSS and TeX permit the case. **Sources.** [CSS Text 4, §6.3.5](https://www.w3.org/TR/css-text-4/); [LaTeX kernel, ltplain](https://raw.githubusercontent.com/latex3/latex2e/develop/base/ltplain.dtx); [Chernoff 2022](https://www.tug.org/TUGboat/tb43-1/tb133chernoff-widows.pdf).
+**Basis.** Typographic convention. The CSS Text 4 draft lets authors forbid it and allows it by default. No controlled reader experiment found. **Limit.** Zero is breaklint's choice; CSS and TeX permit the case. **Sources.** [CSS Text 4, §6.3.5](https://www.w3.org/TR/css-text-4/); [LaTeX kernel, ltplain](https://raw.githubusercontent.com/latex3/latex2e/develop/base/ltplain.dtx); [Chernoff 2022](https://www.tug.org/TUGboat/tb43-1/tb133chernoff-widows.pdf).
 <!-- end generated basis: layout/hyphen-across-page -->
 
 ## Limits and known false alarms

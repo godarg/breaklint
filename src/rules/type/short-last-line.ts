@@ -7,9 +7,8 @@ import { pagePlacement } from "../placement.ts";
  * type/short-last-line — a paragraph ends on a stub of a line.
  *
  * Both conditions have to hold: below a share of the paragraph width *and* below two ems in
- * absolute terms. The relative test alone fires on narrow columns where a short last line is
- * unavoidable; the absolute test alone fires on wide measures where a 15 % line is still a
- * perfectly good line.
+ * absolute terms. The relative test alone would fire on wide measures, where 15 % is still
+ * several words; the absolute test alone would fire on narrow columns.
  *
  * Three exclusions, each for a reason rather than for tidiness: a single-line paragraph has no
  * last line in the relevant sense, centred text is set that way on purpose, and the last

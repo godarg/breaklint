@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | severity | warn |
-| threshold | `occupied` height < 0.50, on a page whose content ends there: the next page does not open with its text running on |
+| threshold | `occupied-height < 0.50`, on a page whose content ends there: the next page does not open with its text running on |
 | proof source | — |
 | calibrated | **no** |
 
@@ -15,8 +15,8 @@ its evaluation in the JSON report records all three:
 
 - `continuation-only` — every block of the page's flow continues a block that began earlier;
 - `ends-on-page` — the next page does **not** open with text of that block running on;
-- `occupied-height` — the page's printed content, ordinary line spacing included, covers less than
-  `maxNetFill` of its content height (stored snapshots without this fact: `net-fill`).
+- `occupied-height` — what is printed, line spacing included, covers less than `maxNetFill` of the
+  page's content height. A gap wider than the line spacing does not count as filled.
 
 "Text running on" means a line of the continuing block starts less than one of its line heights
 below the top of the next page's content.
@@ -25,10 +25,10 @@ below the top of the next page's content.
 
 `data-split-from` proves a fragment is a continuation, not a defect.
 When a block's text runs on and opens the next page, the page stopped because its next line did
-not fit, so it is full whatever its fill reads. Anything else there means it ended early.
+not fit, so it is full whatever its height reads. Anything else there means it ended early.
 
 <!-- begin generated basis: layout/orphaned-continuation-page -->
-**Basis.** Typographic convention, derived from evenly filled pages; no source found names this case. No controlled reader experiment found. **Limit.** The limit is our choice; no source found gives one. **Sources.** [CSS Fragmentation 3, §4.5](https://www.w3.org/TR/css-break-3/); [Mittelbach 2018](https://www.latex-project.org/publications/2018-01-FMi-CI-Journal-28454894_as_submitted.pdf).
+**Basis.** Typographic convention, derived from evenly filled pages; no source found names this case. No controlled reader experiment found. **Limit.** The limit is breaklint's choice; no source found gives one. **Sources.** [CSS Fragmentation 3, §4.5](https://www.w3.org/TR/css-break-3/); [Mittelbach 2018](https://www.latex-project.org/publications/2018-01-FMi-CI-Journal-28454894_as_submitted.pdf).
 <!-- end generated basis: layout/orphaned-continuation-page -->
 
 ## Limits and known false alarms

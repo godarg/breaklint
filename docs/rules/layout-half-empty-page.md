@@ -3,13 +3,14 @@
 | | |
 |---|---|
 | severity | warn (experimental, never gates) |
-| threshold | `occupied` height < 0.60 with remaining room, or `topGap > 0.50` |
+| threshold | `occupied-height < 0.60` with remaining room, or `topGap > 0.50` |
 | proof source | — |
 | calibrated | **no** |
 
 ## What is checked
 
-Reviews pages with little content on their height, and unusually late starts.
+Reviews pages with little content and unusually late starts. `occupied-height` is the share of the
+page's content height that print covers, line spacing included; a wider gap does not count.
 Records `net-fill`, `occupied-height`, `top-gap`, `bottom-space`, `minimum-recorded-line-height`,
 `natural-document-end` and `outgoing-paginator-break` in each measured evaluation.
 
@@ -22,12 +23,12 @@ A late start above `maxTopGap` can warn independently, including at document end
 
 ## Why the rule remains experimental
 
-The two-line-height guard does not prove that a following block could fit or that the gap is
-avoidable. Hence off by default. The warning never triggers exit 1, even at `--fail-on warn`; coverage requirements can
+It is off by default. The two-line-height guard does not prove that a following block could fit or that the gap is
+avoidable. The warning never triggers exit 1, even at `--fail-on warn`; coverage requirements can
 still end the run with exit 4.
 
 <!-- begin generated basis: layout/half-empty-page -->
-**Basis.** Recommendation in CSS to fill pages about equally, without a number. No controlled reader experiment found. **Limit.** Both limits are our choice; no source found gives one. **Sources.** [CSS Fragmentation 3, §4.5](https://www.w3.org/TR/css-break-3/); [GPO Style Manual, rule 2.7](https://www.govinfo.gov/content/pkg/GPO-STYLEMANUAL-2016/pdf/GPO-STYLEMANUAL-2016.pdf).
+**Basis.** Recommendation in CSS to fill pages about equally, without a number. No controlled reader experiment found. **Limit.** Both limits are breaklint's choice; no source found gives one. **Sources.** [CSS Fragmentation 3, §4.5](https://www.w3.org/TR/css-break-3/); [GPO Style Manual, rule 2.7](https://www.govinfo.gov/content/pkg/GPO-STYLEMANUAL-2016/pdf/GPO-STYLEMANUAL-2016.pdf).
 <!-- end generated basis: layout/half-empty-page -->
 
 ## Accepted cases and explicit nonmeasurements
@@ -65,8 +66,8 @@ alone does not.
 ### Accepted low coverage
 
 The final page ends naturally with a short paragraph and no unusually late start. It receives
-no low-coverage warning. A page with low coverage but less remaining space than
-twice the smallest recorded line height also receives none.
+no low-coverage warning. A page with less remaining space than twice the smallest recorded line
+height also receives none.
 
 Illustrative cases, not a tested repair pair: the advice ships `tested: false`. Measurement record:
 [rule notes](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/rule-notes/layout-half-empty-page.md).

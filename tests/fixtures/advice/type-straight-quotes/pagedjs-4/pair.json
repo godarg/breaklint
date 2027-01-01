@@ -1,7 +1,7 @@
 {
   "rule": "type/straight-quotes",
   "engine": "pagedjs",
-  "advicePart": "replace an apostrophe with '&rsquo;'",
+  "advicePart": "Replace an apostrophe with '&rsquo;'",
   "target": "remark",
   "replace": {
     "from": "wasn't",
