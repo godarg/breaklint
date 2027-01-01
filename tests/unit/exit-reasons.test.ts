@@ -57,6 +57,10 @@ describe("stated exit reasons (since Report 6)", () => {
       { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} });
     const reasons = computeExitReasons({ inputsFound: 1, failOn: "error", documents: [outcome.report] });
     assert.deepEqual(reasons.map((reason) => [reason.code, reason.exitCode]), [["infrastructure/pagination-aborted", 3]]);
+    assert.match(reasons[0]!.hint, /did not finish/u);
+    const stopped = runDocument({ path: "broken.html", snapshot: null, infrastructure: [{ kind: "pagination-aborted", detail: "stopped", measured: { missingBlocks: 2, blocks: 9 } }] },
+      { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} });
+    assert.match(computeExitReasons({ inputsFound: 1, failOn: "error", documents: [stopped.report] })[0]!.hint, /could not place .* a table inside a table/u);
   });
 
   it("states content that printed nowhere as its own exit-4 cause, before any coverage floor", () => {
@@ -92,7 +96,7 @@ describe("stated exit reasons (since Report 6)", () => {
   describe("a document-level decline ends the run with exit 4 on its own and is named", () => {
     const DECLINES: [EnvId, RegExp, RegExp][] = [
       ["env/content-not-printed", /fit the page width/u, /why exit 4: 2 blocks printed on no page in doc\.html/u],
-      ["env/image-not-loaded", /image named in CSS or SVG is missing/u, /why exit 4: 2 images did not load in doc\.html/u],
+      ["env/image-not-loaded", /correct the path of the image/u, /why exit 4: 2 images did not load in doc\.html/u],
       ["env/canvas-content-lost", /insert the drawing as an image or SVG/u, /why exit 4: 2 canvas drawings not in the PDF in doc\.html/u],
       ["env/local-data-blocked", /write the data into the document/u, /why exit 4: 2 local files not served to the document in doc\.html/u],
       ["env/text-comparison-unavailable", /missing text could go unnoticed/u, /why exit 4: too little text compared with the PDF in doc\.html/u],

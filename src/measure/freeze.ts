@@ -58,6 +58,8 @@ export const MAX_PAGES = 2_000;
 export const MAX_DOM_NODES = 500_000;
 export const MAX_MUTATIONS_AFTER_RENDERED = 200;
 export const MAX_RESOURCE_BYTES = 268_435_456;
+/** Above this a canvas is not read but counts as unreadable: the copy of its pixels alone takes 128 MiB. */
+export const MAX_CANVAS_PIXELS = 33_554_432;
 
 /**
  * The seven components, in order. Exported as a literal so a test can assert the set rather than
@@ -272,7 +274,7 @@ const FREEZE_TEMPLATE = `(() => {
         let ink = "unreadable";
         let dimensions = { width: 0, height: 0, data: null };
         try {
-          dimensions = P.canvas(el);
+          dimensions = P.canvas(el, ${MAX_CANVAS_PIXELS});
           const data = dimensions.data;
           if (data) {
             let nonZero = 0;

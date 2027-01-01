@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 
 import type { PageLike } from "../../src/acquire/browser.ts";
 import { IS } from "../../src/core/enums.ts";
+import { computeExitReasons } from "../../src/core/exit-reasons.ts";
 import { produceEvidence } from "../../src/render/evidence.ts";
 import { OVERLAY_GLOBALS, OVERLAY_SOURCE } from "../../src/render/overlay.ts";
 import type { PlacedMark, UnplacedMark } from "../../src/render/overlay.ts";
@@ -254,7 +255,7 @@ describe("the evidence verdict", () => {
       page,
       closePage: async () => page.close(),
       rasterizer: fakeRasterizer(raster),
-      options: { outDir, documentKey: "case", binding: true },
+      options: { outDir, documentKey: "case", expectedPages: 1, binding: true },
     });
   };
 
@@ -439,7 +440,7 @@ describe("the evidence verdict", () => {
       page,
       closePage: async () => page.close(),
       rasterizer: fakeRasterizer({ diff: 0 }),
-      options: { outDir, documentKey: "case", binding: false },
+      options: { outDir, documentKey: "case", expectedPages: 1, binding: false },
     });
     assert.equal(r.boundSids.size, 0);
     assert.equal(r.marks.length, 0);
@@ -456,7 +457,7 @@ describe("the evidence verdict", () => {
       page,
       closePage: async () => page.close(),
       rasterizer: fakeRasterizer({ diff: 0 }),
-      options: { outDir, documentKey: "case", binding: true },
+      options: { outDir, documentKey: "case", expectedPages: 1, binding: true },
     });
     assert.equal(r.overlayInstalled, false);
     assert.equal(r.notMeasured.some((item) => item.reason === "env/evidence-overlay-removed"), false);
@@ -471,7 +472,7 @@ describe("the evidence verdict", () => {
       page,
       closePage: async () => page.close(),
       rasterizer: fakeRasterizer({ diff: 0 }),
-      options: { outDir, documentKey: "overlay-race", binding: true },
+      options: { outDir, documentKey: "overlay-race", expectedPages: 1, binding: true },
     });
     assert.equal(r.overlayInstalled, false);
     assert.equal(r.boundSids.size, 0);
@@ -479,13 +480,35 @@ describe("the evidence verdict", () => {
       item.kind === "checker-crashed" && /raced by author code/u.test(item.detail)));
   });
 
+  for (const binding of [true, false]) {
+    it(`a PDF with more or fewer pages than were measured ends the run (binding ${binding})`, async () => {
+      for (const [expectedPages, detail] of [
+        [2, "the PDF has 1 page, but 2 were measured"], [0, "the PDF has 1 page, but 0 were measured"], [1, null],
+      ] as const) {
+        const page = new FakePage({ marks: MARKS, layers: 1, staticPageAreas: 0, detached: 1, violations: [] });
+        const released: string[] = [];
+        const rasterizer = { ...fakeRasterizer({ diff: 0, textItems: MATCHING_TEXT }), async release(key: string) { released.push(key); } };
+        const r = await produceEvidence({ page, closePage: async () => page.close(), rasterizer,
+          options: { outDir, documentKey: `count-${expectedPages}-${binding}`, expectedPages, binding } });
+        const events = r.infrastructure.filter((event) => event.kind === "render-unstable");
+        assert.deepEqual(events, detail === null ? [] : [{ kind: "render-unstable", detail,
+          measured: { stage: "pdf-page-count", measuredPages: expectedPages, pdfPages: 1 } }]);
+        assert.equal(r.evidence.length, detail === null ? 1 : 0);
+        assert.equal(r.boundSids.size > 0, detail === null && binding);
+        assert.ok(released.some((key) => /:(?:delivered|marked)$/u.test(key)), "the pages of the PDF were kept in memory");
+        if (events[0]) assert.match(computeExitReasons({ inputsFound: 1, failOn: "error", documents: [{ path: "x.html", verdict: "infrastructure",
+          exitReason: null, pages: 0, coverage: {}, evidenceCoverage: null, findings: [], infrastructure: events } as never] })[0]!.hint, /fixed height or overflow on html or body/u);
+      }
+    });
+  }
+
   it("without a rasteriser the baseline is delivered and nothing binds", async () => {
     const page = new FakePage({ marks: MARKS, layers: 1, staticPageAreas: 0, detached: 1, violations: [] });
     const r = await produceEvidence({
       page,
       closePage: async () => page.close(),
       rasterizer: null,
-      options: { outDir, documentKey: "case", binding: true },
+      options: { outDir, documentKey: "case", expectedPages: 1, binding: true },
     });
     assert.equal(r.deliveredWithOverlay, false);
     assert.equal(r.boundSids.size, 0);
@@ -558,7 +581,7 @@ describe("rasteriser noise is measured, not blamed on the overlay", () => {
       page,
       closePage: async () => page.close(),
       rasterizer: keyedRasterizer(s, calls),
-      options: { outDir, documentKey: "noise", binding: true },
+      options: { outDir, documentKey: "noise", expectedPages: 1, binding: true },
     });
   };
 

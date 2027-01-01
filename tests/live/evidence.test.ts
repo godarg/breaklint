@@ -537,6 +537,7 @@ describe("evidence path, live", () => {
       await page.setViewport({ width: 900, height: 700, deviceScaleFactor: 1 });
       await installAndPaginate(page, document_(kase, pagedjs));
 
+      const expectedPages = await page.evaluate<number>("document.querySelectorAll('.pagedjs_page').length");
       const outcome = await produceEvidence({
         page,
         closePage: async () => {
@@ -544,7 +545,7 @@ describe("evidence path, live", () => {
           openContentPages--;
         },
         rasterizer,
-        options: { outDir: join(workDir, "out"), documentKey: kase.name, binding: true },
+        options: { outDir: join(workDir, "out"), documentKey: kase.name, expectedPages, binding: true },
       });
 
       // R5: a PDF of the same document from a page that never had an overlay at all.

@@ -13,6 +13,7 @@ import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
 
 import { outputPath, shownPath } from "../api/output-path.ts";
 import { UsageError } from "../config/resolve.ts";
+import { READABLE_REPORT_SCHEMA_VERSIONS } from "../core/enums.ts";
 import { notice, out } from "./out.ts";
 
 export interface NamedInput { label: string; path: string }
@@ -40,8 +41,11 @@ function fileIdentity(path: string): FileIdentity | null {
  * An HTML file that is not a breaklint report: in `--out in.html in2.html` the value of `--out` was
  * forgotten, so the first document becomes the target. It is no input of that run, and the input
  * check cannot see it.
+ *
+ * Any existing file that is not a breaklint report, when an input in `unlisted` could not be read:
+ * the file may be one that input uses.
  */
-export function assertOutputDestroysNothing(outFile: string, inputs: readonly NamedInput[], format: string): void {
+export function assertOutputDestroysNothing(outFile: string, inputs: readonly NamedInput[], format: string, unlisted: readonly string[] = []): void {
   // The same resolution the writer uses, so the check and the write name one file.
   let destination: string;
   try {
@@ -59,6 +63,7 @@ export function assertOutputDestroysNothing(outFile: string, inputs: readonly Na
       throw new UsageError(`--out would overwrite an input (${input.label} ${input.path}): ${outFile}. Write the output to a different file.`);
     }
   }
+  if (unlisted.length > 0) assertReplacesOnlyAReport(outFile, destination, unlisted[0]!);
   // Both names count: a link called `latest` can point at a page, and a link `page.html` at any file.
   if (![outFile, destination].some((path) => [".html", ".htm"].includes(extname(path).toLowerCase()))) return;
   const existing = statSync(destination, { throwIfNoEntry: false });
@@ -86,6 +91,21 @@ export function assertOutputDestroysNothing(outFile: string, inputs: readonly Na
       "Add --format html to update the report, or choose a different file.",
     );
   }
+}
+
+function assertReplacesOnlyAReport(outFile: string, destination: string, input: string): void {
+  const existing = statSync(destination, { throwIfNoEntry: false });
+  if (!existing?.isFile() || existing.size === 0) return;
+  try {
+    const text = readFileSync(destination, "utf8");
+    if (isHtmlReport(text)) return;
+    const { schemaVersion, runId, documents, tool } = JSON.parse(text) as { [key: string]: unknown; tool?: { name?: unknown } };
+    if (tool?.name === "breaklint" && READABLE_REPORT_SCHEMA_VERSIONS.includes(schemaVersion as number) && typeof runId === "string" && Array.isArray(documents)) return;
+  } catch { /* neither of the two reports that can be told for certain */ }
+  throw new UsageError(
+    `--out names an existing file, and ${input} could not be read, so breaklint cannot tell whether that document uses it: ${outFile}. ` +
+    "It was not changed. Choose a new file name.",
+  );
 }
 
 const HEAD = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n';

@@ -12,7 +12,7 @@
 import { strict as assert } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -35,8 +35,8 @@ const page = (where: string): string => '<!doctype html><html lang="en"><head><m
   '<link rel="stylesheet" href="style.css"></head>' +
   `<body><h1>Input path</h1><p>This document lies in the ${where} folder.</p><img src="missing.png" alt="" width="40" height="40"></body></html>`;
 
-interface Resource { requestedUri: string; resolvedUri: string; sha256: string | null; outcome: string }
-interface LiveReport { documents: { path: string; pages: number; inputIdentity: { resources: Resource[] } | null; sourceBinding: { input: { rawBytesSha256: string } }; infrastructure: { detail: string }[] }[] }
+interface Resource { requestedUri: string; resolvedUri: string; sha256: string | null; status: number | null; outcome: string }
+interface LiveReport { config: { documentRoot?: string }; summary: { exitReasons: { code: string; detail: string }[] }; documents: { path: string; pages: number; inputIdentity: { resources: Resource[] } | null; sourceBinding: { input: { rawBytesSha256: string } }; infrastructure: { detail: string }[] }[] }
 
 describe("the file and the folder of an input path, live", { skip: optional && missing.length > 0 && `missing: ${missing.join(", ")}` }, () => {
   let root = "";
@@ -46,6 +46,7 @@ describe("the file and the folder of an input path, live", { skip: optional && m
       assert.fail(`the input-path check requires ${missing.join(", ")}`);
     }
     root = realpathSync(mkdtempSync(join(tmpdir(), "breaklint-input-path-")));
+    symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"));
   });
 
   after(() => {
@@ -59,7 +60,6 @@ describe("the file and the folder of an input path, live", { skip: optional && m
     mkdirSync(cwd, { recursive: true });
     mkdirSync(join(other, "deep"), { recursive: true });
     symlinkSync(join(other, "deep"), join(cwd, "link"));
-    symlinkSync(join(REPO, "node_modules"), join(cwd, "node_modules"));
     writeFileSync(join(cwd, "x.html"), page("current"));
     writeFileSync(join(cwd, "style.css"), "p { color: maroon }");
     writeFileSync(join(other, "x.html"), page("other"));
@@ -67,12 +67,13 @@ describe("the file and the folder of an input path, live", { skip: optional && m
     return { cwd, other };
   }
 
-  function check(cwd: string, ...args: string[]): { status: number | null; shown: string; documents: LiveReport["documents"] } {
+  function check(cwd: string, ...args: string[]): { status: number | null; shown: string; documents: LiveReport["documents"]; reasons: LiveReport["summary"]["exitReasons"] } {
     const run = spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--no-evidence-binding", "--format", "json", ...args], {
       cwd, encoding: "utf8", timeout: 300_000,
     });
     const shown = `${run.stdout}${run.stderr}`;
-    return { status: run.status, shown, documents: run.stdout.startsWith("{") ? (JSON.parse(run.stdout) as LiveReport).documents : [] };
+    const report = run.stdout.startsWith("{") ? JSON.parse(run.stdout) as LiveReport : null;
+    return { status: run.status, shown, documents: report?.documents ?? [], reasons: report?.summary.exitReasons ?? [] };
   }
 
   it("link/../x.html measures the file that cat shows, with the files of its folder", () => {
@@ -119,6 +120,60 @@ describe("the file and the folder of an input path, live", { skip: optional && m
     assert.equal(run.status, 0, run.shown);
     assert.deepEqual(run.documents[0]!.inputIdentity!.resources.filter(({ outcome }) => outcome === "loaded").map((resource) => resource.sha256).sort(),
       ["p { color: teal }", "p { margin: 0 }", "p { padding: 0 }", "p { border: 0 }"].map(sha256).sort());
+  });
+
+  it("--root resolves absolute paths for a document two folders down, and serves no more than the named files", () => {
+    const site = join(root, "meine größe site");
+    mkdirSync(join(site, "kapitel eins/teil"), { recursive: true });
+    mkdirSync(join(site, "assets"));
+    mkdirSync(join(root, "outside"));
+    // Only the stylesheet makes two pages of it.
+    writeFileSync(join(site, "assets/app.css"), '@import "/assets/druck.css"; .b { width: 40px; height: 40px; background: url("bild.svg") }');
+    writeFileSync(join(site, "assets/druck.css"), "h2 { break-before: page }");
+    writeFileSync(join(site, "assets/bild.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>');
+    writeFileSync(join(site, "geheim.txt"), "not named by the document");
+    writeFileSync(join(root, "outside/fremd.css"), "p { color: red }");
+    symlinkSync(join(root, "outside/fremd.css"), join(site, "assets/fremd.css"));
+    const html = (extra: string): string => '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>site</title><link rel="stylesheet" href="/assets/app.css">' +
+      `</head><body><h1>One</h1><div class="b"></div><p>First page.</p><h2>Two</h2><p>Second page.</p>${extra}</body></html>`;
+    const input = join(site, "kapitel eins/teil/seite.html");
+    writeFileSync(input, html(""));
+    const found = check(root, "--root", "meine größe site", input);
+    assert.equal(found.status, 0, found.shown);
+    assert.equal(found.documents[0]!.pages, 2, "the stylesheet below the root did not take effect");
+    assert.deepEqual(found.documents[0]!.inputIdentity!.resources.map(({ resolvedUri, outcome }) => [resolvedUri, outcome]),
+      ["app.css", "bild.svg", "druck.css"].map((name) => [pathToFileURL(join(site, "assets", name)).href, "loaded"]));
+
+    writeFileSync(input, html('<script>fetch("/geheim.txt").catch(() => {});</script>'));
+    const unnamed = check(root, "--root", "meine größe site", input);
+    assert.equal(unnamed.status, 4, unnamed.shown);
+    assert.equal(unnamed.documents[0]!.inputIdentity!.resources.find(({ resolvedUri }) => resolvedUri.endsWith("/geheim.txt"))?.status, 403);
+
+    writeFileSync(input, html('<link rel="stylesheet" href="/assets/fremd.css">'));
+    const linked = check(root, "--root", "meine größe site", input);
+    assert.equal(linked.status, 3, linked.shown);
+    assert.match(linked.reasons[0]!.detail, /required local resource is unsafe: \/assets\/fremd\.css/u);
+  });
+
+  it("--out keeps away from a file that is found through --root", () => {
+    const site = join(root, "protected");
+    mkdirSync(join(site, "docs"), { recursive: true });
+    mkdirSync(join(site, "assets"));
+    writeFileSync(join(site, "assets/app.css"), "p { color: navy }");
+    writeFileSync(join(site, "docs/x.html"), page("site").replace("style.css", "/assets/app.css"));
+    const run = check(site, "--root", ".", "--out", "assets/app.css", "docs/x.html");
+    assert.equal(run.status, 2, run.shown);
+    assert.match(run.shown, /--out would overwrite an input/u);
+    assert.equal(readFileSync(join(site, "assets/app.css"), "utf8"), "p { color: navy }");
+  });
+
+  it("loads a stylesheet whose name begins with two dots", () => {
+    const { cwd } = twoFolders("dotted");
+    writeFileSync(join(cwd, "..stil.css"), "p { color: teal }");
+    writeFileSync(join(cwd, "dotted.html"), page("dotted").replace("style.css", "..stil.css"));
+    const run = check(cwd, "dotted.html");
+    assert.equal(run.status, 0, run.shown);
+    assert.equal(run.documents[0]!.inputIdentity!.resources.find(({ outcome }) => outcome === "loaded")?.sha256, sha256("p { color: teal }"));
   });
 
   it("--out-dir link/../proof fills the folder that the system means", () => {

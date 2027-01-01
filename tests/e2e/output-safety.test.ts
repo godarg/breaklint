@@ -23,6 +23,7 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { renderReport } from "../../src/api/bundle.ts";
+import { assertOutputDestroysNothing } from "../../src/cli/output-file.ts";
 
 const CLI = fileURLToPath(new URL("../../src/cli/index.ts", import.meta.url));
 const REPORT = fileURLToPath(new URL("../fixtures/reports/report5-v0.10.0-demo.json", import.meta.url));
@@ -502,5 +503,24 @@ describe("--out keeps writing where it always wrote", () => {
       assert.match(run.stderr, /^breaklint: .*EACCES/u);
       assert.equal(readFileSync(target, "utf8"), "kept\n");
     }
+  });
+});
+
+describe("--out when an input could not be read", () => {
+  it("replaces a breaklint report and an empty file, and no file the input may use", () => {
+    const dir = caseDir();
+    // Asked directly: an input that vanishes during the run cannot be staged through the CLI.
+    const refused = (name: string, unlisted: string[]) => () => assertOutputDestroysNothing(join(dir, name), [], "json", unlisted);
+    writeFileSync(join(dir, "late.css"), "p { color: red }");
+    writeFileSync(join(dir, "daten.json"), '{"schemaVersion":7,"rows":[]}');
+    writeFileSync(join(dir, "index.json"), '{"schemaVersion":7,"runId":"library-index","documents":[{"title":"invoice"}]}');
+    writeFileSync(join(dir, "later.json"), '{"schemaVersion":999,"runId":"x","tool":{"name":"breaklint"},"documents":[]}');
+    writeFileSync(join(dir, "empty.txt"), "");
+    cpSync(REPORT, join(dir, "report.json"));
+    for (const name of ["late.css", "daten.json", "index.json", "later.json"]) {
+      assert.throws(refused(name, ["kapitel.html"]), /--out names an existing file, and kapitel\.html could not be read/u);
+      refused(name, [])();
+    }
+    for (const name of ["report.json", "empty.txt", "new.json"]) refused(name, ["kapitel.html"])();
   });
 });

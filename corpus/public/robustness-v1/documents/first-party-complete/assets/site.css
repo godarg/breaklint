@@ -1,0 +1,25 @@
+@page {
+  size: A5;
+  margin: 16mm 15mm 18mm;
+  @bottom-center { content: counter(page); font: 9pt "Times New Roman", "Liberation Serif", serif; }
+}
+
+html { font: 11pt/15pt "Times New Roman", "Liberation Serif", serif; color: #1d2a24; }
+body { margin: 0; }
+h1 { font-size: 20pt; line-height: 24pt; margin: 0 0 4pt; }
+h2 { font-size: 14pt; line-height: 18pt; margin: 16pt 0 6pt; break-after: avoid; }
+p { margin: 0 0 8pt; orphans: 2; widows: 2; }
+ol, ul { margin: 0 0 8pt; padding-left: 16pt; }
+li { margin-bottom: 3pt; }
+
+.kopf { padding: 14pt 14pt 10pt; margin-bottom: 14pt; background: #e8f0e4 url("/assets/blatt.svg") right 10pt top 12pt / 34pt 34pt no-repeat; }
+.stand { margin: 0; font-size: 9.5pt; }
+
+figure { margin: 10pt 0; break-inside: avoid; }
+figure img, figure svg { display: block; }
+figcaption { font-size: 9.5pt; line-height: 13pt; margin-top: 4pt; }
+
+table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 10pt; line-height: 14pt; margin: 8pt 0 12pt; }
+th, td { text-align: left; vertical-align: top; padding: 3pt 6pt 3pt 0; border-bottom: 0.5pt solid #8aa08f; }
+thead th { border-bottom: 1pt solid #1d2a24; }
+tr { break-inside: avoid; }

@@ -1,2 +1,3 @@
 corpus/public/robustness-v1/documents/project-gutenberg-gettysburg-address.html -text -diff
 corpus/public/m3-1-pilot-v1/documents/dargel-kleingewerbe.html -text -diff
+corpus/public/robustness-v1/documents/first-party-complete/** -text -diff

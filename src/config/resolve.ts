@@ -334,11 +334,12 @@ export function coverageFloorMap(config: ResolvedConfig): Record<string, number>
 /** The one projection from the resolved contract into the public report model. */
 export function toReportConfig(
   config: ResolvedConfig,
-  runtime: { interventions: string[]; networkBlocked: number },
+  runtime: { interventions: string[]; networkBlocked: number; documentRoot?: NonNullable<ReportConfig["documentRoot"]> },
 ): ReportConfig {
   return {
     contractVersion: config.contractVersion,
     file: config.file,
+    ...(runtime.documentRoot ? { documentRoot: runtime.documentRoot } : {}),
     fingerprint: config.fingerprint,
     profile: config.profile,
     profileSource: config.profileSource,

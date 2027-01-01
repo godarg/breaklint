@@ -714,6 +714,11 @@ describe("the Action removes only what an earlier run of it wrote", () => {
     writeFileSync(join(configured.workspace, "breaklint.json"), "{}");
     refused(run(configured, { "output-dir": ".", config: "breaklint.json" }), 2, /the config 'breaklint\.json' is in the way/u);
     assert.equal(readFileSync(join(configured.workspace, "breaklint.json"), "utf8"), "{}");
+    // The website's folder: its files would be gone before breaklint looks for them.
+    const site = place();
+    mkdirSync(join(site.workspace, "evidence", "site"), { recursive: true });
+    refused(run(site, { "output-dir": ".", root: "evidence/site" }), 2, /the root 'evidence\/site' is in the way/u);
+    assert.equal(existsSync(join(site.workspace, "evidence", "site")), true);
     // `link/..` is real/ to the file system, and the workspace to a program that folds the path first.
     const folded = place();
     mkdirSync(join(folded.workspace, "real", "sub"), { recursive: true });
@@ -1096,11 +1101,11 @@ describe("no input becomes a command, an option or a workflow command", () => {
     ];
     const run = runAction({
       workspace,
-      inputs: { paths: hostile.join("\n"), "allow-network": "--demo\n$(touch PWNED-origin)", config: "$(touch PWNED-config)" },
+      inputs: { paths: hostile.join("\n"), "allow-network": "--demo\n$(touch PWNED-origin)", config: "$(touch PWNED-config)", root: "$(touch PWNED-root)" },
       env: { FAKE_BEHAVIOUR: "noreport", FAKE_EXIT: "2" },
     });
     assert.equal(run.status, 2);
-    for (const name of ["PWNED-subst", "PWNED-backtick", "PWNED-semicolon", "PWNED-and", "PWNED-origin", "PWNED-config"]) {
+    for (const name of ["PWNED-subst", "PWNED-backtick", "PWNED-semicolon", "PWNED-and", "PWNED-origin", "PWNED-config", "PWNED-root"]) {
       assert.equal(existsSync(join(workspace, name)), false, `${name}: an input was executed`);
     }
     const argv = run.records[0]!.argv;
@@ -1113,6 +1118,7 @@ describe("no input becomes a command, an option or a workflow command", () => {
     assert.deepEqual(demo.map((index) => argv[index - 1]), ["--allow-network"], "a value turned into breaklint's --demo option");
     // Origins and the config path are values of their own flags, one argv element each.
     assert.deepEqual(argv.slice(argv.indexOf("--config"), argv.indexOf("--config") + 2), ["--config", "$(touch PWNED-config)"]);
+    assert.deepEqual(argv.slice(argv.indexOf("--root"), argv.indexOf("--root") + 2), ["--root", "$(touch PWNED-root)"]);
     assert.equal(argv.filter((a) => a === "--allow-network").length, 2);
     assert.equal(guardPath("-a.html"), "./-a.html");
     assert.equal(guardPath("a-.html"), "a-.html");
@@ -1281,7 +1287,7 @@ describe("the projections are breaklint's own, from one run", () => {
   });
 
   it("names every file in its outputs and hands breaklint the files it was asked to write", BASH_GLOBSTAR_REQUIRED, () => {
-    const run = withReport("clean", 0, { "fail-on": "warn", profile: "strict", config: "cfg.json", "allow-network": "https://fonts.example" });
+    const run = withReport("clean", 0, { "fail-on": "warn", profile: "strict", config: "cfg.json", root: "_site", "allow-network": "https://fonts.example" });
     assert.equal(run.status, 0);
     const argv = run.records[0]!.argv;
     const outputDir = run.outputs["output-dir"]!;
@@ -1291,7 +1297,7 @@ describe("the projections are breaklint's own, from one run", () => {
     assert.deepEqual(argv.slice(1, 7), ["--format", "json", "--out", join(staging, "breaklint.json"), "--out-dir", join(staging, "evidence")]);
     assert.equal(dirname(staging), run.runnerTemp);
     assert.notEqual(staging, outputDir);
-    assert.deepEqual(argv.slice(7, -1), ["--fail-on", "warn", "--profile", "strict", "--config", "cfg.json", "--allow-network", "https://fonts.example"]);
+    assert.deepEqual(argv.slice(7, -1), ["--fail-on", "warn", "--profile", "strict", "--config", "cfg.json", "--root", "_site", "--allow-network", "https://fonts.example"]);
     for (const [output, name] of [["report-json", "json"], ["sarif-file", "sarif"], ["junit-file", "junit"], ["markdown-file", "markdown"]] as const) {
       assert.equal(run.outputs[output], join(outputDir, REPORT_FILES[name]));
       assert.ok(existsSync(run.outputs[output]!), `${output} does not exist`);

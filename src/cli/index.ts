@@ -16,7 +16,7 @@
 
 import { randomUUID } from "node:crypto";
 import { readFileSync, existsSync, realpathSync, statSync } from "node:fs";
-import { dirname, extname, resolve as resolvePath } from "node:path";
+import { dirname, extname, parse as parsePath, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { SUPPORTED_PAGEDJS_VERSION } from "../core/enums.ts";
@@ -30,6 +30,7 @@ import { parseArgs } from "./args.ts";
 import { CLI_SUBCOMMANDS, runSubcommand } from "./subcommands.ts";
 import type { Snapshot } from "../core/types.ts";
 import type { RenderEnvironment } from "../acquire/render-run.ts";
+import { inputFile, isInside } from "../acquire/input-path.ts";
 import { err, flushOutput, out } from "./out.ts";
 import { loadConfigFile } from "./config-file.ts";
 import { assertOutputDestroysNothing, emitText, isIoError, type NamedInput } from "./output-file.ts";
@@ -86,6 +87,8 @@ export async function main(argv: string[]): Promise<number> {
   let mode: "demo" | "live";
   let source: "rendered" | "recorded snapshot fixture" | "handwritten snapshot fixture";
   let liveEnvironment: RenderEnvironment | null = null;
+  /** Inputs whose linked files nobody could list; `--out` then replaces no file of unknown origin. */
+  let unlisted: readonly string[] = [];
 
   if (args.demo) {
     mode = "demo";
@@ -125,6 +128,14 @@ export async function main(argv: string[]): Promise<number> {
         return 2;
       }
     }
+    let documentRoot: string | undefined;
+    try {
+      if (args.root !== undefined) documentRoot = siteRoot(args.root, args.paths);
+    } catch (error) {
+      if (!(error instanceof UsageError)) throw error;
+      err(`breaklint: ${error.message}\n`);
+      return 2;
+    }
     // Before rendering: a refusal after minutes of work would be the same refusal.
     if (args.outFile && !outputAllowed(args.outFile, readFiles, config.format)) return 2;
     // The live path needs a renderer. Saying which one, with a command that installs it, is
@@ -137,6 +148,8 @@ export async function main(argv: string[]): Promise<number> {
       network: config.network,
       locale: config.locale,
       documentTimeoutMs: config.documentTimeoutMs,
+      ...(documentRoot === undefined ? {} : { documentRoot }),
+      nameLinkedFiles: args.outFile !== undefined,
     });
     if (rendered.fatal) {
       err(rendered.fatal.message + "\n");
@@ -146,6 +159,7 @@ export async function main(argv: string[]): Promise<number> {
     // Which stylesheets, images and scripts a document uses is known only now.
     // One at a time: a list of 150 000 files is more than one call takes as arguments.
     if (args.outFile) for (const path of rendered.localResources) readFiles.push({ label: "a file the document uses,", path });
+    unlisted = rendered.unlistedInputs ?? [];
     liveEnvironment = rendered.environment;
   }
 
@@ -186,11 +200,12 @@ export async function main(argv: string[]): Promise<number> {
     config: toReportConfig(config, {
       interventions: unionSnapshotInterventions(inputs),
       networkBlocked: liveEnvironment?.networkBlocked ?? 0,
+      ...(args.demo ? {} : { documentRoot: args.root === undefined ? "document-folder" as const : "site-root" as const }),
     }),
   });
 
   const rendered = render(report, config.format, { colour: process.stdout.isTTY === true });
-  if (args.outFile && !outputAllowed(args.outFile, readFiles, config.format)) return 2;
+  if (args.outFile && !outputAllowed(args.outFile, readFiles, config.format, unlisted)) return 2;
   try {
     emitText(rendered, args.outFile, `${config.format} report`);
   } catch (error) {
@@ -201,10 +216,29 @@ export async function main(argv: string[]): Promise<number> {
   return report.exitCode;
 }
 
-/** False when writing the report to `outFile` would destroy a file of the user; stderr then says which. */
-function outputAllowed(outFile: string, readFiles: readonly NamedInput[], format: string): boolean {
+/** The real path of `--root`, which every input must lie below. */
+function siteRoot(root: string, paths: readonly string[]): string {
+  let real: string;
   try {
-    assertOutputDestroysNothing(outFile, readFiles, format);
+    // `stat` first: macOS's realpath accepts `file/..`, which every other call on that path refuses.
+    if (!statSync(root).isDirectory()) throw new UsageError(`--root is not a directory: ${root}`);
+    real = realpathSync.native(root);
+  } catch (error) {
+    if (error instanceof UsageError) throw error;
+    throw new UsageError(`--root names no directory that can be read: ${root}`);
+  }
+  if (real === parsePath(real).root) throw new UsageError(`--root must be the folder of the website, not the whole file system: ${root}`);
+  for (const path of paths) {
+    const file = inputFile(path);
+    if (!isInside(real, file)) throw new UsageError(`input ${path} (${file}) is not below --root ${root} (${real}).`);
+  }
+  return real;
+}
+
+/** False when writing the report to `outFile` would destroy a file of the user; stderr then says which. */
+function outputAllowed(outFile: string, readFiles: readonly NamedInput[], format: string, unlisted: readonly string[] = []): boolean {
+  try {
+    assertOutputDestroysNothing(outFile, readFiles, format, unlisted);
     return true;
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
@@ -277,6 +311,10 @@ options
                             breaklint report, is not (exit 2).
   --out-dir <dir>           Where a live run writes its evidence: one PNG per page and the
                             checked PDF (default ./breaklint-report). Not written by --demo.
+  --root <dir>              The folder of the website. Absolute paths such as /assets/app.css
+                            are looked up there, and every input must lie below it. Default:
+                            each document's own folder. Only files the document or its
+                            stylesheets name are served.
   --fail-on <level>         error | warn | never   (default error)
                             error: the two rules with a named proof source gate.
                             warn:  the heuristics gate too — deliberately, on request.
@@ -301,8 +339,8 @@ exit codes
   0  checked, coverage met, nothing reached the threshold
   1  at least one non-experimental finding reached the threshold
   2  invalid invocation: unknown option, bad config, no input, an input path that does not
-     exist, is not a regular file or is not .html/.htm, an --out that would destroy
-     one of your files. No report is written.
+     exist, is not a regular file or is not .html/.htm, an input outside --root, an --out
+     that would destroy one of your files. No report is written.
   3  infrastructure: no renderer, font failed, pagination aborted, checker crashed,
      or the output could not be written completely (the stdout reader closed early;
      with --out, a lost confirmation line keeps the verdict's code)

@@ -324,6 +324,21 @@ describe("the live snapshot seam", () => {
     }
   });
 
+  it("counts a name that begins or ends with two dots as inside the folder", () => {
+    const root = mkdtempSync(join(tmpdir(), "breaklint-dot-names-"));
+    try {
+      const names = ["..stil.css", "..bilder/a.png", "alt../b.png"];
+      for (const folder of ["..bilder", "alt.."]) mkdirSync(join(root, folder));
+      for (const name of names) writeFileSync(join(root, name), "");
+      const html = '<link rel="stylesheet" href="..stil.css"><img src="..bilder/a.png"><img src="alt../b.png"><img src="../c.png">';
+      assert.deepEqual([...discoverLocalAssets(html, join(root, "doc.html")).keys()].sort(), names.map((name) => `/${name}`).sort());
+      const inside = Object.fromEntries(buildSourceModel(html, join(root, "doc.html")).uriRefs.map((ref) => [ref.rawValue, ref.insideDistributionRoot]));
+      assert.deepEqual(inside, { "..stil.css": true, "..bilder/a.png": true, "alt../b.png": true, "../c.png": false });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("scans root-relative stylesheets through the same canonical resolver that serves them", () => {
     const root = mkdtempSync(join(tmpdir(), "breaklint-root-css-"));
     try {

@@ -109,10 +109,54 @@ describe("public CDP network lifecycle", () => {
       } finally { await close(tracker); }
     }
   });
+  it("settles the refused stream of an EventSource, which the run then names as blocked data", async () => {
+    const { page, tracker } = await setup();
+    try {
+      start(page, "stream", url, { type: "EventSource" });
+      page.session.emit("Network.responseReceived", { requestId: "stream", response: { status: 403, url } });
+      page.session.emit("Network.loadingFailed", { requestId: "stream", errorText: "net::ERR_ABORTED", canceled: true });
+      assert.deepEqual(tracker.errors, []);
+      assert.equal(await awaitNetworkQuiet(tracker, 350), true);
+    } finally { await close(tracker); }
+  });
+  it("settles the cancelled body of data preloaded for a script, whose type is only \"Other\"", async () => {
+    for (const preload of [true, false]) {
+      const { page, tracker } = await setup();
+      try {
+        start(page, "preload", url, { type: "Other", request: { url, isLinkPreload: preload } });
+        page.session.emit("Network.responseReceived", { requestId: "preload", response: { status: 403, url } });
+        page.session.emit("Network.loadingFailed", { requestId: "preload", errorText: "net::ERR_ABORTED", canceled: true });
+        assert.equal(tracker.errors.length, preload ? 0 : 1);
+        assert.equal(await awaitNetworkQuiet(tracker, 350), preload);
+      } finally { await close(tracker); }
+    }
+  });
+  it("settles a frame that Paged.js moved to the next page while its file was on the way, once that file came", async () => {
+    const abort = { requestId: "frame", errorText: "net::ERR_ABORTED", canceled: true };
+    for (const [again, expected] of [["same", true], ["never", false], ["another", false]] as const) {
+      const { page, tracker } = await setup();
+      try {
+        start(page, "frame", url, { type: "Document" });
+        page.session.emit("Network.loadingFailed", abort);
+        assert.deepEqual(tracker.errors, []);
+        if (again !== "never") { start(page, "again", again === "same" ? url : `${url}2`, { type: "Document" }); finish(page, "again"); }
+        assert.equal(await awaitNetworkQuiet(tracker, 350), expected, again);
+      } finally { await close(tracker); }
+    }
+    // An image is not loaded again because its element moved, and a frame can fail for other reasons.
+    for (const [type, change] of [["Image", {}], ["Document", { errorText: "net::ERR_FAILED" }], ["Document", { canceled: false }]] as const) {
+      const { page, tracker } = await setup();
+      try {
+        start(page, "frame", url, { type });
+        page.session.emit("Network.loadingFailed", { ...abort, ...change });
+        assert.equal(tracker.errors.length, 1);
+      } finally { await close(tracker); }
+    }
+  });
   it("records the role of a request under the name the server looks up", async () => {
     const { page, tracker } = await setup();
     try {
-      for (const name of ["mein%20stil.css", "50%.css", "50%%20neu.css"]) page.emit("request", { ...request(`http://127.0.0.1:1234/${name}`), resourceType: () => "stylesheet" });
+      for (const name of ["mein%20stil.css", "50%.css", "/50%.css", "50%%20neu.css"]) page.emit("request", { ...request(`http://127.0.0.1:1234/${name}`), resourceType: () => "stylesheet" });
       assert.deepEqual([...tracker.localRequestRoles.keys()], ["/mein stil.css", "/50%.css", "/50% neu.css"]);
     } finally { await close(tracker); }
   });
@@ -194,6 +238,9 @@ describe("failed resource diagnostic identity", () => {
     const local = { resolvedUri: "file:///fixture-host/private-root/absent.css", status: 404 };
     assert.equal(resourceFailureDetail(local, "/build/absent.css"), "/build/absent.css (404)");
     assert.equal(resourceFailureDetail(local), "absent.css (404)");
+    // Decoded and without the query: these characters are part of the name.
+    assert.equal(resourceFailureDetail(local, "/img/chart#1.svg"), "/img/chart#1.svg (404)");
+    assert.equal(resourceFailureDetail(local, "/was ist das?.css"), "/was ist das?.css (404)");
     assert.equal(resourceFailureDetail({ resolvedUri: "artifact:/favicon.ico", status: 403 }), "artifact:/favicon.ico (403)");
   });
   it("withholds URL credentials, query, fragment and inline resource payload", () => {

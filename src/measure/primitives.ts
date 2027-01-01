@@ -179,6 +179,7 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const canvasContextFn = HTMLCanvasElement.prototype.getContext;
   const canvasWidthGet = getter(HTMLCanvasElement.prototype, "width");
   const canvasHeightGet = getter(HTMLCanvasElement.prototype, "height");
+  const drawImageFn = CanvasRenderingContext2D.prototype.drawImage;
   const imageDataFn = CanvasRenderingContext2D.prototype.getImageData;
   const imageDataGet = getter(ImageData.prototype, "data");
   // The natural space of a font, for type/excessive-word-spacing. A space rendered on the page is
@@ -201,6 +202,8 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const fontCheckFn = Object.getPrototypeOf(document.fonts).check;
   const measureTextFn = CanvasRenderingContext2D.prototype.measureText;
   const canvasFontGet = getter(CanvasRenderingContext2D.prototype, "font");
+  const canvasWidthSet = setter(HTMLCanvasElement.prototype, "width");
+  const canvasHeightSet = setter(HTMLCanvasElement.prototype, "height");
   const canvasFontSet = setter(CanvasRenderingContext2D.prototype, "font");
   const canvasLetterSpacingSet = setter(CanvasRenderingContext2D.prototype, "letterSpacing");
   const canvasLetterSpacingGet = getter(CanvasRenderingContext2D.prototype, "letterSpacing");
@@ -221,6 +224,7 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const offsetParentGet = getter(HTMLElement.prototype, "offsetParent");
   let integrity = null;
   let oofNodes = null;
+  let keptCanvases = [];
   let collector = null;
   let pagedCapture = null;
   const capturePaged = (value) => {
@@ -285,6 +289,7 @@ const PRIMITIVES_TEMPLATE = `(() => {
       integrityMarkPaginationStart: (capability) => { requireCapability(capability); return integrity.markPaginationStart ? integrity.markPaginationStart() : false; },
       integrityRecordPreview: (capability, tree) => { requireCapability(capability); return integrity.recordPreview(tree); },
       integrityMarkOwn: (capability, node) => { requireCapability(capability); return integrity.markOwn(node); },
+      integrityLoadLazy: (capability) => { requireCapability(capability); return integrity.loadLazy(); },
       integrityPreviewFigureTree: (capability) => { requireCapability(capability); return integrity.previewFigureTree(); },
       integrityStatus: (capability) => { requireCapability(capability); return integrity.status(); },
       installCollector: (capability, nonce, value) => {
@@ -342,6 +347,8 @@ const PRIMITIVES_TEMPLATE = `(() => {
       // Node identities of the out-of-flow candidates read before page.pdf(); compared after it.
       stashOofNodes: (capability, nodes) => { requireCapability(capability); oofNodes = nodes; return true; },
       stashedOofNodes: (capability) => { requireCapability(capability); return oofNodes; },
+      stashCanvases: (capability, elements) => { requireCapability(capability); keptCanvases = elements; return true; },
+      stashedCanvases: (capability) => { requireCapability(capability); return keptCanvases; },
       mutationType: (record) => call.call(mutationTypeGet, record),
       mutationAttributeName: (record) => call.call(mutationAttributeNameGet, record),
       mutationRemovedCount: (record) => { const list = mutationRemovedNodesGet ? call.call(mutationRemovedNodesGet, record) : null; return list ? list.length : 0; },
@@ -424,10 +431,20 @@ const PRIMITIVES_TEMPLATE = `(() => {
         if (tag === "OBJECT") return { source: call.call(objectDataGet, el) || "", naturalWidth: 0, naturalHeight: 0 };
         return { source: call.call(frameSrcGet, el) || "", naturalWidth: 0, naturalHeight: 0 };
       },
-      canvas: (el) => {
+      // With \`copy\` the pixels are drawn over onto a canvas of our own: \`getContext("2d")\` on a canvas
+      // without a context would give it one, and a script that wants WebGL later would get none.
+      canvas: (el, maxPixels, copy) => {
         const width = call.call(canvasWidthGet, el), height = call.call(canvasHeightGet, el);
+        if (typeof maxPixels === "number" && width * height > maxPixels) return { width, height, data: null };
         try {
-          const context = call.call(canvasContextFn, el, "2d");
+          let source = el;
+          if (copy === true && width * height > 0) {
+            source = call.call(createElementFn, document, "canvas");
+            call.call(canvasWidthSet, source, width);
+            call.call(canvasHeightSet, source, height);
+          }
+          const context = call.call(canvasContextFn, source, "2d");
+          if (source !== el) call.call(drawImageFn, context, el, 0, 0);
           const image = call.call(imageDataFn, context, 0, 0, width, height);
           return { width, height, data: call.call(imageDataGet, image) };
         } catch (_) {
@@ -560,9 +577,9 @@ export const PRIMITIVES_CHECK = `(() => {
   for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds",
     "outerHtml", "painted", "byId", "replaced", "canvas", "spaceAdvance", "styleSheets", "sheetHref", "sheetRules", "ruleCssText", "nestedRules",
     "rects", "setAttr", "setText", "nodeType", "parent", "next", "create", "append", "remove", "setCssText",
-    "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityPreviewFigureTree",
+    "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityLoadLazy", "integrityPreviewFigureTree",
     "integrityStatus", "installCollector", "collectorResult", "lockPagination", "lockPreviewer",
-    "publishFreeze", "publishOverlay", "stashOofNodes", "stashedOofNodes", "mutationType", "mutationAttributeName", "mutationRemovedCount", "mutationAddedNodes", "mutationTakeRecords", "offsetParent", "randomToken", "startsWith"]) {
+    "publishFreeze", "publishOverlay", "stashOofNodes", "stashedOofNodes", "stashCanvases", "stashedCanvases", "mutationType", "mutationAttributeName", "mutationRemovedCount", "mutationAddedNodes", "mutationTakeRecords", "offsetParent", "randomToken", "startsWith"]) {
     if (typeof p[name] !== "function") return { ok: false, reason: "captured primitive missing: " + name };
   }
   return { ok: true, reason: "" };

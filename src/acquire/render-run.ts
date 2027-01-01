@@ -10,7 +10,7 @@
 
 import { createServer, type Server } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, posix, relative, resolve, sep } from "node:path";
@@ -30,6 +30,7 @@ import {
   type RequestLike,
   type ResponseLike,
 } from "./browser.ts";
+import { inputFile, isInside } from "./input-path.ts";
 import { IS, SUPPORTED_PAGEDJS_VERSION } from "../core/enums.ts";
 import { measureCapturedFontIdentity, prepareCapturedFontIdentity, releaseCapturedFontIdentity } from "../source/font-identity.ts";
 import { sha256Short } from "../core/fingerprint.ts";
@@ -57,9 +58,11 @@ import {
   MAX_DOM_NODES,
   MAX_MUTATIONS_AFTER_RENDERED,
   MAX_PAGES,
+  MAX_CANVAS_PIXELS,
   MAX_RESOURCE_BYTES,
   PAGINATION_TIMEOUT_MS,
   sampleParts,
+  type FreezeParts,
 } from "../measure/freeze.ts";
 import {
   PRIMITIVES_CHECK,
@@ -103,6 +106,13 @@ export interface RenderOptions {
   network: { mode: "offline" | "allowlist"; allowed: string[] };
   locale: string;
   documentTimeoutMs?: number;
+  /**
+   * The folder that absolute paths in the documents mean, resolved by `realpath`; every input lies
+   * below it. Without it, each document's own folder. Never set for captured inputs.
+   */
+  documentRoot?: string;
+  /** False when nobody asks for `localResources`: inputs the run did not get to are then not read. */
+  nameLinkedFiles?: boolean;
 }
 
 export interface RenderEnvironment extends ReportEnvironment {
@@ -117,11 +127,12 @@ export interface RenderResult {
    * Absolute paths of the local files the run recognised as used by its documents, whether they
    * were read, refused, outside the document root or absent: the references found in each document
    * and stylesheet it read, and the local requests the browser made. Wider than what is served, and
-   * not complete: a name written with CSS escapes, or one a script would have requested after the
-   * run ended, is missing. Empty for captured inputs, whose paths are logical. The CLI keeps `--out`
-   * away from them.
+   * not complete: a name that a script would have requested after the run ended is missing. Empty for
+   * captured inputs, whose paths are logical. The CLI keeps `--out` away from them.
    */
   localResources: readonly string[];
+  /** Inputs that could not be read for the list above, so nobody knows which files they use. */
+  unlistedInputs?: readonly string[];
 }
 
 /** Internal virtual input: every byte was captured by the producer before this renderer starts. */
@@ -485,10 +496,13 @@ function resolveLocalReference(realRoot: string, raw: string, from: string): { r
   const candidate = ref.startsWith("/")
     ? resolve(realRoot, `.${name}`)
     : resolve(dirname(from), name);
-  const lexicalRel = relative(realRoot, candidate);
-  // Whole components, as in the bounded reader: `..theme.css` is an ordinary name.
-  if (!lexicalRel || lexicalRel === ".." || lexicalRel.startsWith(`..${sep}`)) return null;
-  return { real: candidate, route: `/${lexicalRel.split(sep).join("/")}` };
+  if (candidate === realRoot || !isInside(realRoot, candidate)) return null;
+  return { real: candidate, route: routeOf(realRoot, candidate) };
+}
+
+/** The route under which the server offers a file below its root. */
+function routeOf(realRoot: string, file: string): string {
+  return `/${relative(realRoot, file).split(sep).join("/")}`;
 }
 
 /**
@@ -521,25 +535,50 @@ function parsedText(node: ParsedNode): string {
   return ((node as { childNodes?: ParsedNode[] }).childNodes ?? []).map(parsedText).join("");
 }
 
+/** Comment; string; `url()` without quotes; `@import`; the name before a bracket; what ends one. */
+const CSS_TOKEN = new RegExp([
+  String.raw`\/\*[\s\S]*?(?:\*\/|$)`,
+  String.raw`"([^"\\\n]*(?:\\[\s\S][^"\\\n]*)*)"`,
+  String.raw`'([^'\\\n]*(?:\\[\s\S][^'\\\n]*)*)'`,
+  // The whitespace behind a hexadecimal escape ends the escape, not the name.
+  String.raw`\burl\(\s*([^\s"'()\\]*(?:\\(?:[0-9a-f]{1,6}\s|[\s\S])[^\s"'()\\]*)*)\s*\)`,
+  String.raw`(@import)\b`,
+  String.raw`([a-z-]*)\(`,
+  String.raw`[);{}]`,
+].join("|"), "giu");
+
+/** What a CSS string or `url()` stands for: `mein\ bild.svg` is `mein bild.svg`. */
+function cssUnescaped(raw: string): string {
+  return raw.replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|\s)?|\r?\n|([\s\S]))/giu, (_, hex: string | undefined, char: string | undefined) => {
+    if (hex === undefined) return char ?? "";
+    const code = Number.parseInt(hex, 16);
+    return code === 0 || code > 0x10ffff || (code >= 0xd800 && code < 0xe000) ? "\ufffd" : String.fromCodePoint(code);
+  });
+}
+
+/** The files a stylesheet names: `url()`, `@import "x.css"` and the quoted names of `image-set()`. */
 function cssReferences(text: string): string[] {
   const refs: string[] = [];
-  // @import "x.css" / 'x.css'. @import url(...) is collected by the url loop exactly once.
-  // CSS comments are whitespace, including between `@import` and the quoted URL.
-  for (const match of text.matchAll(/@import(?:\s|\/\*[\s\S]*?\*\/)+["']([^"']+)["']/giu)) if (match[1]) refs.push(match[1]);
-  for (const match of text.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)'";]+))\s*\)/giu)) {
-    const value = match[1] ?? match[2] ?? match[3];
-    if (value) refs.push(value);
+  let open: string[] = [];
+  let importing = false;
+  for (const [token, double, single, url, atImport, name] of text.matchAll(CSS_TOKEN)) {
+    if (token.startsWith("/*")) continue;
+    const quoted = double ?? single;
+    const within = open.at(-1);
+    if (url || (quoted && (importing || within === "url" || within?.endsWith("image-set")))) refs.push(cssUnescaped(url || quoted!));
+    if (atImport !== undefined) importing = true;
+    else if (name !== undefined) open.push(name.toLowerCase());
+    else if (token === ")") open.pop();
+    else importing = false;
+    if (token === ";" || token === "{" || token === "}") open = [];
   }
   return refs;
 }
 
-/**
- * CSS references for `--out` to keep away from: those above, and an `@import` whose quoted name
- * follows without whitespace, which the asset closure does not serve.
- */
+/** CSS references for `--out` to keep away from: those above, and names in comments or with their escapes unread. */
 function cssNames(text: string): string[] {
   const names = cssReferences(text);
-  for (const match of text.matchAll(/@import(?:\s|\/\*[\s\S]*?\*\/)*(?:"([^"]+)"|'([^']+)')/giu)) names.push(match[1] ?? match[2]!);
+  for (const match of text.matchAll(/(?:url\(\s*|@import(?:\s|\/\*[\s\S]*?\*\/)*)(?:"([^"]+)"|'([^']+)')|url\(\s*([^\s)'";]+)/giu)) names.push((match[1] ?? match[2] ?? match[3])!);
   return names;
 }
 
@@ -552,40 +591,33 @@ function srcsetNames(value: string): string[] {
 type HtmlResourceReference = {
   raw: string;
   requiredStylesheet: boolean;
-  /** Static root-relative script/style URLs belong to the deployment origin, not necessarily this file tree. */
-  deploymentRequiredRole: "stylesheet" | "script" | null;
+  /** "drawn": an image here is drawn by something other than an `<img>`, whose own barrier does not see it. */
+  use: "drawn" | "icon" | null;
 };
 
 function htmlResourceReferences(html: string, document: ParsedNode = parse(html)): HtmlResourceReference[] {
   const references: HtmlResourceReference[] = [];
-  const add = (raw: string, requiredStylesheet = false, deploymentRequiredRole: "stylesheet" | "script" | null = null): void => {
-    references.push({ raw, requiredStylesheet, deploymentRequiredRole });
+  const add = (raw: string, use: HtmlResourceReference["use"], requiredStylesheet = false): void => {
+    references.push({ raw, requiredStylesheet, use });
   };
   const walk = (node: ParsedNode): void => {
     if (parsedElement(node)) {
       const tag = node.tagName.toLowerCase();
       const attrs = Object.fromEntries(node.attrs.map((attr) => [attr.name.toLowerCase(), attr.value]));
       const linkRel = new Set((attrs.rel ?? "").toLowerCase().split(/\s+/u));
+      // A `<link rel="preload">` asks for an image and does not draw it.
+      const use = tag === "link" && linkRel.has("icon") ? "icon" : ["img", "source", "link"].includes(tag) ? null : "drawn";
       const hrefIsResource = tag === "link" && ["stylesheet", "preload", "modulepreload", "icon", "manifest"].some((rel) => linkRel.has(rel));
-      if (attrs.href && (hrefIsResource || tag === "image" || tag === "use")) {
-        add(
-          attrs.href,
-          tag === "link" && linkRel.has("stylesheet"),
-          tag === "link" && linkRel.has("stylesheet") ? "stylesheet" :
-            (tag === "link" && linkRel.has("modulepreload") ? "script" : null),
-        );
+      if (attrs.href && (hrefIsResource || tag === "image" || tag === "feimage" || tag === "use")) {
+        add(attrs.href, use, tag === "link" && linkRel.has("stylesheet"));
       }
-      for (const attribute of ["src", "poster", "data"]) if (attrs[attribute]) {
-        add(attrs[attribute]!, false, tag === "script" && attribute === "src" ? "script" : null);
+      for (const attribute of ["src", "poster", "data"]) if (attrs[attribute]) add(attrs[attribute]!, use);
+      if (attrs.background && /^(?:body|table|thead|tbody|tfoot|tr|td|th)$/u.test(tag)) add(attrs.background, "drawn");
+      for (const list of [attrs.srcset, tag === "link" ? attrs.imagesrcset : undefined]) {
+        if (list) for (const reference of srcsetNames(list)) add(reference, use);
       }
-      if (attrs.srcset) {
-        for (const candidate of attrs.srcset.split(",")) {
-          const reference = candidate.trim().split(/\s+/u)[0];
-          if (reference) add(reference);
-        }
-      }
-      if (attrs.style) for (const raw of cssReferences(attrs.style)) add(raw);
-      if (tag === "style") for (const raw of cssReferences(parsedText(node))) add(raw);
+      if (attrs.style) for (const raw of cssReferences(attrs.style)) add(raw, "drawn");
+      if (tag === "style") for (const raw of cssReferences(parsedText(node))) add(raw, "drawn");
     }
     for (const child of (node as { childNodes?: ParsedNode[] }).childNodes ?? []) walk(child);
   };
@@ -617,6 +649,21 @@ function htmlNames(document: ParsedNode): { names: string[]; base: string | null
   return { names, base };
 }
 
+/**
+ * The route that the names in a document start from: its own, or the one of `<base href>`. Null when
+ * that is another server, which then gets every request.
+ */
+function baseRouteOf(document: ParsedNode, documentRoute: string): string | null {
+  const { base } = htmlNames(document);
+  if (base === null) return documentRoute;
+  try {
+    const url = new URL(base.trim(), `http://breaklint.invalid${routeInUrl(documentRoute)}`);
+    // The browser ignores these two as a base.
+    if (["data:", "javascript:"].includes(url.protocol)) return documentRoute;
+    return url.origin === "http://breaklint.invalid" ? localRoute(url.pathname) : null;
+  } catch { return documentRoute; }
+}
+
 /** A file in each folder that `<base href>` can mean, so that names resolve beside it. */
 function filesInBase(realRoot: string, base: string, from: string): string[] {
   const folder = base.trim().split(/[?#]/u, 1)[0] ?? "";
@@ -626,12 +673,17 @@ function filesInBase(realRoot: string, base: string, from: string): string[] {
 interface LocalAssetDiscovery {
   assets: Map<string, CapturedAsset>;
   /**
-   * Root-relative static script/style URLs can name a web deployment root which is deliberately
-   * outside a standalone source artifact. These routes remain blocked and recorded by loopback;
-   * they are not represented as missing document-local filesystem inputs.
+   * Routes the document names by an absolute path or by one that leaves the root, and for which the
+   * root holds no file. The browser still asks for them and is refused, which decides the run; this
+   * set only says that another root may be meant.
    */
-  externalDeploymentRequiredRoutes: Set<string>;
+  absentRoutes: Set<string>;
+  /** Routes by the use a reference states, present or not. */
+  usedRoutes: { drawn: Set<string>; icon: Set<string> };
 }
+
+/** Behind a refusal that another root would resolve. */
+const ROOT_HINT = "The document's own folder is the server root; for absolute paths or files above that folder pass --root <folder of the website>";
 
 function virtualLogicalReference(fromLogicalPath: string, raw: string): string | null {
   const ref = raw.trim().split(/[?#]/u, 1)[0] ?? "";
@@ -718,10 +770,19 @@ function discoverLocalAssetClosure(
   file: string,
   maxBytes = MAX_RESOURCE_BYTES,
   onReference?: (path: string) => void,
+  siteRoot?: string,
 ): LocalAssetDiscovery {
-  const root = realpathSync(dirname(resolve(file)));
+  const folder = realpathSync(dirname(resolve(file)));
+  const root = siteRoot ?? folder;
   const assets = new Map<string, CapturedAsset>();
-  const externalDeploymentRequiredRoutes = new Set<string>();
+  const absentRoutes = new Set<string>();
+  const usedRoutes = { drawn: new Set<string>(), icon: new Set<string>() };
+  // `folder` is canonical (macOS commonly exposes both /var and /private/var), and so is a site
+  // root, so an alias does not look like an escape, while asset components themselves remain
+  // lexical until the bounded reader validates them.
+  const documentBase = join(folder, basename(resolve(file)));
+  const document = parse(html);
+  const startRoute = baseRouteOf(document, routeOf(root, documentBase));
   const visitedCss = new Set<string>();
   const sized = new Set<string>();
   let totalBytes = 0;
@@ -733,10 +794,14 @@ function discoverLocalAssetClosure(
   const add = (reference: HtmlResourceReference, from: string): void => {
     const { raw, requiredStylesheet } = reference;
     const resolved = resolveLocalReference(root, raw, from);
+    // The browser's own reading: `../x.png` in the root folder is `/x.png` to it.
+    const route = virtualHttpRoute(routeOf(root, from), raw);
+    if (route !== null && reference.use) usedRoutes[reference.use].add(route);
     if (!resolved) {
       if (requiredStylesheet && localReference(raw.trim().split(/[?#]/u, 1)[0] ?? "")) {
-        throw new Error(`required local resource is absent or outside the document root: ${raw}`);
+        throw new Error(`required local resource is absent or outside the document root: ${raw}${siteRoot === undefined ? `. ${ROOT_HINT}` : ""}`);
       }
+      if (route !== null) absentRoutes.add(route);
       return;
     }
     let captured = [...assets.values()].find((asset) => asset.real === resolved.real);
@@ -744,16 +809,11 @@ function discoverLocalAssetClosure(
       let bytes: Buffer;
       try { bytes = captureRegularFile(root, resolved.route.slice(1), maxBytes); }
       catch (error) {
-        // An absolute path in a static script/style tag is an origin-relative deployment route,
-        // not proof that the standalone document tree owns a same-named leaf. This matters for
-        // reviewed source artifacts that intentionally omit the deployment's asset bundle. Keep
-        // its HTTP 403 in input identity, but do not invent a missing local filesystem input.
-        // Relative stylesheets and any dynamic stylesheet request retain the fail-closed path.
-        if (
-          reference.deploymentRequiredRole !== null && raw.trim().startsWith("/") &&
-          (error as NodeJS.ErrnoException).code === "ENOENT"
-        ) {
-          externalDeploymentRequiredRoutes.add(resolved.route);
+        // An absolute path means the root of a website, which may be another folder. The browser is
+        // refused the file, and a stylesheet or script refused there ends the run with exit 3; left
+        // to the browser, because it does not ask for every name, a `nomodule` script for example.
+        if (raw.trim().startsWith("/") && (error as NodeJS.ErrnoException).code === "ENOENT") {
+          absentRoutes.add(resolved.route);
           return;
         }
         // A local symlink is an explicit denial, not a fallback to its target. It is omitted
@@ -762,10 +822,17 @@ function discoverLocalAssetClosure(
           if (requiredStylesheet) throw new Error(`required local resource is unsafe: ${raw}`);
           return;
         }
-        // Missing non-stylesheet leaves must reach the browser as a typed 403: the font and image
-        // barriers decide whether their concrete rendered geometry still permits measurement.
-        // A required stylesheet has no equivalent geometry oracle and remains acquisition-fatal.
-        if (!requiredStylesheet && (error as NodeJS.ErrnoException).code === "ENOENT") return;
+        // Missing non-stylesheet leaves must reach the browser as a typed 403: the role of the
+        // request, and for an `<img>` its rendered box, decide what the run can still say.
+        // A required stylesheet has no such oracle and remains acquisition-fatal.
+        const { code } = error as NodeJS.ErrnoException;
+        if (!requiredStylesheet && code === "ENOENT") return;
+        // The system's own message names the first folder that is missing, by its place on this machine.
+        if (requiredStylesheet && (code === "ENOENT" || code === "ENOTDIR")) {
+          const based = startRoute !== routeOf(root, documentBase);
+          throw new Error(`required document resource is missing: ${based ? resolved.route : raw.trim().split(/[?#]/u, 1)[0]}${
+            siteRoot !== undefined ? ". Not found below the --root folder" : based ? `. ${ROOT_HINT}` : ""}`);
+        }
         throw error;
       }
       totalBytes += bytes.length;
@@ -783,13 +850,8 @@ function discoverLocalAssetClosure(
     const css = captured.text;
     if (css === null) return;
     if (onReference) for (const raw of cssNames(css)) report(raw, resolved.real);
-    for (const raw of cssReferences(css)) add({ raw, requiredStylesheet: false, deploymentRequiredRole: null }, resolved.real);
+    for (const raw of cssReferences(css)) add({ raw, requiredStylesheet: false, use: "drawn" }, resolved.real);
   };
-  // `root` is canonical (macOS commonly exposes both /var and /private/var). Resolve the
-  // document base beneath that same root so an alias does not look like an escape, while asset
-  // components themselves remain lexical until the bounded reader validates them.
-  const documentBase = join(root, basename(resolve(file)));
-  const document = parse(html);
   const references = htmlResourceReferences(html, document);
   if (onReference) {
     const { names, base } = htmlNames(document);
@@ -798,12 +860,55 @@ function discoverLocalAssetClosure(
       for (const raw of names) report(raw, from);
     }
   }
-  for (const reference of references) add(reference, documentBase);
-  return { assets, externalDeploymentRequiredRoutes };
+  // A base that ends with a slash is a folder; any name in it stands for the place the names start from.
+  if (startRoute !== null) for (const reference of references) add(reference, join(root, `${startRoute}${startRoute.endsWith("/") ? "_" : ""}`));
+  return { assets, absentRoutes, usedRoutes };
 }
 
 export function discoverLocalAssets(html: string, file: string, maxBytes = MAX_RESOURCE_BYTES): Map<string, CapturedAsset> {
   return discoverLocalAssetClosure(html, file, maxBytes).assets;
+}
+
+/**
+ * The files an input names, for one the run did not get to or refused: `--out` must not replace them
+ * either. Tolerant where the discovery above refuses, because nothing is measured from it: a page in
+ * another encoding and a missing stylesheet still name files. False when a file that may name more
+ * could not be read. `budget` is shared by all inputs of a run, as one input has it in the discovery.
+ */
+export function nameLocalFiles(file: string, onReference: (path: string) => void, budget: { bytes: number }, siteRoot?: string): boolean {
+  let complete = true;
+  const read = (path: string): string => {
+    const { size } = statSync(path);
+    if (size > budget.bytes) throw new Error("too large");
+    budget.bytes -= size;
+    const bytes = readFileSync(path);
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+    // UTF-16 or UTF-32 without a mark, or no text at all: no name in it could be found.
+    if (bytes.includes(0)) throw new Error("not a text of single bytes");
+    try { return decodeUtf8Strict(bytes, path); } catch { return new TextDecoder("windows-1252").decode(bytes); }
+  };
+  const visited = new Set<string>();
+  try {
+    const folder = realpathSync(dirname(resolve(file)));
+    const root = siteRoot ?? folder;
+    const report = (raw: string, from: string): void => {
+      for (const path of filesNamedBy(root, raw, from)) {
+        onReference(path);
+        if (extname(path).toLowerCase() !== ".css" || visited.has(path) || !isInside(root, path) || !isFile(path)) continue;
+        visited.add(path);
+        try { for (const name of cssNames(read(path))) report(name, path); } catch { complete = false; }
+      }
+    };
+    const documentBase = join(folder, basename(resolve(file)));
+    const html = read(documentBase);
+    const document = parse(html);
+    const { names, base } = htmlNames(document);
+    for (const from of [documentBase, ...(base === null ? [] : filesInBase(root, base, documentBase))]) {
+      for (const raw of [...htmlResourceReferences(html, document).map((reference) => reference.raw), ...names]) report(raw, from);
+    }
+  } catch { return false; }
+  return complete;
 }
 
 function measuredResources(
@@ -811,10 +916,12 @@ function measuredResources(
   localOrigin: string,
   serverResources: readonly ResourceRecord[],
   networkResources: readonly ResourceRecord[],
+  routes: ReadonlyMap<ResourceRecord, string>,
 ): ResourceRecord[] {
   const out = new Map<string, ResourceRecord>();
   for (const record of serverResources) {
-    out.set(`${record.requestedUri}\0${record.resolvedUri}\0${record.status}`, record);
+    // With its route: `/x/..%2fapp.js` is the file `/app.js`, and its role must not speak for the other request.
+    out.set(`${record.requestedUri}\0${record.resolvedUri}\0${record.status}\0${routes.get(record) ?? ""}`, record);
   }
   for (const record of networkResources) {
     out.set(`${record.requestedUri}\0${record.resolvedUri}\0${record.status}`, record);
@@ -887,8 +994,9 @@ export function resourceFailureDetail(
 ): string {
   let identity = "[unavailable resource identity]";
   if (logicalRoute) {
-    // The serving layer owns this route; it is not a host pathname or an inferred CDP identity.
-    identity = logicalRoute.split(/[?#]/u, 1)[0] ?? identity;
+    // The serving layer owns this route; it is not a host pathname or an inferred CDP identity. It is
+    // decoded and without the query, so a `#` or `?` in it belongs to the name.
+    identity = logicalRoute;
   } else {
     try {
       const url = new URL(resource.resolvedUri);
@@ -907,7 +1015,9 @@ interface NetworkTracker {
   localRequestRoles: Map<string, Set<string>>;
   redirects: { from: string; to: string; status: number }[];
   /** One page-owned public CDP session: requestId identifies a transport across redirect hops. */
-  inFlight: Map<string, { url: string; resourceType: string; responseStatus?: number; responseUrl?: string }>;
+  inFlight: Map<string, { url: string; resourceType: string; preload: boolean; responseStatus?: number; responseUrl?: string }>;
+  /** Addresses of frames that were taken out of the document while loading, and did not load since. */
+  abandonedFrames: Set<string>;
   close(): Promise<void>;
   pendingBodies: Set<Promise<void>>;
   afterRendered: boolean;
@@ -938,12 +1048,12 @@ export async function configureNetwork(
   localOrigin: string,
   options: RenderOptions,
   blocked: { count: number },
-  omittedDeploymentRoutes: ReadonlySet<string> = new Set(),
+  absentRoutes: ReadonlySet<string> = new Set(),
   explicitlyReferencedRoutes: ReadonlySet<string> = new Set(),
 ): Promise<NetworkTracker> {
   const allowed = normalisedAllowedOrigins(options);
   const tracker: NetworkTracker = {
-    resources: [], localRequestRoles: new Map(), redirects: [], inFlight: new Map(), close: async () => {}, pendingBodies: new Set(), afterRendered: false,
+    resources: [], localRequestRoles: new Map(), redirects: [], inFlight: new Map(), abandonedFrames: new Set(), close: async () => {}, pendingBodies: new Set(), afterRendered: false,
     activityAfterRendered: 0, loadedBytes: 0, limitExceeded: null, errors: [],
   };
   if (!page.createCDPSession) throw new Error("the browser driver exposes no CDP network lifecycle session");
@@ -959,7 +1069,7 @@ export async function configureNetwork(
     const activity = (): void => { if (tracker.afterRendered) tracker.activityAfterRendered += 1; };
     const lifecycleError = (detail: string): void => { tracker.errors.push(`network lifecycle ${detail}`); activity(); };
     session.on("Network.requestWillBeSent", (payload: unknown) => {
-      const event = payload as { requestId?: unknown; request?: { url?: unknown }; type?: unknown; redirectResponse?: unknown } | null;
+      const event = payload as { requestId?: unknown; request?: { url?: unknown; isLinkPreload?: unknown }; type?: unknown; redirectResponse?: unknown } | null;
       if (!event || typeof event.requestId !== "string" || typeof event.request?.url !== "string") {
         lifecycleError("request event is malformed"); return;
       }
@@ -969,7 +1079,8 @@ export async function configureNetwork(
         lifecycleError("duplicate request ID without a redirect hop");
       }
       tracker.inFlight.set(event.requestId, { url: event.request.url,
-        resourceType: typeof event.type === "string" ? event.type.toLowerCase() : "unknown" });
+        resourceType: typeof event.type === "string" ? event.type.toLowerCase() : "unknown",
+        preload: event.request.isLinkPreload === true });
       activity();
     });
     session.on("Network.responseReceived", payload => {
@@ -994,23 +1105,32 @@ export async function configureNetwork(
       // A cancelled, unread body of an observed loopback deny response is not an unknown
       // transport failure. Chromium emits this for the fixture's Fetch of a denied sibling.
       // Keep the request pending until this terminal event and retain the server's403 record.
-      // In standalone files the existing asset-closure policy also identifies omitted static,
-      // origin-relative deployment styles/scripts. Only those exact source-declared routes can
-      // share this path; relative/dynamic required resources and fonts retain their own vetoes.
-      // Remote requests, missing responses and failed successful responses remain fatal.
+      // The same holds for a stylesheet or script that the document names and the root does not
+      // hold: the check after the measurement ends that run with exit 3 and names the file, while
+      // an error here would say "transport failed". Only those exact routes share this path;
+      // relative and dynamic ones, remote requests, missing responses and failed successful
+      // responses remain errors.
       let knownDenyCancellation = false;
+      // Paged.js takes a frame out and puts it on the next page while its file is still on the way: the
+      // browser cancels the first request and sends another. `awaitNetworkQuiet()` holds out for that one.
+      let movedFrame = false;
+      if (pending?.resourceType === "document" && pending.url.startsWith(`${localOrigin}/`)) {
+        movedFrame = failed && event.canceled === true && event.errorText === "net::ERR_ABORTED";
+        if (movedFrame) tracker.abandonedFrames.add(pending.url);
+        else if (!failed) tracker.abandonedFrames.delete(pending.url);
+      }
       if (failed && pending?.responseStatus === 403 && pending.responseUrl === pending.url &&
           event.canceled === true && event.errorText === "net::ERR_ABORTED") {
         try {
           const uri = new URL(pending.url);
-          const ambient = ["fetch", "xhr"].includes(pending.resourceType);
-          const omittedDeployment = ["stylesheet", "script"].includes(pending.resourceType) &&
-            omittedDeploymentRoutes.has(localRoute(uri.pathname));
-          knownDenyCancellation = uri.origin === localOrigin && (ambient || omittedDeployment);
+          // Data preloaded for a script has no type of its own; Chromium on Linux cancels its unread body.
+          const data = ["fetch", "xhr", "eventsource"].includes(pending.resourceType) || (pending.preload && pending.resourceType === "other");
+          const absent = ["stylesheet", "script"].includes(pending.resourceType) && absentRoutes.has(localRoute(uri.pathname));
+          knownDenyCancellation = uri.origin === localOrigin && (data || absent);
         }
         catch { /* Malformed resource identity cannot establish the local-deny exception. */ }
       }
-      if (failed && !knownDenyCancellation) lifecycleError(`transport failed: ${typeof event.errorText === "string" ? event.errorText : "unknown failure"}`);
+      if (failed && !knownDenyCancellation && !movedFrame) lifecycleError(`transport failed: ${typeof event.errorText === "string" ? event.errorText : "unknown failure"}`);
       activity();
     };
     session.on("Network.loadingFinished", payload => terminal(payload, false));
@@ -1281,6 +1401,8 @@ interface AcquireContext {
   lateOwnershipCleanupDetail: string | null;
   runId: string;
   localResources: Set<string>;
+  /** Positions of the inputs whose named files are all in `localResources`. */
+  listed: Set<number>;
 }
 
 interface OpenedContentPage {
@@ -1291,6 +1413,8 @@ interface OpenedContentPage {
   pageErrors: string[];
   cascadeHints: Record<string, BreakCauseCascadeHint | null>;
   sourceLayoutRisks: string[];
+  /** The visible canvases before pagination, in the order they are kept in the page; read in the measured run only. */
+  canvases: CanvasState[];
   imageFailures: ImageDecodeFailure[];
   prePaginationFigureTree: RawRuntimeFigureTree | null;
   prePaginationScriptMutations: number;
@@ -1521,6 +1645,26 @@ export function validateRuntimeSidState(
   return issues;
 }
 
+/**
+ * The place where the pages end although the document goes on, or null when the ids are wrong in any
+ * other way. Paged.js 0.4.3 gives up at an element it cannot place ("Layout repeated at" on the
+ * console), drops everything behind it and reports success. That is no fault of the ids, so it must
+ * not read like a crash of this tool.
+ */
+export function paginationStop(expectedSids: readonly string[], status: RuntimeIntegrityStatus): { missing: number; first: string } | null {
+  if (status.sidMutations > 0 || (status.displacedSids ?? []).length > 0) return null;
+  const inFlow = new Set(status.sids);
+  const placed = new Set([...status.sids, ...(status.footnoteSids ?? []), ...(status.marginSids ?? []), ...(status.pageBoxSids ?? []).map(({ sid }) => sid)]);
+  const known = new Set(expectedSids);
+  if ([...placed].some((sid) => !known.has(sid))) return null;
+  const end = expectedSids.findIndex((sid) => !placed.has(sid));
+  if (end <= 0) return null;
+  // The flow has to be the one of the source up to there, and nothing more.
+  const before = expectedSids.slice(0, end).filter((sid) => inFlow.has(sid));
+  if ([...inFlow].some((sid, index) => sid !== before[index])) return null;
+  return { missing: expectedSids.filter((sid) => !placed.has(sid)).length, first: expectedSids[end]! };
+}
+
 /** Source IDs are ordered by parser offsets, never by their variable-width numeric suffix. */
 export function orderedSourceSids(sourceMap: Readonly<Record<string, SourceRef>>): string[] {
   return Object.entries(sourceMap).sort(([, a], [, b]) => a.offset - b.offset).map(([sid]) => sid);
@@ -1574,9 +1718,30 @@ function integritySourceWithCapability(expectedSids: readonly string[], capabili
     // not an attribute, decides: an author node carrying our marker attribute still counts.
     const ownNodes = [];
     const isOwn = (node) => { for (let i = 0; i < ownNodes.length; i += 1) if (ownNodes[i] === node) return true; return false; };
+    // A \`loading="lazy"\` image or frame far below the window would wait for scrolling that never comes,
+    // and Paged.js, which waits for the images of each page, with it. Chrome's own print loads them too.
+    // The change starts the load at once and is taken back before a style or a script can see it.
+    const LAZY = 'img[loading="lazy" i],iframe[loading="lazy" i]';
+    let lazySeen = false;
+    const loadNow = (elements) => {
+      for (let i = 0; i < elements.length; i += 1) {
+        const written = P.attr(elements[i], "loading");
+        P.setAttr(elements[i], "loading", "eager");
+        P.setAttr(elements[i], "loading", written);
+      }
+    };
     const process = (records) => {
       for (const record of records) {
         const type = P.mutationType(record);
+        // The clones on the pages are lazy again. An image decides in a microtask of its own, queued before
+        // this one runs, that it will wait; only after that can it be asked for.
+        if (lazySeen && paginationStarted && !late && type === "childList") {
+          const added = P.mutationAddedNodes(record);
+          for (let i = 0; i < added.length; i += 1) if (P.nodeType(added[i]) === 1) {
+            const lazy = P.closest(added[i], LAZY) === added[i] ? [added[i]] : P.all(added[i], LAZY);
+            if (lazy.length > 0) microtask(() => loadNow(lazy));
+          }
+        }
         if (late) mutationRecordsAfterRendered += 1;
         else if (!paginationStarted) {
           // During streamed HTML parsing, Blink emits childList insertions and characterData
@@ -1604,6 +1769,15 @@ function integritySourceWithCapability(expectedSids: readonly string[], capabili
       process(P.mutationTakeRecords(observer));
       paginationStarted = true;
       return true;
+    };
+    const loadLazy = () => {
+      process(P.mutationTakeRecords(observer));
+      const lazy = P.all(document, LAZY);
+      lazySeen = lazy.length > 0;
+      loadNow(lazy);
+      const records = P.mutationTakeRecords(observer);
+      // Exactly the two changes of each element are the apparatus's own.
+      if (records.length !== 2 * lazy.length) process(records);
     };
     const markOwn = (node) => { ownNodes[ownNodes.length] = node; return true; };
     const armLate = () => { if (late) return false; late = true; return true; };
@@ -1641,7 +1815,7 @@ function integritySourceWithCapability(expectedSids: readonly string[], capabili
       if (paginationPreviewCalls === 1) previewFigureTree = tree === undefined ? null : tree;
       return paginationPreviewCalls;
     };
-    P.installIntegrity(${JSON.stringify(capability)}, { markPaginationStart, armLate, recordPreview: recordPaginationPreview, markOwn,
+    P.installIntegrity(${JSON.stringify(capability)}, { markPaginationStart, armLate, recordPreview: recordPaginationPreview, markOwn, loadLazy,
       previewFigureTree: () => previewFigureTree, status });
   })()`;
 }
@@ -1775,8 +1949,10 @@ export function runtimeFigureTreeMatches(
 
 function explicitlyReferencedLocalRoutes(html: string, documentRoute: string, assets: ReadonlyMap<string, CapturedAsset>): Set<string> {
   const routes = new Set<string>(assets.keys());
-  for (const ref of htmlResourceReferences(html)) {
-    const route = virtualHttpRoute(documentRoute, ref.raw);
+  const document = parse(html);
+  const start = baseRouteOf(document, documentRoute);
+  if (start !== null) for (const ref of htmlResourceReferences(html, document)) {
+    const route = virtualHttpRoute(start, ref.raw);
     if (route) routes.add(route);
   }
   return routes;
@@ -1941,6 +2117,91 @@ export function judgePostPdfOofDrift(input: { beforeBoxes: string; afterBoxes: s
   return true;
 }
 
+/** One page as the freeze sample counts it: how many `boxes` entries, and where its content begins. */
+export interface PageOrigin { boxes: number; x: number; y: number; height: number }
+
+const PAGE_ORIGINS_SOURCE = `(() => {
+  const P = window.__blPrimitives;
+  return P.all(document, ".pagedjs_page").map((page) => {
+    let boxes = 0;
+    for (const el of P.all(page, "*")) if (P.style(el, null).display !== "none") boxes += 1;
+    const content = P.rect(P.all(page, ".pagedjs_page_content")[0] || page);
+    return { boxes, x: content.x, y: content.y, height: P.rect(page).height };
+  });
+})()`;
+
+/**
+ * Has the browser lay the whole document out again. An adopted style sheet leaves no trace in the
+ * DOM, so the mutation counters stay as they are.
+ */
+const LAYOUT_AGAIN_SOURCE = `(() => {
+  const P = window.__blPrimitives;
+  const hidden = new CSSStyleSheet();
+  hidden.replaceSync(":root { display: none !important }");
+  const authored = [...document.adoptedStyleSheets];
+  document.adoptedStyleSheets = [...authored, hidden];
+  P.rect(document.documentElement);
+  document.adoptedStyleSheets = authored;
+  P.rect(document.documentElement);
+})()`;
+
+/** The sample holds hundredths: a box at another place can round to the next one, and no further. */
+const SAMPLE_STEP_PX = 0.011;
+
+/** What a box that lost its page's offset takes along: its descendants, SVG shapes and images. */
+const POSITION_COMPONENTS: ReadonlySet<string> = new Set(["boxes", "svgGeometry", "replaced", "canvas"]);
+
+/**
+ * True when every box that differs kept its size and moved by exactly the offset of its page's
+ * content: the stale coordinates described at `judgePostPdfOofDrift()`, seen on the boxes alone, so
+ * it also covers a positioned `<footer>` with a source id and everything inside it. All boxes of a
+ * page moved by the same distance, and a page without an offset has nothing a box could lose. It says
+ * how the boxes moved, not why; the caller asks the browser for a new layout as well.
+ */
+export function movedByPageOffset(beforeBoxes: string, afterBoxes: string, pages: readonly PageOrigin[]): boolean {
+  const before = beforeBoxes === "" ? [] : beforeBoxes.split(";");
+  const after = afterBoxes === "" ? [] : afterBoxes.split(";");
+  if (before.length !== after.length || before.length !== pages.reduce((sum, page) => sum + page.boxes, 0)) return false;
+  const heights = pages.map((page) => page.height);
+  let index = 0;
+  let moved = 0;
+  for (const [pageIndex, page] of pages.entries()) {
+    const allowance = printRoundingSum(heights, pageIndex) + OOF_ROUNDING_ALLOWANCE_PX;
+    let shift: { x: number; y: number } | null = null;
+    for (const end = index + page.boxes; index < end; index += 1) {
+      if (before[index] === after[index]) continue;
+      if (Math.hypot(page.x, page.y) <= allowance) return false;
+      const was = parseBoxEntry(before[index]!);
+      const is = parseBoxEntry(after[index]!);
+      if (!was || !is || was.tag !== is.tag) return false;
+      if (Math.abs(was.width - is.width) > SAMPLE_STEP_PX || Math.abs(was.height - is.height) > SAMPLE_STEP_PX) return false;
+      const x = was.x - is.x;
+      const y = was.y - is.y;
+      if (Math.abs(x - page.x) > 1.5 || Math.abs(y - page.y) > allowance) return false;
+      shift ??= { x, y };
+      if (Math.abs(x - shift.x) > 0.5 || Math.abs(y - shift.y) > 0.5) return false;
+      moved += 1;
+    }
+  }
+  return moved > 0;
+}
+
+/**
+ * Whether nothing but stale coordinates tells the state after `page.pdf()` from the one before. Two
+ * proofs, each on its own evidence: the boxes moved by nothing but the offset of their page; and laid
+ * out again, from the same DOM and the same styles, everything stands where it was measured. A style,
+ * a script or a print layout that changed the document would still show. Content in an overflow column
+ * is laid out elsewhere in print, so that is never excused, nor is text or an image that changed.
+ */
+export async function onlyStaleCoordinates(page: PageLike, before: FreezeParts, after: FreezeParts, residue: FragmentainerReport): Promise<boolean> {
+  if (residue.count > 0 || !driftedComponents(before, after).every((component) => POSITION_COMPONENTS.has(component))) return false;
+  const unplaced = (part: string): string => part.replace(/-?[\d.]+(?:,-?[\d.]+){3}/gu, "");
+  if (unplaced(before.replaced) !== unplaced(after.replaced) || unplaced(before.canvas) !== unplaced(after.canvas)) return false;
+  if (!movedByPageOffset(before.boxes, after.boxes, await page.evaluate<PageOrigin[]>(PAGE_ORIGINS_SOURCE))) return false;
+  await page.evaluate<void>(LAYOUT_AGAIN_SOURCE);
+  return driftedComponents(before, await sampleParts(page)).length === 0;
+}
+
 export function integrityStatusSource(capability: string): string {
   return `window.__blPrimitives.integrityStatus(${JSON.stringify(capability)})`;
 }
@@ -2103,7 +2364,7 @@ export async function awaitNetworkQuiet(
       const pause = new Promise<void>((resolveWait) => setTimeout(resolveWait, 250));
       await (signal ? abortable(pause, signal, "network quiet stable window") : pause);
       if (tracker.inFlight.size === 0 && tracker.pendingBodies.size === 0 && tracker.errors.length === 0 && tracker.activityAfterRendered === lastActivity) {
-        return true;
+        return tracker.abandonedFrames.size === 0;
       }
       lastActivity = tracker.activityAfterRendered;
     } else {
@@ -2115,8 +2376,10 @@ export async function awaitNetworkQuiet(
   return false;
 }
 
-const RESOURCE_BARRIER_SOURCE = `(async () => {
+/** Waits for fonts and images, also for lazy ones, which are asked for now. */
+const resourceBarrierSource = (capability: string): string => `(async () => {
   const P = window.__blPrimitives;
+  P.integrityLoadLazy(${JSON.stringify(capability)});
   const fonts = P.fonts();
   await P.fontsReady(fonts);
   const failedFonts = P.fontFaces(fonts).filter((face) => P.fontStatus(face) === "error")
@@ -2154,6 +2417,121 @@ const CASCADE_HINT_SOURCE = `(() => {
   return out;
 })()`;
 
+interface CanvasState {
+  /** Place among the canvases of the document, from 1. */
+  position: number;
+  /** Place among the canvases of the same owner, from 0: with `sid` it names the clone on the page. */
+  nth: number;
+  /** `unreadable`: WebGL, a foreign image, a lost context, or too large. `blank`: nothing to see so far. */
+  state: "ink" | "unreadable" | "blank";
+  /** The nearest element with a source id, because a canvas has none. */
+  sid: string | null;
+  tag: string | null;
+}
+
+const CANVAS_STATE_SOURCE = `(bitmap) => {
+    if (bitmap.width === 0 || bitmap.height === 0) return "blank";
+    if (bitmap.data === null) return "unreadable";
+    for (let i = 0; i < bitmap.data.length; i += 1) if (bitmap.data[i] !== 0) return "ink";
+    return "blank";
+  }`;
+
+/**
+ * The canvases under `selector` where a drawing could be seen, in print media: not one without a box,
+ * nor a helper beside the page or at opacity 0. With a capability, before the pagination, they are
+ * copied to be read, because asking a canvas without a context for one decides which it can ever
+ * have; and they are kept for `canvasAgainSource()`, because Paged.js takes them out of the document.
+ */
+export function canvasStateSource(selector: string, capability: string | null = null): string {
+  return `(() => {
+  const P = window.__blPrimitives;
+  const state = ${CANVAS_STATE_SOURCE};
+  const root = P.rect(document.documentElement);
+  const out = [], kept = [], counts = new Map();
+  P.all(document, ${JSON.stringify(selector)}).forEach((el, index) => {
+    const owner = P.closest(el, "[data-bl-sid]"), sid = owner ? P.attr(owner, "data-bl-sid") : null;
+    const nth = counts.get(sid) || 0;
+    counts.set(sid, nth + 1);
+    const box = P.rect(el);
+    if (!(box.width > 0 && box.height > 0 && box.right > root.left && box.bottom > root.top) || P.painted(el) === false) return;
+    kept.push(el);
+    out.push({ position: index + 1, nth, state: state(P.canvas(el, ${MAX_CANVAS_PIXELS}, ${capability !== null})), sid, tag: owner ? owner.localName : null });
+  });
+  ${capability === null ? "" : `P.stashCanvases(${JSON.stringify(capability)}, kept);`}
+  return out;
+})()`;
+}
+
+/**
+ * What the kept canvases show now, in the same order. A chart that draws late draws on them, not on
+ * the clones that Paged.js put on the pages. `last`: nothing is measured or printed after this, so a
+ * blank one is asked for its context, which tells WebGL from a canvas nobody drew on.
+ */
+export function canvasAgainSource(capability: string, last: boolean): string {
+  return `(() => {
+  const P = window.__blPrimitives;
+  const state = ${CANVAS_STATE_SOURCE};
+  return P.stashedCanvases(${JSON.stringify(capability)}).map((el) => {
+    const copied = state(P.canvas(el, ${MAX_CANVAS_PIXELS}, true));
+    return copied === "blank" && ${last} ? state(P.canvas(el, ${MAX_CANVAS_PIXELS}, false)) : copied;
+  });
+})()`;
+}
+
+/**
+ * Paged.js puts a clone of each canvas on the page, and a clone is empty. The canvases of the page
+ * tree are read as well, each held against its own original, so that a drawing that does arrive
+ * there is no loss, and none hides the loss of another.
+ */
+export function canvasDeclines(
+  before: readonly CanvasState[],
+  after: readonly CanvasState[],
+  sourceMap: Readonly<Record<string, SourceRef>>,
+): NotMeasured[] {
+  const key = ({ sid, nth }: CanvasState): string => `${sid ?? ""}#${nth}`;
+  const printed = new Set(after.filter(({ state }) => state === "ink").map(key));
+  const lost = before.filter((canvas) => canvas.state !== "blank" && !printed.has(key(canvas)));
+  if (lost.length === 0) return [];
+  const named = lost.slice(0, 4).map(({ position, state, sid, tag }) => {
+    const line = sid === null ? undefined : sourceMap[sid]?.line;
+    const notes = [...(line === undefined ? [] : [`in the <${tag}> of line ${line}`]), ...(state === "ink" ? [] : ["cannot be read"])];
+    return `canvas ${position}${notes.length > 0 ? ` (${notes.join(", ")})` : ""}`;
+  });
+  return [{ scope: "document", ruleId: null, reason: "env/canvas-content-lost", target: null, count: lost.length,
+    detail: `${lost.length} canvas drawing${lost.length === 1 ? " is" : "s are"} not in the PDF: ${named.join(", ")}${lost.length > 4 ? ` and ${lost.length - 4} more` : ""}` }];
+}
+
+/** How the finished pages use the addresses that failed; asked for only when a local file did not load. */
+interface ResourceUse {
+  /** CSS values that hold a `url()`, and the addresses of images that no `<img>` draws. */
+  css: string[];
+  drawn: string[];
+  /** Addresses of `<img>`: inside `<noscript>`, and elsewhere. */
+  noscript: string[];
+  images: string[];
+  icons: string[];
+}
+
+const RESOURCE_USE_SOURCE = `(() => {
+  const P = window.__blPrimitives;
+  const css = new Set(), drawn = new Set(), noscript = new Set(), images = new Set(), icons = new Set();
+  const add = (set, value) => { if (value) try { set.add(new URL(value, document.baseURI).href); } catch (_) { /* no address */ } };
+  for (const el of P.all(document, "*")) {
+    const tag = el.localName;
+    if (tag === "link") { if (/(?:^|\\s)icon(?:\\s|$)/iu.test(P.attr(el, "rel") || "")) add(icons, P.attr(el, "href")); continue; }
+    if (P.closest(el, "noscript") !== null) { if (tag === "img") add(noscript, P.imageUri(el)); continue; }
+    if (tag === "img") add(images, P.imageUri(el));
+    else if (["image", "feImage", "use", "video", "input"].includes(tag)) for (const name of ["href", "xlink:href", "src", "poster"]) add(drawn, P.attr(el, name));
+    for (const pseudo of [null, "::before", "::after", "::marker", "::first-letter", "::first-line"]) {
+      const style = P.style(el, pseudo);
+      for (const name of ["backgroundImage", "maskImage", "webkitMaskBoxImageSource", "content", "listStyleImage", "borderImageSource", "shapeOutside"]) {
+        if (typeof style[name] === "string" && style[name].includes("url(")) css.add(style[name]);
+      }
+    }
+  }
+  return { css: [...css], drawn: [...drawn], noscript: [...noscript], images: [...images], icons: [...icons] };
+})()`;
+
 async function openContentPage(
   context: AcquireContext,
   origin: string,
@@ -2162,9 +2540,10 @@ async function openContentPage(
   installCollector: boolean,
   signal: AbortSignal,
   observeNetwork?: (network: NetworkTracker) => void,
-  omittedDeploymentRoutes: ReadonlySet<string> = new Set(),
+  absentRoutes: ReadonlySet<string> = new Set(),
   explicitlyReferencedRoutes: ReadonlySet<string> = new Set(),
   capturePrePaginationFigureTree = false,
+  sourceMap: Readonly<Record<string, SourceRef>> = {},
 ): Promise<OpenedContentPage> {
   if (!context.browser.createBrowserContext) {
     throw new Error("the browser driver exposes no isolated browser-context boundary");
@@ -2261,7 +2640,7 @@ async function openContentPage(
     await page.evaluateOnNewDocument(primitivesSource(apparatusCapability));
     await page.evaluateOnNewDocument(integritySourceWithCapability(expectedSids, apparatusCapability));
     network = await abortable(
-      trackOwnership(configureNetwork(ownedPage, origin, context.options, context.blocked, omittedDeploymentRoutes, explicitlyReferencedRoutes), async lateNetwork => {
+      trackOwnership(configureNetwork(ownedPage, origin, context.options, context.blocked, absentRoutes, explicitlyReferencedRoutes), async lateNetwork => {
         await withTimeout(lateNetwork.close(), BROWSER_CLOSE_TIMEOUT_MS, "late network session.detach");
       }), signal, "configureNetwork",
     );
@@ -2286,7 +2665,7 @@ async function openContentPage(
     // The readiness/error barrier and cascade-hint read therefore share the print phase.
     await page.emulateMediaType("print");
     const ready = await withTimeout(
-      page.evaluate<ResourceBarrierResult>(RESOURCE_BARRIER_SOURCE),
+      page.evaluate<ResourceBarrierResult>(resourceBarrierSource(apparatusCapability)),
       context.options.documentTimeoutMs ?? DOCUMENT_TIMEOUT_MS,
       "font/image readiness barrier",
     );
@@ -2319,6 +2698,7 @@ async function openContentPage(
       declaredWidth: image.declaredWidth!,
       declaredHeight: image.declaredHeight!,
     }));
+    const canvases = installCollector ? await page.evaluate<CanvasState[]>(canvasStateSource("canvas", apparatusCapability)) : [];
     // §11.6a ordering: read the non-normative cascade hint in print media BEFORE Paged.js consumes
     // the declarations, then reset the medium and only then start pagination.
     const cascadeHints = await page.evaluate<Record<string, BreakCauseCascadeHint | null>>(CASCADE_HINT_SOURCE);
@@ -2346,6 +2726,15 @@ async function openContentPage(
     await verifyAnimationIntervention(page, "post-pagination");
     const postPagination = await page.evaluate<RuntimeIntegrityStatus>(integrityStatusSource(apparatusCapability));
     const postPaginationSidIssues = validateRuntimeSidState(expectedSids, postPagination);
+    const stop = postPaginationSidIssues.length > 0 ? paginationStop(expectedSids, postPagination) : null;
+    if (stop) {
+      const line = sourceMap[stop.first]?.line;
+      throw new OperationalBoundaryFailure([{
+        kind: "pagination-aborted",
+        detail: `Paged.js stopped before the end of the document: ${stop.missing} of ${expectedSids.length} blocks are on no page${line === undefined ? "" : `, the first in line ${line}`}`,
+        measured: { stage: "post-pagination", missingBlocks: stop.missing, blocks: expectedSids.length, ...(line === undefined ? {} : { line }) },
+      }]);
+    }
     if (postPaginationSidIssues.length > 0) {
       throw new Error(`post-pagination source-id integrity failed: ${postPaginationSidIssues.join("; ")}`);
     }
@@ -2389,7 +2778,7 @@ async function openContentPage(
     if (pageErrors.length > 0) throw new Error(`content page error during pagination: ${pageErrors.join(" | ")}`);
     return {
       page, browserContext, apparatusCapability, collectorNonce, pageErrors, cascadeHints, sourceLayoutRisks,
-      imageFailures, prePaginationFigureTree, prePaginationScriptMutations,
+      canvases, imageFailures, prePaginationFigureTree, prePaginationScriptMutations,
       postPaginationMutations: postPagination.mutationRecordsAfterRendered, network, close,
     };
   } catch (error) {
@@ -2406,13 +2795,61 @@ async function openContentPage(
   }
 }
 
+function isFile(path: string): boolean {
+  try { return statSync(path).isFile(); } catch { return false; }
+}
+
+/** The file the system means by `path`, or `path` itself when its folder cannot be resolved. */
+function inputFileOr(path: string): string {
+  try { return inputFile(path); } catch { return path; }
+}
+
+/** The route of an address as the server records it, or null for one elsewhere. */
+function localRouteOf(uri: string, origin: string): string | null {
+  try {
+    const url = new URL(uri);
+    return url.origin === origin ? localRoute(url.pathname) : null;
+  } catch { return null; }
+}
+
+/** Roles that are judged elsewhere (a stylesheet, script or medium is required, a font has its barrier) or put nothing on paper. */
+const ROLES_WITHOUT_DATA: ReadonlySet<string> = new Set(["image", "stylesheet", "script", "media", "font", "texttrack", "manifest", "ping", "cspviolationreport"]);
+
 /**
- * The file an input path names. Resolved once, by the operating system: `path.resolve()` turns
- * `link/../x.html` into `./x.html`, while the system follows `link` first. The file name itself is
- * not resolved, so an input that is a symlink is still refused; a folder above it may be one.
+ * Images that did not load and local data that was refused: the page was measured, and part of what
+ * the author meant to print is not in it. A decline each, never a finding, because the run cannot
+ * say what the page would have shown.
  */
-function inputFile(path: string): string {
-  return join(realpathSync.native(dirname(path)), basename(path));
+function localDeclines(input: {
+  failed: readonly ResourceRecord[];
+  routeOf(resource: ResourceRecord): string | undefined;
+  rolesOf(route: string): ReadonlySet<string>;
+  detail(resource: ResourceRecord): string;
+  /** Routes of images whose absence is stated elsewhere or cannot be seen. */
+  excusedImages: ReadonlySet<string | null>;
+  icons: ReadonlySet<string | null>;
+}): NotMeasured[] {
+  const images = new Map<string, ResourceRecord>();
+  const data = new Map<string, ResourceRecord>();
+  for (const resource of input.failed) {
+    const route = input.routeOf(resource);
+    if (route === undefined) continue;
+    const roles = input.rolesOf(route);
+    if (roles.has("image") && !input.excusedImages.has(route)) images.set(route, resource);
+    // A stylesheet has ended the run already, and Paged.js asks for it a second time with fetch().
+    if (roles.has("stylesheet")) continue;
+    // Every other role counts, also one this version does not know: fetch, xhr, eventsource; "document",
+    // the source of an `<iframe>` (the document's own route is never recorded); and "other", under which
+    // data preloaded for a script goes, but also the icon of the browser tab, which nobody prints.
+    if ([...roles].some((role) => !ROLES_WITHOUT_DATA.has(role) && !(role === "other" && input.icons.has(route)))) data.set(route, resource);
+  }
+  const row = (reason: "env/image-not-loaded" | "env/local-data-blocked", found: Map<string, ResourceRecord>): NotMeasured[] => {
+    if (found.size === 0) return [];
+    const more = found.size > 4 ? ` and ${found.size - 4} more` : "";
+    return [{ scope: "document", ruleId: null, reason, target: null, count: found.size,
+      detail: `${[...found.values()].slice(0, 4).map(input.detail).join(", ")}${more}` }];
+  };
+  return [...row("env/image-not-loaded", images), ...row("env/local-data-blocked", data)];
 }
 
 async function acquireOne(path: string, ordinal: number, context: AcquireContext, signal: AbortSignal, captured?: CapturedRenderInput): Promise<DocumentInput> {
@@ -2434,7 +2871,9 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     }] };
   }
   let assets: Map<string, CapturedAsset>;
-  let externalDeploymentRequiredRoutes = new Set<string>();
+  let absentRoutes = new Set<string>();
+  let usedRoutes: LocalAssetDiscovery["usedRoutes"] = { drawn: new Set(), icon: new Set() };
+  const siteRoot = captured ? undefined : context.options.documentRoot;
   try {
     if (captured) {
       assets = new Map([...captured.assets.entries()].map(([route, asset]) => [route, {
@@ -2443,9 +2882,10 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         text: extname(asset.logicalPath).toLowerCase() === ".css" ? decodeUtf8Strict(asset.bytes, asset.logicalPath) : null,
       }]));
     } else {
-      const discovery = discoverLocalAssetClosure(original, file, MAX_RESOURCE_BYTES, (named) => context.localResources.add(named));
-      assets = discovery.assets;
-      externalDeploymentRequiredRoutes = discovery.externalDeploymentRequiredRoutes;
+      const discovery = discoverLocalAssetClosure(original, file, MAX_RESOURCE_BYTES, (named) => context.localResources.add(named), siteRoot);
+      // UTF-16 without a mark is valid UTF-8 full of NUL, and no name was found in it.
+      if (!originalBytes.includes(0)) context.listed.add(ordinal);
+      ({ assets, absentRoutes, usedRoutes } = discovery);
     }
   } catch (error) {
     if (error instanceof ResourceLimitError) {
@@ -2498,16 +2938,17 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     }
   }
   const additionalCss = sources.slice(1).map((source) => ({ origin: source.origin, text: source.text }));
-  const sourceModel = buildSourceModel(injected.html, file, additionalCss);
+  const sourceModel = buildSourceModel(injected.html, file, additionalCss, siteRoot);
+  const documentRoot = captured ? "/" : siteRoot ?? dirname(file);
   const served = await serveDocument({
     // The paginator is installed over the browser-driver boundary after navigation. Keep these
     // bytes identical to the authored/injected documents so their CSP remains authoritative.
     injectedHtml: injected.html,
     controlHtml: original,
     assets,
-    documentRoot: captured ? "/" : dirname(file),
-    ...(captured ? { resourceScheme: "artifact" as const } : {}),
-    ...(captured ? { documentRoute: `/${path}` } : {}),
+    documentRoot,
+    ...(captured ? { resourceScheme: "artifact" as const, documentRoute: `/${path}` } : {}),
+    ...(siteRoot === undefined ? {} : { documentRoute: routeOf(siteRoot, file) }),
     blocked: context.blocked,
   });
 
@@ -2515,8 +2956,10 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
   const observedNetworks: NetworkTracker[] = [];
   const observeNetwork = (network: NetworkTracker): void => { observedNetworks.push(network); };
   let acquisition: DocumentInput["acquisition"];
+  /** Local files the document did not get and drawings that were not printed; stated on every way out from here on. */
+  let declines: NotMeasured[] = [];
   const currentAcquisition = (): NonNullable<DocumentInput["acquisition"]> => {
-    const resources = measuredResources([], served.origin, served.resources, observedNetworks.flatMap(network => network.resources));
+    const resources = measuredResources([], served.origin, served.resources, observedNetworks.flatMap(network => network.resources), served.resourceRoutes);
     return { resources, inputIdentity: inputIdentity({
       html: original, browserVersion: context.browserVersion, platform: process.platform,
       fontFamilies: [], resources, redirects: observedNetworks.flatMap(network => network.redirects),
@@ -2531,7 +2974,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     let controlSignature: ControlSignature | null = null;
     if (context.options.sourceMapInjection) {
       served.select("control");
-      const controlOpened = await openContentPage(context, served.origin, served.documentRoute, [], false, signal, observeNetwork, externalDeploymentRequiredRoutes, explicitRoutes, false);
+      const controlOpened = await openContentPage(context, served.origin, served.documentRoute, [], false, signal, observeNetwork, absentRoutes, explicitRoutes, false);
       try {
         await controlOpened.page.evaluate<void>(freezeSource(controlOpened.apparatusCapability));
         const controlStable = await awaitStableLayout({
@@ -2564,9 +3007,10 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       true,
       signal,
       observeNetwork,
-      externalDeploymentRequiredRoutes,
+      absentRoutes,
       explicitRoutes,
       needRuntimeFigureCheck,
+      injected.map,
     );
     openedMain = opened;
     const page = opened.page;
@@ -2692,6 +3136,15 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         },
       });
     }
+    const printedCanvases = opened.canvases.length === 0 ? [] : await page.evaluate<CanvasState[]>(canvasStateSource(".pagedjs_page canvas"));
+    /** The originals that were blank so far are read again: a script may draw at any time. */
+    const readCanvasesAgain = async (last: boolean): Promise<void> => {
+      if (!opened.canvases.some(({ state }) => state === "blank")) return;
+      const now = await page.evaluate<CanvasState["state"][]>(canvasAgainSource(opened.apparatusCapability, last));
+      for (const [index, canvas] of opened.canvases.entries()) if (canvas.state === "blank") canvas.state = now[index]!;
+    };
+    await readCanvasesAgain(false);
+    const use = served.resources.some((resource) => resource.outcome !== "loaded") ? await page.evaluate<ResourceUse>(RESOURCE_USE_SOURCE) : null;
     const raw = await page.evaluate<RawSnapshot>(SNAPSHOT_SOURCE);
     const geometry = await crossCheckPage(page);
     // The residue probe runs only on the failing branch. It is a full DOM walk per page, and on a
@@ -2734,6 +3187,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       served.origin,
       served.resources,
       opened.network.resources,
+      served.resourceRoutes,
     );
     const identity = inputIdentity({
       html: original,
@@ -2747,13 +3201,44 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     const fontIdentity = captured?.producer && captured.sourceFiles
       ? await measureCapturedFontIdentity(page, original, resources, captured.sourceFiles)
       : undefined;
-    // Failed resource-bearing requests veto measurement. A loopback 403 for an authored XHR or
-    // `preload as=fetch` is still observed and recorded in input identity, but it is not a layout
-    // resource and cannot make a completed rendered page unmeasurable. The fixture exercises this
-    // distinction with denied XHR/preload probes. Remote failures remain fatal because they cannot
+    // Failed resource-bearing requests veto measurement: without a stylesheet or script the run
+    // would judge another document than the author's, whatever folder an absolute path means.
+    // Local images and data only leave a gap in a page that was measured, so they are declines that
+    // end the run with exit 4 (`localDeclines()`). Remote failures remain fatal, because they cannot
     // be tied to a local browser request role under the captured-resource closure.
-    // Fonts and images have dedicated browser barriers below: a failed font is fatal and a failed
-    // image is accepted only after its actual rendered box matches explicit authored dimensions.
+    // Fonts and `<img>` have dedicated browser barriers: a failed font is fatal, and a failed `<img>`
+    // is accepted only after its rendered box matches explicit authored dimensions.
+    // The roles of this run: a request that only the control run made (a random name) is not part of
+    // the measured page, though the server records it too.
+    const rolesOf = (route: string): ReadonlySet<string> => opened.network.localRequestRoles.get(route) ?? new Set();
+    const failureDetail = (resource: ResourceRecord): string => {
+      const route = served.resourceRoutes.get(resource);
+      const detail = resourceFailureDetail(resource, route);
+      // Refused although it is there: a symlink, or a name that neither the HTML nor a stylesheet holds.
+      // Not looked up outside the root, where `/..%2f` leads: a report must not tell what is there.
+      const place = join(documentRoot, route ?? "");
+      return route && !captured && isInside(documentRoot, place) && isFile(place) ? detail.replace(/\)$/u, ", the file exists but is not served)") : detail;
+    };
+    const routesOf = (addresses: readonly string[]): (string | null)[] => addresses.map((address) => localRouteOf(address, served.origin));
+    // The same file can also be a background, which keeps no space free for it. A script can have
+    // set that, so the finished pages are asked as well as the source.
+    const drawn = new Set([...usedRoutes.drawn, ...(use === null ? [] : [...routesOf(use.css.flatMap(cssReferences)), ...routesOf(use.drawn)])]);
+    const elsewhere = new Set(use === null ? [] : routesOf(use.images));
+    const missingData = localDeclines({
+      failed: resources.filter((resource) => resource.outcome !== "loaded"),
+      routeOf: (resource) => served.resourceRoutes.get(resource),
+      rolesOf,
+      detail: failureDetail,
+      excusedImages: new Set([
+        // `<img>` elements of a fixed size, already stated as `image-content-unavailable`.
+        ...routesOf(opened.imageFailures.map((image) => image.uri)),
+        // Paged.js turns the text of a `<noscript>` into elements. They are not displayed, and only their images are asked for.
+        ...(use === null ? [] : routesOf(use.noscript).filter((route) => !elsewhere.has(route))),
+      ].filter((route) => !drawn.has(route))),
+      icons: new Set([...usedRoutes.icon, ...(use === null ? [] : routesOf(use.icons))]),
+    });
+    const stateDeclines = (): void => { declines = [...missingData, ...canvasDeclines(opened.canvases, printedCanvases, injected.map)]; };
+    stateDeclines();
     const requiredLocalRoles = new Set(["stylesheet", "script", "media"]);
     const failedRequiredResources = resources.filter((resource) => {
       // Inline data/blob/about resources never cross the local-file or network allowlist. The
@@ -2762,14 +3247,11 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       if (resource.status === null && ["data", "blob", "about"].includes(resource.scheme) &&
           !opened.network.resources.includes(resource)) return false;
       if (resource.outcome === "loaded" && (resource.status === null || resource.status < 400)) return false;
-      try {
-        const pathname = served.resourceRoutes.get(resource);
-        if (!pathname) return true;
-        if (externalDeploymentRequiredRoutes.has(pathname)) return false;
-        const roles = opened.network.localRequestRoles.get(pathname);
-        return !!roles && [...roles].some((role) => requiredLocalRoles.has(role));
-      }
-      catch { return true; }
+      const pathname = served.resourceRoutes.get(resource);
+      if (!pathname) return true;
+      // A request whose role nobody observed (a WebSocket, a worker's own request) may be any of these.
+      return !observedNetworks.some((network) => network.localRequestRoles.has(pathname)) ||
+        [...rolesOf(pathname)].some((role) => requiredLocalRoles.has(role));
     });
     if (failedRequiredResources.length > 0) {
       await closePage();
@@ -2777,9 +3259,12 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         path,
         snapshot: null,
         acquisition: { inputIdentity: identity, resources },
+        notMeasured: declines,
         infrastructure: [{
           kind: "source-acquisition-failed",
-          detail: `required document resource request failed: ${failedRequiredResources.slice(0, 4).map(resource => resourceFailureDetail(resource, served.resourceRoutes.get(resource))).join(", ")}`,
+          detail: `required document resource request failed: ${failedRequiredResources.slice(0, 4).map(failureDetail).join(", ")}${
+            !failedRequiredResources.some((resource) => absentRoutes.has(served.resourceRoutes.get(resource) ?? "")) ? ""
+              : siteRoot === undefined ? `. ${ROOT_HINT}` : ". Not found below the --root folder"}`,
           measured: { stage: "resource-request", failures: failedRequiredResources.length },
         }],
       };
@@ -2882,7 +3367,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       // A fatal post-assembly gate means the measured state cannot be used as a basis for rule
       // findings.  Returning it would let callers write a report that mixes an Exit-3 integrity
       // failure with ordinary findings from a state we have explicitly withdrawn.
-      return { path, snapshot: null, infrastructure, acquisition };
+      return { path, snapshot: null, infrastructure, acquisition, notMeasured: declines };
     }
     mkdirSync(context.options.outDir, { recursive: true });
     const documentKey = documentArtifactKey(file, ordinal, context.runId);
@@ -2905,6 +3390,9 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       const residueBefore = await fragmentainerResidue(page);
       const oofBefore = await readOofFacts(page, opened.apparatusCapability, "before");
       const pdf = await page.pdf({ printBackground: true, preferCSSPageSize: true });
+      // As late as can be: also what a `beforeprint` handler drew counts as not printed.
+      await readCanvasesAgain(true);
+      stateDeclines();
       const afterParts = await sampleParts(page);
       const oofAfter = await readOofFacts(page, opened.apparatusCapability, "after");
       const afterIntegrity = await page.evaluate<RuntimeIntegrityStatus>(integrityStatusSource(opened.apparatusCapability));
@@ -2922,6 +3410,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
           changed = false;
         }
       }
+      if (changed && !nonBoxChanged) changed = !await onlyStaleCoordinates(page, beforeParts, afterParts, residueBefore);
       await verifyAnimationIntervention(page, `${stage}-pdf-after`);
       if (changed) {
         // `render-unstable`, not `checker-crashed`: nothing crashed. The PDF does not reproduce
@@ -2970,6 +3459,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       options: {
         outDir: context.options.outDir,
         documentKey,
+        expectedPages: snapshot.pages.length,
         binding: context.options.evidenceBinding && context.options.sourceMapInjection,
         blankPages,
         blankPageContentBoxes,
@@ -2983,7 +3473,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     // snapshot or evidence that could still be rendered as ordinary rule findings.
     if (fatalInfrastructure(infrastructure)) await closePage();
     const finalized = finalizeEvidenceAcquisition(path, snapshot, infrastructure, evidence,
-      context.options.evidenceBinding && context.options.sourceMapInjection);
+      context.options.evidenceBinding && context.options.sourceMapInjection, declines);
     return finalized.snapshot
       ? { ...finalized, htmlLang: sourceModel.htmlLang ?? null, ...(fontIdentity ? { fontIdentity } : {}) }
       : { ...finalized, acquisition };
@@ -2993,10 +3483,13 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     catch (closeError) { cleanup = `; owned page cleanup failed: ${closeError instanceof Error ? closeError.message : String(closeError)}`; }
     const failedAcquisition = acquisition ?? currentAcquisition();
     const failedRequests = failedAcquisition.resources.filter(resource => resource.outcome !== "loaded");
+    // Without source ids a block is matched by its text, and one that Paged.js cut short matches nothing.
+    const unmatched = !context.options.sourceMapInjection && error instanceof Error && error.message.startsWith("sid-less ");
     const failureEvents: InfraEvent[] = error instanceof OperationalBoundaryFailure ? error.events : [{
       kind: error instanceof FontLoadFailure ? "font-load-failed" : "checker-crashed",
       detail: captured
         ? `captured document acquisition failed at the browser/driver boundary; private error details withheld${cleanup ? "; owned page cleanup failed" : ""}`
+        : unmatched ? `a block on the pages could not be matched to the source by its text; run without --no-source-map, which finds the place${cleanup}`
         : `live acquisition failed at the browser/driver boundary: ${error instanceof Error ? error.message : String(error)}${cleanup}`,
       measured: { stage: "measure" },
     }];
@@ -3011,6 +3504,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       snapshot: null,
       acquisition: failedAcquisition,
       infrastructure: failureEvents,
+      notMeasured: declines,
     };
   } finally {
     const cleanupResults = await Promise.allSettled([closePage(), served.close()]);
@@ -3125,6 +3619,7 @@ export async function renderDocuments(
     lateOwnershipCleanupDetail: null,
     runId: randomBytes(6).toString("hex"),
     localResources: new Set(),
+    listed: new Set(),
   };
   const documents: DocumentInput[] = [];
   const documentTimeoutMs = dependencies.documentTimeoutMs ?? options.documentTimeoutMs ?? DOCUMENT_TIMEOUT_MS;
@@ -3132,13 +3627,17 @@ export async function renderDocuments(
   let rasterizerCloseError: string | null = null;
   let profileCleanupError: string | null = null;
   let timedOutAcquisition: Promise<DocumentInput> | null = null;
+  let stop: { path: string; cause: "document-timeout" | "document-cleanup" } | null = null;
   try {
     for (const [ordinal, path] of paths.entries()) {
       const controller = new AbortController();
       const acquisition = acquireOne(path, ordinal, context, controller.signal, capturedByPath?.get(path));
       try {
         documents.push(await withTimeout(acquisition, documentTimeoutMs, `document ${path}`));
-        if (context.ownershipFailed) break;
+        if (context.ownershipFailed) {
+          stop = { path, cause: "document-cleanup" };
+          break;
+        }
       } catch (error) {
         const timedOut = error instanceof BoundaryTimeoutError;
         documents.push({
@@ -3161,6 +3660,7 @@ export async function renderDocuments(
           controller.abort();
           timedOutAcquisition = acquisition;
         }
+        stop = { path, cause: timedOut ? "document-timeout" : "document-cleanup" };
         break;
       }
     }
@@ -3226,6 +3726,24 @@ export async function renderDocuments(
     }
   }
   withdrawFatalCleanupDocuments(documents);
+  // Last, so that these carry only their own cause and none of the clean-up above. The browser is
+  // not started again; the remaining inputs are stated instead of vanishing from the count.
+  if (stop) {
+    const stoppedAt = documents.length - 1;
+    for (const path of paths.slice(documents.length)) documents.push({
+      path,
+      snapshot: null,
+      infrastructure: [{
+        kind: "document-not-attempted",
+        detail: `not checked: the run stopped at ${stop.path}, ${stop.cause === "document-timeout"
+          ? "which exceeded its time limit" : "whose browser page could not be opened or closed"}`,
+        measured: { stage: "not-attempted", stoppedAt, cause: stop.cause },
+      }],
+    });
+  }
+  const budget = { bytes: MAX_RESOURCE_BYTES };
+  const unlistedInputs = capturedByPath || options.nameLinkedFiles === false ? [] : paths.filter((path, ordinal) =>
+    !context.listed.has(ordinal) && !nameLocalFiles(inputFileOr(path), (named) => context.localResources.add(named), budget, options.documentRoot));
   return {
     documents,
     fatal: null,
@@ -3247,6 +3765,7 @@ export async function renderDocuments(
       networkBlocked: blocked.count,
     },
     localResources: [...context.localResources].sort(),
+    unlistedInputs,
   };
 }
 
