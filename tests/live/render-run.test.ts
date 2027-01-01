@@ -353,7 +353,7 @@ describe("the M2d live production chain", () => {
     assert.ok(snapshot.pages[0]!.fill.net > 0.45, `full net=${snapshot.pages[0]!.fill.net}`);
     const blank = result!.documents[0]!.snapshot!.pages.find((page) => page.blank);
     assert.ok(blank);
-    assert.deepEqual(blank.fill, { vertical: 0, topGap: 0, net: 0, area: 0 });
+    assert.deepEqual(blank.fill, { vertical: 0, topGap: 0, net: 0, occupied: 0, area: 0 });
   });
 
   it("turns a failed @font-face into fatal font-load-failed", (t) => {
@@ -435,7 +435,7 @@ describe("the M2d live production chain", () => {
     assert.deepEqual(hidden.lines, []);
     const hiddenPage = snapshot.pages[hidden.page - 1]!;
     assert.equal(hiddenPage.blank, false, "an authored empty-visual block became a generated blank page");
-    assert.deepEqual(hiddenPage.fill, { vertical: 0, topGap: 0, net: 0, area: 0 });
+    assert.deepEqual(hiddenPage.fill, { vertical: 0, topGap: 0, net: 0, occupied: 0, area: 0 });
   });
 
   it("judges a continuation page only where what it carries ends, and keeps the collector's document order", async (t) => {
