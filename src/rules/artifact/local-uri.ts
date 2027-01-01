@@ -30,7 +30,7 @@ export const localUri = defineRule(
     declines: [],
     remediation: {
       advice:
-        "A resource points to a 'file:' URI, a path on a Windows drive ('C:') or on a Windows network share, inside the project or not. A path starting with '/' is not reported: it can be a normal link on a web server. Replace it with a relative URL, an absolute URL on the host the document is published from, or embed the asset directly (e.g. a data URI for a small image).",
+        "A resource points to a 'file:' URI, a path on a Windows drive ('C:') or on a Windows network share, inside the project or not. A path starting with '/' is not reported: it can be a normal link on a web server. For a link, use an absolute URL on the host the document is published from: a relative link in a PDF leads to where it was printed. For a file the page loads, use a relative URL or embed the asset directly (e.g. a data URI for a small image).",
       // One pair per suggestion: tests/fixtures/advice, judged by tests/live/advice-pairs.test.ts.
       tested: true,
     },

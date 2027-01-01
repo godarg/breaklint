@@ -23,7 +23,7 @@ A `file:` URI or an absolute build-machine path remains in the artefact.
 
 Reads `uriRefs`, which holds every URI-bearing attribute and every CSS `url()` from DOM and CSSOM **whether or not the browser fetched it**. Reading the loaded-resource list instead would miss a `srcset` candidate the browser never chose and a rule that never applied — precisely the references that survive to bite someone later.
 
-`data:` URIs and relative paths are not local URIs.
+`data:` URIs and relative paths are not local URIs. A relative link is therefore not reported, though in a PDF it leads to where the document was printed.
 
 ## Calibration
 
@@ -39,7 +39,7 @@ also why this rule ships with the severity it has.
 ## Remediation
 
 <!-- begin generated remediation: artifact/local-uri -->
-A resource points to a 'file:' URI, a path on a Windows drive ('C:') or on a Windows network share, inside the project or not. A path starting with '/' is not reported: it can be a normal link on a web server. Replace it with a relative URL, an absolute URL on the host the document is published from, or embed the asset directly (e.g. a data URI for a small image).
+A resource points to a 'file:' URI, a path on a Windows drive ('C:') or on a Windows network share, inside the project or not. A path starting with '/' is not reported: it can be a normal link on a web server. For a link, use an absolute URL on the host the document is published from: a relative link in a PDF leads to where it was printed. For a file the page loads, use a relative URL or embed the asset directly (e.g. a data URI for a small image).
 <!-- end generated remediation: artifact/local-uri -->
 
 ## Examples
@@ -56,7 +56,7 @@ A resource points to a 'file:' URI, a path on a Windows drive ('C:') or on a Win
 
 ```html
 <p>
-  <a href="notes.txt">Relative document notes</a>
+  <a href="https://example.org/notes.txt">Published document notes</a>
 </p>
 ```
 

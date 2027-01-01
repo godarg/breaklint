@@ -74,8 +74,8 @@ export function loadPairs(root: string): StoredPair[] {
     readdirSync(join(root, rule)).sort().map((name) => loadPair(join(root, rule, name), `${rule}/${name}`)));
 }
 
-/** What pdf.js reads from a PDF: the text, and the widest space it reports as an item of its own, in CSS px. */
-export interface Print { text: string; widestSpacePx: number }
+/** What pdf.js reads from a PDF: the text, the widest space it reports as an item of its own, in CSS px, and the addresses links lead to. */
+export interface Print { text: string; widestSpacePx: number; links: string[] }
 /** One judged document: the report over every rule, the snapshot and what printed. */
 export interface Judged { report: DocumentReport; snapshot: Snapshot | null; print: Print }
 
@@ -163,6 +163,11 @@ export function pairProblems(stored: StoredPair, before: Judged, after: Judged):
     else known.splice(at, 1);
   }
 
+  // A relative link leaves the HTML clean and prints the address of the place it was printed from.
+  for (const link of after.print.links.filter((url) => /^(?:file:|https?:\/\/(?:127\.0\.0\.1|localhost)[:/])/u.test(url))) {
+    problems.push(`after: a link in the print leads to the machine it was printed on: ${link}`);
+  }
+
   const wanted = squeeze(sourceText(stored.after) + (pair.generated ?? ""));
   const printed = squeeze(after.print.text);
   const missing = difference(wanted, printed);
@@ -177,20 +182,27 @@ export async function readPrint(pdf: Uint8Array): Promise<Print> {
   const root = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
   const { getDocument } = await import(pathToFileURL(join(root, "legacy/build/pdf.mjs")).href) as {
     getDocument(options: object): { destroy(): Promise<void>; promise: Promise<{ numPages: number;
-      getPage(n: number): Promise<{ getTextContent(): Promise<{ items: { str?: string; width?: number }[] }> }> }> };
+      getPage(n: number): Promise<{ getTextContent(): Promise<{ items: { str?: string; width?: number }[] }>;
+        getAnnotations(): Promise<{ url?: string; unsafeUrl?: string }[]> }> }> };
   };
   const task = getDocument({ data: new Uint8Array(pdf), isEvalSupported: false, useSystemFonts: false, verbosity: 0 });
   try {
     const document = await task.promise;
     let text = "";
     let widestSpacePx = 0;
+    const links: string[] = [];
     for (let page = 1; page <= document.numPages; page += 1) {
-      for (const { str = "", width = 0 } of (await (await document.getPage(page)).getTextContent()).items) {
+      const printed = await document.getPage(page);
+      for (const { url, unsafeUrl } of await printed.getAnnotations()) {
+        const link = url ?? unsafeUrl;
+        if (link !== undefined) links.push(link);
+      }
+      for (const { str = "", width = 0 } of (await printed.getTextContent()).items) {
         text += `${str} `;
         if (str !== "" && str.trim() === "") widestSpacePx = Math.max(widestSpacePx, width * 96 / 72);
       }
     }
-    return { text, widestSpacePx };
+    return { text, widestSpacePx, links };
   } finally {
     await task.destroy();
   }

@@ -1,10 +1,10 @@
 {
   "rule": "artifact/local-uri",
   "engine": "pagedjs",
-  "advicePart": "Replace it with a relative URL",
+  "advicePart": "For a file the page loads, use a relative URL",
   "target": null,
   "replace": {
-    "from": "file:///srv/example/project/notes.txt",
-    "to": "notes.txt"
+    "from": "file:///srv/example/project/logo.png",
+    "to": "logo.png"
   }
 }
