@@ -13,7 +13,7 @@ breaklint does not compare the source's text with the PDF. These can end with ex
 - **Canvas.** What a script draws on a `<canvas>` is not printed.
 - **Missing or blocked files.** The document's own folder is the server root. A stylesheet or script
   linked as `/assets/app.css` and missing there is ignored; the unstyled document is judged. Local
-  data read with `fetch()` is blocked even when it exists. A missing CSS background, mask or
+  data read with `fetch()` is always blocked. A missing CSS background, mask or
   `content` image or SVG `<image>` raises no event. The JSON report lists them as `blocked`.
 
 ## Results
@@ -26,7 +26,7 @@ breaklint does not compare the source's text with the PDF. These can end with ex
 
 ## Environment
 
-- **Input.** Only `.html` and `.htm` paths (exit 2 otherwise); Markdown named `.html`: exit 3.
+- **Input.** Only `.html` and `.htm` (exit 2 otherwise); Markdown named `.html`: exit 3.
 - **Paged.js exactly 0.4.3.** Any other version ends with exit 3: the break cause is read from
   attributes it does not guarantee.
 - **macOS and Linux.** On Windows only `--demo` and the rule and reporter chain work.
@@ -40,14 +40,15 @@ breaklint does not compare the source's text with the PDF. These can end with ex
 ## Untrusted HTML
 
 The document's scripts run in Chrome. Page requests are blocked by default, but that is no egress
-control: WebSocket, WebTransport, WebRTC and the browser's own traffic are not covered. Run documents
-you do not trust in a container without egress ([SECURITY.md](../SECURITY.md)).
+control: WebSocket, WebTransport, WebRTC and the browser's own traffic are not covered. Run untrusted
+documents in a container without egress ([SECURITY.md](../SECURITY.md)).
 
 ## Print documents
 
 - **Footnotes.** Page-break rules skip them, line rules inline ones
   (`rule/target-in-footnote`). Links to a note's `id` break. Notes cut off or hidden there, or
-  `--no-source-map`: exit 3.
+  `--no-source-map`: exit 3. Unchecked in notes: backgrounds, borders, SVG text, cut block-level
+  generated text.
 - **Margin boxes and fixed elements.** Block, line and page rules do not measure page margin boxes
   or `position: fixed` elements.
 - **Multi-column `body` or `display: contents` headings with text** end with exit 3: Paged.js can
@@ -67,11 +68,11 @@ you do not trust in a container without egress ([SECURITY.md](../SECURITY.md)).
   otherwise a two-piece split is reported only if its first piece exceeds the page.
 - **A fixed `height` or `min-height` near or above the page height** can end with exit 3
   (`geometry-cross-check-failed`): remove it.
-- **SVG text.** Text with complex paint — `<use>` references, filters, masks, or a stroke "halo"
+- **SVG text.** Complex paint — `<use>` references, filters, masks, or a stroke "halo"
   that touches the viewport edge — and SVG roots with borders, padding, rounded clipping or
   rotating transforms are declined. The viewport rule needs full coverage: one declined
   label ends the run with exit 4.
-- **Figures and tables.** Anything the checks cannot match exactly between source and pages — several
+- **Figures and tables.** What checks cannot match exactly between source and pages — several
   bodies or captions, split images, missing source addresses, irregular `colspan`, `rowspan` in a
   table header, documents whose scripts change the DOM — is declined.
 
@@ -96,7 +97,7 @@ counts against coverage. A `display: none` element that carries `page:` still fo
 
 ## Repair comparison
 
-Only findings with a stable identity, which producer-bound runs record, can be confirmed as
+Only findings with a stable identity, which producer-bound runs record, can be confirmed
 repaired. System or fallback fonts cannot prove a repair.
 
 `compare` does not see every way to hide a target. Transparent or background-coloured text, an
