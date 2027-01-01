@@ -90,6 +90,9 @@ describe("an input that is no local HTML file is told what to pass instead", () 
       "https://ann:s3cret@example.org:99999/guide.html",
       // Pasted with a space in front.
       " https://ann:s3cret@example.org/guide.html?token=s3cret",
+      // Browsers read these as web addresses too.
+      "https:ann:s3cret@example.org/guide.html?token=s3cret",
+      "https:\\\\ann:s3cret@example.org\\guide.html?token=s3cret",
     ]) {
       const run = cli([address]);
       assert.equal(run.code, 2);

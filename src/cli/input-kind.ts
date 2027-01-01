@@ -27,7 +27,8 @@ function pathOf(url: URL): string {
 export function describeUnsupportedInput(path: string): string | null {
   // An address pasted with a space in front is still one: as a missing file it would be printed whole.
   const address = path.trim();
-  if (/^https?:\//iu.test(address)) {
+  // Whatever follows the colon: "https:host" and "https:\\host" are web addresses to a browser as well.
+  if (/^https?:/iu.test(address)) {
     // User info, query and fragment can carry a password or a token, and a CI log keeps what is
     // printed: only origin and path are shown, and nothing of an address that cannot be parsed.
     const url = parsed(address);
