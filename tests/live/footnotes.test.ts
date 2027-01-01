@@ -99,7 +99,8 @@ const DOCUMENTS: Record<string, string> = {
   // At 8pt the box of a bullet is 1.31em left of its text, what Chrome draws in it 1.22em.
   "bullet-with-room": bullet("1.2em"),
   "bullet-cut": bullet("1em"),
-  "reader-rtl": css("html { direction: rtl; } .sr { position: absolute; right: -9999px; }") + text(2, inline('<span class="sr">Note: </span>Short.')) + text(2),
+  // Chrome shrinks and shifts a page with content beyond its right edge: the words of the text leave the paper.
+  "beyond-right-edge": css("html { direction: rtl; } .sr { position: absolute; right: -9999px; }") + text(2, inline('<span class="sr">Note: </span>Short.')) + text(2),
   "turned": text(2, inline('Short. <b style="display: inline-block; transform: rotate(-90deg)">A qualification of the rule</b> End.')) + text(2),
   "scaled": text(2, inline('<b style="display: inline-block; transform: scale(2.4); transform-origin: left center">A qualification</b> End.')) + text(2),
   "area-beyond-page": css(".pagedjs_footnote_area { width: 160%; }") + text(2, inline(SENTENCE.repeat(3))) + text(2),
@@ -227,19 +228,14 @@ describe("footnotes of Paged.js, live", () => {
   it("refuses a note that shows less than it did in the text", (t) => {
     if (skip(t)) return;
     for (const [name, fault] of [["long-address", "cut off"], ["wide-image", "cut off"], ["cut-inside", "cut off"], ["hidden-inside", "shows in the text"],
-      ["turned", "cut off"], ["scaled", "cut off"], ["area-beyond-page", "cut off"], ["area-clipped", "cut off"], ["hidden-in-text", "cut off"],
+      ["turned", "cut off"], ["scaled", "cut off"], ["area-beyond-page", "cut off"], ["area-clipped", "cut off"], ["hidden-in-text", "cut off"], ["beyond-right-edge", "cut off"],
       ["area-transparent", "shows in the text"], ["white-in-area", "shows in the text"], ["hidden-area", "shows in the text"], ["lost-generated", "shows in the text"], ["same-reference", "do not belong together"]] as const) {
       assert.equal(reports.get(name)!.verdict, "infrastructure", name);
       assert.ok(events(name).some((event) => event.kind === "source-layout-unsupported" && event.detail.includes(fault)), name);
     }
   });
 
-  it("accepts what the author hides in the text and in the note alike", (t) => {
-    if (skip(t)) return;
-    bound("hidden-by-author");
-    // Right-to-left pages bind no evidence (docs/known-limits.md), with or without a footnote.
-    assert.deepEqual(events("reader-rtl"), []);
-  });
+  it("accepts what the author hides in the text and in the note alike", (t) => { if (!skip(t)) bound("hidden-by-author"); });
 
   it("places a finding of an inline note on the page and the part of the note that holds it", (t) => {
     if (skip(t)) return;

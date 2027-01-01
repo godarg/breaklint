@@ -457,10 +457,7 @@ describe("what is recorded before the layout", () => {
     for (const style of [`position:absolute;clip:rect(0px, 0px, 0px, 0px);${cut}`, "position:absolute;clip:rect(1px, 1px, 1px, 1px)", `clip-path:inset(50%);${cut}`, "clip-path:inset(50%)", "clip-path:inset(100%)"]) assert.equal(seen(style), "111000", style);
     // Far outside the page, where many style sheets put such a text.
     const page = (left: number) => { const tree = `<div class="pagedjs_page" data-test-box="0 0 560 400"><p data-ref="p1">Text <i data-note="footnote" data-ref="r1" data-test-box="56 56 90 12">One<b style="position:absolute" data-test-box="${left} 56 40 12">two</b></i></p></div>`; return record("<p>Text</p>", tree, tree).notes[0]!.visible; };
-    assert.deepEqual([page(-9999), page(60)], ["111000", "111111"]);
-    // Where the text runs from right to left, that is beyond the other edge: the side its next columns do not grow to.
-    const rtl = (left: number, direction: string) => { const tree = `<div class="pagedjs_page" style="direction:${direction}" data-test-box="0 0 560 400"><p data-ref="p1">Text <i data-note="footnote" data-ref="r1" data-test-box="56 56 90 12">One<b style="position:absolute" data-test-box="${left} 56 40 12">two</b></i></p></div>`; return record("<p>Text</p>", tree, tree).notes[0]!.visible; };
-    assert.deepEqual([rtl(9999, "rtl"), rtl(-9999, "rtl"), rtl(9999, "ltr"), rtl(-9999, "ltr")], ["111000", "111111", "111111", "111000"]);
+    assert.deepEqual([page(-9999), page(60), page(9999)], ["111000", "111111", "111111"], "beyond the right edge it damages the page");
     for (const style of ["", "clip-path:inset(10%)", "position:absolute;clip:rect(0px, 90px, 90px, 0px)"]) assert.equal(seen(style), "111111", `${style}: what is left of it is not known, so it counts`);
   });
 

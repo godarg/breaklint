@@ -112,14 +112,14 @@ const SHOWN_SOURCE = `(parts, areaOf) => {
     return !(same || (s.transform || "none") === "none") || !/^(none|0deg|180deg)$/u.test(s.rotate || "none") || !/^(none|1)$/u.test(s.scale || "none") || (s.offsetPath || "none") !== "none";
   };
   const positioned = (s) => s.position === "absolute" || s.position === "fixed";
-  // The usual ways to leave a text to screen readers show nothing, here as there.
+  // The usual ways to leave a text to screen readers show nothing, here as there. Not one beyond the right edge: in
+  // the PDF it makes the whole page smaller and pushes text off it.
   const veiled = (el, s) => {
     if (number(s.opacity, 1) <= 0 || /opacity\\(0\\)/u.test(s.filter || "") || /^inset\\((50|100)%\\)$/u.test(s.clipPath || "")) return true;
     if (!positioned(s)) return false;
     if (/^rect\\((\\S+), \\1, \\1, \\1\\)$/u.test(s.clip || "")) return true;
-    // Beyond the side where a page begins; text not laid out yet can stand beyond the other.
     const b = page && s.display !== "contents" ? box(P.rect(el)) : null;
-    return b !== null && b.right > b.x && ((page.rtl ? b.x >= page.right : b.right <= page.x) || b.bottom <= page.y);
+    return b !== null && b.right > b.x && (b.right <= page.x || b.bottom <= page.y);
   };
   const within = (el, s, clip) => {
     if (s.display === "contents") return clip;
@@ -198,7 +198,7 @@ const SHOWN_SOURCE = `(parts, areaOf) => {
   for (const part of parts) {
     const chain = [], sheet = P.closest(part, ".pagedjs_page"), area = placed ? null : areaOf(part);
     for (let el = P.parent(part); el && P.nodeType(el) === 1; el = P.parent(el)) chain.unshift(el);
-    page = sheet ? { ...box(P.rect(sheet)), rtl: P.style(sheet, null).direction === "rtl" } : null;
+    page = sheet ? box(P.rect(sheet)) : null;
     edge = placed ? EVERYWHERE : meet(page || EVERYWHERE, box(P.rect(area)));
     let on = false, zoom = 1, turn = false, under = "rgb(255, 255, 255)", hidden = false;
     for (const el of chain) {
