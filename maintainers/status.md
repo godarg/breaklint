@@ -27,15 +27,19 @@ was removed everywhere, whose gate was changed in every place, or that calls a d
 rule measured anything, is still read.
 
 A document with Paged.js footnotes is judged (`src/paginate/footnotes.ts`). In every document, with or
-without a footnote, the control run compares addresses element by element, and every id that stands in the
-source, that a local link names, or that replaced one of the source (`compareControlSignatures` in
-`src/measure/snapshot.ts`). Other random ids, such as those chart and accessibility scripts give their own
-parts, are no difference. Not noticed: a script that gives an element without a source id, such as an inline
-footnote, another random id in place of its own while no link names the old one. Refused although the page is the
-same, by 0.12.1 as well: a random id used through an address, as in `<use href="#…">`,
-`style="fill: url(#…)"` or a table of contents with random anchors; one in the text of a `<style>`, as
-Mermaid writes it; a cache-busting query; and a script that sorts or replaces blocks of the source, which
-ends at the source-id order check.
+without a footnote, the control run compares the addresses in attributes element by element, and every id
+that stands in the source, that a local link names, or that replaced one of the source
+(`compareControlSignatures` in `src/measure/snapshot.ts`). Other random ids, such as those chart and
+accessibility scripts give their own parts, are no difference. Not noticed: a script that gives an element
+without a source id, such as an inline footnote, another random id in place of its own while no link names
+the old one; one that exchanges classes whose pictures stand in the stylesheet, because addresses there are
+compared as a set; and a random id that only a link with the full address of the document names. Refused
+although the page is the same, by 0.12.1 as well: a random id used through an address, as in `<use
+href="#…">`, `style="fill: url(#…)"` or a table of contents with random anchors; one in the text of a
+`<style>`, as Mermaid writes it; a cache-busting query; and a script that removes, sorts or replaces blocks
+of the source, such as a "Loading" line, which ends at the source-id order check. In a footnote, a label
+with a `clip-path` other than the usual ones for screen readers is refused as cut off, whatever it leaves
+visible.
 
 The engine also refuses a snapshot, with exit 3, that has no page, whose records, lines or text runs
 belong to no listed page or block, whose blocks name lines that are gone, whose boxes lack a side, or

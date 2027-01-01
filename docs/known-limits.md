@@ -8,18 +8,18 @@ breaklint does not compare source text with the PDF. These can end with exit 0:
 
 - **Text at a page break.** Paged.js 0.4.3 can drop text where a page ends inside a hyphenated word
   (`hyphens: auto` or `&shy;`) or a long `<pre>` block, with or without `break-inside: avoid`.
-- **Cut text:** a line past the paper edge, or text cut or covered by a box, such as a fixed height
+- **Cut text:** a line past the paper edge, or text cut or covered by a box, such as fixed height
   with `overflow: hidden`.
-- **Canvas.** Script drawings on a `<canvas>` are not printed.
-- **Missing or blocked files.** The document's own folder is the server root. A stylesheet or script
+- **Canvas** drawings are not printed.
+- **Missing or blocked files.** The document's folder is the server root. A stylesheet or script
   linked as `/assets/app.css` and missing there is ignored; the unstyled document is judged. Local
-  data read with `fetch()` is always blocked. A missing CSS background, mask or
-  `content` image or SVG `<image>` raises no event. The JSON report lists them as `blocked`.
+  `fetch()` is blocked. A missing CSS background, mask or `content` image or SVG `<image>` raises no
+  event. The JSON report lists them as `blocked`.
 
 ## Results
 
-- **Every threshold is uncalibrated.** Fixtures show that a rule does what it says, not that it is
-  right for your document.
+- **Every threshold is uncalibrated.** Fixtures show what a rule does, not that it suits your
+  document.
 - **Remediation advice is untested:** re-run after repairing.
 - **Typography: one language per document,** German or English from `<html lang>` (others
   unchecked), `de-DE` without one, or `--locale`. Nested text in another `lang` is skipped.
@@ -27,7 +27,7 @@ breaklint does not compare source text with the PDF. These can end with exit 0:
 ## Environment
 
 - **Input.** Only `.html` and `.htm` (exit 2 otherwise); Markdown named `.html`: exit 3.
-- **Paged.js exactly 0.4.3.** Other versions end with exit 3: the break cause is read from
+- **Paged.js exactly 0.4.3.** Other versions end with exit 3: break causes come from
   attributes they do not guarantee.
 - **macOS and Linux.** On Windows only `--demo` and the rule and reporter chain work.
 - **Declared fonts must load,** or the run stops. Rendering varies across machines; page images are
@@ -35,7 +35,7 @@ breaklint does not compare source text with the PDF. These can end with exit 0:
 - **`<img>`.** A failed decode is tolerated only when the HTML declares a positive `width` and
   `height` and the rendered box matches both; otherwise the run stops.
 - **Time and memory.** One document may take 600000 ms by default (`--document-timeout-ms`,
-  30000–1800000), then exit 3. Expect roughly 16 MiB per page.
+  30000–1800000), then exit 3. About 16 MiB per page.
 
 ## Untrusted HTML
 
@@ -44,13 +44,14 @@ WebTransport, WebRTC and browser traffic are not. Run untrusted documents in a c
 
 ## Print documents
 
-- **Footnotes.** Page-break rules skip them, line rules inline ones
-  (`rule/target-in-footnote`). Links to a note's `id` break. Notes or numbers cut off, hidden or
-  printed twice, or `--no-source-map`: exit 3. `display: block` on a note removes its number
-  unnoticed. Unchecked in notes: backgrounds, borders, form fields, SVG text, masks, filters,
-  covers, faint/tiny text, cut generated blocks.
-- **Scripts** that change an address, a block's own `id` or a linked one between two loads: exit 3.
-  Other random ids pass.
+- **Footnotes.** Page-break rules skip them, line rules inline ones (`rule/target-in-footnote`).
+  Links to a note's `id` break. Notes cut off, hidden or printed twice, numbers cut off, or
+  `--no-source-map`: exit 3. Unnoticed: numbers removed by `display: block`, in the paper's colour,
+  or made with `::before` and cut off. Unchecked: backgrounds, borders, form fields, SVG text,
+  masks, filters, covers, faint/tiny text, other generated blocks.
+- **Scripts** that change an address, a block's own `id` or a linked one between loads, or remove,
+  sort or replace blocks: exit 3. Other random ids pass unless a `href`, `style` or `<style>` uses
+  them (Mermaid).
 - **Margin boxes and fixed elements.** Block, line and page rules do not measure page margin boxes
   or `position: fixed` elements.
 - **Multi-column `body` or `display: contents` headings with text** end with exit 3: Paged.js can
@@ -74,7 +75,7 @@ WebTransport, WebRTC and browser traffic are not. Run untrusted documents in a c
   that touches the viewport edge — and SVG roots with borders, padding, rounded clipping or
   rotating transforms are declined. The viewport rule needs full coverage: one declined
   label ends the run with exit 4.
-- **Figures and tables.** What checks cannot match exactly between source and pages — several
+- **Figures and tables.** What checks cannot match between source and pages — several
   bodies or captions, split images, missing source addresses, irregular `colspan`, `rowspan` in a
   table header, documents whose scripts change the DOM — is declined.
 
