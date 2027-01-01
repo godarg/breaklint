@@ -72,6 +72,12 @@ describe("--format agent", () => {
     assert.match(fixHint(RULES_BY_ID.get("type/straight-quotes")!.remediation!.advice), /apostrophe with '&rsquo;'/u);
   });
 
+  it("the hint for SVG text past the viewport advises the repair without a reservation that belongs to another way", () => {
+    const hint = fixHint(RULES_BY_ID.get("svg/text-overflows-viewport")!.remediation!.advice, 1000);
+    assert.match(hint, /^Enlarge the 'viewBox'.*'text-anchor'\.$/u);
+    assert.doesNotMatch(hint, /only where/u);
+  });
+
   it("marks a fix hint as untested exactly where the rule says so", () => {
     const hints = [...render(bookSizedReport(), "agent").matchAll(/^([a-z]+\/[a-z-]+)( \(untested\))?: /gmu)];
     assert.ok(hints.some((hint) => hint[2] !== undefined), "the sample report has a rule with untested advice");

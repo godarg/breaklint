@@ -7,7 +7,7 @@
  * notes, so the errors appeared on no surface a person reads first.
  */
 
-import { isGatingFinding } from "../core/engine.ts";
+import { applicablePlaces, isGatingFinding } from "../core/engine.ts";
 import { exitReasonsOf } from "../core/exit-reasons.ts";
 import type { ExitReason, Finding, Report } from "../core/types.ts";
 
@@ -95,12 +95,23 @@ function phrase(reason: ExitReason): string {
   }
 }
 
+/**
+ * "2 rules could judge none of their places", or null: a floor of 0 lets such a rule end clean, and a
+ * line that says every check ran and passed would hide it.
+ */
+export function blindRulesText(report: Report): string | null {
+  const blind = new Set(report.documents.flatMap((document) => Object.entries(document.coverage)
+    .filter(([, row]) => row.measured === 0 && applicablePlaces(row) > 0).map(([ruleId]) => ruleId)));
+  return blind.size === 0 ? null : `${plural(blind.size, "rule")} could judge none of ${blind.size === 1 ? "its" : "their"} places${report.documents.length > 1 ? " in a document" : ""}`;
+}
+
 /** `why exit N: ...`, derived from `summary.exitReasons` (or, for Reports 4 and 5, from the documents). */
 export function whyExitLine(report: Report): string {
   const reasons = exitReasonsOf(report);
   if (reasons.length === 0) {
+    const blind = blindRulesText(report);
     return report.runVerdict === "clean"
-      ? `why exit ${report.exitCode}: every requested check ran, coverage met its floors and no finding reached fail-on ${report.config.failOn}`
+      ? `why exit ${report.exitCode}: every requested check ran, coverage met its floors and no finding reached fail-on ${report.config.failOn}${blind === null ? "" : `; ${blind}`}`
       : `why exit ${report.exitCode}: verdict ${report.runVerdict}; the report states no cause`;
   }
   const deciding = reasons.filter((reason) => reason.verdict === report.runVerdict);

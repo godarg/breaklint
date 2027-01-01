@@ -210,7 +210,7 @@ export async function main(argv: string[]): Promise<number> {
     }),
   });
 
-  const rendered = render(report, config.format, { colour: process.stdout.isTTY === true });
+  const rendered = render(report, config.format, { colour: !args.outFile && process.stdout.isTTY === true });
   if (args.outFile && !outputAllowed(args.outFile, readFiles, config.format, unlisted)) return 2;
   try {
     emitText(rendered, args.outFile, `${config.format} report`);

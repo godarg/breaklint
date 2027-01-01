@@ -110,7 +110,14 @@ const DOCUMENTS: Record<string, string> = {
   "white-in-area": css("a { color: #fff; } p a { color: #00f; }") + text(2, inline('Short. <a href="https://example.org/">Source</a>.')) + text(2),
   "broken-in-control": text(2, inline("First note.", ' data-ref="fixed"')) + text(2, inline("Second note.")) +
     script('ready(() => { if ([...document.querySelectorAll("p")].every((el) => el.attributes.length === 0)) once(\'[data-footnote-marker="fixed"]\', (el) => el.removeAttribute("data-note")); });'),
-  "runs-on": text(8) + text(1, inline(`${SENTENCE.repeat(45)}He said "so" there.`)) + text(5) + text(4),
+  "runs-on": text(8) + text(1, inline(`${SENTENCE.repeat(60)}He said "so" there.`)) + text(5) + text(4),
+  // The number of a call is that of its note; counter(footnote) has run on to the last call of the page.
+  // The selector is what Paged.js makes of .fn::footnote-marker in the head; it does not read a <style> in the body.
+  "number-of-call": css('.fn[data-footnote-marker]::marker { content: counter(footnote) ". "; }') + text(2, inline("First note.")) + text(2, inline("Second note.")),
+  "number-of-call-alone": css('.fn[data-footnote-marker]::marker { content: counter(footnote) ". "; }') + text(2, inline("First note.")) + text(2),
+  "number-of-note": css('.fn[data-footnote-marker]::marker { content: counter(footnote-marker) ". "; }') + text(2, inline("First note.")) + text(2, inline("Second note.")),
+  justified: css("p { text-align: justify; } a[href^=http]::after { content: \" (\" attr(href) \")\"; }") +
+    `<p>${SENTENCE}${inline("A note.")} ${SENTENCE}See ${picture("%3Crect width='20' height='20'/%3E")} the <svg width="30" height="10"><rect width="30" height="10"/></svg> yard, <a href="https://example.org/a/long/address">its page</a> and ${SENTENCE}${SENTENCE}</p>`,
   "lost-text": linked + script('once(".pagedjs_footnote_area [data-footnote-marker]", (el) => { if (el.textContent.includes("Second")) el.textContent = ""; });'),
 };
 
@@ -212,6 +219,22 @@ describe("footnotes of Paged.js, live", () => {
     for (const name of ["number-outside", "number-with-half-room"]) {
       assert.ok(events(name).some((event) => event.kind === "source-layout-unsupported" && /whole: 2 times its number, .+ is cut off$/u.test(event.detail)), name);
     }
+  });
+
+  it("refuses notes that carry the number of the last one on the page, and accepts the right counter", (t) => {
+    if (skip(t)) return;
+    for (const name of ["number-of-call-alone", "number-of-note"]) bound(name);
+    assert.deepEqual(events("number-of-call").map((event) => event.detail), ["the PDF does not carry every footnote whole: 1 time its number is that of the last footnote called on the page"]);
+  });
+
+  it("takes the number of a note, a picture and generated text between two words for no gap", (t) => {
+    if (skip(t)) return;
+    bound("justified");
+    const { snapshot } = inputs.get("justified")!, report = reports.get("justified")!;
+    const block = snapshot!.blocks.find((item) => item.tag === "p")!;
+    const boxes = snapshot!.textLines.filter((line) => line.blockKey === block.nodeKey).flatMap((line) => line.wordBoxes ?? []).filter((word) => word.text === "");
+    assert.ok(boxes.length >= 4 && boxes.some((word) => word.width > 100), `premise: all four stand between words: ${JSON.stringify(boxes)}`);
+    assert.deepEqual(report.findings.filter((finding) => finding.ruleId === "type/excessive-word-spacing").map((finding) => finding.message), []);
   });
 
   it("accepts a bullet that just has room, and refuses one that is cut off", (t) => {

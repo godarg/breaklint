@@ -63,6 +63,13 @@ describe("stated exit reasons (since Report 6)", () => {
     assert.match(computeExitReasons({ inputsFound: 1, failOn: "error", documents: [stopped.report] })[0]!.hint, /could not place .* a table inside a table/u);
   });
 
+  it("calls a missing image the author's file to correct, not a defect of breaklint", () => {
+    const hintOf = (event: InfraEvent) => computeExitReasons({ inputsFound: 1, failOn: "error", documents: [runDocument({ path: "x.html", snapshot: null, infrastructure: [event] },
+      { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} }).report] })[0]!.hint;
+    assert.match(hintOf({ kind: "source-acquisition-failed", detail: "gone", measured: { stage: "image-load", failures: 1 } }), /^an image did not load; correct its path, or pass --root/u);
+    assert.match(hintOf({ kind: "checker-crashed", detail: "boom", measured: { stage: "measure" } }), /a breaklint defect/u);
+  });
+
   it("states content that printed nowhere as its own exit-4 cause, before any coverage floor", () => {
     const report = demoReport();
     const document = { ...report.documents[0]!, verdict: "insufficient-coverage" as const, findings: [], exitReason: "env/content-not-printed",
@@ -126,6 +133,12 @@ describe("stated exit reasons (since Report 6)", () => {
         assert.deepEqual([stated!.code, stated!.exitCode, stated!.count, stated!.detail], [id.replace("env/", "coverage/"), 4, 2, `seen: ${id}`]);
         assert.match(stated!.hint, hint);
         assert.match(render(report, "console"), why);
+        // The formats a CI system reads name it as well, and count it where that system looks.
+        const code = id.replace("env/", "coverage/"), junit = render(report, "junit");
+        assert.match(junit, /^<testsuites [^>]* failures="1" /mu);
+        assert.ok(junit.includes(`<failure type="${code}" message="seen: ${id}">doc.html</failure>`), junit);
+        const [invocation] = (JSON.parse(render(report, "sarif")) as { runs: { invocations: { toolExecutionNotifications: { level: string; message: { text: string } }[] }[] }[] }).runs[0]!.invocations;
+        assert.deepEqual(invocation!.toolExecutionNotifications.map(({ level, message }) => [level, message.text]), [["error", `${code}: seen: ${id}`]]);
         // A broken measurement still decides, and the decline stays named behind it.
         const broken = run([row(id)], [{ kind: "render-unstable", detail: "moved", measured: null }]);
         assert.equal(broken.exitCode, 3);

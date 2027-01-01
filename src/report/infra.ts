@@ -29,7 +29,7 @@
 
 import type { DocumentReport, InfraEvent, Report } from "../core/types.ts";
 import { IS } from "../core/enums.ts";
-import { residueHint } from "../core/exit-reasons.ts";
+import { exitReasonsOf, residueHint } from "../core/exit-reasons.ts";
 import { residueDetail, type FragmentainerReport } from "../measure/fragmentainer.ts";
 
 export type InfraLineLevel = "error" | "warning" | "note";
@@ -227,6 +227,17 @@ export function infraLines(report: Report): InfraLine[] {
 }
 
 /**
+ * What ends a run with exit 4 and belongs to no rule: an image that did not load, a lost canvas drawing,
+ * unbound evidence. It is no infrastructure event and no coverage row, so a format that carries only
+ * those two names no cause for it.
+ */
+export function uncoveredLines(report: Report): { document: string; code: string; detail: string }[] {
+  return exitReasonsOf(report)
+    .filter((item) => item.verdict === "insufficient-coverage" && item.ruleId === null)
+    .map((item) => ({ document: item.document ?? "", code: item.code, detail: oneLine(item.detail) }));
+}
+
+/**
  * The empty-state sentence, or the refusal to use it.
  *
  * "No findings" is only true when the tool looked. Where the verdict is `infrastructure` it did
@@ -234,14 +245,18 @@ export function infraLines(report: Report): InfraLine[] {
  * prevent — one level up. Returned as a sentence so all six reporters phrase it identically.
  */
 export function emptyStateSentence(report: Report): string {
+  const measured = report.documents.filter((document) => document.pages > 0).length;
+  const of = `${report.inputsFound} document${report.inputsFound === 1 ? "" : "s"}`;
+  if (report.runVerdict === "infrastructure" && measured > 0) {
+    return `Checked ${report.pagesAnalysed} page${report.pagesAnalysed === 1 ? "" : "s"} in ${measured} of ${of}, without findings there; ` +
+      "the run could not finish its checks. This is not a clean result.";
+  }
   if (report.runVerdict === "infrastructure") {
     return (
-      `Checked nothing: the run stopped before it could measure ${report.inputsFound} ` +
-      `document${report.inputsFound === 1 ? "" : "s"}. This is not a clean result.`
+      `Checked nothing: the run stopped before it could measure ${of}. This is not a clean result.`
     );
   }
   return (
-    `Checked ${report.pagesAnalysed} page${report.pagesAnalysed === 1 ? "" : "s"} in ` +
-    `${report.inputsFound} document${report.inputsFound === 1 ? "" : "s"}. No findings.`
+    `Checked ${report.pagesAnalysed} page${report.pagesAnalysed === 1 ? "" : "s"} in ${of}. No findings.`
   );
 }

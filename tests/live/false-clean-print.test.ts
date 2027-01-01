@@ -63,6 +63,9 @@ const CASES: Case[] = [
     exit: 3, code: UNPRINTABLE, names: [/^form-values-by-script: a script filled in or changed 3 form field\(s\)/u],
     // What the HTML says, in every way in which a field reads it otherwise than it stands there.
     repair: { doc: { body: `<input value="Muster GmbH" size="30"><select><option>eins</option><option selected>zwei</option></select><select><option>a</option></select><input type="checkbox" checked><input type="range"><input type="color"><input type="number" value="x"><textarea>\n\nText</textarea>${script("1;")}` } } },
+  { row: "20b2: a value that an onload attribute puts into a field, in a document without a <script>", alone: true, body: `<img alt="" width="1" height="1" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" onload="document.getElementById('kunde').value = 'Muster GmbH'"><p>Der Name des Kunden:</p><input id="kunde" size="30">`,
+    exit: 3, code: UNPRINTABLE, names: [/^form-values-by-script: a script filled in or changed 1 form field\(s\)/u],
+    repair: { doc: { alone: true, body: '<p>Der Name des Kunden:</p><input id="kunde" size="30" value="Muster GmbH">' } } },
   { row: "20c: rules that a script inserts into a <style>", body: `<div class="k">Kasten</div>${script('const s = document.createElement("style"); document.head.append(s); s.sheet.insertRule(".k { width: 80px; height: 40px; background: #246 }");')}`,
     exit: 3, code: UNPRINTABLE, names: [/^style-rules-by-script: a script changed the rules of 1 <style> element\(s\)/u],
     repair: { doc: { head: '<style>@charset "x"; @import url("leer.css"); @media print { .z { color: red; foo: bar } } .k:hover { } </style>', body: `<div class="k">Kasten</div>${script('const s = document.createElement("style"); s.textContent = ".k { width: 80px; height: 40px; background: #246 }"; document.head.append(s);')}` }, files: { "leer.css": "" } } },

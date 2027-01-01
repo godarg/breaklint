@@ -956,6 +956,13 @@ describe("the live path fails closed at its process boundary", () => {
       assert.ok(refused.localResources.includes(join(root, "tiefer.css")));
       const gone = join(root, "gone.html");
       assert.deepEqual((await renderDocuments([inputs[1]!, gone], OPTIONS, dependencies)).unlistedInputs, [gone]);
+      // Stopped before its script asked for its file: the script's file is unknown, whatever the HTML names.
+      const early = join(root, "early.html"), plain = join(root, "plain.html");
+      writeFileSync(early, '<!doctype html><p data-bl-id="x">x</p><script>fetch("zahlen.json")</script>');
+      writeFileSync(plain, '<!doctype html><p data-bl-id="x">x</p><img src="bild.png">');
+      const collided = await renderDocuments([early, plain], OPTIONS, dependencies);
+      assert.deepEqual(collided.documents.map((document) => document.infrastructure[0]!.kind), ["source-id-namespace-collision", "source-id-namespace-collision"]);
+      assert.deepEqual(collided.unlistedInputs, [early]);
       // UTF-16 with its mark is read; without one, no name could be found, and that is said.
       const wide = (name: string, mark: string): string => { const path = join(root, name); writeFileSync(path, Buffer.from(`${mark}<link rel="stylesheet" href="weit.css">`, "utf16le")); return path; };
       const marked = wide("bom.html", "\ufeff"), swapped = join(root, "be.html"), bare = wide("ohne.html", "");

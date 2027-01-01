@@ -16,7 +16,7 @@ import { strict as assert } from "node:assert";
 import { it } from "node:test";
 
 import { MARK_FONT_BASE64, MARK_FONT_CHARS } from "../../src/render/mark-font.ts";
-import { falseCleanSuite, script, type Case } from "../fixtures/false-clean.ts";
+import { falseCleanSuite, paperOf, script, type Case } from "../fixtures/false-clean.ts";
 
 const REFUSED = "infrastructure/source-acquisition-failed";
 const OWN_FOLDER = /The document's own folder is the server root; .* pass --root <folder of the website>/u;
@@ -52,12 +52,13 @@ const CASES: Case[] = [
     exit: 3, code: REFUSED, names: [/\/app\.js \(403\)/u, OWN_FOLDER], repair: { root: true } },
 ];
 
-falseCleanSuite("what a document names and does not get is no clean run, live", CASES, ({ run }) => {
-  it("row 5: rows 1 to 3 with --root and the files there", () => {
+falseCleanSuite("what a document names and does not get is no clean run, live", CASES, ({ run, root }) => {
+  it("row 5: rows 1 to 3 with --root and the files there, also named .mjs and .htm", async () => {
     const { status, shown, report } = run({ head: '<link rel="stylesheet" href="/assets/app.css">',
-      body: '<script src="/assets/app.js"></script><script type="module" src="/assets/modul.js"></script>' },
-      { "../assets/app.css": CSS, "../assets/app.js": "", "../assets/modul.js": "export {};" }, true);
+      body: '<p id="summe">Die Summe folgt.</p><script src="/assets/app.js"></script><script type="module" src="/assets/modul.js"></script><script type="module" src="/assets/summe.mjs"></script><iframe src="teil.htm" width="200" height="60"></iframe>' },
+      { "../assets/app.css": CSS, "../assets/app.js": "", "../assets/modul.js": "export {};", "../assets/summe.mjs": 'document.getElementById("summe").textContent = "Summe1200";', "teil.htm": "<!doctype html><p>Teil</p>" }, true);
     assert.equal(status, 0, shown);
+    assert.match((await paperOf(report, root())).text, /Summe1200/u);
     assert.equal(report.config.documentRoot, "site-root");
   });
 });

@@ -1,6 +1,6 @@
 import type { Finding, Report } from "../core/types.ts";
 import { summaryLine } from "./mandatory.ts";
-import { infraLines } from "./infra.ts";
+import { infraLines, uncoveredLines } from "./infra.ts";
 import { ALL_RULES } from "../rules/index.ts";
 
 /**
@@ -66,11 +66,18 @@ export function renderSarif(report: Report): string {
             // `executionSuccessful: false` says the run failed and not WHY. A reader of this
             // format got no kind and no reason at all until an audit measured it; SARIF has a
             // standard place for exactly this, and it is `toolExecutionNotifications`.
-            toolExecutionNotifications: infraLines(report).map((line) => ({
-              level: line.level,
-              message: { text: `${line.kind}: ${line.detail}` },
-              properties: { kind: line.kind, document: line.document, measured: line.measured },
-            })),
+            toolExecutionNotifications: [
+              ...infraLines(report).map((line) => ({
+                level: line.level,
+                message: { text: `${line.kind}: ${line.detail}` },
+                properties: { kind: line.kind, document: line.document, measured: line.measured },
+              })),
+              ...uncoveredLines(report).map((line) => ({
+                level: "error",
+                message: { text: `${line.code}: ${line.detail}` },
+                properties: { kind: line.code, document: line.document, measured: [] },
+              })),
+            ],
             properties: { summary: summaryLine(report) },
           },
         ],

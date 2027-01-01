@@ -467,7 +467,7 @@ export function documentDeclines(rows: readonly NotMeasured[]): { reason: Docume
  * Where a rule's question arises: its candidates, and the places this build cannot measure. They
  * are outside the coverage base, but a user who asked for the rule by name was told nothing about them.
  */
-function applicablePlaces(row: Pick<RuleCoverage, "candidates" | "notMeasured">): number {
+export function applicablePlaces(row: Pick<RuleCoverage, "candidates" | "notMeasured">): number {
   return row.candidates + row.notMeasured.filter((n) => IS.toolCapabilityEnvId.has(n.reason)).reduce((sum, n) => sum + n.count, 0);
 }
 

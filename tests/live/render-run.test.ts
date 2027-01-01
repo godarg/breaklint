@@ -375,6 +375,8 @@ describe("the M2d live production chain", () => {
     const declared = join(root, "missing-image-declared.html");
     const undeclared = join(root, "missing-image-undeclared.html");
     const cssOverridden = join(root, "missing-image-css-overridden.html");
+    const absolute = join(root, "missing-image-absolute.html");
+    writeFileSync(absolute, '<!doctype html><img src="/assets/shot.png" alt="Map"><p>an absolute path</p>');
     writeFileSync(
       declared,
       '<!doctype html><img src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==" ' +
@@ -393,7 +395,7 @@ describe("the M2d live production chain", () => {
     );
 
     const imageRun = await renderDocuments(
-      [declared, undeclared, cssOverridden],
+      [declared, undeclared, cssOverridden, absolute],
       options(join(root, "missing-image-evidence")),
     );
     const declaredDocument = imageRun.documents[0]!;
@@ -408,14 +410,17 @@ describe("the M2d live production chain", () => {
     assert.equal(undeclaredDocument.snapshot, null, "a replacement-text box is not stable image geometry");
     assert.ok(
       undeclaredDocument.infrastructure.some((event) =>
-        event.kind === "checker-crashed" && /equal to explicit authored width and height/iu.test(event.detail)),
+        event.kind === "source-acquisition-failed" && /equal to explicit authored width and height/iu.test(event.detail)),
       `missing fatal image diagnostic: ${JSON.stringify(undeclaredDocument.infrastructure)}`,
     );
+    assert.equal(undeclaredDocument.infrastructure.some((event) => event.kind === "checker-crashed"), false, "the author's missing file is no crash of the checker");
     const fatalImageDiagnostics = JSON.stringify(undeclaredDocument.infrastructure);
     const failedResource = undeclaredDocument.infrastructure.find((event) => event.kind === "source-acquisition-failed");
     assert.ok(failedResource, "the failed image must retain a named resource outcome");
     assert.match(failedResource.detail, /\/missing-image\.png \(403\)/u,
       "the diagnostic must identify the observed logical route and status");
+    assert.doesNotMatch(failedResource.detail, /--root/u, "a relative path has nothing to do with the folder of a website");
+    assert.match(imageRun.documents[3]!.infrastructure.map((event) => event.detail).join(), /\/assets\/shot\.png \(403\)\. .*pass --root <folder of the website>/u);
     assert.doesNotMatch(fatalImageDiagnostics, /file:/u, "diagnostics must not expose host file URIs");
     assert.equal(fatalImageDiagnostics.includes(root), false, "diagnostics must not expose the host input directory");
     assert.equal(fatalImageDiagnostics.includes(outside), false, "diagnostics must not expose the sibling host directory");
@@ -424,7 +429,7 @@ describe("the M2d live production chain", () => {
     assert.equal(cssOverriddenDocument.snapshot, null, "authored CSS detached the failed-image box from its attributes");
     assert.ok(
       cssOverriddenDocument.infrastructure.some((event) =>
-        event.kind === "checker-crashed" && /equal to explicit authored width and height/iu.test(event.detail)),
+        event.kind === "source-acquisition-failed" && /equal to explicit authored width and height/iu.test(event.detail)),
       `missing CSS-drift diagnostic: ${JSON.stringify(cssOverriddenDocument.infrastructure)}`,
     );
   });

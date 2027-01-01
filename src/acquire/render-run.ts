@@ -315,7 +315,9 @@ interface ServedDocument {
 const MIME: Readonly<Record<string, string>> = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -1603,6 +1605,7 @@ interface RawRuntimeFigureTree {
 }
 
 class FontLoadFailure extends Error {}
+class ImageLoadFailure extends Error {}
 class OperationalBoundaryFailure extends Error {
   readonly events: InfraEvent[];
   constructor(events: InfraEvent[]) {
@@ -2813,9 +2816,8 @@ async function openContentPage(
       image.width <= 0 || image.height <= 0 || image.declaredWidth === null || image.declaredHeight === null ||
       image.width !== image.declaredWidth || image.height !== image.declaredHeight);
     if (unstableImages.length > 0) {
-      throw new Error(
-        `image decode failed without a rendered box equal to explicit authored width and height ` +
-        `for ${unstableImages.length} image(s)`,
+      throw new ImageLoadFailure(
+        `${unstableImages.length} image(s) did not load and had no rendered box equal to explicit authored width and height`,
       );
     }
     const imageFailures: ImageDecodeFailure[] = checkedImages.map((image) => ({
@@ -2843,7 +2845,6 @@ async function openContentPage(
           break;
         }
       }
-      if (document.scripts.length === 0) return risks;
       // Paged.js parses the HTML of the body anew, which does not hold what a script put into a field,
       // and it reads the text of a <style>, which does not hold what a script did to its rules.
       const state = (el) => (el.localName === "select" ? [...el.options].map((option) => option.selected).join() :
@@ -3661,7 +3662,16 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     const failedRequests = failedAcquisition.resources.filter(resource => resource.outcome !== "loaded");
     // Without source ids a block is matched by its text, and one that Paged.js cut short matches nothing.
     const unmatched = !context.options.sourceMapInjection && error instanceof Error && error.message.startsWith("sid-less ");
-    const failureEvents: InfraEvent[] = error instanceof OperationalBoundaryFailure ? error.events : [{
+    const absent = failedRequests.some(resource => absentRoutes.has(served.resourceRoutes.get(resource) ?? ""));
+    const failedFiles = `${failedRequests.slice(0, 4).map(resource => resourceFailureDetail(resource, served.resourceRoutes.get(resource))).join(", ")}${
+      !absent ? "" : siteRoot === undefined ? `. ${ROOT_HINT}` : ". Not found below the --root folder"}`;
+    // The author's file is missing, not the checker's work undone; one event, which names the file as well.
+    const imageLost = error instanceof ImageLoadFailure && !captured;
+    const failureEvents: InfraEvent[] = error instanceof OperationalBoundaryFailure ? error.events : imageLost ? [{
+      kind: "source-acquisition-failed",
+      detail: `${error.message}${failedRequests.length > 0 ? `: ${failedFiles}` : ""}${cleanup}`,
+      measured: { stage: "image-load", failures: failedRequests.length },
+    }] : [{
       kind: error instanceof FontLoadFailure ? "font-load-failed" : "checker-crashed",
       detail: captured
         ? `captured document acquisition failed at the browser/driver boundary; private error details withheld${cleanup ? "; owned page cleanup failed" : ""}`
@@ -3669,10 +3679,9 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         : `live acquisition failed at the browser/driver boundary: ${error instanceof Error ? error.message : String(error)}${cleanup}`,
       measured: { stage: "measure" },
     }];
-    if (failedRequests.length > 0) failureEvents.push({
+    if (failedRequests.length > 0 && !imageLost) failureEvents.push({
       kind: "source-acquisition-failed",
-      detail: `document resource acquisition did not complete; typed request outcomes are retained: ${
-        failedRequests.slice(0, 4).map(resource => resourceFailureDetail(resource, served.resourceRoutes.get(resource))).join(", ")}`,
+      detail: `document resource acquisition did not complete; typed request outcomes are retained: ${failedFiles}`,
       measured: { stage: "resource-request", failures: failedRequests.length },
     });
     return {
@@ -3918,8 +3927,9 @@ export async function renderDocuments(
     });
   }
   const budget = { bytes: MAX_RESOURCE_BYTES };
+  // A document that ended without a snapshot may have been stopped before its scripts asked for their files.
   const unlistedInputs = capturedByPath || options.nameLinkedFiles === false ? [] : paths.filter((path, ordinal) =>
-    !context.listed.has(ordinal) && !nameLocalFiles(inputFileOr(path), (named) => context.localResources.add(named), budget, options.documentRoot));
+    !(context.listed.has(ordinal) && documents[ordinal]?.snapshot) && !nameLocalFiles(inputFileOr(path), (named) => context.localResources.add(named), budget, options.documentRoot));
   return {
     documents,
     fatal: null,

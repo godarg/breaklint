@@ -105,7 +105,7 @@ describe("the link of a footnote between two runs", () => {
     }
     assert.equal(footnoteEvent([]), null);
     // The hint speaks of the footnotes, not of a document that may be fine, and of what is wrong with them.
-    for (const [fault, hint] of [["text-lost", /a footnote inside a footnote/u], ["text-twice", /printed twice/u], ["number-clipped", /margin-left/u], ["number-unmeasured", /list-style-position: inside/u], ["not-recognised", /a script that changes footnotes/u], ["clipped", /overflow-wrap: anywhere/u], ["not-visible", /not p a/u]] as const) {
+    for (const [fault, hint] of [["text-lost", /a footnote inside a footnote/u], ["text-twice", /printed twice/u], ["number-clipped", /margin-left/u], ["number-unmeasured", /list-style-position: inside/u], ["number-wrong", /counter\(footnote-marker\) instead of counter\(footnote\)/u], ["not-recognised", /a script that changes footnotes/u], ["clipped", /overflow-wrap: anywhere/u], ["not-visible", /not p a/u]] as const) {
       const report = runDocument({ path: "note.html", snapshot: null, infrastructure: [footnoteEvent([fault])!] }, { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} }).report;
       const [cause] = computeExitReasons({ inputsFound: 1, documents: [report], failOn: "error" });
       assert.equal(cause!.exitCode, 3);
@@ -558,6 +558,12 @@ describe("the rules and the footnotes of a page", () => {
     assert.equal(between.verdict, "insufficient-coverage", "nobody can say whether it fits: not clean");
     assert.deepEqual(between.coverage[ruleId]!.notMeasured.map((row) => row.reason), ["env/footnote-area"]);
     assert.equal(beside(height + 1, 100).verdict, "clean");
+    // In a footnote it is no question at all: Paged.js cuts a note where the room for notes ends.
+    const noted = judge({ ...snapshot, pages: snapshot.pages.map((item) => item !== page ? item
+      : { ...page, contentBox: { ...page.contentBox, height: height - 50 }, footnoteArea: { ...page.contentBox, y: page.contentBox.y + height - 50, height: 100 } }),
+      blocks: snapshot.blocks.map((block) => block.sid === finding!.target.sid ? asNote(block) : block) }, ruleId);
+    assert.deepEqual([noted.findings, noted.coverage[ruleId]!.notMeasured], [[], []]);
+    assert.ok(noted.evaluations!.some((row) => row.ruleId === ruleId && row.reason === "rule/target-in-footnote"));
     // A hundredth of a pixel is rounding, beside the footnotes as well as with their room.
     const level = (content: number) => Number((height - content).toFixed(2));
     assert.equal(beside(level(0.01), 100).verdict, "clean");

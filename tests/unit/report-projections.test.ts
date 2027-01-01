@@ -30,7 +30,7 @@ describe("console, Markdown and HTML name what decides the exit", () => {
     // fail-on never: nothing gates, so the most severe finding is named and nothing claims the gate.
     const never = cli(["--demo", "--fail-on", "never"]);
     assert.equal(never.code, 0);
-    assert.match(never.stdout, /^why exit 0: every requested check ran, coverage met its floors and no finding reached fail-on never$/mu);
+    assert.match(never.stdout, /^why exit 0: every requested check ran, coverage met its floors and no finding reached fail-on never; 2 rules could judge none of their places$/mu);
   });
 
   it("keeps one Next checks slot for a gating finding when coverage notes would fill all three", () => {

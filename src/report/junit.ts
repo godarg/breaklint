@@ -1,7 +1,7 @@
 import { requestedButUnmeasured } from "../core/engine.ts";
 import type { Report } from "../core/types.ts";
 import { LABELS, mandatoryFacts } from "./mandatory.ts";
-import { infraLines } from "./infra.ts";
+import { infraLines, uncoveredLines } from "./infra.ts";
 
 const escape = (s: string) =>
   s.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;").replace(/"/gu, "&quot;");
@@ -22,7 +22,8 @@ export function renderJunit(report: Report): string {
   // this file makes about `properties`, applied to the one number CI reads first.
   const infra = infraLines(report);
   const fatalInfra = infra.filter((line) => line.fatal);
-  const failures = report.findings.length + fatalInfra.length;
+  const uncovered = uncoveredLines(report);
+  const failures = report.findings.length + fatalInfra.length + uncovered.length;
   const out: string[] = ['<?xml version="1.0" encoding="UTF-8"?>'];
   out.push(
     `<testsuites name="breaklint" tests="${report.rulesRun}" failures="${failures}" ` +
@@ -36,8 +37,8 @@ export function renderJunit(report: Report): string {
 
   // Apparatus events get their own suite, so both failures and positive evidence remain visible
   // even when no rule ran. Only the engine's fatal event kinds increment the CI failure count.
-  if (infra.length > 0) {
-    out.push(`  <testsuite name="breaklint apparatus" tests="${infra.length}" failures="${fatalInfra.length}">`);
+  if (infra.length + uncovered.length > 0) {
+    out.push(`  <testsuite name="breaklint apparatus" tests="${infra.length + uncovered.length}" failures="${fatalInfra.length + uncovered.length}">`);
     for (const line of infra) {
       out.push(`    <testcase classname="breaklint apparatus" name="${escape(line.kind)}">`);
       const context = `${line.document}; ${line.measured.join("; ")}`;
@@ -50,6 +51,13 @@ export function renderJunit(report: Report): string {
         out.push(`      <system-out>${escape(`${line.level}: ${line.detail}; ${context}`)}</system-out>`);
       }
       out.push(`    </testcase>`);
+    }
+    for (const line of uncovered) {
+      out.push(
+        `    <testcase classname="breaklint apparatus" name="${escape(line.code)}">`,
+        `      <failure type="${escape(line.code)}" message="${escape(line.detail)}">${escape(line.document)}</failure>`,
+        `    </testcase>`,
+      );
     }
     out.push(`  </testsuite>`);
   }

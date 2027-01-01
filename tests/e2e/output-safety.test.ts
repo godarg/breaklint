@@ -401,6 +401,16 @@ describe("--out keeps writing where it always wrote", () => {
     }
   });
 
+  it("a file gets no colours on a terminal, and the next run knows it as an earlier output", { skip: !existsSync("/usr/bin/script") }, () => {
+    const dir = caseDir();
+    writeFileSync(join(dir, "run.sh"), 'exec "$NODE" --experimental-strip-types "$CLI" --demo --out report.txt\n');
+    const terminal = process.platform === "darwin" ? "script -q /dev/null sh run.sh" : 'script -qec "sh run.sh" /dev/null';
+    const run = spawnSync("/bin/sh", ["-c", `${terminal} > both.txt < /dev/null`], { cwd: dir, encoding: "utf8", timeout: 60_000, env: { ...process.env, NODE: process.execPath, CLI } });
+    assert.equal(run.status, DEMO_EXIT, run.stderr);
+    assert.match(readFileSync(join(dir, "report.txt"), "utf8"), /^FAIL findings block this run/u);
+    assertOutputDestroysNothing(join(dir, "report.txt"), [], "console", ["kapitel.html"]);
+  });
+
   it("a reader of /dev/stdout that is gone ends the run with exit 3", { skip: !existsSync("/dev/stdout") }, () => {
     const run = shell(caseDir(), `{ ${EXEC}; echo "code $?" >&2; } | true`, [...demo, "--out", "/dev/stdout"]);
     assert.match(run.stderr, /could not write to stdout \(EPIPE\).*\ncode 3\n$/u);

@@ -72,6 +72,9 @@ function infraHint(event: InfraEvent): string {
       return "Paged.js did not finish; check the document's scripts and CSS for errors";
     case "after-rendered-missing":
       return "Paged.js did not finish; check the document's scripts and CSS for errors";
+    case "source-acquisition-failed":
+      if (event.measured?.stage !== "image-load") break;
+      return "an image did not load; correct its path, or pass --root for a website with absolute paths";
     case "checker-crashed":
       return "a check crashed, which is a breaklint defect; keep the JSON report for the issue";
     case "limit-exceeded":
@@ -80,6 +83,7 @@ function infraHint(event: InfraEvent): string {
       if (event.measured?.stage !== "footnotes") break;
       if (event.measured["number-clipped"] !== undefined) return "give the notes room for their number (.note { margin-left: 2em }) or leave out list-style-position: outside, then rerun";
       if (event.measured["number-unmeasured"] !== undefined) return "set list-style-position: inside on the notes, then rerun";
+      if (event.measured["number-wrong"] !== undefined) return "write counter(footnote-marker) instead of counter(footnote) in ::footnote-marker, then rerun";
       if (event.measured["text-twice"] !== undefined) return "a footnote is printed twice; move its call away from the end of the page, or shorten the note, then rerun";
       if (event.measured.clipped !== undefined) return "let long words and addresses in footnotes wrap (overflow-wrap: anywhere) and make images and tables fit, then rerun";
       if (event.measured["not-visible"] !== undefined) return "a style rule changes when Paged.js moves the note out of its paragraph; write it without the paragraph (.note a, not p a), then rerun";

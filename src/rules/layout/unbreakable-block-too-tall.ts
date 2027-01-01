@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import {
-  boxlessDeclined, declined, exceedsRounding, hasLayoutBox, isNotRendered, layoutOutOfScope, makeFinding, notRenderedEvaluation, num, pageByNumber, renderingOf, sourceOf,
+  boxlessDeclined, declined, exceedsRounding, footnoteEvaluation, hasLayoutBox, isNotRendered, layoutOutOfScope, makeFinding, notRenderedEvaluation, num, pageByNumber, renderingOf, sourceOf,
   targetEvaluation,
 } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
@@ -155,6 +155,11 @@ export const unbreakableBlockTooTall = defineRule(
     }
 
     for (const block of snapshot.blocks) {
+      // Paged.js ends a note where the room for notes ends, whatever its `break-inside` says.
+      if (block.footnote === true) {
+        evaluations.push(footnoteEvaluation("layout/unbreakable-block-too-tall", block));
+        continue;
+      }
       const lead = block.sid === null ? undefined : leadBySid.get(block.sid);
       // One evaluation per block, taken at its lead fragment. The other fragments are not separate
       // candidates — but their heights are part of the height judged there. A fragment BEFORE the

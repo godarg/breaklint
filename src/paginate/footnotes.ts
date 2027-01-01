@@ -19,7 +19,7 @@
  * Its author's id and every other address are then compared element by element (measure/snapshot.ts).
  *
  * WHAT IS REFUSED ON ITS OWN: a recorded note without its call, its place, its number, all of its text
- * once, or something of it that showed in the text and does not show in the footnote area. Paged.js leaves
+ * once, a number that is that of another note, or something of it that showed in the text and does not show in the footnote area. Paged.js leaves
  * a note out when its call stands on the last page and no room is left for it, or prints it twice; it
  * throws the second of two notes with one reference away; the area cuts off a long address, and the number
  * of a note with `list-style-position: outside`; and a rule such as `p a::after` no longer reaches a note
@@ -37,7 +37,7 @@ import type { InfraEvent } from "../core/types.ts";
 import { FOOTNOTE_AREA_SELECTOR, PAGE_AREA_SELECTOR } from "./collector.ts";
 
 /** Why a footnote is not whole. */
-export const FOOTNOTE_FAULTS = ["text-lost", "text-twice", "clipped", "number-clipped", "number-unmeasured", "not-visible", "not-recognised"] as const;
+export const FOOTNOTE_FAULTS = ["text-lost", "text-twice", "clipped", "number-clipped", "number-unmeasured", "number-wrong", "not-visible", "not-recognised"] as const;
 export type FootnoteFault = (typeof FOOTNOTE_FAULTS)[number];
 
 /** The elements of footnotes that can carry a number or a bullet; `NoteMarker.at` counts them. */
@@ -288,6 +288,7 @@ export const FOOTNOTE_PAIRS_SOURCE = `(P) => {
   const named = byRef('[id^="note-"]', "id");
   const areaOf = (el) => P.closest(el, ${JSON.stringify(FOOTNOTE_AREA_SELECTOR)});
   const see = ${SHOWN_SOURCE};
+  let allCalls = null;
   const holders = new Map(P.all(document, ${JSON.stringify(MARKER_HOLDER_SELECTOR)}).map((el, at) => [el, at]));
   recorded.forEach(({ ref, text, unique, drawn, visible, boxes }, index) => {
     const call = callsOf(ref), parts = partsOf(ref), id = "note-" + ref;
@@ -322,12 +323,20 @@ export const FOOTNOTE_PAIRS_SOURCE = `(P) => {
         if (now.framed.has(name) || now.gone.has(name)) return "clipped";
         if (!now.whole.has(name)) lost = "not-visible";
       }
+      // Paged.js sets the notes behind the text of the page, where counter(footnote) has run on to the last call.
+      const counted = (pseudo) => /\\bcounters?\\(footnote[,)]/u.test((P.style(parts[0], pseudo) || {}).content || "");
+      if (lost === null && ((P.style(parts[0], null).display === "list-item" && counted("::marker")) || counted("::before"))) {
+        allCalls = allCalls || P.all(document, "[data-footnote-call]").map((el) => ({ el, page: pageOf(el) }));
+        const on = pageOf(parts[0]);
+        if (allCalls.filter((item) => item.page <= on).at(-1)?.el !== call[0]) return "number-wrong";
+      }
       if (lost === null) for (const { el, ...marker } of now.markers) markers.push({ note: index, at: holders.get(el), ...marker });
       return lost;
     };
     const found = fault();
     if (found !== null) faults.push(found);
-    else if (drawn) { calls.add(call[0]); for (const el of [call[0], ...parts]) names.set(el, "footnote " + index); }
+    // A note with a wrong number is whole otherwise, and its link is still the paginator's.
+    if (drawn && (found === null || found === "number-wrong")) { calls.add(call[0]); for (const el of [call[0], ...parts]) names.set(el, "footnote " + index); }
   });
   return { names, calls, faults, markers };
 }`;
@@ -355,6 +364,7 @@ const FAULT_TEXT: Readonly<Record<FootnoteFault, string>> = {
   "clipped": "its content does not fit into the footnote area of the page and is cut off there",
   "number-clipped": "its number, or one in a list in it, stands outside the footnote area and is cut off",
   "number-unmeasured": "the browser did not say where its number stands",
+  "number-wrong": "its number is that of the last footnote called on the page",
   "not-visible": "something of it shows in the text and not in the footnote area",
   "not-recognised": "its number and its text do not belong together the way Paged.js joins them",
 };

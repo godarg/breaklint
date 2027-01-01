@@ -1364,6 +1364,32 @@ export const SNAPSHOT_SOURCE = `(() => {
         words.push({ text: (P.text(atom) || "").replace(/\\s+/gu, " ").trim(), x: round(b.x), y: round(b.y),
           width: round(b.width), height: round(b.height), line, atom: true, beside: besideLines(atom, el) });
       }
+      // What is printed in a line and is no text of the document stands between two words like a word:
+      // the number of a footnote call, which ::after generates, other generated text, a picture. Without
+      // it the way from the word before to the word after read as one wide space. Only inside the line's
+      // own text, so that it can divide a gap and never make one.
+      for (const item of P.all(el, "*")) {
+        const generated = generatedContent(item), texts = textNodes(item);
+        if (!generated && P.text(item) !== "" && item.localName !== "svg") continue;
+        if (P.closest(P.parent(item), "svg") !== null || besideLines(item, el)) continue;
+        const style = P.style(item, null);
+        if (!/^inline/u.test(style.display || "") || (style.float || style.cssFloat || "none") !== "none" || /^(?:absolute|fixed)$/u.test(style.position || "")) continue;
+        const inner = item.localName === "svg" ? [] : texts.flatMap((node) => P.range(node)).filter((r) => r.width > 0);
+        for (const r of P.rects(item)) {
+          const column = columnAt(columnsAround(P.parent(item)), r);
+          const overlap = (g) => Math.min(r.y + r.height, g.bottom) - Math.max(r.y, g.y);
+          const line = groups.filter((g) => sameColumn(g.column, column) && overlap(g) >= 0.5 * Math.min(r.height, g.bottom - g.y))
+            .sort((a, b) => overlap(b) - overlap(a))[0];
+          if (!line) continue;
+          const own = inner.filter((t) => t.x < r.x + r.width && t.x + t.width > r.x && Math.min(t.y + t.height, r.y + r.height) - Math.max(t.y, r.y) >= 0.5 * Math.min(t.height, r.height));
+          const pieces = own.length === 0 ? [[r.x, r.x + r.width]]
+            : [[r.x, Math.min(...own.map((t) => t.x))], [Math.max(...own.map((t) => t.x + t.width)), r.x + r.width]];
+          for (const [from, to] of pieces) {
+            if (to - from < 0.5 || from < line.x || to > line.right) continue;
+            words.push({ text: "", x: round(from), y: round(r.y), width: round(to - from), height: round(r.height), line, atom: true, beside: false });
+          }
+        }
+      }
     }
     // In reading order: one column after the other, where its multi-column element begins.
     const start = new Map();
