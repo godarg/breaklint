@@ -6,8 +6,9 @@ stated here rather than left to be inferred from a passing test suite.
 
 ## Version 0.13.0: footnotes, missing content, and what each rule rests on
 
-**Publication state:** 0.13.0 is the release candidate described here; until its tag is published,
-the installable version is 0.12.1.
+**Publication state:** 0.13.0 was published on 2027-01-01 (21:36 UTC) to npm by Trusted Publishing,
+with a GitHub Release and the Action `@v0.13.0`. The tarball on npm and the one in the GitHub
+Release are byte-identical (SHA-256 `6ce19140…3c9a3a`).
 
 Live document output is Report 7 (readers accept Report 4, 5, 6 and 7) and the live measurement
 stamp is Snapshot 9 (readers accept Snapshot 5, 6, 7, 8 and 9). Both name the paginator in
