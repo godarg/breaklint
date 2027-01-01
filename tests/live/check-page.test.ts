@@ -948,12 +948,12 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
 
   it("does not measure text turned by an individual transform property", async (t) => {
     if (missingBrowser && optional) return t.skip("missing browser");
-    for (const css of ["rotate:20deg", "rotate:x 20deg", "scale:-1 1", "scale:1 1 2", "translate:-1px -2px 3px", "offset-path:path('M0 0L100 100')"]) {
+    for (const css of ["rotate:20deg", "rotate:x 20deg", "scale:-1 1", "scale:1 1 2", "translate:-1px -2px 3px", "translate:calc(min(50%, 40px) - 50px) 0 3px", "rotate:180deg", "offset-path:path('M0 0L100 100')"]) {
       const { report } = await inspect(`<div style="${css}"><p id="text" style="margin:40px">text</p></div>`, "individual-transform");
       assert.deepEqual(outcome(report), { exit: 4, findings: [], reasons: { "#text": "evidence/transform-unsupported" } }, css);
     }
     // What keeps the box upright is measured, and its defects are found.
-    for (const css of ["rotate:0deg", "scale:.5 2", "scale:50%", "translate:calc(5px - (50% + 1px)) 5px"]) {
+    for (const css of ["rotate:0deg", "scale:.5 2", "scale:50%", "translate:calc(5px - (50% + 1px)) 5px", "translate:calc(min(50%, 40px) - 50px)", "translate:calc(min(50%, 40px) - 50px) max(1px, 1%)", "rotate:360deg", "rotate:-2turn"]) {
       const { report } = await inspect(`<div style="${css}"><p id="text">text</p></div>`, "individual-transform-upright");
       assert.deepEqual(outcome(report), { exit: 0, findings: [], reasons: {} }, css);
     }

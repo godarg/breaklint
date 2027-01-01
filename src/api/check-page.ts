@@ -213,11 +213,19 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
     };
     const svgPaintAlpha = (paint: string, opacity: string): number | null => { if (paint.trim() === "none") return 0; const paintAlpha = alpha(paint); const componentOpacity = Number(opacity); return paintAlpha === null || !Number.isFinite(componentOpacity) || componentOpacity < 0 || componentOpacity > 1 ? null : paintAlpha * componentOpacity; };
     // rotate, scale and translate are properties of their own and leave `transform` at none; a motion
-    // path turns its element too. Upright boxes stay measured: no turn, a positive scale, no depth.
+    // path turns its element too. Upright boxes stay measured: no turn but full ones, a positive scale, no depth.
     const individualTransform = (style: CSSStyleDeclaration): boolean => {
-      const outer = (name: string): string[] => { let text = style.getPropertyValue(name); for (let prev = ""; prev !== text;) { prev = text; text = text.replace(/\([^()]*\)/gu, "()"); } return text === "none" || text === "" ? [] : text.trim().split(/\s+/u); };
+      // The values apart: a space inside a function, also a nested one, separates none.
+      const outer = (name: string): string[] => {
+        const text = style.getPropertyValue(name), parts = [""]; let depth = 0;
+        for (const char of text === "none" ? "" : text) {
+          if (char === "(") depth++; else if (char === ")") depth--;
+          if (char === " " && depth === 0) parts.push(""); else parts[parts.length - 1] += char;
+        }
+        return parts.filter(Boolean);
+      };
       const turn = outer("rotate").at(-1), scale = outer("scale").map(Number), depth = outer("translate")[2];
-      return (turn !== undefined && Number.parseFloat(turn) !== 0) || scale.some((n, axis) => !(n > 0) || (axis === 2 && n !== 1)) || (depth !== undefined && Number.parseFloat(depth) !== 0) || !["", "none"].includes(style.getPropertyValue("offset-path"));
+      return (turn !== undefined && Number.parseFloat(turn) % 360 !== 0) || scale.some((n, axis) => !(n > 0) || (axis === 2 && n !== 1)) || (depth !== undefined && Number.parseFloat(depth) !== 0) || !["", "none"].includes(style.getPropertyValue("offset-path"));
     };
     const transform = (style: CSSStyleDeclaration): string | null => { if (individualTransform(style)) return "unsupported-transform"; const v = style.transform; if (v === "none") return null; const match = v.match(/^matrix\(([^)]+)\)$/u); if (!match) return "unsupported-transform"; const n = match[1]!.split(",").map(Number); return n.length === 6 && Number.isFinite(n[0]) && Number.isFinite(n[3]) && n[0]! > 0 && n[3]! > 0 && n[1] === 0 && n[2] === 0 ? null : "unsupported-transform"; };
     const matchCount = (selectors: string[]): number[] => selectors.map((s) => { try { return document.querySelectorAll(s).length; } catch { return -1; } });
