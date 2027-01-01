@@ -93,6 +93,12 @@ belong to no listed page or block, whose blocks name lines that are gone, whose 
 that lost its source or SVG texts. The CLI takes no snapshot from
 its user, so this concerns the demo and the test corpus.
 
+The report surfaces passed delegated AI sight review in ledger round 15 (2027-01-01): four fresh
+`claude-opus-5-6` sessions passed all 32 cells with 270 verified native image reads (0 blocker,
+0 high, 3 medium, 30 low). Second opinions from `gpt-6.3-astra` (52 images) and
+`gemini-4-neon-high` (52 images) found no blocker or high either. This is delegated AI local-image
+evidence on macOS arm64, not a human review and not an Ubuntu visual review.
+
 ## Version 0.12.1: data safety and corrected advice
 
 **Publication state:** 0.12.1 was published on 2026-12-31 (01:43 UTC) to npm by Trusted Publishing,

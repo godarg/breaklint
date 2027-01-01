@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.0 — 2027-01-02
+## 0.13.0 — 2027-01-01
 
 This version checks documents with footnotes, and it stops calling a document clean when part of it is
 missing from the PDF. Several rules decide differently in some documents, so a build can turn red, or
