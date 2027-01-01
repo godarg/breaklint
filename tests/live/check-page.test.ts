@@ -984,6 +984,14 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
     assert.deepEqual(outcome(text.report), { exit: 4, findings: [], reasons: { "#label": "evidence/target-not-visible" } });
     const gradient = await inspect(icon("", '<path id="ink" fill="url(#g)" d="M4 4h16v16H4z"/>'), "icon-gradient");
     assert.deepEqual(outcome(gradient.report), { exit: 4, findings: [], reasons: { "#ink": "evidence/paint-unsupported" } });
+    const link = await inspect(icon("", '<text y="16"><a id="label" href="#account" fill="none" stroke="none">A</a></text>'), "icon-text-link-unpainted");
+    assert.deepEqual(outcome(link.report), { exit: 4, findings: [], reasons: { "#label": "evidence/target-not-visible" } });
+    // A spacer outside a box that cuts it loses nothing; a painted path there is missing.
+    const outside = (paint: string) => `<div style="width:24px;height:24px;overflow:hidden">${icon('fill="none"', `<path id="ink" fill="#000" d="M4 4h16v16H4z"/><path id="spacer" ${paint} d="M2 60h20v20H2Z"/>`).replace("<svg", '<svg overflow="visible"')}</div>`;
+    const spacer = await inspect(outside(""), "icon-spacer-outside");
+    assert.deepEqual(outcome(spacer.report), { exit: 0, findings: [], reasons: { "#spacer": "target/not-visible" } });
+    const missing = await inspect(outside('fill="#000"'), "icon-ink-outside");
+    assert.deepEqual([missing.report.exitCode, outcome(missing.report).reasons["#spacer"]], [4, "evidence/target-clipped-outside"]);
     // An icon inside a box that cuts it is still found.
     const cut = await inspect(`<div style="width:12px;overflow:hidden">${icon('fill="none"', '<path id="ink" stroke="#000" d="M4 4h16v16H4z"/>')}</div>`, "icon-cut");
     assert.ok(cut.report.findings.some((f) => f.ruleId === "web/content-clipped" && f.target.selector === "#icon"), JSON.stringify(outcome(cut.report)));

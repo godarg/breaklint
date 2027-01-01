@@ -249,8 +249,9 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
     const INTERACTIVE_TAGS = new Set(["button", "select", "textarea", "summary"]);
     const INTERACTIVE_ROLES = new Set(["button", "link", "checkbox", "radio", "switch", "tab"]);
     const RUNNING_TEXT_INTERACTIVE = 'a[href], button, [role="link"], [role="button"]';
-    // Of the elements inside an <svg>, only these draw with their own fill and stroke. A container (svg, g,
-    // a, switch, use) hands both down, and a picture ignores them.
+    // Of the elements inside an <svg>, only these draw with their own fill and stroke, and an <a> that
+    // holds text of a <text>. A container (svg, g, switch, use, any other a) hands both down, and a
+    // picture ignores them.
     const SVG_SHAPES = new Set(["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"]);
     const SVG_TEXT = new Set(["text", "tspan", "textPath"]);
     const REPLACED_TAGS = new Set(["img", "video", "canvas", "input", "button", "select", "textarea", "iframe", "svg"]);
@@ -693,6 +694,7 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
         clipped = "partial"; clipByAllowed = isSelf(node, options.allowed);
         clipByTruncation = !clipByAllowed && cutText.every((textRect) => declaredTruncation(node, node, ownClip.cuts, textRect));
       }
+      const unpaintedShape = SVG_SHAPES.has(node.localName) && svgPaintAlpha(style.fill, style.getPropertyValue("fill-opacity") || "1") === 0 && svgPaintAlpha(style.stroke, style.getPropertyValue("stroke-opacity") || "1") === 0;
       // SVG text is measured against the SVG viewports that clip it (content box of the outer
       // <svg>, x/y/width/height of a nested <svg>), in client CSS pixels, before the generic
       // ancestor classification. Clipping by an SVG viewport is decided by that rule alone (one
@@ -714,7 +716,7 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       // excluded rule/target-not-applicable rather than a silent measured 0). Text and its
       // <tspan>/<textPath> belong to web/svg-text-overflows-viewport.
       let svgViewportCut = false;
-      if (state === "candidate" && svgInterior && !isSvgText && !node.closest("text")) {
+      if (state === "candidate" && svgInterior && !isSvgText && !unpaintedShape && !node.closest("text")) {
         for (let part = node.parentElement; part instanceof SVGElement && !svgViewportCut; part = part.parentElement) {
           if (!(part instanceof SVGSVGElement) || getComputedStyle(part).overflow === "visible") continue;
           const viewport = svgViewport(part);
@@ -730,10 +732,10 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       // clip of the target is not overruled by it. Text shortened by declaration is treated the same.
       // Each axis counts for itself: one that scrolls (overflow auto or scroll) hides nothing a reader
       // cannot scroll to, so it narrows the visible part without a finding, and an entry it has
-      // scrolled away can still be cut on the other axis.
+      // scrolled away can still be cut on the other axis. A shape without paint has nothing to lose.
       let visiblePart = judgedPart(node, style, domRect);
       let loose = loosePosition(child);
-      for (let ancestor = child.parentElement; state === "candidate" && ancestor && box; child = ancestor, ancestor = ancestor.parentElement) {
+      for (let ancestor = child.parentElement; state === "candidate" && !unpaintedShape && ancestor && box; child = ancestor, ancestor = ancestor.parentElement) {
         if (loose && !holdsPositioned(ancestor, loose)) continue;
         loose = loosePosition(ancestor);
         const clip = standsOutside(child, ancestor) ? null : clipEdges(ancestor, getComputedStyle(ancestor));
@@ -793,13 +795,13 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
         if (textAlpha === 0 || textFillAlpha === 0) { state = "not-measured"; reason = "evidence/target-not-visible"; paint = reason; }
         else if (textAlpha === null || textFillAlpha === null) { state = "not-measured"; reason = "evidence/paint-unsupported"; paint = reason; }
       }
-      if (state === "candidate" && (SVG_SHAPES.has(node.localName) || SVG_TEXT.has(node.localName))) {
+      if (state === "candidate" && (SVG_SHAPES.has(node.localName) || SVG_TEXT.has(node.localName) || (isSvg && node.localName === "a" && hasDirectText && node.closest("text") !== null))) {
         const fill = svgPaintAlpha(style.fill, style.getPropertyValue("fill-opacity") || "1");
         const stroke = svgPaintAlpha(style.stroke, style.getPropertyValue("stroke-opacity") || "1");
         if (fill === null || stroke === null) { state = "not-measured"; reason = "evidence/paint-unsupported"; paint = reason; }
         // A shape without paint is a spacer: most icon sets draw one the size of the icon. Text
         // nobody can see is worth a look, so it stays a gap.
-        else if (fill === 0 && stroke === 0 && SVG_SHAPES.has(node.localName)) { state = "excluded"; reason = "target/not-visible"; }
+        else if (unpaintedShape) { state = "excluded"; reason = "target/not-visible"; }
         else if (fill === 0 && stroke === 0) { state = "not-measured"; reason = "evidence/target-not-visible"; paint = reason; }
       }
       statesByNode.set(node, state);
