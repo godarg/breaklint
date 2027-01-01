@@ -32,6 +32,7 @@ import type { Snapshot } from "../core/types.ts";
 import type { RenderEnvironment } from "../acquire/render-run.ts";
 import { err, flushOutput, out } from "./out.ts";
 import { loadConfigFile } from "./config-file.ts";
+import { describeUnsupportedInput } from "./input-kind.ts";
 import { assertOutputDestroysNothing, emitText, isIoError, type NamedInput } from "./output-file.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -105,6 +106,11 @@ export async function main(argv: string[]): Promise<number> {
       return 2;
     }
     for (const p of args.paths) {
+      const unsupported = describeUnsupportedInput(p);
+      if (unsupported !== null) {
+        err(`breaklint: ${unsupported}\n`);
+        return 2;
+      }
       const extension = extname(p).toLowerCase();
       if (extension !== ".html" && extension !== ".htm") {
         err(`breaklint: unsupported input type: ${p} (expected .html or .htm)\n`);
