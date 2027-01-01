@@ -7,19 +7,51 @@ as in 0.12.1.
 
 ### What can change an exit code
 
+- **0, 1 or 4 → 3:** a stylesheet or script linked with an absolute path is missing, the PDF has
+  another number of pages than were measured, or a local request fails whose kind breaklint cannot
+  tell.
+- **0 or 1 → 4:** a CSS or SVG image, local data, the page of an `<iframe>` or a `<canvas>` drawing is
+  missing from the PDF.
 - **0 or 1 → 4:** a rule you ask for by name could not judge any of its places.
 - **0 or 1 → 4:** `compare --fail-on-new` cannot classify a finding as new or old.
 - **3 → the document's own result:** a document in a folder that is a symlink, a document or linked
   file whose name begins with two dots, and a document that names a local file in percent-encoded
-  form or with a bare `%`.
+  form or with a bare `%`; lazy images, frames that move to the next page, positioned footers and
+  `<base href>`, each as described below.
 - **Another file is checked:** `link/../x.html`, when a symlink stands before the `..`.
 - **2 instead of a result:** `render`, `context`, `bundle` and `compare` refuse a report that
-  contradicts itself.
+  contradicts itself; a run refuses an `--out` that names an existing file when it cannot tell which
+  files one of its documents uses.
 
 The entries below give the details.
 
 ### Changed
 
+- **A missing stylesheet or script ends with exit 3, also when it is linked with an absolute path.**
+  Before, a file such as `/assets/app.css` that the document's folder does not hold was ignored and
+  the unstyled document was judged. The message names the file and, where it applies, `--root`.
+- **Images that did not load and local data that was refused end with exit 4** and are named:
+  `coverage/image-not-loaded` for CSS backgrounds, masks, `content`, SVG images and video posters,
+  `coverage/local-data-blocked` for data that a script reads or preloads and for `<iframe>` pages. Such
+  a run could end with exit 0. Images used only on screen, a `cursor` image and a preloaded image count
+  too. A missing `<img>` with a fixed size stays a note in the report, unless something else draws the
+  same file. breaklint still serves only files that the HTML or its stylesheets name, so a file that
+  only a script names counts as missing, even when it exists; the message then says so.
+- **A drawing on a `<canvas>` ends with exit 4** (`coverage/canvas-content-lost`), because Paged.js
+  prints an empty copy. The report gives the number of the canvas and, if it can, the line of the element
+  around it. A drawing made after pagination or for the print counts as well; a canvas nobody drew on or
+  a hidden one does not.
+- **The number of pages in the PDF is compared with the measured pages,** also with
+  `--no-evidence-binding`. A difference ends with exit 3, for example when a fixed height on `html` or
+  `body` hides the rest. Without `pdfjs-dist` the pages of the PDF cannot be counted.
+- **A local request whose kind breaklint cannot tell** ends with exit 3 when it fails, for example a
+  WebSocket to the document's own server.
+- **Every input appears in the report when a run stops early,** for example at the time limit of one
+  document. The documents behind it are listed as `document-not-attempted` with the one that stopped
+  the run; before, they were missing. `--out` protects the files they use as well.
+- **When breaklint cannot tell which files a document uses,** for example in UTF-16 without a byte order
+  mark, `--out` replaces an existing file only if it is empty or a breaklint report in JSON or HTML.
+  Otherwise the run ends with exit 2.
 - **A rule you ask for by name must measure something.** That is a rule in `--only`, one set to
   `true` in the configuration, or one that your options turn on although the profile leaves it off.
   If the document has places for it and none can be measured, the run ends with exit 4 and the
@@ -53,10 +85,32 @@ The entries below give the details.
     when part of an SVG text is.
   - The context pack also counts and lists what the whole document was declined for, such as
     content that printed on no page. `ruleId` is `null` in these entries of `whatWasNotMeasured`.
+  - `config.documentRoot` says whether absolute paths started at the document's own folder
+    (`document-folder`) or at `--root` (`site-root`).
   - Report and snapshot define further optional fields that no run writes yet.
+
+### Added
+
+- **`--root <dir>` and the Action input `root`** name the folder of a website, so that absolute paths
+  such as `/assets/app.css` find their files. Every input must lie below it. It changes where files
+  are looked up, not which are served.
 
 ### Fixed
 
+- **Images and frames with `loading="lazy"` are loaded,** also far down the document. Before, such a
+  document could run into the time limit.
+- **A frame that Paged.js moves to the next page while it loads** no longer ends the run with exit 3, as
+  it could before.
+- **A positioned header or footer on coloured pages** no longer ends with `render-unstable` when Chrome
+  only reports old coordinates after printing. breaklint accepts this only if all moved boxes of a page
+  moved by the offset of that page and a new layout puts everything back where it was measured.
+- **File names resolve from `<base href>`, as in the browser.** The producer API does not do this yet.
+- **More ways to name a file are understood:** `image-set()`, `<feImage>`, `@import"x.css"` without a
+  space, `imagesrcset`, the `background` attribute, and names with brackets, two slashes, `#` or `?`.
+- **When Paged.js stops before the end of a document, the report says so,** with the number of missing
+  blocks and the line of the first. Before, it read like a crash of breaklint. The exit code stays 3.
+- **A missing stylesheet is named as the document writes it,** not by a path of your machine.
+- **`--out` recognises the files of a UTF-16 document,** which it could overwrite.
 - **`link/../x.html` checks the file the operating system means.** breaklint shortened the path
   first and could check another file without saying so. `--out-dir link/../proof` follows the same
   rule; it used to end with exit 3 and a message about the browser.
@@ -108,9 +162,12 @@ The entries below give the details.
   have. Between two older ones no repair is confirmed.
 - **Readers of the context pack** accept `schemaVersion` 3 and a `ruleId` of `null` in
   `whatWasNotMeasured`.
+- **Documents of a website with absolute paths** need `--root`, or the Action input `root`.
+- **Data that a script fetches** has to stand in the document. A request that nothing depends on can be
+  left out of the checked run: `if (!navigator.webdriver) fetch(…)`.
 - **TypeScript code that handles every value one by one** meets four new ones: the infrastructure
   kind `document-not-attempted` and, in `notMeasured`, the reasons `env/image-not-loaded`,
-  `env/local-data-blocked` and `env/text-comparison-unavailable`. No run writes them yet.
+  `env/local-data-blocked` and `env/text-comparison-unavailable`. No run writes the last one yet.
 
 ## 0.12.1 — 2026-12-31
 
