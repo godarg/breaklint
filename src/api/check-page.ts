@@ -333,9 +333,11 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
     // Effective opacity of a target: opacity and every filter opacity() multiplied along the
     // ancestor chain. null when a value is not a finite number in [0, 1] (fail closed).
     const filterOpacityRe = /opacity\(\s*([^)]*?)\s*\)/giu;
+    // Inside a shadow root the chain goes on at its host.
+    const above = (part: Node): Element | null => part.parentElement ?? (part.parentNode instanceof ShadowRoot ? part.parentNode.host : null);
     const effectiveOpacity = (node: Element): number | null => {
       let product = 1;
-      for (let part: Element | null = node; part; part = part.parentElement) {
+      for (let part: Element | null = node; part; part = above(part)) {
         const ps = getComputedStyle(part);
         const op = Number(ps.opacity);
         if (!Number.isFinite(op) || op < 0 || op > 1) return null;
@@ -355,29 +357,36 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
     // itself is excluded here too: hidden, transparent and visually hidden content (a route announcer),
     // and slotted children, which are measured where they stand.
     const inCapture = (rect: DOMRect): boolean => rect.width > 0 && rect.height > 0 && contained(visibleArea, options.fullPage ? new DOMRect(rect.x + sx, rect.y + sy, rect.width, rect.height) : rect) !== "outside";
-    const shows = (el: Element): boolean => typeof el.checkVisibility !== "function" || el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true });
-    // Asked of the nearest element with a box: one with display: contents has none and is never "visible".
+    // checkVisibility() does not know the opacity a filter gives.
+    const shows = (el: Element, visibilityProperty = true): boolean => (typeof el.checkVisibility !== "function" || el.checkVisibility({ opacityProperty: true, visibilityProperty, contentVisibilityAuto: true })) && effectiveOpacity(el) !== 0;
+    // An element with display: contents has no box and is never "visible", so the nearest one with a box is
+    // asked, but not for its visibility: that is the text's own parent's, also below a hidden element.
     const textShows = (text: Node): boolean => {
-      const above = (part: Node): Element | null => part.parentElement ?? (part.parentNode instanceof ShadowRoot ? part.parentNode.host : null);
       let el = above(text);
       if (el && getComputedStyle(el).visibility !== "visible") return false;
       while (el && getComputedStyle(el).display === "contents") el = above(el);
-      return !el || shows(el);
+      return !el || shows(el, false);
     };
-    const drawsContent = (root: Node): boolean => {
+    // A form shows its controls as properties, so a control named shadowRoot stands in the way.
+    const openRoot = (el: Element): ShadowRoot | null => el.shadowRoot instanceof ShadowRoot ? el.shadowRoot : null;
+    /** Whether anything below `root` is drawn; null when it is too large to settle within the bound of one sample. */
+    const drawsContent = (root: Node): boolean | null => {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (part) => {
         if (!(part instanceof Element)) return NodeFilter.FILTER_ACCEPT;
         const s = getComputedStyle(part), box = part.getBoundingClientRect();
         const visuallyHidden = s.position === "absolute" && box.width <= 1 && box.height <= 1 && (s.clip !== "auto" || s.clipPath !== "none");
         return s.display === "none" || visuallyHidden ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
       });
-      let visited = 0;
+      let visited = 0, settled = true;
       for (let part = walker.nextNode(); part; part = walker.nextNode()) {
-        // Too large to settle within the bound of one sample: say unchecked rather than empty.
-        if (++visited > options.maxTargets) return true;
-        if (part instanceof Element ? (inCapture(part.getBoundingClientRect()) && shows(part)) || (part.shadowRoot !== null && drawsContent(part.shadowRoot)) : visibleRects(part).some(inCapture) && textShows(part)) return true;
+        if (++visited > options.maxTargets) return null;
+        if (part instanceof Element ? inCapture(part.getBoundingClientRect()) && shows(part) : visibleRects(part).some(inCapture) && textShows(part)) return true;
+        const inner = part instanceof Element ? openRoot(part) : null;
+        const drawn = inner !== null && drawsContent(inner);
+        if (drawn) return true;
+        if (drawn === null) settled = false;
       }
-      return false;
+      return settled ? false : null;
     };
 
     // The clipping viewport of an <svg> in client CSS pixels: the content box of an outer <svg>;
@@ -817,13 +826,19 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       }
     }
 
+    // A frame of size 0 still draws its border, but nothing of the page in it.
+    const hasContentBox = (frame: Element): boolean => {
+      const s = getComputedStyle(frame), px = (value: string): number => Number.parseFloat(value) || 0;
+      return frame.clientWidth - px(s.paddingLeft) - px(s.paddingRight) > 0 && frame.clientHeight - px(s.paddingTop) - px(s.paddingBottom) > 0;
+    };
     const unsampled: RawSample["unsampled"] = { shadowRoots: 0, frames: 0, opaque: 0, names: [] };
     for (const { node, record } of rawRecords) {
-      const isFrame = record.tag === "iframe" || record.tag === "frame";
-      if (isFrame ? record.state === "excluded" : node.shadowRoot ? !drawsContent(node.shadowRoot)
+      const isFrame = record.tag === "iframe" || record.tag === "frame", root = openRoot(node);
+      // What cannot be settled is not checked: never empty for an open root, never readable for a closed one.
+      if (isFrame ? record.state === "excluded" || !hasContentBox(node) : root ? drawsContent(root) === false
         // A closed root cannot be read, but it shows: a defined custom element with a box and nothing in it that is drawn.
-        : !node.localName.includes("-") || !customElements.get(node.localName) || record.state === "excluded" || drawsContent(node)) continue;
-      if (isFrame) unsampled.frames++; else if (node.shadowRoot) unsampled.shadowRoots++; else unsampled.opaque++;
+        : !node.localName.includes("-") || !customElements.get(node.localName) || record.state === "excluded" || drawsContent(node) === true) continue;
+      if (isFrame) unsampled.frames++; else if (root) unsampled.shadowRoots++; else unsampled.opaque++;
       if (unsampled.names.length < 3) unsampled.names.push(node.id ? `#${CSS.escape(node.id)}` : `<${record.tag}>`);
     }
 

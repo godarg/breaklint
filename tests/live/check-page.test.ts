@@ -816,6 +816,19 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
     reasons: Object.fromEntries(report.evaluations.filter((e) => e.ruleId === "web/content-clipped" && e.reason !== null && /^#/u.test(e.target.selector)).map((e) => [e.target.selector, e.reason])),
   });
   const row = "margin:0;height:20px;line-height:20px";
+  /** Pages on which nothing is wrong, and pages with one real defect: the exit code and one finding that must be there. */
+  const cleanPages = async (pages: Record<string, string>) => {
+    for (const [name, html] of Object.entries(pages)) {
+      const found = outcome((await inspect(html, name)).report);
+      assert.deepEqual([found.exit, found.findings], [0, []], `${name}: ${JSON.stringify(found)}`);
+    }
+  };
+  const defects = async (pages: Record<string, readonly [html: string, finding: string]>) => {
+    for (const [name, [html, finding]] of Object.entries(pages)) {
+      const found = outcome((await inspect(html, name)).report);
+      assert.ok(found.exit === 1 && found.findings.includes(finding), `${name}: ${JSON.stringify(found)}`);
+    }
+  };
 
   it("judges each axis by its own overflow, at the padding box", async (t) => {
     if (missingBrowser && optional) return t.skip("missing browser");
@@ -992,6 +1005,28 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
       const { report } = await inspect(`<p>text</p><x-outer id="outer" style="display:contents"></x-outer>${element("x-inner", "open", cutText)}${element("x-outer", "open", html)}`, "shadow-hidden-in-shadow");
       assert.deepEqual(unsampled(report), unchecked(1, "1 shadow root was not checked: #outer"), html);
     }
+    // Text that is visible again below a hidden host, without a box of its own.
+    const contents = await inspect(`<p>text</p><x-menu id="menu" style="visibility:hidden"></x-menu>${element("x-menu", "open", '<span style="display:contents;visibility:visible">text</span>')}`, "shadow-visible-again");
+    assert.deepEqual(unsampled(contents.report), unchecked(1, "1 shadow root was not checked: #menu"));
+  });
+
+  it("calls what is too large to look through unchecked, whether its root is open or closed", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const fill = '<script>for (let i = 0; i < 30; i++) (document.querySelector("x-big").shadowRoot ?? document.querySelector("x-big")).append(" ")</script>';
+    for (const [mode, detail] of [["open", "1 shadow root was not checked: #big"], ["closed", "1 custom element without readable content was not checked: #big"]] as const) {
+      const { report } = await inspect(`<p>text</p><x-big id="big" style="display:block;height:20px"></x-big>${element("x-big", mode, mode === "open" ? "" : cutText)}${fill}`, `shadow-large-${mode}`, { maxTargets: 20 });
+      assert.deepEqual(unsampled(report), unchecked(1, detail));
+    }
+    // A root that holds nothing but such a root is not settled either.
+    const inner = await inspect(`<p>text</p><x-outer id="outer"></x-outer>${element("x-big", "open", "")}${element("x-outer", "open", "<x-big></x-big>")}${fill.replaceAll('document.querySelector("x-big")', 'document.querySelector("x-outer").shadowRoot.querySelector("x-big")')}`, "shadow-large-inside", { maxTargets: 20 });
+    assert.deepEqual(unsampled(inner.report), unchecked(1, "1 shadow root was not checked: #outer"));
+  });
+
+  it("checks a form whose controls are named like the shadow root of an element", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    await cleanPages({ "form-names": '<form><label><input type="radio" name="shadowRoot"> one</label><label><input type="radio" name="shadowRoot"> two</label></form>' });
+    const { report } = await inspect(`<x-form id="host"></x-form>${element("x-form", "open", '<form><input type="radio" name="shadowRoot" hidden><input type="radio" name="shadowRoot"></form>')}`, "form-names-in-root");
+    assert.deepEqual(unsampled(report), unchecked(1, "1 shadow root was not checked: #host"));
   });
 
   it("never calls a defined custom element without readable content clean", async (t) => {
@@ -1011,9 +1046,9 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
     // The announcer is what a common framework keeps on every page for screen readers.
     const announcer = '<div role="alert" style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap"><span>The name of this page</span></div>';
     const quiet = await inspect(
-      `<x-empty></x-empty><x-slot id="slot">slotted text</x-slot><x-announcer style="position:absolute"></x-announcer><div style="opacity:0"><x-full></x-full></div><details><summary>more</summary><x-full></x-full></details>` +
-      '<iframe hidden></iframe><iframe style="visibility:hidden"></iframe><iframe width="0" height="0" style="border:0"></iframe><iframe style="opacity:0"></iframe><iframe style="position:absolute;left:0;top:900px"></iframe>' +
-      element("x-empty", "open", "<style>p{}</style>  ") + element("x-slot", "open", "<style>p{}</style><slot></slot>") + element("x-announcer", "open", announcer) + element("x-full", "open", "<p>text</p>"),
+      `<x-empty></x-empty><x-slot id="slot">slotted text</x-slot><x-announcer style="position:absolute"></x-announcer><div style="opacity:0"><x-full></x-full></div><x-full style="filter:opacity(0)"></x-full><x-faint></x-faint><x-full style="position:absolute;left:0;top:900px"></x-full><x-shut style="display:block;height:20px;opacity:0"></x-shut><details><summary>more</summary><x-full></x-full></details>` +
+      '<iframe hidden></iframe><iframe style="visibility:hidden"></iframe><iframe width="0" height="0" style="border:0"></iframe><iframe width="0" height="0" srcdoc="<p>text</p>"></iframe><iframe style="width:0;height:0;padding:3px"></iframe><iframe style="opacity:0"></iframe><iframe style="position:absolute;left:0;top:900px"></iframe>' +
+      element("x-empty", "open", "<style>p{}</style>  ") + element("x-slot", "open", "<style>p{}</style><slot></slot>") + element("x-announcer", "open", announcer) + element("x-full", "open", "<p>text</p>") + element("x-faint", "open", '<div style="filter:opacity(0)"><p>text</p></div>') + element("x-shut", "closed", "<p>text</p>"),
       "unsampled-nothing",
     );
     assert.deepEqual(outcome(quiet.report).findings, []);
