@@ -25,16 +25,18 @@ function pathOf(url: URL): string {
 }
 
 export function describeUnsupportedInput(path: string): string | null {
-  if (/^https?:\//iu.test(path)) {
+  // An address pasted with a space in front is still one: as a missing file it would be printed whole.
+  const address = path.trim();
+  if (/^https?:\//iu.test(address)) {
     // User info, query and fragment can carry a password or a token, and a CI log keeps what is
     // printed: only origin and path are shown, and nothing of an address that cannot be parsed.
-    const url = parsed(path);
+    const url = parsed(address);
     const subject = url === null ? "this input" : `${url.origin}${url.pathname}`;
     return `${subject} is a web address. breaklint checks local HTML files: save or generate the page and pass the .html file. ` +
       "For a page open in a browser use checkPage (docs/screen-checks.md).";
   }
-  if (/^file:\//iu.test(path)) {
-    const url = parsed(path);
+  if (/^file:\//iu.test(address)) {
+    const url = parsed(address);
     return `pass a path, not a file: address${url === null ? "" : `: ${pathOf(url)}`}`;
   }
   if (extname(path).toLowerCase() === ".pdf") {
