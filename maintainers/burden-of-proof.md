@@ -197,14 +197,16 @@ width the SVG gave it. `SVG_INK_RESOLUTION_PX` (0.5) is a resolution, not a pref
 deviation from the pixels over ten labels was 0.03 px on macOS and 0.16 px on Linux, rounded up to half a
 pixel, and a live test fails if it is exceeded. For text no canvas run reproduces, the limits are quantities
 of the font: its descent and the height of an x. Text of a nested `<svg>` is compared with what its own
-viewport and those of all SVGs around it leave, as far as they clip.
+viewport and those of all SVGs around it leave, as far as they clip. A label in one font at an angle is drawn
+once on a canvas, and its outermost pixels decide.
 
 **Nontrivial viewport boxes are detected but not reconstructed.** `getBoundingClientRect` is the
 border box and becomes only an axis-aligned envelope under rotation or skew. An SVG root with
 border, padding, rounded clipping or a nonzero overflow clip margin therefore declines, as does an
 SVG whose own or ancestor CSS transform geometry is nontrivial (`transform`, the individual
 `rotate`/`scale`/`translate` properties, perspective or motion path). The reason is
-`env/svg-viewport-geometry-unsupported`. Ordinary axis-aligned SVG roots remain measured. A later
+`env/svg-viewport-geometry-unsupported`. A group between two SVGs is read through its transform; only one that
+turns or skews a viewport that clips declines (0.13.0). Ordinary axis-aligned SVG roots remain measured. A later
 content-quad implementation needs its own transform-aware live proof.
 
 **Every threshold is uncalibrated.** A [human evaluation of ten selected real pages](evaluation-0.10.md)

@@ -13,7 +13,7 @@ A text element lies outside its SVG's viewport and is not drawn.
 
 ## Why
 
-The second rule carrying `error`. Two measured boxes, a structural boundary.
+The second rule carrying `error`.
 
 <!-- begin generated basis: svg/text-overflows-viewport -->
 **Basis.** Follows from the SVG specification: where the viewport clips, text outside it is not drawn. **Limit.** 0 px follows from that definition. **Sources.** [SVG 2, §3.11](https://www.w3.org/TR/SVG2/render.html).
@@ -34,10 +34,9 @@ The collector reads each `<text>`'s `getBBox()` and normalises it through `getSc
 
 ## Limits and fail-closed cases
 
-- With `overflow: visible` the glyphs are painted after all; the rule declines, and the target
+- With `overflow: visible` the glyphs are painted; the rule declines, and the target
   does not count against coverage.
-- A `<text>` whose screen box cannot be read declines with `env/svg-ctm-unavailable` and counts
-  against coverage.
+- A `<text>` whose screen box cannot be read declines with `env/svg-ctm-unavailable`.
 - Visible stroke, paint servers, text decoration, clip paths, masks, filters and `<use>`
   instances decline with `env/svg-painted-bounds-unsupported`, except a narrow halo case whose
   stroke stays strictly inside the viewport.
@@ -45,7 +44,7 @@ The collector reads each `<text>`'s `getBBox()` and normalises it through `getSc
   cut at the side is still an error, less the empty space beside the last letter. A cut that may have
   met only empty space above or below the letters declines with `env/svg-painted-bounds-unsupported`.
 - Border, padding, rounded clipping or a transformed ancestor on an SVG that clips the text declines
-  with `env/svg-viewport-geometry-unsupported`.
+  with `env/svg-viewport-geometry-unsupported`; a `<g>` around a nested SVG only if it turns or skews it.
 
 The coverage floor is 1: any coverage-relevant decline ends the run with exit 4.
 

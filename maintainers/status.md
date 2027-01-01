@@ -870,8 +870,8 @@ GitHub assets.
 
 | | |
 |---|---|
-| 17 registered rules as pure functions over a snapshot | `src/rules/` |
-| Mutation guard | 17/17 registered rules kill all 83 applicable mutants on triggering fixtures: five controls each for 16 numeric rules, three concrete controls for the categorical table-header rule; empty numeric perturbation sets are not tests |
+| 18 registered rules as pure functions over a snapshot | `src/rules/` |
+| Mutation guard | 18/18 registered rules kill all 86 applicable mutants on triggering fixtures: five controls each for 16 numeric rules, three concrete controls each for the two categorical ones (table header, empty box); empty numeric perturbation sets are not tests |
 | False-alarm corpus | every clean fixture stays silent, every trigger fixture fires and is attributed correctly |
 | Exit matrix | 28 rows over all five exit codes, all nine `failOn` rows and every precedence edge; each row asserts on exit code **and** verdict **and** `gateTriggeredBy` |
 | Configuration Contract v1 | fail-closed JSON; real `default` and `strict` profiles; defaults < profile < config < CLI; raise-only coverage; proof-source-A thresholds locked; every effective leaf carries provenance and a SHA-256 fingerprint in the canonical JSON report; generated schema drift and process-boundary exit 2 are tested |
@@ -912,7 +912,7 @@ exit 1 and `no measurement report was written`; with it, exit 0 with no promoted
 the machine-checked figures marker below; every scalar and every empty object or array counts as
 one leaf, and no path appears in one run and not the other.
 
-<!-- breaklint-status-figures-v1 unitTests=1371 aggregateTests=1589 liveTests=286 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
+<!-- breaklint-status-figures-v1 unitTests=1478 aggregateTests=1704 liveTests=376 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
 
 The number of leaves that DIFFER between two runs is not a constant of this tool, and saying "one"
 flatly was wrong. It is one when nothing outside the run changes: a wall-clock time (90 ms against
