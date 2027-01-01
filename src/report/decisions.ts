@@ -35,7 +35,7 @@ export function unmeasurablePlaces(row: RuleCoverage): string {
   return `this build cannot measure these places (${coverageAccounting([row]).toolUnavailable})`;
 }
 
-export const COVERAGE_COUNT_NOTICE = "Counts are rule-candidate evaluations, not unique document objects. Document-level diagnostics are listed separately.";
+export const COVERAGE_COUNT_NOTICE = "Counts are rule-candidate evaluations, not unique document objects.";
 
 export type DeclineBaseCategory =
   | "in coverage base"
@@ -150,7 +150,8 @@ export function projectDecisions(report: Report): ReportDecisions {
   if (partial) {
     nextChecks.push({
       kind: "measurement", title: "Restore measurement before interpreting partial findings",
-      detail: `Run verdict: ${report.runVerdict}; exit ${report.exitCode}. Inspect the measurement apparatus and coverage details.`,
+      detail: `Run verdict: ${report.runVerdict}; exit ${report.exitCode}. ` +
+        (report.runVerdict === "infrastructure" ? "Read the checker failure first, then the coverage details." : "Read the why-exit line first, then the coverage details."),
       findingIndex: null,
     });
   }

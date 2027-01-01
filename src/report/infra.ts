@@ -90,8 +90,8 @@ function residueLines(measured: Record<string, unknown> | null): string[] {
   if (!residue || typeof residue.count !== "number" || residue.count <= 0) return [];
   const pages = Array.isArray(residue.pages) ? residue.pages.filter((page) => typeof page === "number") as number[] : [];
   const shownPages = pages.length > 6 ? `${pages.slice(0, 6).join(", ")} and ${pages.length - 6} more` : pages.join(", ");
-  const atomic = typeof residue.atomicCount === "number" && residue.atomicCount > 0 ? `; ${residue.atomicCount} unsplittable table box(es)` : "";
-  const lines = [`${residue.count} element(s) left in an overflow column on page(s) ${shownPages || "unknown"}${atomic}`];
+  const atomic = typeof residue.atomicCount === "number" && residue.atomicCount > 0 ? `; ${residue.atomicCount} unsplittable table box${residue.atomicCount === 1 ? "" : "es"}` : "";
+  const lines = [`${residue.count} element${residue.count === 1 ? "" : "s"} left in an overflow column on page${pages.length === 1 ? "" : "s"} ${shownPages || "unknown"}${atomic}`];
   const sample = Array.isArray(residue.sample) ? residue.sample : [];
   for (const raw of sample.slice(0, MAX_RESIDUE_LINES)) {
     const entry = (raw ?? {}) as Record<string, unknown>;
@@ -100,7 +100,7 @@ function residueLines(measured: Record<string, unknown> | null): string[] {
       `sourceId=${typeof entry.sourceId === "string" ? entry.sourceId : "none"}${text}`), MAX_VALUE_CHARS));
   }
   const rest = residue.count - Math.min(sample.length, MAX_RESIDUE_LINES);
-  if (rest > 0) lines.push(`${rest} more element(s); the JSON report keeps the sample of ${sample.length}`);
+  if (rest > 0) lines.push(`${rest} more element${rest === 1 ? "" : "s"}; the JSON report keeps the sample of ${sample.length}`);
   return lines;
 }
 
@@ -163,8 +163,14 @@ function cap(text: string, limit: number): string {
   return `${text.slice(0, end)}… (${text.length} chars)`;
 }
 
+/** "0 descendant(s)", "1 box(es)" from a producer sentence, as a reader would write them. */
+function countedNouns(text: string): string {
+  return text.replace(/\b(\d+)((?: [\w-]+){0,4}? )([\w-]+)\((e?s)\)/gu,
+    (_match, count: string, between: string, noun: string, ending: string) => `${count}${between}${noun}${count === "1" ? "" : ending}`);
+}
+
 function oneLine(text: string): string {
-  return cap(flatten(text), MAX_DETAIL_CHARS);
+  return cap(countedNouns(flatten(text)), MAX_DETAIL_CHARS);
 }
 
 function renderValue(value: unknown): string {

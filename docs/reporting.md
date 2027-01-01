@@ -43,7 +43,7 @@ coverage is restored. `summary.gateTriggeredBy` names the gating severity whatev
 an exit 3 or 4 report with a gating error says `error`; a legacy Report 5 said `null`. Since 0.12.0
 evaluations stand only in `documents[].evaluations`. Report 7 names the paginator in
 `environment.layoutSource`, no longer in `pagedjsVersion`. Every human format prints one
-`why exit N:` line; all but `github` add a `first issue` line naming the most severe gating finding.
+`why exit N:` line; all but `github` add a `first gating finding` line, or `most severe finding` when nothing gates.
 
 Exit 4 also names missing content: `coverage/image-not-loaded` (CSS and SVG images, posters),
 `coverage/local-data-blocked` (data a script reads, `<iframe>` pages) and

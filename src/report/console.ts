@@ -77,7 +77,7 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
     `gate: fail-on ${report.config.effective.failOn} · triggered by: ${report.summary.gateTriggeredBy ?? "none"}`,
   );
 
-  // The first issue is the first finding that GATES, else the most severe one. Reading order
+  // Names the first finding that GATES, else the most severe one. Reading order
   // alone named a warning on page 1 while an error on page 2 decided the exit.
   const firstLine = firstIssueLine(report);
   if (report.runVerdict === "clean") {

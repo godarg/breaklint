@@ -1,9 +1,10 @@
+import type { ProofSource } from "../core/enums.ts";
 import type { Report } from "../core/types.ts";
 import { LABELS } from "./mandatory.ts";
 import { buildHtmlReportModel } from "./html-model.ts";
 import { REPORT_HTML_STYLES } from "./html-styles.ts";
 import { projectDecisions, type ReportDecisions } from "./decisions.ts";
-import { firstIssueLine, whyExitLine } from "./exit.ts";
+import { firstIssue, firstIssueLine, whyExitLine } from "./exit.ts";
 
 /**
  * A CSS string literal for text the report does not control (the run id is caller-supplied through
@@ -84,6 +85,28 @@ function pathText(path: string): string {
 }
 
 /**
+ * Prose shared with the console (the why-exit line, the next checks) in which the report's own rule
+ * ids and document paths are set as identifiers. Only names this report carries are marked: a
+ * pattern for "namespace/name" also matched the folder of a document path.
+ */
+function nameMarker(report: Report): (text: string) => string {
+  const ruleIds = new Set([...report.documents.flatMap((document) => Object.keys(document.coverage)), ...report.findings.map((finding) => finding.ruleId)]);
+  const names = [...new Set([...ruleIds, ...report.documents.map((document) => document.path)])].filter(Boolean)
+    .sort((a, b) => b.length - a.length).map((name) => name.replace(/[\\^$.*+?()[\]{}|/]/gu, "\\$&"));
+  if (names.length === 0) return esc;
+  const pattern = new RegExp(`(?<![\\w./-])(?:${names.join("|")})(?![\\w/-]|\\.\\w)`, "gu");
+  return (text) => {
+    let out = "";
+    let cursor = 0;
+    for (const match of text.matchAll(pattern)) {
+      out += esc(text.slice(cursor, match.index)) + (ruleIds.has(match[0]) ? ruleIdCode(match[0]) : pathText(match[0]));
+      cursor = match.index + match[0].length;
+    }
+    return out + esc(text.slice(cursor));
+  };
+}
+
+/**
  * A command the reader may run, as one `<code class="cli-flag">`. It never breaks inside the flag or
  * the rule name; on a narrow screen the only permitted break is after the rule's namespace slash,
  * and print keeps the whole command on one line.
@@ -105,9 +128,9 @@ function renderInfrastructure(model: ReturnType<typeof buildHtmlReportModel>): s
     : `<ol class="checker-list">
 ${model.infrastructure.map((line) => `<li class="checker-event">
   <h3><code>${esc(line.kind)}</code></h3>
-  <p><strong>Document:</strong> <span class="mono">${esc(line.document)}</span></p>
-  <p>${esc(line.detail)}</p>
-  <p><strong>Measured context:</strong> ${line.measured.length === 0 ? "Not available" : esc(line.measured.join("; "))}</p>
+  <p><strong>Document:</strong> ${pathText(line.document)}</p>
+  <p>${esc(line.detail.replace(/^[a-z]+(?= )/u, (word) => word.charAt(0).toUpperCase() + word.slice(1)))}</p>
+  <p><strong>Measured context:</strong> ${line.measured.length === 0 ? "Not available" : line.measured.map((entry) => `<code>${esc(entry)}</code>`).join("; ")}</p>
 </li>`).join("\n")}
 </ol>`;
   return `<section class="apparatus-section" aria-labelledby="apparatus-heading">
@@ -116,7 +139,7 @@ ${fatal
     ? `<div class="state-alert">
   <p><strong>This is not a clean run.</strong> Fix the checker failure and run the same command again.</p>
 </div>`
-    : `<p>These non-fatal diagnostics and second-opinion checks did not change the run verdict or exit code.</p>`}
+    : `<p>Notes on the measurement itself, not layout findings. The why-exit line at the top names what decided the exit code.</p>`}
 ${events}
 </section>`;
 }
@@ -145,6 +168,13 @@ function renderCoverageAlert(model: ReturnType<typeof buildHtmlReportModel>): st
 </section>`;
 }
 
+/** The proof classes of maintainers/burden-of-proof.md, in the words a reader of one finding needs. */
+const PROOF_SOURCE_LABELS: Readonly<Record<ProofSource, string>> = {
+  A: "A: a measured geometric fact, not a chosen threshold",
+  B: "B: a cited norm",
+  C: "C: a reference that leaves the document",
+};
+
 function renderFindingEvidence(finding: ReturnType<typeof buildHtmlReportModel>["findings"][number]): string {
   if (finding.evidence.state === "none") {
     return `<p class="evidence-state"><strong>Evidence:</strong> ${esc(finding.evidence.label)}</p>`;
@@ -152,11 +182,11 @@ function renderFindingEvidence(finding: ReturnType<typeof buildHtmlReportModel>[
   const reference = finding.evidence.ref ?? "Unavailable";
   const renderedReference = finding.evidence.href
     ? `<a href="${esc(finding.evidence.href)}">${pathText(reference)}</a>`
-    : `<span class="mono">${pathText(reference)}</span> <span>(not navigable)</span>`;
+    : `${pathText(reference)} <span>(not navigable)</span>`;
   return `<p class="evidence-state"><strong>Evidence:</strong> ${esc(finding.evidence.label)} · ${renderedReference}</p>`;
 }
 
-function renderFindings(model: ReturnType<typeof buildHtmlReportModel>): string {
+function renderFindings(model: ReturnType<typeof buildHtmlReportModel>, decisions: ReportDecisions): string {
   const list = model.findings.length === 0
     ? `<div class="empty-state">
   <h3>${model.status.key === "clean" ? "Nothing reached the gate" : "No trustworthy finding list"}</h3>
@@ -179,7 +209,7 @@ ${model.findings.map((finding, index) => `<li>
     <div><dt>Measured</dt><dd class="mono">${esc(finding.measured)}</dd></div>
     <div><dt>Threshold</dt><dd class="mono">${esc(finding.threshold)}</dd></div>
     <div><dt>Calibration</dt><dd>${esc(finding.calibration)}</dd></div>
-    <div><dt>Proof source</dt><dd>${finding.proofSource ? esc(finding.proofSource) : "None declared"}</dd></div>
+    <div><dt>Proof source</dt><dd>${finding.proofSource ? esc(PROOF_SOURCE_LABELS[finding.proofSource as ProofSource] ?? finding.proofSource) : "None declared"}</dd></div>
   </dl>
   <div class="finding-tail">
   <p class="finding-continued">Finding ${String(index + 1).padStart(2, "0")} · ${ruleIdCode(finding.ruleId)} · ${finding.remediation ? "remediation and evidence" : "evidence"}</p>
@@ -209,6 +239,7 @@ ${model.findings.map((finding, index) => `<li>
   <p class="section-lead">${esc(model.findingsLead)}</p>
 </div>${caveat}
 </div>
+${renderFindingNavigation(decisions)}
 ${list}
 </section>`;
 }
@@ -315,27 +346,14 @@ function renderContents(model: ReturnType<typeof buildHtmlReportModel>, decision
 </nav>`;
 }
 
-function formatInlineRuleIds(text: string): string {
-  const parts: string[] = [];
-  let cursor = 0;
-  for (const match of text.matchAll(/\b[a-z0-9]+\/[a-z0-9-]+\b/gu)) {
-    const start = match.index ?? 0;
-    if (start > cursor) parts.push(esc(text.slice(cursor, start)));
-    parts.push(ruleIdCode(match[0]));
-    cursor = start + match[0].length;
-  }
-  if (cursor < text.length) parts.push(esc(text.slice(cursor)));
-  return parts.join("");
-}
-
-function renderNextChecks(decisions: ReportDecisions): string {
+function renderNextChecks(decisions: ReportDecisions, mark: (text: string) => string): string {
   if (decisions.nextChecks.length === 0) return "";
   return `<section class="next-checks" aria-labelledby="next-checks-heading">
 <h2 id="next-checks-heading">Next checks</h2>
 <p class="section-lead">Navigation only; these are not tested fixes. Measurement limits come before partial findings.</p>
 <ol class="next-check-list">
-${decisions.nextChecks.map((check) => `<li><p><strong>${check.findingIndex === null ? formatInlineRuleIds(check.title)
-    : `<a href="#finding-${check.findingIndex + 1}-title">${formatInlineRuleIds(check.title)}</a>`}</strong></p><p>${esc(check.detail)}</p></li>`).join("\n")}
+${decisions.nextChecks.map((check) => `<li><p><strong>${check.findingIndex === null ? mark(check.title)
+    : `<a href="#finding-${check.findingIndex + 1}-title">${mark(check.title)}</a>`}</strong></p><p>${mark(check.detail)}</p></li>`).join("\n")}
 </ol>
 </section>`;
 }
@@ -351,9 +369,12 @@ ${decisions.groups.map((group) => `<li><a href="#finding-${group.firstIndex + 1}
 </details>`;
 }
 
+/** A printed list this short stays on one page; with long paths it is still well under 40 % of one. */
+const MAX_UNSPLIT_DECLINES = 4;
+
 function renderDeclines(decisions: ReportDecisions): string {
   if (decisions.declines.length === 0) return "";
-  return `<section class="declines-section" aria-labelledby="declines-heading">
+  return `<section class="declines-section${decisions.declines.length <= MAX_UNSPLIT_DECLINES ? " unsplit" : ""}" aria-labelledby="declines-heading">
 <h2 id="declines-heading">Declined candidates</h2>
 <p class="section-lead">Counted reasons remain visible even when coverage meets its floor. These are recorded reasons a measurement was not made, not layout findings.</p>
 <ul class="decline-list">
@@ -367,16 +388,20 @@ ${decisions.declines.map((decline) => `<li><span class="decline-count"><strong>C
  * on purpose: the header may not break in print, and inside it this line pushed the tallest
  * unbreakable unit of a clean A4 report past 40 % of the content box.
  */
-function renderExitExplanation(report: Report): string {
+function renderExitExplanation(report: Report, mark: (text: string) => string): string {
   const first = firstIssueLine(report);
+  const finding = firstIssue(report);
+  // Findings are numbered in checker order, so the one to open first need not be number 01.
+  const number = finding ? report.findings.indexOf(finding) + 1 : 0;
   return `<div class="exit-explanation">
-<p class="exit-reason">${esc(whyExitLine(report))}</p>${first ? `\n<p class="first-issue">${esc(first)}</p>` : ""}
+<p class="exit-reason">${mark(whyExitLine(report))}</p>${first ? `\n<p class="first-issue">${mark(first)} · <a href="#finding-${number}-title">Finding ${String(number).padStart(2, "0")}</a></p>` : ""}
 </div>`;
 }
 
 export function renderHtml(report: Report): string {
   const model = buildHtmlReportModel(report);
   const decisions = projectDecisions(report);
+  const mark = nameMarker(report);
   const f = model.facts;
   return `<!doctype html>
 <html lang="en">
@@ -400,18 +425,19 @@ export function renderHtml(report: Report): string {
 </header>
 ${renderContents(model, decisions)}
 <main id="report">
-${renderExitExplanation(report)}
+${renderExitExplanation(report, mark)}
 <section aria-labelledby="summary-heading">
 <h2 id="summary-heading">Run summary</h2>
 <dl class="summary-grid">
-  <div><dt>Coverage trust</dt><dd>${esc(model.coverageTrust.label)}<small>${esc(model.coverageTrust.detail)}</small></dd></div>
+  <div><dt>Coverage trust</dt><dd>${esc(model.coverageTrust.label)}</dd></div>
   <div><dt>Errors</dt><dd>${num(model.severity.error)}</dd></div>
   <div><dt>Warnings</dt><dd>${num(model.severity.warn)}</dd></div>
   <div><dt>Information</dt><dd>${num(model.severity.info)}</dd></div>
 </dl>
+<p class="coverage-explanation"><strong>Coverage:</strong> ${esc(model.coverageTrust.detail)}</p>
 <dl class="run-facts">
   <div><dt>${esc(LABELS.runVerdict)}</dt><dd>${esc(f.runVerdict)}</dd></div>
-  <div><dt>${esc(LABELS.gateTriggeredBy)}</dt><dd>${model.status.partial && f.gateTriggeredBy === "none" ? "none (finding gate)" : esc(f.gateTriggeredBy)}</dd></div>
+  <div><dt>${esc(LABELS.gateTriggeredBy)}</dt><dd>${!model.status.partial ? esc(f.gateTriggeredBy) : f.gateTriggeredBy === "none" ? "none (finding gate)" : `${esc(f.gateTriggeredBy)} findings; they did not set exit ${exitCode(report.exitCode)}`}</dd></div>
   <div><dt>${esc(LABELS.failOn)}</dt><dd>${esc(f.failOn)}</dd></div>
   <div><dt>${esc(LABELS.mode)}</dt><dd>${esc(f.mode)}</dd></div>
   <div><dt>${esc(LABELS.inputsFound)}</dt><dd>${num(f.inputsFound)}</dd></div>
@@ -425,11 +451,10 @@ ${renderExitExplanation(report)}
 </dl>
 </section>
 
-${renderNextChecks(decisions)}
+${renderNextChecks(decisions, mark)}
 ${renderInfrastructure(model)}
 ${renderCoverageAlert(model)}
-${renderFindingNavigation(decisions)}
-${renderFindings(model)}
+${renderFindings(model, decisions)}
 ${renderDeclines(decisions)}
 ${renderCoverage(model)}
 </main>
