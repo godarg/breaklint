@@ -855,6 +855,9 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
       const { report } = await inspect(framed(css, height), "padding-box");
       assert.deepEqual(outcome(report), { exit: cut ? 1 : 0, findings: cut ? ["web/content-clipped #in"] : [], reasons: {} }, `${css}, ${height}px`);
     }
+    // An <svg> cuts at its content box, wherever its own box ends.
+    const foreign = (padding: number) => `<svg width="100" height="40" style="overflow:hidden;padding:${padding}px"><foreignObject width="100" height="60" overflow="visible"><p id="in" style="margin:0;height:50px">text</p></foreignObject></svg>`;
+    for (const padding of [0, 12]) assert.deepEqual(outcome((await inspect(foreign(padding), "padding-svg")).report).findings, ["web/content-clipped #in"], `svg, ${padding}px`);
     // Content that ends exactly at the border is whole: in a scaled box at a fraction of a pixel, and in a cell with shared borders.
     const exact = await inspect(
       '<div style="transform:translate(3.3px,1.7px) scale(.7);transform-origin:0 0;width:100.3px"><div style="height:40.4px;border:9px solid #888;overflow:hidden"><p id="scaled" style="margin:0;height:40.4px">text</p></div></div>' +
@@ -878,6 +881,95 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
     const hidden = await inspect(`<div style="height:40px;overflow-x:auto;overflow-y:hidden">${rows}</div>`, "hidden-away");
     assert.equal(hidden.report.exitCode, 4);
     assert.equal(outcome(hidden.report).reasons["#r6"], "evidence/target-clipped-outside");
+  });
+
+  it("reports what lies before the start of a scroll axis, where nobody can scroll to", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const dialog = (css: string) => `<div style="position:fixed;inset:0;${css};display:flex;align-items:center;justify-content:center"><div id="dialog" style="flex:none;width:300px;height:600px"><h2 style="margin:0">Confirm your order</h2><p>text</p></div></div>`;
+    const messages = (css: string, first: string, second: string) => `<div style="margin:40px 0 0 100px;width:200px;height:100px;overflow-x:hidden;overflow-y:auto;display:flex;${css}"><p id="first" style="margin:0;flex:none;height:60px">${first}</p><p id="second" style="margin:0;flex:none;height:70px">${second}</p></div>`;
+    await defects({
+      "start-dialog": [dialog("overflow-x:hidden;overflow-y:auto"), "web/content-clipped #dialog"],
+      "start-dialog-auto": [dialog("overflow:auto"), "web/content-clipped #dialog"],
+      "start-flex-end": [messages("flex-direction:column;justify-content:flex-end", "older", "newer"), "web/content-clipped #first"],
+      "start-wrap-reversed": [messages("flex-wrap:wrap-reverse;align-items:flex-start", "text", "text").replace("height:60px", "height:60px;margin-bottom:-30px"), "web/content-clipped #first"],
+      // A reversed flex container starts at its end, so there it is the lower edge.
+      "start-reversed": [messages("flex-direction:column-reverse;justify-content:flex-end", "newer", "older"), "web/content-clipped #first"],
+      "start-left": ['<div style="margin-left:50px;width:200px;overflow-x:auto"><p id="text" style="margin-left:-30px">before the start</p></div>', "web/content-clipped #text"],
+      "start-right-to-left": ['<div dir="rtl" style="width:200px;overflow-x:auto"><p id="text" style="margin-right:-30px">before the start</p></div>', "web/content-clipped #text"],
+      // Scrolled down, the heading is still out of reach.
+      "start-scrolled": [`<div id="list" style="margin-top:60px;height:60px;overflow-y:auto"><h2 id="text" style="margin:-20px 0 0;height:90px">heading</h2>${"<p>row</p>".repeat(9)}</div><script>document.getElementById("list").scrollTop = 40</script>`, "web/content-clipped #text"],
+    });
+    const rows = `<p style="${row}">row</p>`.repeat(12);
+    await cleanPages({
+      "start-reach-scrolled": `<div id="list" style="margin-top:60px;height:60px;overflow-x:hidden;overflow-y:auto">${rows}</div><script>document.getElementById("list").scrollTop = 70</script>`,
+      "start-reach-reversed": messages("flex-direction:column-reverse", "newer", "older"),
+      "start-reach-wrap-reversed": messages("flex-wrap:wrap-reverse", "newer", "older").replaceAll("flex:none", "flex:none;width:200px"),
+      "start-reach-right-to-left": '<div dir="rtl" style="margin-left:100px;width:200px;overflow-x:auto;overflow-y:hidden"><p style="width:200px;margin:0 0 0 0">text</p></div>',
+      // Entries one pixel over each other, and a page whose body overflow belongs to the viewport.
+      "start-pulled-entry": `<ul style="list-style:none;margin:0;padding:0;height:60px;overflow-y:auto"><li style="margin-top:-1px;border:1px solid">entry</li>${rows}</ul>`,
+      "start-viewport": '<style>body{overflow-y:scroll;margin:8px}</style><h1 style="margin:-8px 0 0 -8px">heading</h1>',
+    });
+    const away = await inspect('<div style="margin-top:80px;height:100px;overflow-x:hidden;overflow-y:auto"><h2 id="text" style="margin:-60px 0 0;height:30px">heading</h2><p style="height:200px">text</p></div>', "start-away");
+    assert.deepEqual([away.report.exitCode, outcome(away.report).reasons["#text"]], [4, "evidence/target-clipped-outside"]);
+  });
+
+  it("judges a positioned part only by the boxes that hold it", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const menu = '<div style="position:relative;width:260px;height:120px;overflow:hidden"><div style="height:60px;overflow-x:hidden;overflow-y:auto"><p style="margin:0">row</p><p style="margin:0">row <span id="menu" style="position:absolute;left:20px;top:70px;width:120px;height:90px">Edit<br>Copy<br>Move<br>Delete</span></p></div></div>';
+    const framed = (outer: string, inner: string, part: string) => `<div style="width:240px;height:120px;${outer}"><div style="width:160px;height:60px;border:20px solid silver;overflow:hidden;${inner}"><div id="label" style="${part};left:5px;top:30px;width:100px;height:24px">label</div></div></div>`;
+    await defects({
+      "held-menu": [menu, "web/content-clipped #menu"],
+      "held-by-box": [framed("", "position:relative", "position:absolute;margin-left:-20px"), "web/content-clipped #label"],
+      "held-by-transform": [framed("", "transform:translateX(0)", "position:fixed;margin-left:-20px"), "web/content-clipped #label"],
+      "held-by-containment": [framed("", "contain:layout", "position:fixed;margin-left:-20px"), "web/content-clipped #label"],
+      // A part of the page that sticks out of it is cut by the viewport, whose overflow the body states.
+      "held-by-viewport": ['<style>body{overflow-x:hidden}</style><div style="height:100px"><p id="label" style="position:absolute;margin:0;left:600px;width:200px">text</p></div>', "web/content-clipped #label"],
+    });
+    await cleanPages({
+      "held-elsewhere": framed("position:relative", "", "position:absolute"),
+      "held-fixed": framed("", "position:relative", "position:fixed"),
+      "held-svg": '<div style="position:relative;width:200px;height:100px"><div style="width:20px;height:20px;overflow:hidden"><svg style="position:absolute;left:40px;top:10px" width="60" height="40"><rect width="60" height="40"/></svg></div></div>',
+    });
+  });
+
+  it("applies overflow to no legend, caption or inline box, which it does not cut", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const table = (css: string) => `<table style="overflow:hidden;border:1px solid #ccc;border-spacing:0;width:300px;${css}"><caption><b>Sales by month</b></caption><tr><td>cell</td></tr></table>`;
+    await cleanPages({
+      "outside-legend": '<fieldset style="overflow:hidden"><legend><b>Address</b></legend><p>text</p></fieldset>',
+      "outside-legend-border": '<fieldset style="overflow:hidden;border:4px solid"><legend>Address</legend><p>text</p></fieldset>',
+      "outside-caption": table(""), "outside-caption-below": table("caption-side:bottom"),
+      "outside-inline": '<p style="width:150px">Use <code style="overflow:hidden;border:2px solid #ccc;padding:0 2px">npm install --save-dev something</code> now</p>',
+      "outside-inline-parent": '<p style="width:150px">Use <a style="overflow:hidden;border:2px solid #ccc"><b>npm install --save-dev something</b></a> now</p>',
+    });
+    await defects({
+      "outside-fieldset-text": ['<fieldset style="overflow:hidden;height:30px"><legend>Address</legend><p id="text" style="height:80px">text</p></fieldset>', "web/content-clipped #text"],
+      // Only the first legend stands on the border.
+      "outside-second-legend": ['<fieldset style="overflow:hidden;height:30px"><legend>Address</legend><p style="margin:0">text</p><legend id="text" style="height:80px">text</legend></fieldset>', "web/content-clipped #text"],
+      "outside-inline-block": ['<p>Use <code id="text" style="display:inline-block;width:60px;overflow:hidden;white-space:nowrap">npm install --save-dev something</code></p>', "web/content-clipped #text"],
+    });
+  });
+
+  it("judges text by its line, not by the empty space the font keeps around it", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const badge = (css: string, inner = "Typography gj") => `<span id="badge" style="display:inline-block;border:1px solid;overflow:hidden;line-height:1;padding:0 6px;${css}">${inner}</span>`;
+    const child = '<b id="text">Typography gj</b>';
+    await cleanPages({
+      "line-badge": badge(""), "line-badge-child": badge("", child), "line-badge-plain": badge("border:0", '<a><b>Typography gj</b></a>'), "line-badge-contents": badge("", '<span style="display:contents">Typography gj</span>'),
+      "line-badge-scaled": `<div style="transform:scale(.5)">${badge("", child)}</div><div style="transform:scale(2);transform-origin:0 0;width:200px">${badge("", child)}</div>`,
+      "line-ellipsis": badge("width:60px;white-space:nowrap;text-overflow:ellipsis"),
+    });
+    // Vertical lines stand over the sides instead. Chrome counts that as scrollable width, so only the cut is asked here.
+    const vertical = await inspect(badge("writing-mode:vertical-rl;padding:6px 0", child), "line-badge-vertical");
+    assert.deepEqual(outcome(vertical.report).findings.filter((finding) => finding.startsWith("web/content-clipped")), []);
+    // Letters that the box cuts: a line lower than the font, a box lower than the line, also in a scaled box.
+    await defects({
+      "line-too-low": [badge("line-height:.7"), "web/content-clipped #badge"],
+      "line-box-low": [badge("height:12px"), "web/content-clipped #badge"],
+      "line-box-low-child": [badge("height:12px", child), "web/content-clipped #text"],
+      "line-box-low-scaled": [`<div style="transform:scale(2);transform-origin:0 0;width:200px">${badge("height:12px", child)}</div>`, "web/content-clipped #text"],
+      "line-chip": [badge("", '<b id="text" style="padding:3px 0">chip</b>'), "web/content-clipped #text"],
+    });
   });
 
   it("lets neither an unfilled icon path nor the element around it end the check", async (t) => {

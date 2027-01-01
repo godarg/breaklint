@@ -409,18 +409,48 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
     };
 
+    // How much larger than its layout the nearest box around `node` is drawn, along one axis (a transform).
+    const drawnScale = (node: Element | null, axis: "x" | "y"): number => {
+      let el = node;
+      while (el instanceof HTMLElement && el.offsetWidth === 0) el = el.parentElement;
+      if (!(el instanceof HTMLElement)) return 1;
+      const rect = el.getBoundingClientRect();
+      const [drawn, laidOut] = axis === "x" ? [rect.width, el.offsetWidth] : [rect.height, el.offsetHeight];
+      return laidOut > 0 && Math.abs(drawn - laidOut) > 0.5 ? drawn / laidOut : 1;
+    };
+    // The overflow of <html>, and of a <body> below an <html> without one, belongs to the viewport.
+    const scrollsViewport = (el: Element): boolean => {
+      if (el === document.documentElement) return true;
+      const root = getComputedStyle(document.documentElement);
+      return el === document.body && root.overflowX === "visible" && root.overflowY === "visible";
+    };
+    // Whether content starts at the right (x) or the bottom (y) edge of a box, so that it is scrolled
+    // to the other side: right-to-left text, vertical lines and a flex container that is reversed
+    // along (flex-direction) or across (wrap-reverse).
+    const startsAtFarEdge = (style: CSSStyleDeclaration): { x: boolean; y: boolean } => {
+      const flow = style.display.endsWith("flex") ? `${style.flexDirection} ${style.flexWrap}` : "";
+      const inline = (style.direction === "rtl") !== (style.writingMode === "sideways-lr") !== /^(?:row-reverse|column.* wrap-reverse)/u.test(flow);
+      const block = style.writingMode.endsWith("-rl") !== /^(?:column-reverse|row.* wrap-reverse)/u.test(flow);
+      return style.writingMode === "horizontal-tb" ? { x: inline, y: block } : { x: block, y: inline };
+    };
+
     // Where an element's own overflow ends its content, per axis: `cuts` holds the edges that hide it
     // (hidden, clip), `scrolls` those a reader can scroll past (auto, scroll); an axis without such an
     // edge is open. null when both are. The edges are those of the padding box, where the
     // content ends and the border begins. overflow-clip-margin moves them, and only where both axes
-    // say `clip`.
+    // say `clip`. Nobody can scroll to what lies before the start of a scroll axis (the top of a
+    // centred dialog higher than its container), so there it has a cut as well.
     const OPEN_EDGE_PX = 1e9;
     // offsetWidth is a whole number and a transform is computed in floats, so an edge moved in from
     // the border box is known to about this much. Without it, content that ends at the border is cut.
     const EDGE_SLACK_PX = 0.1;
+    // Entries of a list are often pulled one pixel over each other, the first one over the start.
+    const START_SLACK_PX = 1.1;
     const clipEdges = (el: Element, style: CSSStyleDeclaration): { cuts: Edges; scrolls: Edges } | null => {
       const hides = (value: string): boolean => value === "hidden" || value === "clip";
       if (style.overflowX === "visible" && style.overflowY === "visible") return null;
+      // overflow does nothing on an inline box.
+      if ((style.display === "inline" || style.display === "contents") && !REPLACED_TAGS.has(el.localName)) return null;
       const rect = el.getBoundingClientRect();
       let area: Edges | null = el instanceof SVGSVGElement ? svgViewport(el) : null;
       if (!area) {
@@ -431,18 +461,68 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
         const marginPx = Number(/([\d.]+)px/u.exec(margin)?.[1] ?? 0);
         const inset = (side: "left" | "top" | "right" | "bottom"): number => {
           const css = (margin.includes("border-box") ? 0 : px(`border-${side}-width`) * shared) + (margin.includes("content-box") ? px(`padding-${side}`) : 0) - marginPx;
-          if (css === 0) return 0;
-          const [drawn, laidOut] = !(el instanceof HTMLElement) ? [0, 0] : side === "left" || side === "right" ? [rect.width, el.offsetWidth] : [rect.height, el.offsetHeight];
-          return css * (laidOut > 0 && Math.abs(drawn - laidOut) > 0.5 ? drawn / laidOut : 1) - EDGE_SLACK_PX;
+          return css === 0 ? 0 : css * drawnScale(el, side === "left" || side === "right" ? "x" : "y") - EDGE_SLACK_PX;
         };
         area = { left: rect.left + inset("left"), top: rect.top + inset("top"), right: rect.right - inset("right"), bottom: rect.bottom - inset("bottom") };
       }
       const box = area;
       const where = (x: boolean, y: boolean): Edges => ({ left: x ? box.left : -OPEN_EDGE_PX, top: y ? box.top : -OPEN_EDGE_PX, right: x ? box.right : OPEN_EDGE_PX, bottom: y ? box.bottom : OPEN_EDGE_PX });
-      return {
-        cuts: where(hides(style.overflowX), hides(style.overflowY)),
-        scrolls: where(style.overflowX !== "visible" && !hides(style.overflowX), style.overflowY !== "visible" && !hides(style.overflowY)),
-      };
+      const scrollsX = style.overflowX !== "visible" && !hides(style.overflowX), scrollsY = style.overflowY !== "visible" && !hides(style.overflowY);
+      const cuts = where(hides(style.overflowX), hides(style.overflowY));
+      if (el instanceof HTMLElement && (scrollsX || scrollsY) && !scrollsViewport(el)) {
+        // The scroll offset is negative where content starts at the far edge; at 0 only the style tells.
+        const far = startsAtFarEdge(style);
+        if (scrollsX) { const start = el.scrollLeft; if (start < 0 || (start === 0 && far.x)) cuts.right = box.right - start * drawnScale(el, "x") + START_SLACK_PX; else cuts.left = box.left - start * drawnScale(el, "x") - START_SLACK_PX; }
+        if (scrollsY) { const start = el.scrollTop; if (start < 0 || (start === 0 && far.y)) cuts.bottom = box.bottom - start * drawnScale(el, "y") + START_SLACK_PX; else cuts.top = box.top - start * drawnScale(el, "y") - START_SLACK_PX; }
+      }
+      return { cuts, scrolls: where(scrollsX, scrollsY) };
+    };
+
+    // Which boxes an absolutely or fixed positioned part is laid out in; one between the two neither
+    // cuts nor scrolls it. The boxes of the viewport hold every part that no other one does.
+    const loosePosition = (el: Element): "absolute" | "fixed" | null => { const { position } = getComputedStyle(el); return position === "absolute" || position === "fixed" ? position : null; };
+    const holdsPositioned = (el: Element, position: "absolute" | "fixed"): boolean => {
+      const s = getComputedStyle(el);
+      if ((position === "absolute" && s.position !== "static") || el.localName === "foreignObject" || scrollsViewport(el)) return true;
+      if (s.filter !== "none" || (position === "absolute" && /\bposition\b/u.test(s.willChange))) return true;
+      if (s.display === "inline" || s.display === "contents") return false;
+      return ["transform", "translate", "rotate", "scale", "offset-path", "perspective", "backdrop-filter"].some((name) => !["", "none"].includes(s.getPropertyValue(name)))
+        || /\b(?:transform|translate|rotate|scale|offset-path|perspective|filter|backdrop-filter)\b/u.test(s.willChange)
+        || /\b(?:paint|layout|strict|content)\b/u.test(s.contain) || s.contentVisibility === "auto" || s.transformStyle === "preserve-3d";
+    };
+    // The legend of a <fieldset> stands on its border and the caption of a table beside its box: the
+    // overflow of neither box reaches them.
+    const standsOutside = (child: Element, box: Element): boolean => {
+      if (getComputedStyle(box).display.endsWith("table")) return getComputedStyle(child).display === "table-caption";
+      if (!(box instanceof HTMLFieldSetElement) || !(child instanceof HTMLLegendElement)) return false;
+      return child === [...box.children].find((part) => { const s = getComputedStyle(part); return part instanceof HTMLLegendElement && s.display !== "none" && s.float === "none" && s.position !== "absolute" && s.position !== "fixed"; });
+    };
+
+    // The rectangle of text is the box of its font. A tight line height lets that box stand over the
+    // line on both sides, where it holds no letter; so text is judged by its line, but by no less than
+    // the font size, which the letters take. Returns the part of a text rectangle inside its line:
+    // Chrome gives each side half of the difference, in whole pixels, the larger half to the start
+    // (vertical lines: that much on both).
+    const insideLine = (rect: Edges, style: CSSStyleDeclaration, owner: Element, lineHeightPx = Number.parseFloat(style.lineHeight)): Edges => {
+      const horizontal = style.writingMode === "horizontal-tb", scale = drawnScale(owner, horizontal ? "y" : "x");
+      const fontBox = (horizontal ? rect.bottom - rect.top : rect.right - rect.left) / scale;
+      const over = fontBox - Math.max(lineHeightPx || fontBox, Number.parseFloat(style.fontSize));
+      if (!(over > 0)) return rect;
+      const larger = Math.ceil(over / 2 - 0.01), start = larger * scale + EDGE_SLACK_PX, end = (horizontal ? over - larger : larger) * scale + EDGE_SLACK_PX;
+      return horizontal ? { left: rect.left, top: rect.top + start, right: rect.right, bottom: rect.bottom - end } : { left: rect.left + start, top: rect.top, right: rect.right - end, bottom: rect.bottom };
+    };
+    /** The part of a target that is judged against the boxes around it: an inline box is as high as its font, like text. */
+    const judgedPart = (node: Element, style: CSSStyleDeclaration, rect: DOMRect): Edges => {
+      if (node instanceof SVGElement || REPLACED_TAGS.has(node.localName) || (style.display !== "inline" && style.display !== "contents")) return rect;
+      const [first] = style.display === "inline" ? node.getClientRects() : [...node.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE).flatMap(visibleRects);
+      if (!first) return rect;
+      const horizontal = style.writingMode === "horizontal-tb", sides = horizontal ? ["top", "bottom"] : ["left", "right"];
+      const px = (name: string): number => style.display === "inline" ? (Number.parseFloat(style.getPropertyValue(name)) || 0) * drawnScale(node, horizontal ? "y" : "x") : 0;
+      const [before, after] = sides.map((side) => px(`padding-${side}`) + px(`border-${side}-width`)) as [number, number];
+      // All its lines have the same font box, so what the first one loses is taken off the whole.
+      const text = horizontal ? { left: first.left, top: first.top + before, right: first.right, bottom: first.bottom - after } : { left: first.left + before, top: first.top, right: first.right - after, bottom: first.bottom };
+      const line = insideLine(text, style, node);
+      return { left: rect.left + line.left - text.left, top: rect.top + line.top - text.top, right: rect.right + line.right - text.right, bottom: rect.bottom + line.bottom - text.bottom };
     };
 
     // Declared truncation: text-overflow and -webkit-line-clamp say that text may be left out. Each
@@ -608,7 +688,7 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       const ownClip = state === "candidate" ? clipEdges(node, style) : null;
       let clipped: "none" | "partial" | "outside" = "none";
       let clipByAllowed = false; let clipByTruncation = false;
-      const cutText = ownClip ? directTextNodes.flatMap(visibleRects).filter((textRect) => contained(ownClip.cuts, textRect) !== "none") : [];
+      const cutText = ownClip ? directTextNodes.flatMap(visibleRects).map((textRect) => insideLine(textRect, style, node)).filter((line) => contained(ownClip.cuts, line) !== "none") : [];
       if (ownClip && cutText.length > 0) {
         clipped = "partial"; clipByAllowed = isSelf(node, options.allowed);
         clipByTruncation = !clipByAllowed && cutText.every((textRect) => declaredTruncation(node, node, ownClip.cuts, textRect));
@@ -642,8 +722,8 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
           svgViewportCut = contained(new DOMRect(viewport.left, viewport.top, viewport.right - viewport.left, viewport.bottom - viewport.top), domRect) !== "none";
         }
       }
-      let ancestor: Element | null = node.parentElement;
-      if (isSvgText || svgInterior) while (ancestor instanceof SVGElement) ancestor = ancestor.parentElement;
+      let child: Element = node;
+      if (svgInterior) while (child.parentElement instanceof SVGElement) child = child.parentElement;
       // The first box that is not an allowed scroll container and cuts the visible part of the
       // target decides. An allowed scroll container exempts only the clipping it causes: the search
       // goes on with the part it shows, so a second clip further out is still found, and an own
@@ -651,9 +731,12 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       // Each axis counts for itself: one that scrolls (overflow auto or scroll) hides nothing a reader
       // cannot scroll to, so it narrows the visible part without a finding, and an entry it has
       // scrolled away can still be cut on the other axis.
-      let visiblePart: Edges = domRect;
-      while (state === "candidate" && ancestor && box) {
-        const clip = clipEdges(ancestor, getComputedStyle(ancestor));
+      let visiblePart = judgedPart(node, style, domRect);
+      let loose = loosePosition(child);
+      for (let ancestor = child.parentElement; state === "candidate" && ancestor && box; child = ancestor, ancestor = ancestor.parentElement) {
+        if (loose && !holdsPositioned(ancestor, loose)) continue;
+        loose = loosePosition(ancestor);
+        const clip = standsOutside(child, ancestor) ? null : clipEdges(ancestor, getComputedStyle(ancestor));
         if (clip) {
           const outcome = contained(clip.cuts, visiblePart);
           if (outcome !== "none") {
@@ -674,7 +757,6 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
             right: Math.min(clip.cuts.right, clip.scrolls.right, visiblePart.right), bottom: Math.min(clip.cuts.bottom, clip.scrolls.bottom, visiblePart.bottom),
           };
         }
-        ancestor = ancestor.parentElement;
       }
 
       const chain = [node, ...(() => { const out: Element[] = []; let x = node.parentElement; while (x) { out.push(x); x = x.parentElement; } return out; })()];
