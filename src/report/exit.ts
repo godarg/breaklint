@@ -71,25 +71,17 @@ function plural(count: number, word: string): string {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
-/** Text passages count beside blocks once the text comparison found some missing. */
-function notPrintedNoun(report: Report, reason: ExitReason): string {
-  const lostText = (report.documents ?? []).some((document) => document.path === reason.document && (document.textComparison?.lostTotal ?? 0) > 0);
-  if (!lostText) return plural(reason.count, "block");
-  return reason.count === 1 ? "1 passage or block" : `${reason.count} passages or blocks`;
-}
-
-function phrase(report: Report, reason: ExitReason): string {
+function phrase(reason: ExitReason): string {
   const where = reason.document ? ` in ${reason.document}` : "";
   switch (reason.code) {
     case "coverage/below-floor": return `${reason.ruleId} below its coverage floor${where} (${reason.count} not measured)`;
     case "coverage/no-rule-measured": return `no rule measured a candidate${where}`;
     case "coverage/evidence-incomplete": return `evidence unbound on ${plural(reason.count, "page")}${where}`;
     case "coverage/empty-input": return `empty document${where}`;
-    case "coverage/content-not-printed": return `${notPrintedNoun(report, reason)} printed on no page${where}`;
+    case "coverage/content-not-printed": return `${plural(reason.count, "block")} printed on no page${where}`;
     case "coverage/image-not-loaded": return `${plural(reason.count, "image")} did not load${where}`;
     case "coverage/canvas-content-lost": return `${plural(reason.count, "canvas drawing")} not in the PDF${where}`;
     case "coverage/local-data-blocked": return `${plural(reason.count, "local file")} not served to the document${where}`;
-    case "coverage/text-comparison-unavailable": return `too little text compared with the PDF${where}`;
     case "coverage/no-input": return "no input document";
     default:
       if (reason.code.startsWith("gate/")) return `${plural(reason.count, `${reason.code.slice(5)} finding`)} of ${reason.ruleId}${where}`;
@@ -111,7 +103,7 @@ export function whyExitLine(report: Report): string {
   const deciding = reasons.filter((reason) => reason.verdict === report.runVerdict);
   const decidingText = deciding.length === 0
     ? `verdict ${report.runVerdict}`
-    : deciding.slice(0, 2).map((reason) => phrase(report, reason)).join("; ") + (deciding.length > 2 ? `; +${deciding.length - 2} more` : "");
+    : deciding.slice(0, 2).map((reason) => phrase(reason)).join("; ") + (deciding.length > 2 ? `; +${deciding.length - 2} more` : "");
   const behind = reasons.filter((reason) => reason.verdict !== report.runVerdict);
   const parts: string[] = [];
   for (const verdict of ["infrastructure", "insufficient-coverage", "findings"] as const) {

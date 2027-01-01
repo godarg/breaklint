@@ -46,8 +46,6 @@ export const ENV_IDS = [
   "env/image-not-loaded",
   /** Document-level: the document asked for a local file at run time that breaklint does not serve. */
   "env/local-data-blocked",
-  /** The PDF's text was not compared with the source, or too little of it: missing text is possible. */
-  "env/text-comparison-unavailable",
   /** A collector projection supplied unusable geometry; never report it as a clean measurement. */
   "env/invalid-measurement",
   "env/figure-index-unavailable",
@@ -73,7 +71,6 @@ export const DOCUMENT_DECLINE_ENV_IDS = [
   "env/image-not-loaded",
   "env/canvas-content-lost",
   "env/local-data-blocked",
-  "env/text-comparison-unavailable",
 ] as const satisfies readonly EnvId[];
 export type DocumentDeclineEnvId = (typeof DOCUMENT_DECLINE_ENV_IDS)[number];
 
@@ -108,15 +105,8 @@ export type BlockDecoration = (typeof BLOCK_DECORATIONS)[number];
  * box's empty fragment is drawn is a fact the document has; that it is unknown is a fact about the
  * measuring build. Charged to coverage, every re-judged stored snapshot with one split empty
  * fragment would end in exit 4 under `--profile strict`.
- *
- * `env/text-comparison-unavailable` (0.13.0) is argued in for the rules that read the comparison: a
- * snapshot before Snapshot 9 has none because its build made none, and re-judging it must not put
- * a rule below its floor. On a live run the same reason still ends with exit 4, through the
- * document-level row of `DOCUMENT_DECLINE_ENV_IDS` and not through coverage.
  */
-export const TOOL_CAPABILITY_ENV_IDS = [
-  "env/pixel-oracle-unavailable", "env/block-paint-unavailable", "env/text-comparison-unavailable",
-] as const;
+export const TOOL_CAPABILITY_ENV_IDS = ["env/pixel-oracle-unavailable", "env/block-paint-unavailable"] as const;
 
 /**
  * The subset of `ENV_IDS` that says the question does not arise for this target at all.
@@ -215,29 +205,6 @@ export const NON_FATAL_INFRA_EVENT_KINDS = [
 /** What laid the document out. Every report and snapshot names it in `layoutSource`. */
 export const LAYOUT_ENGINES = ["pagedjs"] as const;
 export type LayoutEngine = (typeof LAYOUT_ENGINES)[number];
-
-/** Why a document has no text comparison (`TextComparison.reason`). */
-export const TEXT_UNAVAILABLE_REASONS = [
-  "no-pdf-reader",
-  "reference-print-failed",
-  "reference-geometry",
-  "reference-incomplete",
-  "text-changed",
-  "resources-changed",
-  "limit-exceeded",
-  "reader-failed",
-] as const;
-export type TextUnavailableReason = (typeof TEXT_UNAVAILABLE_REASONS)[number];
-
-/** Why text is left out of the comparison although the source has it (`TextComparison.excluded`). */
-export const TEXT_EXCLUDED_REASONS = [
-  "author-moved",
-  "author-clipped",
-  "author-ellipsis",
-  "hidden-in-pages",
-  "generated",
-] as const;
-export type TextExcludedReason = (typeof TEXT_EXCLUDED_REASONS)[number];
 
 /** Fingerprint key types. */
 export const KEY_TYPES = ["block", "page", "resource", "generated", "svg-text"] as const;
@@ -411,7 +378,7 @@ export const SUPPORTED_PDFJS_VERSION = "6.2.108";
  * `evidence[].overlayCheck.unattributedDiffPx` and `baselineSelfDiffPx`, sets
  * `summary.gateTriggeredBy` whatever verdict decided, and drops the root `evaluations`, which was a
  * byte-identical copy of `documents[].evaluations`. 7 replaces `environment.pagedjsVersion` by
- * `environment.layoutSource` and adds the optional `documents[].textComparison`,
+ * `environment.layoutSource` and adds the optional
  * `coverage[].requested`, `config.effective.rules[].requested`, `config.documentRoot` and
  * `evaluations[].targetPainted`. Readers accept 4 to 7.
  */
@@ -454,8 +421,8 @@ export const NON_RENDERED_TEXT_TAGS: ReadonlySet<string> = new Set([
  * did not print (inside a tag of NON_RENDERED_TEXT_TAGS, `excludeReason` `not-rendered:<tag>`, or
  * placed on hidden text, `not-rendered:not-printed`) is excluded; a 5–7 marks neither, and the text
  * rules apply the tag test to its `ancestorTags` themselves. 9 replaces `meta.pagedjsVersion` by the
- * required `meta.layoutSource` and adds the optional `Snapshot.textComparison`,
- * `SvgTextTarget.inkScreen`, `SvgRecord.clipScreen`, `PageFill.occupied`, `BreakCause.originRendered`
+ * required `meta.layoutSource` and adds the optional
+ * `SvgTextTarget.inkScreen`, `SvgRecord.clipScreen`, `PageFill.occupied`,
  * `TableIndex.tables[].unsupportedSpans`, `BlockRecord.clippedAway` and `SvgTextTarget.clipped`; absent, each is unknown. Readers retain 5: absent figure data stays unknown and
  * enabled figure rules decline it. Schemas before 5 are refused.
  */
@@ -469,8 +436,6 @@ const asSet = <T extends string>(values: readonly T[]): ReadonlySet<string> => n
 export const IS = {
   envId: asSet(ENV_IDS),
   layoutEngine: asSet(LAYOUT_ENGINES),
-  textUnavailableReason: asSet(TEXT_UNAVAILABLE_REASONS),
-  textExcludedReason: asSet(TEXT_EXCLUDED_REASONS),
   toolCapabilityEnvId: asSet(TOOL_CAPABILITY_ENV_IDS),
   nonApplicableEnvId: asSet(NON_APPLICABLE_ENV_IDS),
   infraEventKind: asSet(INFRA_EVENT_KINDS),

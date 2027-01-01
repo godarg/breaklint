@@ -189,9 +189,9 @@ The entries below give the details.
 - **Documents of a website with absolute paths** need `--root`, or the Action input `root`.
 - **Data that a script fetches** has to stand in the document. A request that nothing depends on can be
   left out of the checked run: `if (!navigator.webdriver) fetch(…)`.
-- **TypeScript code that handles every value one by one** meets four new ones: the infrastructure
-  kind `document-not-attempted` and, in `notMeasured`, the reasons `env/image-not-loaded`,
-  `env/local-data-blocked` and `env/text-comparison-unavailable`. No run writes the last one yet.
+- **TypeScript code that handles every value one by one** meets three new ones: the infrastructure
+  kind `document-not-attempted` and, in `notMeasured`, the reasons `env/image-not-loaded` and
+  `env/local-data-blocked`.
 
 ## 0.12.1 — 2026-12-31
 

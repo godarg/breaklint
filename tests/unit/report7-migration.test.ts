@@ -3,7 +3,7 @@
  * here; the stamps move once for the whole version.
  */
 import { strict as assert } from "node:assert";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -12,9 +12,9 @@ import { fileURLToPath } from "node:url";
 import { coverageFloorMap, resolveConfig } from "../../src/config/resolve.ts";
 import { runDocument } from "../../src/core/engine.ts";
 import {
-  OUTPUT_FORMATS, READABLE_REPORT_SCHEMA_VERSIONS, READABLE_SNAPSHOT_SCHEMA_VERSIONS, REPORT_SCHEMA_VERSION, SNAPSHOT_SCHEMA_VERSION,
+  ENV_IDS, INFRA_EVENT_KINDS, OUTPUT_FORMATS, READABLE_REPORT_SCHEMA_VERSIONS, READABLE_SNAPSHOT_SCHEMA_VERSIONS, REPORT_SCHEMA_VERSION, SNAPSHOT_SCHEMA_VERSION,
 } from "../../src/core/enums.ts";
-import type { Report, Snapshot, TextComparison } from "../../src/core/types.ts";
+import type { Report, Snapshot } from "../../src/core/types.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
 import { cli } from "../fixtures/exit-reason-reports.ts";
 
@@ -127,48 +127,14 @@ describe("Snapshot 9", () => {
     const withSvg = structuredClone(loadCorpus().find((item) => item.snapshot.svg.some((svg) => svg.texts.length > 0))!.snapshot);
     const withTable = structuredClone(loadCorpus().find((item) => (item.snapshot.tableIndex?.tables ?? []).some((table) => table.rows.length > 0))!.snapshot);
     const box = { x: 0, y: 0, width: 10, height: 10 };
-    const comparison: TextComparison = {
-      method: "reference-print-v1", status: "partial", reason: null, detail: null,
-      characters: { visible: 100, flow: 90, matched: 90, lost: 6, missing: 0, unclear: 4, unread: 0 },
-      excluded: [{ reason: "generated", characters: 3 }],
-      lost: [{ sid: "s1", text: "withd", characters: 6, before: "Elizabeth ", pageBefore: 14, pageAfter: 15 }], lostTotal: 1,
-      unclear: [{ sid: null, text: "12:04", characters: 4, before: null, pageBefore: null, pageAfter: null }], unclearTotal: 1,
-      boxed: [], positioned: [], reference: { pages: 1, fontScale: 1 },
-    };
-    const passage = comparison.lost[0]!;
-    const fact = { sid: "s2", nodeKey: "p:2", page: 1, pageBefore: null, cut: "box", characters: 5, missing: 5, text: "aside" };
-    const none = { visible: 0, flow: 0, matched: 0, lost: 0, missing: 0, unclear: 0, unread: 0 };
-    const unavailable: TextComparison = { ...comparison, status: "unavailable", reason: "no-pdf-reader", detail: "pdfjs-dist is not installed",
-      characters: none, excluded: [], lost: [], lostTotal: 0, unclear: [], unclearTotal: 0, reference: null };
     assert.equal(base.pages[0]!.fill.net, 0.66, "premise: the bounds of PageFill.occupied below");
     type Case = [field: string, from: Snapshot, set: (snapshot: any, value: unknown) => void, good: unknown[], bad: unknown[]];
     const cases: Case[] = [
-      ["Snapshot.textComparison", base, (s, v) => { s.textComparison = v; },
-        [comparison, unavailable, { ...comparison, boxed: [fact], positioned: [{ ...fact, cut: null }] },
-          { ...comparison, lost: [{ ...passage, text: "\u{1F600}".repeat(80), before: "b".repeat(30) }] },
-          { ...comparison, status: "complete", characters: { ...none, visible: 5, flow: 5, matched: 5 }, lost: [], lostTotal: 0, unclear: [], unclearTotal: 0 }],
-        [null, {}, { ...comparison, status: "complete" }, { ...comparison, characters: { ...comparison.characters, matched: 91 } }, { ...comparison, lostTotal: 2 },
-          { ...comparison, lost: [], lostTotal: 0 }, { ...comparison, reason: "text-changed" }, { ...unavailable, reason: null }, { ...unavailable, reason: "tired" },
-          { ...comparison, status: "unavailable", reason: "no-pdf-reader" }, { ...comparison, excluded: [{ reason: "bored", characters: 1 }] },
-          { ...comparison, positioned: [{}] }, { ...comparison, positioned: [{ ...fact, missing: 6 }] }, { ...comparison, detail: 7 },
-          // A reason is compared as it stands: an array of one name is not that name, and nothing is called on it.
-          { ...comparison, excluded: [{ reason: ["generated"], characters: 1 }] }, { ...comparison, excluded: [{ reason: { toString: null }, characters: 1 }] },
-          { ...comparison, lost: [{ ...passage, characters: 0 }] }, { ...comparison, lost: [{ ...passage, text: "t".repeat(81) }] },
-          { ...comparison, lost: [{ ...passage, before: "b".repeat(31) }] },
-          // More in the flow than is visible; lost beyond the flow; missing inside it.
-          { ...comparison, characters: { ...comparison.characters, flow: 101 } }, { ...comparison, characters: { ...comparison.characters, flow: 5 } },
-          { ...comparison, characters: { ...comparison.characters, flow: 100, matched: 89, missing: 1 } },
-          // Unclear text is counted and listed: neither goes without the other.
-          { ...comparison, unclear: [], unclearTotal: 0 },
-          { ...comparison, status: "complete", characters: { ...comparison.characters, matched: 94, unclear: 0 } },
-          // Without a comparison there is nothing to count or list.
-          { ...unavailable, excluded: [{ reason: "generated", characters: 9 }] }, { ...unavailable, boxed: [fact] }, { ...unavailable, positioned: [fact] }]],
       ["SvgRecord.clipScreen", withSvg, (s, v) => { s.svg[0].clipScreen = v; }, [null, box, { ...box, width: 0 }], [false, {}, { ...box, height: -1 }]],
       ["SvgTextTarget.inkScreen", withSvg, (s, v) => { s.svg.find((svg: any) => svg.texts.length > 0).texts[0].inkScreen = v; }, [box], [null, { ...box, x: "0" }]],
       ["PageFill.occupied", base, (s, v) => { s.pages[0].fill.occupied = v; },
         // `net` with some gaps closed: never below it, never more than the page. One step of rounding is allowed.
         [0.65, 0.66, 0.9, 1, 1.01], [0.4, 0.64, 1.02, 2, -0.1, "0.7", null]],
-      ["BreakCause.originRendered", base, (s, v) => { s.pages[0].incomingBreakCause.originRendered = v; }, [false], [true, null, 0]],
     ];
     for (const [field, from, set, good, bad] of cases) {
       const refused = (value: unknown): boolean => {
@@ -193,4 +159,25 @@ describe("Snapshot 9", () => {
     assert.match(marked(true, true), /TableIndex\.unsupportedSpans/u);
     assert.match(marked(false, false), /TableIndex\.unsupportedSpans/u);
   });
+});
+
+/** A released format keeps what it holds, so nothing may enter these two that no part of this build writes. */
+it("every optional field of Report 7 and Snapshot 9, every decline id and every event kind has a writer", () => {
+  const root = fileURLToPath(new URL("../../src", import.meta.url));
+  const sources = (readdirSync(root, { recursive: true }) as string[]).filter((name) => name.endsWith(".ts"))
+    .map((name) => ({ name: name.replaceAll("\\", "/"), text: readFileSync(join(root, name), "utf8") }));
+  const written = (pattern: RegExp, except: string[]) => sources.some(({ name, text }) => !except.includes(name) && pattern.test(text));
+
+  // The formats mark such a field in its comment: "(Snapshot 9, optional" or "(Report 7, optional".
+  const marked = /\((?:Snapshot 9|Report 7),[\s*]+optional(?:(?!\*\/)[^])*\*\/\s*(\w+)\?:/gu;
+  const fields = sources.flatMap(({ text }) => [...text.matchAll(marked)].map((match) => match[1]!));
+  assert.ok(fields.includes("targetPainted") && fields.includes("occupied"), "premise: the marks were found in both formats");
+  // Written by package D. Delete this list when it is merged.
+  const awaited = ["occupied", "inkScreen", "clipScreen", "unsupportedSpans"];
+  assert.deepEqual(fields.filter((field) => !awaited.includes(field) && !written(new RegExp(`(?<![.?\\w])${field}: `, "u"), ["core/types.ts", "core/enums.ts"])), []);
+
+  // The second list is in published versions already.
+  const readers = ["core/enums.ts", "core/types.ts", "core/exit-reasons.ts", "report/exit.ts"];
+  assert.deepEqual([...ENV_IDS, ...INFRA_EVENT_KINDS].filter((id) => !written(new RegExp(`"${id}"`, "u"), readers)),
+    ["env/forced-break-inert", "renderer-missing", "pagedjs-version-unsupported", "source-producer-record-mismatch"]);
 });

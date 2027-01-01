@@ -12,8 +12,8 @@
  * for a legacy report (`exitReasonsOf`) and no projection needs a second rule for old input.
  */
 
-import { EXIT_CODE_BY_VERDICT, IS, SUPPORTED_PDFJS_VERSION, VERDICT_PRECEDENCE } from "./enums.ts";
-import type { DocumentDeclineEnvId, FailOn, RunVerdict, TextUnavailableReason } from "./enums.ts";
+import { EXIT_CODE_BY_VERDICT, IS, VERDICT_PRECEDENCE } from "./enums.ts";
+import type { DocumentDeclineEnvId, FailOn, RunVerdict } from "./enums.ts";
 import { aggregateVerdict, documentDeclines, isGatingFinding, requestedButUnmeasured, requestedRuleGap } from "./engine.ts";
 import type { DocumentReport, ExitReason, Finding, InfraEvent, Report, TargetEvaluation } from "./types.ts";
 
@@ -21,7 +21,7 @@ import type { DocumentReport, ExitReason, Finding, InfraEvent, Report, TargetEva
 export interface ExitReasonInput {
   inputsFound: number;
   documents: readonly (Pick<DocumentReport, "path" | "verdict" | "exitReason" | "pages" | "coverage" | "infrastructure" | "evidenceCoverage" | "findings"> &
-    Partial<Pick<DocumentReport, "notMeasured" | "textComparison">>)[];
+    Partial<Pick<DocumentReport, "notMeasured">>)[];
   failOn: FailOn;
 }
 
@@ -98,7 +98,6 @@ const DECLINE_HINTS: Readonly<Record<DocumentDeclineEnvId, string>> = {
   "env/image-not-loaded": "correct the path of the image, name it in the HTML or a stylesheet if only a script does, or pass --root for a website with absolute paths",
   "env/canvas-content-lost": "Paged.js does not keep canvas drawings; insert the drawing as an image or SVG before printing",
   "env/local-data-blocked": "the document loads a local file that breaklint does not serve; write the data into the document, or leave the request out when printing",
-  "env/text-comparison-unavailable": "too little of the text could be compared with the PDF, so missing text could go unnoticed; read documents[].notMeasured for the cause",
 };
 
 /** For a row that brings no detail of its own. */
@@ -107,29 +106,7 @@ const DECLINE_DETAILS: Readonly<Record<DocumentDeclineEnvId, string>> = {
   "env/image-not-loaded": "an image of the document did not load",
   "env/canvas-content-lost": "a canvas drawing is not in the PDF",
   "env/local-data-blocked": "a local file the document asked for was not served",
-  "env/text-comparison-unavailable": "too little of the document's text was compared with the PDF",
 };
-
-const LOST_TEXT_HINT = "compare the named passage with the PDF; with Paged.js 0.4.3, hyphens: manual avoided losses at page breaks in our tests";
-
-/** The comparison prints the source a second time, on one large page. */
-const TEXT_UNAVAILABLE_HINTS: Readonly<Record<TextUnavailableReason, string>> = {
-  "no-pdf-reader": `the PDF reader is not installed: npm i -D pdfjs-dist@${SUPPORTED_PDFJS_VERSION}`,
-  "reference-print-failed": "the second print that the comparison needs failed; if a stylesheet comes from another origin, put it beside the document, then rerun",
-  "reference-geometry": "Chrome printed the comparison page at another size than asked; look for content far wider than the page and make it fit, then rerun",
-  "reference-incomplete": "most of the visible text is missing from the comparison print; a CSS filter over the whole page, for example, prints text as an image",
-  "text-changed": "the document's text differs between two loads; take out clocks, random values and scripts that rewrite text, then rerun",
-  "resources-changed": "a file the document loads differs between two loads; make it stable, then rerun",
-  "limit-exceeded": "the document exceeds a limit of the text comparison; split it and check the parts",
-  "reader-failed": "the PDF reader stopped on this document; rerun, and if it stops again keep the JSON report for the issue",
-};
-
-function declineHint(reason: DocumentDeclineEnvId, document: Partial<Pick<DocumentReport, "textComparison">>): string {
-  const comparison = document.textComparison;
-  if (reason === "env/content-not-printed" && (comparison?.lostTotal ?? 0) > 0) return LOST_TEXT_HINT;
-  if (reason === "env/text-comparison-unavailable" && comparison?.reason) return TEXT_UNAVAILABLE_HINTS[comparison.reason] ?? DECLINE_HINTS[reason];
-  return DECLINE_HINTS[reason];
-}
 
 const FINDINGS_HINT = "read each finding's message, source and evidence; findings[].remediation says whether its advice was tested";
 
@@ -179,7 +156,7 @@ export function computeExitReasons(input: ExitReasonInput): ExitReason[] {
       out.push(reason("insufficient-coverage", { code: `coverage/${name}`, ruleId: null, document: document.path,
         count: decline.rows.reduce((sum, row) => sum + row.count, 0),
         detail: decline.rows.flatMap((row) => row.detail ?? []).join("; ") || DECLINE_DETAILS[decline.reason],
-        hint: declineHint(decline.reason, document) }));
+        hint: DECLINE_HINTS[decline.reason] }));
     }
     // A document that never produced a snapshot has no coverage of its own; its gaps are the
     // infrastructure failure's consequence and are stated by it.
