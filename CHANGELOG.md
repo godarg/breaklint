@@ -1,32 +1,65 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 — 2027-01-02
 
-What the rules detect, their thresholds, their advice and the fingerprints of findings are the same
-as in 0.12.1.
+This version checks documents with footnotes, and it stops calling a document clean when part of it is
+missing from the PDF. Several rules decide differently in some documents, so a build can turn red, or
+green, without a change of yours. No threshold, option name or fingerprint of a finding changed. What
+exit 0 does not prove is in [known limits](docs/known-limits.md): text that Paged.js drops at a page
+break is still not noticed.
 
 ### What can change an exit code
 
-- **0, 1 or 4 → 3:** a stylesheet or script linked with an absolute path is missing, the PDF has
-  another number of pages than were measured, or a local request fails whose kind breaklint cannot
-  tell.
-- **0, 1 or 4 → 3:** a script does something that Paged.js does not print: it fills in form fields,
-  changes the rules of a `<style>`, adds elements after the pages were made, or changes the pages only
-  for the print. Or a stylesheet names a font file with brackets in `url()`.
-- **0 or 1 → 4:** a CSS or SVG image, local data, the page of an `<iframe>` or a `<canvas>` drawing is
-  missing from the PDF.
-- **0 or 1 → 4:** a rule you ask for by name could not judge any of its places.
-- **0 or 1 → 4:** `compare --fail-on-new` cannot classify a finding as new or old.
-- **3 → the document's own result:** a document in a folder that is a symlink, a document or linked
-  file whose name begins with two dots, and a document that names a local file in percent-encoded
-  form or with a bare `%`; lazy images, frames that move to the next page or hold their page in `srcdoc`,
-  positioned footers, `<base href>` and `<link rel="prefetch">`, each as described below.
+- **0, 1 or 4 → 3, something is missing:** a stylesheet or script linked with an absolute path does
+  not exist, the PDF has another number of pages than were measured, or a local request fails whose
+  kind breaklint cannot tell.
+- **0, 1 or 4 → 3, a script changes the document:** it fills in form fields, changes the rules of a
+  `<style>`, adds elements after the pages were made, changes the pages only for the print, or it
+  swaps links or images, or changes a block's own `id` or a linked one, from one load to the next.
+- **0, 1 or 4 → 3, a font:** a stylesheet names a font file with brackets in `url()`.
+- **0 or 1 → 4, something is missing:** a CSS or SVG image, local data, the page of an `<iframe>` or a
+  `<canvas>` drawing is missing from the PDF.
+- **0 or 1 → 4, nothing was measured:** a rule you ask for by name could not judge any of its places.
+- **0 or 1 → 4, `compare --fail-on-new`:** a finding cannot be classified as new or old.
+- **0 → 1:** text of an SVG that lies in another SVG is cut by the outer one. With `--fail-on warn`
+  also: Windows drive and network paths, widows with a raised word on their line, headings followed
+  only by empty elements, and word gaps in right-to-left paragraphs.
+- **1 → 0:** SVG text that crosses the edge of its viewport only with the empty space of its font, a
+  difference of 0.01 px, and `break-inside: avoid-column`. With `--fail-on warn` also: a heading with
+  two lines of text under it, and pages that looked empty because of their line spacing.
+- **1 → 4:** an SVG label at the edge whose letters cannot be measured exactly, when the cut may have
+  met only empty space.
+- **3 → the document's own result:** documents with Paged.js footnotes, as long as every note is
+  printed whole; a document in a folder that is a symlink, a document or linked file whose name begins
+  with two dots, and a document that names a local file in percent-encoded form or with a bare `%`;
+  lazy images, frames that move to the next page or hold their page in `srcdoc`, positioned footers,
+  `<base href>` and `<link rel="prefetch">`, each as described below.
+- **3 → 4:** the file of an `<object>` is missing.
 - **Another file is checked:** `link/../x.html`, when a symlink stands before the `..`.
 - **2 instead of a result:** `render`, `context`, `bundle` and `compare` refuse a report that
-  contradicts itself; a run refuses an `--out` that names an existing file when it cannot tell which
-  files one of its documents uses.
+  contradicts itself or lost its gate setting; a run refuses an `--out` that names an existing file
+  when it cannot tell which files one of its documents uses.
+- **`checkPage`, `clean` or `findings` → `insufficient-coverage`:** the page shows content in an open
+  shadow root, in a frame or in a custom element that cannot be read. Fixes in the other direction are
+  listed below.
 
 The entries below give the details.
+
+### Added
+
+- **Documents with footnotes are checked** (`float: footnote`). Rules about page breaks skip the
+  notes, and rules about lines skip a note that stands inside a paragraph; the other text rules read
+  them. A note that is cut off, hidden or printed twice, or whose number is cut off, ends the run with
+  exit 3 and a hint. What is not checked inside a note is in known limits. A block that fits its page
+  only without the footnotes of that page is not judged (`env/footnote-area`, which counts against
+  coverage).
+- **`--root <dir>` and the Action input `root`** name the folder of a website, so that absolute paths
+  such as `/assets/app.css` find their files. Every input must lie below it. It changes where files
+  are looked up, not which are served.
+- **Each rule states what it rests on:** a reader experiment, a norm or specification, or a
+  convention, where its limit comes from, and its sources. It stands on the rule's page, in `breaklint
+  rules` and as `basis` in `rules --json`. An experiment on the case itself was found for one rule
+  only, `type/excessive-word-spacing`.
 
 ### Changed
 
@@ -100,13 +133,32 @@ The entries below give the details.
     content that printed on no page. `ruleId` is `null` in these entries of `whatWasNotMeasured`.
   - `config.documentRoot` says whether absolute paths started at the document's own folder
     (`document-folder`) or at `--root` (`site-root`).
-  - Report and snapshot define further optional fields that no run writes yet.
-
-### Added
-
-- **`--root <dir>` and the Action input `root`** name the folder of a website, so that absolute paths
-  such as `/assets/app.css` find their files. Every input must lie below it. It changes where files
-  are looked up, not which are served.
+- **Advice says whether it was tested.** Twelve rules now carry `tested: true`: for each, documents
+  before and after the repair are printed through Paged.js in this repository's tests, and every
+  suggestion of the advice removes the finding. Six remain untested.
+- **Some advice was wrong and is corrected.** `svg/text-overflows-viewport` no longer suggests
+  widening an SVG that has a `viewBox`. `layout/heading-at-page-bottom` says what to do when a
+  subheading or an empty box follows. `figure/caption-separated` warns against `break-before: avoid`
+  on a caption below a table longer than a page, which made Paged.js print rows twice.
+  `artifact/local-uri` advises an absolute address for links, because a relative link in a PDF leads
+  to where it was printed. The `--format agent` hint of `type/straight-quotes` names the apostrophe
+  first.
+- **`layout/heading-at-page-bottom` accepts a heading with two lines of text under it** on the page.
+  Text beside it (a sidebar, the next column, a float or a positioned note) does not count.
+- **A web address, a `file:` address or a PDF as input** is answered with what to pass instead. The
+  exit code stays 2. User name, password, query and fragment of a web address are not printed.
+- **Reports are easier to read.** The line `first issue` is now `first gating finding`, or `most
+  severe finding` when nothing reaches the gate. The HTML report links to that finding, says beside
+  exit 3 and 4 that error findings did not set the code, and explains coverage and proof source in
+  words. In print, run facts and short lists are no longer split.
+- **`checkPage`: content that is not checked is never clean.** Open shadow roots, visible frames and
+  custom elements that cannot be read or are too large to look through give
+  `screen/unsampled-subtree`; the event `screen-subtree-unsampled` names the first three.
+- **`checkPage`: text turned by `rotate`, `scale`, `translate` or `offset-path`** is not measured, as
+  with `transform`.
+- **`checkPage`: text shortened with `text-overflow` or a working `-webkit-line-clamp`** is no finding
+  (`target/declared-truncation`). Images and blocks in such a box, and cuts at another edge, are still
+  reported.
 
 ### Fixed
 
@@ -170,6 +222,32 @@ The entries below give the details.
   says that all checks passed when it lists a finding that did not reach the gate.
 - **Large documents are checked faster.** Looking up a source line no longer takes longer the
   longer the document is; positions are the same.
+- **SVG text is judged by its letters,** not by the box of its font, also at an angle and in groups
+  that are moved or scaled. Text of a nested SVG is held against every SVG around it that clips.
+- **Differences of 0.01 px are no longer errors** in `svg/text-overflows-viewport` and
+  `layout/unbreakable-block-too-tall`; they come from rounding. `break-inside: avoid-column` no longer
+  triggers the second one: it says nothing about pages.
+- **`artifact/local-uri` finds Windows paths:** `C:\...`, `\\server\...` and `file://server/share`,
+  with the same fingerprint in every checkout folder.
+- **`type/excessive-word-spacing` measures right-to-left text** and lines that mix directions. The
+  space between two columns, or from a line to a float or note beside it, is no longer read as a word
+  gap.
+- **`layout/heading-at-page-bottom` finds a heading followed only by empty or hidden elements,** and
+  no longer reports a heading that is itself hidden with `visibility: hidden`.
+- **`layout/widow` finds a one-line widow** whose line holds raised text, a footnote mark or another
+  font.
+- **`layout/half-empty-page` and `layout/orphaned-continuation-page` count ordinary line spacing as
+  filled.** Nearly full pages with wide lines were called almost empty. The option names `minNetFill`
+  and `maxNetFill` stay.
+- **A cell with `rowspan="0"` silences only its own table** in `layout/table-header-not-repeated` and
+  `layout/table-column-drift`, not all tables of the document.
+- **A block whose text is in a shadow root** no longer counts as empty in `layout/empty-box-fragment`.
+- **`checkPage` judges each axis by its own `overflow`.** Content cut behind a border, or before the
+  start of a scrolling box where nobody can scroll to it, is found. A positioned element is judged
+  only by the boxes that hold it.
+- **`checkPage` no longer reports as cut** the legend of a `<fieldset>`, the caption of a table,
+  inline elements with `overflow: hidden` and text in tight lines. Icons with `fill="none"` or an
+  unpainted spacer path no longer end the check as `insufficient-coverage`.
 
 ### Documentation
 
@@ -189,9 +267,11 @@ The entries below give the details.
 - **Documents of a website with absolute paths** need `--root`, or the Action input `root`.
 - **Data that a script fetches** has to stand in the document. A request that nothing depends on can be
   left out of the checked run: `if (!navigator.webdriver) fetch(…)`.
-- **TypeScript code that handles every value one by one** meets three new ones: the infrastructure
-  kind `document-not-attempted` and, in `notMeasured`, the reasons `env/image-not-loaded` and
-  `env/local-data-blocked`.
+- **TypeScript code that handles every value one by one** meets four new ones: the infrastructure
+  kind `document-not-attempted` and, in `notMeasured`, the reasons `env/image-not-loaded`,
+  `env/local-data-blocked` and `env/footnote-area`.
+- **Scripts that look for `first issue`** in console or Markdown output look for `first gating finding`
+  or `most severe finding`.
 
 ## 0.12.1 — 2026-12-31
 

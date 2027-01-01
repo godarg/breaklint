@@ -4,14 +4,36 @@ This page exists because the alternative is worse. A layout checker whose green 
 nothing is more dangerous than no checker at all, so what has been measured and what has not is
 stated here rather than left to be inferred from a passing test suite.
 
-## The next version, after 0.12.1 (not released)
+## Version 0.13.0: footnotes, missing content, and what each rule rests on
+
+**Publication state:** 0.13.0 is the release candidate described here; until its tag is published,
+the installable version is 0.12.1.
 
 Live document output is Report 7 (readers accept Report 4, 5, 6 and 7) and the live measurement
 stamp is Snapshot 9 (readers accept Snapshot 5, 6, 7, 8 and 9). Both name the paginator in
 `layoutSource` (`engine`, `version`) in place of `pagedjsVersion`; Paged.js is the only engine. Four
 document-level reasons can end a run with exit 4 on their own (`DOCUMENT_DECLINE_ENV_IDS`).
-The context pack is schema 3,
-because `whatWasNotMeasured[].ruleId` can be null. No rule, threshold or finding fingerprint changes.
+The context pack is schema 3, because `whatWasNotMeasured[].ruleId` can be null. No threshold, option
+name or finding fingerprint changes.
+
+Planned for the next version and not in this one: comparing the source's text with the PDF, `--engine chrome`,
+relaxed forced breaks, published hit rates (`tests/tools/corpus-measure.mjs` is their tool), and a guide for agents.
+
+What the rules decide changes in these cases (`maintainers/rule-notes/`, `maintainers/burden-of-proof.md`): SVG text is
+judged by its letters and against every SVG around it that clips; 0.01 px is rounding in the two error
+rules, and `break-inside: avoid-column` is no request about pages; page fill closes the gaps of ordinary line spacing
+(`PageFill.occupied`); two lines of text under a heading are enough; Windows drive and network paths count as
+local; word gaps are measured in right-to-left text; `rowspan="0"` takes only its own table out. The model
+panel of 0.12.0 read the findings of 0.12.0 and was not repeated.
+
+Each rule states its basis (`src/rules/evidence-basis.ts`, bound to `maintainers/evidence/` by a unit
+test). Twelve rules carry `tested: true`: `tests/live/advice-pairs.test.ts` prints a document before and after
+each suggestion of their advice and requires that the finding goes. Six stay untested. A pair shows that the
+advice can work, not that it works in every document.
+
+`checkPage` is never clean when a shadow root, a visible frame or an unreadable custom element was not
+looked into (`screen/unsampled-subtree`). `intentionalOverlays` does not excuse a known frame; whether an
+option should is undecided.
 
 Exit codes change in these cases: a rule asked for by name that measured none of its places ends
 with exit 4 (`coverage/requested-rule-not-measured`); `compare --fail-on-new` ends with exit 4 when a
@@ -68,13 +90,6 @@ The engine also refuses a snapshot, with exit 3, that has no page, whose records
 belong to no listed page or block, whose blocks name lines that are gone, whose boxes lack a side, or
 that lost its source or SVG texts. The CLI takes no snapshot from
 its user, so this concerns the demo and the test corpus.
-
-`tests/tools/corpus-measure.mjs` runs the CLI over a frozen corpus outside this repository and counts
-finished documents. A holdout can be used once per package; the ledger beside the corpora records
-every use. The document and the build are compared with what the run began with around every
-document, the whole corpus when the run ends or is stopped by SIGTERM or SIGINT. After a SIGKILL a
-change to a file that is not a document, restored before the run continues, stays unseen. It guards
-against mistakes, not against someone who edits the ledger.
 
 ## Version 0.12.1: data safety and corrected advice
 

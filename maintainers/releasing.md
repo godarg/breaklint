@@ -26,22 +26,24 @@ published repair from this change set and binds the child CLI to the actual cons
 run `33320332110` completed the Node 22.13/24 consumer matrix, npm provenance verification and
 GitHub Release creation on 2026-08-30.
 
-Work after 0.12.1 (not released) moves the document report Report 6 → 7 and the measurement snapshot
-Snapshot 8 → 9: `layoutSource` replaces `pagedjsVersion`, and both gain optional fields. Readers
-accept Report 4, 5, 6 and 7. Readers accept Snapshot 5, 6, 7, 8 and 9. Each stamp moves once for the
-whole of the next version; `tests/unit/report7-migration.test.ts` is its one migration test, and
-later changes add cases to it. The agent context pack 2 → 3 moves too: `whatWasNotMeasured[].ruleId`
-is null for a decline of the whole document. It was a string in every pack since 0.6.0, and a stamp
-moves when the structure of its own artifact changes, however small the change. The HTML report's
-sentence for an incomplete run is new, so the delegated sight review has to be repeated.
+Version 0.13.0 is a minor pre-1.0 release: the document report moves Report 6 → 7 and the measurement
+snapshot Snapshot 8 → 9. `layoutSource` replaces `pagedjsVersion`, and both gain optional fields. Readers
+accept Report 4, 5, 6 and 7. Readers accept Snapshot 5, 6, 7, 8 and 9. The agent context pack moves 2 → 3:
+`whatWasNotMeasured[].ruleId` is null for a decline of the whole document. It was a string in every pack
+since 0.6.0, and a stamp moves when the structure of its own artifact changes, however small the change.
+Screen 2, comparison 1 and Configuration Contract 1 remain unchanged. `tests/unit/report7-migration.test.ts`
+is the migration test of both stamps, and it requires a writer for every optional field they gain. Rules
+change what they report on unchanged documents, and content that is missing from the PDF ends with exit 3 or 4;
+`CHANGELOG.md` lists those changes. Advice and the HTML report changed, so report-surface sight review for
+0.13.0 is required before tagging: the delegated-review tests stay red until a round binds 0.13.0.
+
+<!-- docs-truth: historical -->
 
 Version 0.12.1 is a patch release: no schema, rule, threshold or fingerprint changes. An `--out`
 that would destroy a file the run depends on, and an Action `output-dir` holding files without the
 Action's own record, now end with exit 2. Advice texts are review inputs, so report-surface sight
 review for 0.12.1 is required before tagging: the delegated-review tests stay red until a round
 binds 0.12.1.
-
-<!-- docs-truth: historical -->
 
 Version 0.12.0 is a minor pre-1.0 release: the document report moves Report 5 → 6
 (`summary.exitReasons` is new, `summary.gateTriggeredBy` is always set, the root `Report.evaluations`
