@@ -7,11 +7,11 @@ import { describe, it } from "node:test";
 import { compareReports, createContextPack, renderReport } from "../../src/index.ts";
 import { runDocument } from "../../src/core/engine.ts";
 import { computeExitReasons, exitReasonsOf } from "../../src/core/exit-reasons.ts";
-import { REPORT_SCHEMA_VERSION, TEXT_UNAVAILABLE_REASONS } from "../../src/core/enums.ts";
+import { REPORT_SCHEMA_VERSION } from "../../src/core/enums.ts";
 import type { EnvId } from "../../src/core/enums.ts";
 import { buildReport } from "../../src/core/build-report.ts";
 import { resolveConfig } from "../../src/config/resolve.ts";
-import type { DocumentTextComparison, InfraEvent, NotMeasured, Report } from "../../src/core/types.ts";
+import type { InfraEvent, NotMeasured, Report } from "../../src/core/types.ts";
 import { render } from "../../src/report/index.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
 import { asStoredReport5 } from "../fixtures/legacy-reports.ts";
@@ -99,7 +99,6 @@ describe("stated exit reasons (since Report 6)", () => {
       ["env/image-not-loaded", /correct the path of the image/u, /why exit 4: 2 images did not load in doc\.html/u],
       ["env/canvas-content-lost", /insert the drawing as an image or SVG/u, /why exit 4: 2 canvas drawings not in the PDF in doc\.html/u],
       ["env/local-data-blocked", /write the data into the document/u, /why exit 4: 2 local files not served to the document in doc\.html/u],
-      ["env/text-comparison-unavailable", /missing text could go unnoticed/u, /why exit 4: too little text compared with the PDF in doc\.html/u],
     ];
     const row = (reason: EnvId, over: Partial<NotMeasured> = {}): NotMeasured =>
       ({ scope: "document", ruleId: null, reason, target: null, count: 2, detail: `seen: ${reason}`, ...over });
@@ -139,7 +138,6 @@ describe("stated exit reasons (since Report 6)", () => {
     it("several: each is named, and the first of the fixed order is the document's exit reason", () => {
       const report = run([...DECLINES].reverse().map(([id]) => row(id)));
       assert.equal(report.documents[0]!.exitReason, "env/content-not-printed");
-      assert.equal(run([row("env/text-comparison-unavailable"), row("env/image-not-loaded")]).documents[0]!.exitReason, "env/image-not-loaded");
       assert.deepEqual(report.summary.exitReasons!.map((reason) => reason.code).sort(), DECLINES.map(([id]) => id.replace("env/", "coverage/")).sort());
       for (let i = 1; i < DECLINES.length; i += 1) {
         const [earlier, later] = [DECLINES[i - 1]![0], DECLINES[i]![0]];
@@ -173,28 +171,9 @@ describe("stated exit reasons (since Report 6)", () => {
     });
 
     it("a rule's own row, and a reason outside the list, decide nothing here", () => {
-      assert.equal(run([row("env/text-comparison-unavailable", { ruleId: "layout/widow" })]).exitCode, 0);
+      assert.equal(run([row("env/local-data-blocked", { ruleId: "layout/widow" })]).exitCode, 0);
       assert.equal(run([row("env/evidence-overlay-removed")]).exitCode, 0);
       for (const scope of ["page", "block"] as const) assert.equal(run([row("env/image-not-loaded", { scope })]).exitCode, 0, `scope ${scope}`);
-    });
-
-    it("lost text and a missing comparison say what to do about that cause", () => {
-      const report = run([row("env/content-not-printed"), row("env/text-comparison-unavailable")]);
-      const hints = (comparison: Partial<DocumentTextComparison>) => computeExitReasons({ inputsFound: 1, failOn: "error",
-        documents: [{ ...report.documents[0]!, textComparison: comparison as DocumentTextComparison }] }).map((reason) => reason.hint);
-      assert.match(hints({ lostTotal: 1 })[0]!, /compare the named passage with the PDF/u);
-      assert.match(hints({ lostTotal: 0, reason: "no-pdf-reader" })[1]!, /npm i -D pdfjs-dist@6\.2\.108/u);
-      // Written out here, so that a reason added without advice of its own fails.
-      const reasons = ["no-pdf-reader", "reference-print-failed", "reference-geometry", "reference-incomplete", "text-changed", "resources-changed", "limit-exceeded", "reader-failed"] as const;
-      assert.deepEqual([...TEXT_UNAVAILABLE_REASONS], reasons);
-      const general = hints({ lostTotal: 0 })[1]!;
-      assert.match(general, /missing text could go unnoticed/u);
-      const own = reasons.map((reason) => hints({ lostTotal: 0, reason })[1]!);
-      assert.equal(new Set([general, ...own]).size, reasons.length + 1, "each reason has advice of its own");
-      assert.match(own[3]!, /CSS filter/u);
-      const lost = structuredClone(report);
-      lost.documents[0]!.textComparison = { lostTotal: 1 } as DocumentTextComparison;
-      assert.match(render(lost, "console"), /why exit 4: 2 passages or blocks printed on no page/u);
     });
   });
 

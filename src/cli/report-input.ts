@@ -197,12 +197,6 @@ function documentReport(report: Rec): void {
       text(entry.kind, `${path}.infrastructure[${inner}].kind`);
     });
     array(document.notMeasured, `${path}.notMeasured`).forEach((event, inner) => notMeasuredEntry(event, `${path}.notMeasured[${inner}]`));
-    // Optional since Report 7; the exit reasons read these two fields of it.
-    if (document.textComparison !== undefined) {
-      const comparison = record(document.textComparison, `${path}.textComparison`);
-      if (!Number.isSafeInteger(comparison.lostTotal) || Number(comparison.lostTotal) < 0) fail(`${path}.textComparison.lostTotal`, "is not a whole number of at least 0");
-      nullableText(comparison.reason ?? null, `${path}.textComparison.reason`);
-    }
     array(document.evidence, `${path}.evidence`).forEach((event, inner) => record(event, `${path}.evidence[${inner}]`));
     for (const [ruleId, value] of Object.entries(record(document.coverage, `${path}.coverage`))) {
       const coverage = record(value, `${path}.coverage[${JSON.stringify(ruleId)}]`);

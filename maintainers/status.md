@@ -8,10 +8,9 @@ stated here rather than left to be inferred from a passing test suite.
 
 Live document output is Report 7 (readers accept Report 4, 5, 6 and 7) and the live measurement
 stamp is Snapshot 9 (readers accept Snapshot 5, 6, 7, 8 and 9). Both name the paginator in
-`layoutSource` (`engine`, `version`) in place of `pagedjsVersion`; Paged.js is the only engine. Five
-document-level reasons can end a run with exit 4 on their own (`DOCUMENT_DECLINE_ENV_IDS`); all but
-`env/text-comparison-unavailable` have a producer. The optional fields of both formats that have
-no writer yet are listed in `src/core/enums.ts` at the two stamps. The context pack is schema 3,
+`layoutSource` (`engine`, `version`) in place of `pagedjsVersion`; Paged.js is the only engine. Four
+document-level reasons can end a run with exit 4 on their own (`DOCUMENT_DECLINE_ENV_IDS`).
+The context pack is schema 3,
 because `whatWasNotMeasured[].ruleId` can be null. No rule, threshold or finding fingerprint changes.
 
 Exit codes change in these cases: a rule asked for by name that measured none of its places ends

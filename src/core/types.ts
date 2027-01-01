@@ -28,8 +28,6 @@ import type {
   ReportSource,
   RunVerdict,
   Severity,
-  TextExcludedReason,
-  TextUnavailableReason,
 } from "./enums.ts";
 import type { ConfigSource, EffectiveConfig, ProfileName } from "../config/contract.ts";
 import type { DocumentLocale } from "./locale.ts";
@@ -70,11 +68,6 @@ export interface BreakCause {
   kind: BreakCauseKind;
   determinedBy: BreakCauseDeterminedBy;
   cascadeHint: BreakCauseCascadeHint | null;
-  /**
-   * False when the element that forced the break prints nowhere, so nobody can see why the page
-   * ends (Snapshot 9, optional). Absent: it prints, or the snapshot does not say.
-   */
-  originRendered?: false;
 }
 
 /** The style properties a rule may read. Resolved after pagination unless noted otherwise. */
@@ -585,79 +578,6 @@ export interface TableIndex {
   }[];
 }
 
-/** One run of the source's text that the PDF does not show, or that could not be judged. */
-export interface TextPassage {
-  /** The nearest source block. */
-  sid: string | null;
-  /** At most 80 characters, white space collapsed. */
-  text: string;
-  /** Full length after normalising. */
-  characters: number;
-  /** Up to 30 characters that precede it. */
-  before: string | null;
-  /** Page of the last matched character before it, and of the first one after it. */
-  pageBefore: number | null;
-  pageAfter: number | null;
-}
-
-/** One block whose text the author clipped or positioned. */
-export interface TextBlockFact {
-  sid: string | null;
-  nodeKey: string | null;
-  page: number | null;
-  /** Page of the last matched character before the block. */
-  pageBefore: number | null;
-  cut: "box" | "ellipsis" | "line-clamp" | null;
-  characters: number;
-  missing: number;
-  text: string;
-}
-
-/**
- * The source's text against the PDF's (Snapshot 9 and Report 7). `textComparisonIssue`
- * (src/core/text-comparison.ts) holds the relations between these fields.
- */
-export interface TextComparison {
-  method: "reference-print-v1";
-  status: "complete" | "partial" | "unavailable";
-  /** Set exactly when `status` is `unavailable`. */
-  reason: TextUnavailableReason | null;
-  detail: string | null;
-  characters: {
-    /** All visible characters of the source, without `excluded`; the sum of the last five. */
-    visible: number;
-    /** The part of `visible` in the normal flow. */
-    flow: number;
-    /** Found in the PDF. */
-    matched: number;
-    /** In the flow, not in the PDF, confirmed by both readers. */
-    lost: number;
-    /** Positioned or SVG text that was not found: a warning, never called lost. */
-    missing: number;
-    /** The readers disagree, or the source changed between the two loads. Every such place is a passage in `unclear`. */
-    unclear: number;
-    /** Vertical writing, or a font without Unicode values. */
-    unread: number;
-  };
-  excluded: { reason: TextExcludedReason; characters: number }[];
-  /** At most 50 passages; `lostTotal` counts all of them. */
-  lost: TextPassage[];
-  lostTotal: number;
-  unclear: TextPassage[];
-  unclearTotal: number;
-  /** Blocks under an author's clip box. */
-  boxed: TextBlockFact[];
-  /** Positioned blocks and SVG text. */
-  positioned: TextBlockFact[];
-  reference: { pages: number; fontScale: number } | null;
-}
-
-/** `TextComparison` in a report: every passage names its source range where one is known. */
-export interface DocumentTextComparison extends Omit<TextComparison, "lost" | "unclear"> {
-  lost: (TextPassage & { source: SourceRef | null })[];
-  unclear: (TextPassage & { source: SourceRef | null })[];
-}
-
 export interface Snapshot {
   schemaVersion: number;
   meta: SnapshotMeta;
@@ -714,8 +634,6 @@ export interface Snapshot {
   uriRefs: UriRef[];
   resources: ResourceRecord[];
   notMeasured: NotMeasured[];
-  /** The source's text against the PDF's (Snapshot 9, optional). Absent: not compared, no claim. */
-  textComparison?: TextComparison;
 }
 
 export interface Measurement {
@@ -990,8 +908,6 @@ export interface DocumentReport {
   infrastructure: InfraEvent[];
   evidence: Evidence[];
   evaluations: TargetEvaluation[];
-  /** The source's text against the PDF's (Report 7, optional). Absent: not compared, no claim. */
-  textComparison?: DocumentTextComparison;
 }
 
 export interface ReportEnvironment {

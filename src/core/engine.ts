@@ -33,7 +33,6 @@ import { isLayoutSource } from "./layout-source.ts";
 import { LOCALE_AUTO, resolveDocumentLocale } from "./locale.ts";
 import type { Rule, RuleOptions } from "./rule.ts";
 import { aggregateNotMeasured } from "./rule.ts";
-import { textComparisonIssue } from "./text-comparison.ts";
 import { pagePlacement, settlePlacement } from "../rules/placement.ts";
 import type { LostContent, PagePlacement } from "../rules/placement.ts";
 import type {
@@ -625,8 +624,6 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
   if (!record(snapshot.source)) missing.add("Snapshot.source");
   const layoutSource = record(meta) ? meta.layoutSource : undefined;
   if ((snapshot.schemaVersion >= 9 || layoutSource !== undefined) && !isLayoutSource(layoutSource)) missing.add("SnapshotMeta.layoutSource");
-  // Optional (Snapshot 9): absent is "not compared" and claims nothing; present, its numbers add up.
-  if (snapshot.textComparison !== undefined && textComparisonIssue(snapshot.textComparison) !== null) missing.add("Snapshot.textComparison");
   // A record on a page that is not listed was measured on a page nobody accounts for: the page rules
   // never see it, and a snapshot that lost its pages passed as clean. Lines and text runs name their
   // page through their block.
@@ -704,16 +701,13 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
   for (const page of snapshot.pages ?? []) {
     const p = page as unknown as Record<string, unknown>;
     if (p.direction !== undefined && p.direction !== "ltr" && p.direction !== "rtl") missing.add("PageRecord.direction");
-    // Optional (Snapshot 9): absent, `net` decides; a break cause says only that its origin does not print.
+    // Optional (Snapshot 9): absent, `net` decides.
     // `occupied` is `net` with some gaps closed, so it lies between `net` and the whole page. Shares are
     // rounded to 0.01, and one such step is allowed; the rest keeps the sum from failing on binary fractions.
     const fill = record(p.fill) ? p.fill : {};
     const step = 0.01 + 1e-9;
     if (fill.occupied !== undefined && !(typeof fill.occupied === "number" && typeof fill.net === "number"
       && fill.occupied >= 0 && fill.occupied >= fill.net - step && fill.occupied <= 1 + step)) missing.add("PageFill.occupied");
-    for (const cause of [p.incomingBreakCause, p.outgoingBreakCause]) {
-      if (record(cause) && cause.originRendered !== undefined && cause.originRendered !== false) missing.add("BreakCause.originRendered");
-    }
   }
   // Optional in Snapshot 6 so old inventories remain honest. Present data must nevertheless
   // satisfy its numeric/identity contract; malformed ID counts must not look like healthy links.

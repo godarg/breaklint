@@ -20,9 +20,6 @@ export const PDF_TASK_LIMITS: Readonly<PdfTaskLimits> = {
 /** The one limit a caller may raise, and how far: a table of every glyph and painted box needs more. */
 const MAX_RESIDENT_BYTES = 2_048 * MIB;
 
-/** Pages of the print the delivered PDF is compared with: one oversized page holds many ordinary ones. */
-export const MAX_REFERENCE_PAGES = 500;
-
 /**
  * The V8 heap of the thread that reads. A second line only: decoded streams lie outside the heap, so
  * the resident memory of the whole process is what is watched.
