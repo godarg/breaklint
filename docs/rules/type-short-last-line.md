@@ -13,7 +13,7 @@ The closing line of a paragraph is a stub.
 
 ## Why
 
-Both conditions must hold. The relative test alone fires on narrow columns where a short last line is unavoidable; the absolute test alone fires on wide measures where a 15 % line is still a good line.
+Both conditions must hold. The relative test alone would fire on wide measures, where 15 % is still several words; the absolute test alone would fire on narrow columns.
 
 <!-- begin generated basis: type/short-last-line -->
 **Basis.** Typographic convention; the CSS Text 4 draft names the case without a number. No controlled reader experiment found. **Limit.** 15 % of the line width matches published practice (Verna 2026). The extra 2 em condition is our choice; Verna argues against absolute widths. **Sources.** [Verna 2026](https://tug.org/TUGboat/tb47-2/tb146verna-lastline.pdf); [CSS Text 4, §5.4](https://www.w3.org/TR/css-text-4/).
