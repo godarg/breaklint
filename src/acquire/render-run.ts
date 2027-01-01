@@ -1211,7 +1211,7 @@ async function crossCheckPage(page: PageLike): Promise<ReturnType<typeof compare
 }
 
 /** Asks the browser's own tree for the boxes of numbers and bullets: no script on the page can measure a `::marker`. */
-async function footnoteMarkerFaults(page: PageLike, markers: readonly NoteMarker[]): Promise<FootnoteFault[]> {
+export async function footnoteMarkerFaults(page: PageLike, markers: readonly NoteMarker[]): Promise<FootnoteFault[]> {
   if (markers.length === 0) return [];
   if (!page.createCDPSession) throw new Error("the browser driver exposes no CDP session for the numbers of footnotes");
   const session = await page.createCDPSession();

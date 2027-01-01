@@ -50,6 +50,9 @@ const RANDOM_ID = '<p><a href="#goal">Goal</a></p><h2 id="goal">Goal</h2>' + scr
 const picture = (shape: string) => `<img alt="" width="20" height="20" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E${shape}%3C/svg%3E">`;
 const outside = (rules: string) => css(`.fn { list-style-position: outside; ${rules} }`) + text(2, inline(`<em>Meier</em>, ${SENTENCE}`)) + text(2, inline("Ibid."));
 
+const TOP = '<a href="#top">Back to top</a>';
+const bullet = (room: string) => css(`.fn ul { margin: 0; padding-left: ${room}; }`) + text(2) + '<aside class="fn"><p>Sources:</p><ul><li>The harbour ledger</li></ul></aside>' + text(2);
+
 const DOCUMENTS: Record<string, string> = {
   inline: text(1, inline("A note.")) + `<table><tr><th>Head${inline("In a head cell.")}</th></tr><tr><td>Cell${inline("In a cell.")}</td></tr></table>` +
     `<ul><li>Item${inline("In an item.")}</li><li><p>Item ${inline("In a paragraph.")} goes on ${inline("Two in one.")}</p></li></ul>` + text(3),
@@ -75,6 +78,9 @@ const DOCUMENTS: Record<string, string> = {
   "same-reference": text(1, inline("First note.", ' data-ref="x"') + " and " + inline("Second note.", ' data-ref="x"')) + text(1, inline("Third note.")),
   "swapped-in-notes": text(2, inline('See <a href="https://example.org/a">source</a>.')) + text(2, inline('See <a href="https://example.org/b">source</a>.')) +
     measuredRun('const [a, b] = document.querySelectorAll(".fn"), kept = a.innerHTML; a.innerHTML = b.innerHTML; b.innerHTML = kept;'),
+  "swapped-note-links": text(2, '<a class="fn" href="https://example.org/a">The source.</a>') + text(2, '<a class="fn" href="https://example.org/b">The source.</a>') +
+    measuredRun('const [a, b] = document.querySelectorAll(".fn"), kept = a.href; a.href = b.href; b.href = kept;'),
+  "note-links": text(2, '<a class="fn" href="https://example.org/a">The source.</a>') + text(2, '<a class="fn" href="#top">The source.</a>'),
   "swapped-links": text(2, inline("A note.")) + SWAP_LINKS,
   "random-id": text(2, inline("A note.")) + RANDOM_ID,
   "chart": text(2, inline("See the chart.")) + chart + text(2),
@@ -84,10 +90,16 @@ const DOCUMENTS: Record<string, string> = {
     measuredRun('const [a, b] = document.querySelectorAll("img"), kept = a.src; a.src = b.src; b.src = kept;'),
   "random-id-alone": text(2) + RANDOM_ID,
   "chart-alone": text(2) + chart + text(2),
+  "chart-and-top": text(2, inline("See the chart.")) + chart + text(2, TOP),
+  "chart-and-top-alone": text(2) + chart + text(2, TOP),
   "sections-alone": text(2) + "<section><h2>Goal</h2><p>Text.</p></section>" + script('ready(() => { const name = id(); document.querySelector("section").setAttribute("aria-labelledby", name); document.querySelector("h2").id = name; });'),
   "number-outside": outside("padding-left: 1.5em;"),
   "number-with-room": outside("margin-left: 2.5em;"),
   "number-with-half-room": outside("margin-left: .6em;"),
+  // At 8pt the box of a bullet is 1.31em left of its text, what Chrome draws in it 1.22em.
+  "bullet-with-room": bullet("1.2em"),
+  "bullet-cut": bullet("1em"),
+  "reader-rtl": css("html { direction: rtl; } .sr { position: absolute; right: -9999px; }") + text(2, inline('<span class="sr">Note: </span>Short.')) + text(2),
   "turned": text(2, inline('Short. <b style="display: inline-block; transform: rotate(-90deg)">A qualification of the rule</b> End.')) + text(2),
   "scaled": text(2, inline('<b style="display: inline-block; transform: scale(2.4); transform-origin: left center">A qualification</b> End.')) + text(2),
   "area-beyond-page": css(".pagedjs_footnote_area { width: 160%; }") + text(2, inline(SENTENCE.repeat(3))) + text(2),
@@ -113,7 +125,7 @@ describe("footnotes of Paged.js, live", () => {
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-footnotes-"));
     const names = Object.keys(DOCUMENTS);
-    for (const name of names) writeFileSync(join(root, `${name}.html`), `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${name}</title><style>@page { size: A5; margin: 18mm; @footnote { border-top: .5pt solid #333; padding-top: 2mm; margin-top: 2mm; } } body { margin: 0; font: 10pt/1.4 Georgia, serif; } p { margin: 0 0 6px; } h2 { margin: 6px 0; font-size: 14pt; } .fn { float: footnote; font-size: 8pt; line-height: 1.3; }</style></head><body>${DOCUMENTS[name]}</body></html>`);
+    for (const name of names) writeFileSync(join(root, `${name}.html`), `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${name}</title><style>@page { size: A5; margin: 18mm; @footnote { border-top: .5pt solid #333; padding-top: 2mm; margin-top: 2mm; } } body { margin: 0; font: 10pt/1.4 Georgia, serif; } p { margin: 0 0 6px; } h2 { margin: 6px 0; font-size: 14pt; } .fn { float: footnote; font-size: 8pt; line-height: 1.3; }</style></head><body id="top">${DOCUMENTS[name]}</body></html>`);
     const result = await renderDocuments(names.map((name) => join(root, `${name}.html`)), {
       outDir: join(root, "evidence"), evidenceBinding: true, sourceMapInjection: true, network: { mode: "offline", allowed: [] }, locale: "en-US",
     });
@@ -168,7 +180,7 @@ describe("footnotes of Paged.js, live", () => {
     assert.deepEqual(reports.get("heading")!.findings.filter((finding) => finding.ruleId === "layout/heading-at-page-bottom").map((finding) => finding.target.sid), [heading.sid]);
   });
 
-  it("accepts a script that writes the same address in every run", (t) => { if (!skip(t)) bound("fixed-link"); });
+  it("accepts a script that writes the same address in every run, and a note that is a link", (t) => { if (!skip(t)) for (const name of ["fixed-link", "note-links"]) bound(name); });
 
   it("refuses an address that a script changes from run to run, whatever it looks like", (t) => {
     if (skip(t)) return;
@@ -180,7 +192,7 @@ describe("footnotes of Paged.js, live", () => {
 
   it("refuses a script that exchanges addresses between the runs, or changes an id", (t) => {
     if (skip(t)) return;
-    for (const name of ["swapped-in-notes", "swapped-links", "random-id", "swapped-links-alone", "swapped-images-alone", "random-id-alone"]) {
+    for (const name of ["swapped-in-notes", "swapped-note-links", "swapped-links", "random-id", "swapped-links-alone", "swapped-images-alone", "random-id-alone"]) {
       assert.equal(reports.get(name)!.verdict, "infrastructure", name);
       const cause = name.startsWith("random-id") ? /: ids; the id of an element is "note-[^"]+" in one run and "note-[^"]+" in the other$/u : /: resources$/u;
       assert.ok(events(name).some((event) => event.kind === "injection-interference" && cause.test(event.detail)), name);
@@ -189,7 +201,8 @@ describe("footnotes of Paged.js, live", () => {
 
   it("accepts the random ids that charts and accessibility scripts give their own parts", (t) => {
     if (skip(t)) return;
-    for (const name of ["chart", "chart-alone", "sections-alone"]) bound(name);
+    // Also where a link leads to <body>, which lies outside the pages.
+    for (const name of ["chart", "chart-alone", "chart-and-top", "chart-and-top-alone", "sections-alone"]) bound(name);
   });
 
   it("refuses a note whose number the area cuts off, and accepts one that has room", (t) => {
@@ -198,6 +211,12 @@ describe("footnotes of Paged.js, live", () => {
     for (const name of ["number-outside", "number-with-half-room"]) {
       assert.ok(events(name).some((event) => event.kind === "source-layout-unsupported" && /whole: 2 times its number, .+ is cut off$/u.test(event.detail)), name);
     }
+  });
+
+  it("accepts a bullet that just has room, and refuses one that is cut off", (t) => {
+    if (skip(t)) return;
+    bound("bullet-with-room");
+    assert.ok(events("bullet-cut").some((event) => event.kind === "source-layout-unsupported" && /its number, .+ is cut off$/u.test(event.detail)));
   });
 
   it("refuses a footnote that is whole in the measured run only", (t) => {
@@ -215,7 +234,12 @@ describe("footnotes of Paged.js, live", () => {
     }
   });
 
-  it("accepts what the author hides in the text and in the note alike", (t) => { if (!skip(t)) bound("hidden-by-author"); });
+  it("accepts what the author hides in the text and in the note alike", (t) => {
+    if (skip(t)) return;
+    bound("hidden-by-author");
+    // Right-to-left pages bind no evidence (docs/known-limits.md), with or without a footnote.
+    assert.deepEqual(events("reader-rtl"), []);
+  });
 
   it("places a finding of an inline note on the page and the part of the note that holds it", (t) => {
     if (skip(t)) return;

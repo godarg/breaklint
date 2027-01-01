@@ -7,12 +7,13 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
+import { footnoteMarkerFaults } from "../../src/acquire/render-run.ts";
 import { runDocument } from "../../src/core/engine.ts";
 import { computeExitReasons } from "../../src/core/exit-reasons.ts";
 import type { BlockRecord, Snapshot } from "../../src/core/types.ts";
 import { buildSourceModel, compareControlSignatures, CONTROL_SIGNATURE_SOURCE, controlDifference, SNAPSHOT_SOURCE, type ControlSignature, type RawSnapshot } from "../../src/measure/snapshot.ts";
 import { COLLECTOR_SOURCE, type CollectorResult } from "../../src/paginate/collector.ts";
-import { footnoteEvent, footnoteRecorderSource, markerFaults, type FootnoteRecord } from "../../src/paginate/footnotes.ts";
+import { footnoteEvent, footnoteRecorderSource, markerFaults, type FootnoteRecord, type NoteMarker } from "../../src/paginate/footnotes.ts";
 import { OVERLAY_SOURCE, type OverlayInstallation } from "../../src/render/overlay.ts";
 import { RULES_BY_ID } from "../../src/rules/index.ts";
 import { listingItsLines, loadCorpus } from "../fixtures/corpus.ts";
@@ -134,7 +135,6 @@ describe("an address or id of the author beside a footnote", () => {
     assert.deepEqual(compared(notes("r1", "#a", "#b"), notes("r2", "#b", "#a")).changed, ["resources"]);
   });
 
-  it("is a difference in a document without a footnote as well", () => {
   it("is a difference where the note is the link itself: only the address of its call belongs to Paged.js", () => {
     // `also`: an attribute of the document that looks like the mark of a call does not hide it either.
     for (const also of ["", ' data-footnote-call="x"']) {
@@ -148,6 +148,7 @@ describe("an address or id of the author beside a footnote", () => {
     }
   });
 
+  it("is a difference in a document without a footnote as well", () => {
     for (const [label, one, two] of cases) assert.deepEqual(compared({ ref: "r1", record: null, body: one }, { ref: "r1", record: null, body: two }).changed, ["resources"], label);
   });
 
@@ -208,7 +209,6 @@ describe("an id that a script sets", () => {
     assert.equal(compared({ ref: "r1", body: body("x1"), record: { id: "mine" } }, { ref: "r2", body: body("x2"), record: { id: "mine" } }, source).equal, true);
   });
 
-  it("is not named beside a footnote that is refused on its own, nor where the boxes differ", () => {
   it("is not blamed on a link to something that is not on the pages, or that a script removed", () => {
     // <html> and <body> lie outside the pages, a template is not laid out: the link is the same dead end in both runs.
     const body = (id: string, href = "#top") => `<a href="${href}">Back to top</a><svg><clipPath id="${id}"></clipPath></svg>`;
@@ -225,6 +225,7 @@ describe("an id that a script sets", () => {
     assert.deepEqual(differs(at("\u00fcber", "#%C3%BCber"), at("x2", "#%C3%BCber")).changed, ["ids"]);
   });
 
+  it("is not named beside a footnote that is refused on its own, nor where the boxes differ", () => {
     const broken = (ref: string): NoteState => ({ ref, notes: [note(ref, "Note")] });
     assert.deepEqual(compared(broken("r1"), broken("r2")).changed, ["resources"]);
     assert.deepEqual(compared({ ref: "r1", body: '<b id="goal"></b>' }, { ref: "r1", body: '<b></b><b id="goal"></b>' }, '<b id="goal"></b>').changed, ["geometry", "style", "resources"]);
@@ -279,7 +280,7 @@ describe("what a footnote shows", () => {
   it("gets no allowance for the height of a font where the text is turned, scaled or set upright", () => {
     const tall = (style: string, box = "56 290 20 50") => faults(at(box, "abcde", `font-size:16px;${style}`), "abcde"); // 50 px high, 17 of them allowed on either side
     for (const style of ["", "transform:none", "transform:matrix(1, 0, 0, 1, 5, 0)", "transform:matrix(-1, 0, 0, -1, 0, 0)", "rotate:180deg", "scale:1"]) assert.deepEqual(tall(style), [], style);
-    for (const style of ["transform:matrix(0, -1, 1, 0, 0, 0)", "transform:matrix(0.99, -0.14, 0.14, 0.99, 0, 0)", "transform:matrix(2.4, 0, 0, 2.4, 0, 0)", "rotate:90deg", "scale:2.4", "writing-mode:vertical-rl"]) assert.deepEqual(tall(style), ["clipped"], style);
+    for (const style of ["transform:matrix(0, -1, 1, 0, 0, 0)", "transform:matrix(0.99, -0.14, 0.14, 0.99, 0, 0)", "transform:matrix(2.4, 0, 0, 2.4, 0, 0)", "rotate:90deg", "scale:2.4", "offset-path:path('M0 0L9 9')", "writing-mode:vertical-rl"]) assert.deepEqual(tall(style), ["clipped"], style);
     // Across the line the allowance is the same in upright text; an ancestor turns the text as well.
     assert.deepEqual(tall("writing-mode:vertical-rl", "40 300 50 20"), []);
     assert.deepEqual(faults(`<b style="rotate:90deg">${at("56 290 20 50", "abcde", "font-size:16px")}</b>`, "abcde"), ["clipped"]);
@@ -332,14 +333,16 @@ describe("what a footnote shows", () => {
   it("must show its number, and those of a list in it", () => {
     const item = (style = "") => `<b style="display:list-item;${style}" data-test-box="76 300 90 12">abc</b>`;
     const markers = (inner: string, text: string) => signature({ ref: "r1", notes: [note("r1", inner)], record: { text } }).markers;
-    assert.deepEqual(markers(item(), "abc"), [{ note: 0, at: 1, edge: { x: 56, y: 296, right: 506, bottom: 336 }, em: 13.33, vertical: false }]);
+    assert.deepEqual(markers(item(), "abc"), [{ note: 0, at: 1, edge: { x: 56, y: 296, right: 506, bottom: 336 }, em: 13.33, vertical: false, symbol: false }]);
     assert.deepEqual(markers(item("overflow-x:hidden"), "abc")![0]!.edge.x, 76, "what cuts off the item cuts off its number");
-    assert.deepEqual(markers(item("visibility:hidden"), "abc"), [], "what is not seen has none");
+    const hidden = signature({ ref: "r1", notes: [note("r1", `Note${item("visibility:hidden")}`)], record: { text: "Noteabc", visible: "1111000" } });
+    assert.deepEqual([hidden.footnotes, hidden.markers], [[], []], "what is not seen has none");
     assert.deepEqual(markers(`${item()}<i>lost</i>`, "abc"), [], "a note with another fault has been refused");
     const [marker] = markers(item(), "abc")!, box = (x: number, width: number, y = 300, height = 12) => ({ x, y, width, height });
     const cases: [string, Parameters<typeof markerFaults>[1], string[]][] = [
       ["it stands beside the text", [box(60, 15)], []],
       ["a pixel of rounding", [box(55, 15)], []],
+      ["two pixels", [box(54, 15)], ["number-clipped"]],
       ["it stands outside the area", [box(40, 15)], ["number-clipped"]],
       ["half of it does", [box(50, 15)], ["number-clipped"]],
       ["on the other side, in right-to-left text", [box(500, 15)], ["number-clipped"]],
@@ -349,9 +352,43 @@ describe("what a footnote shows", () => {
       ["the browser does not say", [undefined], ["number-unmeasured"]],
     ];
     for (const [label, boxes, expected] of cases) assert.deepEqual(markerFaults([marker!], boxes), expected, label);
+    // Chrome leaves an empty pixel on either side of a bullet it draws; a number, or a text in place of the bullet, fills its box.
+    for (const type of ["disc", "circle", "square"]) assert.equal(markers(item(`list-style-type:${type}`), "abc")![0]!.symbol, true, type);
+    for (const style of ["list-style-type:decimal", "list-style-type:'\u2013'", "list-style-type:disc;list-style-image:url(a.png)"]) assert.equal(markers(item(style), "abc")![0]!.symbol, false, style);
+    assert.equal(markers(item("list-style-type:disc").replace("<b ", "<b data-test-marker='\"*\"' "), "abc")![0]!.symbol, false, "its author wrote another one");
+    const bullet = { ...marker!, symbol: true };
+    assert.deepEqual([54, 53].map((x) => markerFaults([bullet], [box(x, 5)]).length), [0, 1], "the left edge lies at 56");
+    assert.deepEqual([503, 504].map((x) => markerFaults([bullet], [box(x, 5)]).length), [0, 1], "the right edge lies at 506");
+    assert.deepEqual([293, 292].map((y) => markerFaults([{ ...bullet, em: 0, vertical: true }], [box(60, 5, y, 5)]).length), [0, 1], "along the line of upright text");
     assert.deepEqual(markerFaults([marker!, { ...marker!, at: 2 }, { ...marker!, note: 1 }], [box(40, 15), box(40, 15), box(40, 15)]), ["number-clipped", "number-clipped"], "one fault for each note");
     assert.deepEqual(markerFaults([marker!, { ...marker!, at: 2 }], [box(40, 15), undefined]), ["number-clipped"], "what is known comes first");
     assert.deepEqual(markerFaults([{ ...marker!, em: 0 }], [box(60, 15, 290, 30)]), ["number-clipped"], "a turned number gets no allowance");
+  });
+
+  it("asks the browser where every number stands, and takes no answer for a fault", async () => {
+    // One element for each answer: a number that is cut off, one that has room, none, and two ways to fail.
+    const marker = (at: number): NoteMarker => ({ note: at, at, edge: { x: 56, y: 296, right: 506, bottom: 336 }, em: 0, vertical: false, symbol: false });
+    const quad = (x: number) => [x, 300, x + 15, 300, x + 15, 312, x, 312];
+    const ask = async (answers: readonly ("cut" | "room" | "none" | "no node" | "no box")[]) => {
+      const calls: string[] = [];
+      const send = async (method: string, { nodeId = 0, backendNodeId = 0 }: { nodeId?: number; backendNodeId?: number } = {}) => {
+        calls.push(method);
+        if (method === "DOM.getDocument") return { root: { nodeId: 99 } };
+        if (method === "DOM.querySelectorAll") return { nodeIds: answers.map((_, at) => at + 10) };
+        const answer = answers[(nodeId || backendNodeId) - 10];
+        if (method === "DOM.describeNode") { if (answer === "no node") throw new Error("gone"); return { node: { pseudoElements: answer === "none" ? [{ pseudoType: "before", backendNodeId: nodeId }] : [{ pseudoType: "marker", backendNodeId: nodeId }] } }; }
+        if (method === "DOM.getBoxModel") { if (answer === "no box") throw new Error("no box"); return { model: { border: quad(answer === "cut" ? 20 : 60) } }; }
+        return {};
+      };
+      const page = { createCDPSession: async () => ({ send, detach: async () => { calls.push("detach"); } }) } as unknown as Parameters<typeof footnoteMarkerFaults>[0];
+      return { faults: await footnoteMarkerFaults(page, answers.map((_, at) => marker(at))), calls };
+    };
+    assert.deepEqual((await ask(["room", "none"])).faults, []);
+    assert.deepEqual((await ask(["room", "cut", "none"])).faults, ["number-clipped"]);
+    assert.deepEqual((await ask(["no node", "room", "no box"])).faults, ["number-unmeasured", "number-unmeasured"]);
+    assert.equal((await ask(["cut"])).calls.at(-1), "detach");
+    assert.deepEqual((await ask([])).calls, [], "no number, no question");
+    await assert.rejects(footnoteMarkerFaults({} as Parameters<typeof footnoteMarkerFaults>[0], [marker(0)]), /no CDP session/u);
   });
 
   it("must be visible where it was visible in the text", () => {
@@ -421,6 +458,9 @@ describe("what is recorded before the layout", () => {
     // Far outside the page, where many style sheets put such a text.
     const page = (left: number) => { const tree = `<div class="pagedjs_page" data-test-box="0 0 560 400"><p data-ref="p1">Text <i data-note="footnote" data-ref="r1" data-test-box="56 56 90 12">One<b style="position:absolute" data-test-box="${left} 56 40 12">two</b></i></p></div>`; return record("<p>Text</p>", tree, tree).notes[0]!.visible; };
     assert.deepEqual([page(-9999), page(60)], ["111000", "111111"]);
+    // Where the text runs from right to left, that is beyond the other edge: the side its next columns do not grow to.
+    const rtl = (left: number, direction: string) => { const tree = `<div class="pagedjs_page" style="direction:${direction}" data-test-box="0 0 560 400"><p data-ref="p1">Text <i data-note="footnote" data-ref="r1" data-test-box="56 56 90 12">One<b style="position:absolute" data-test-box="${left} 56 40 12">two</b></i></p></div>`; return record("<p>Text</p>", tree, tree).notes[0]!.visible; };
+    assert.deepEqual([rtl(9999, "rtl"), rtl(-9999, "rtl"), rtl(9999, "ltr"), rtl(-9999, "ltr")], ["111000", "111111", "111111", "111000"]);
     for (const style of ["", "clip-path:inset(10%)", "position:absolute;clip:rect(0px, 90px, 90px, 0px)"]) assert.equal(seen(style), "111111", `${style}: what is left of it is not known, so it counts`);
   });
 

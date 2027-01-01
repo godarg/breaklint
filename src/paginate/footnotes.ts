@@ -29,7 +29,8 @@
  *
  * NOT SEEN: backgrounds and borders; text inside an SVG; where generated text ends in an element that is a
  * block; what a mask, a filter other than `opacity(0)`, a cover, a tiny size or a colour close to the one below it hides;
- * form fields; and a note that has no number because its author gave it another `display`.
+ * form fields; and a number its author took away with another `display`, gave the colour of the paper, or made
+ * with `::before` and hung outside the area.
  */
 
 import type { InfraEvent } from "../core/types.ts";
@@ -50,6 +51,8 @@ export interface NoteMarker {
   /** Font size of the number, 0 where its box says nothing of its letters. */
   em: number;
   vertical: boolean;
+  /** A bullet the browser draws: an empty pixel belongs to its box on either side. */
+  symbol: boolean;
 }
 
 /** What the apparatus knows of a note before Paged.js moves it. */
@@ -114,8 +117,9 @@ const SHOWN_SOURCE = `(parts, areaOf) => {
     if (number(s.opacity, 1) <= 0 || /opacity\\(0\\)/u.test(s.filter || "") || /^inset\\((50|100)%\\)$/u.test(s.clipPath || "")) return true;
     if (!positioned(s)) return false;
     if (/^rect\\((\\S+), \\1, \\1, \\1\\)$/u.test(s.clip || "")) return true;
+    // Beyond the side where a page begins; text not laid out yet can stand beyond the other.
     const b = page && s.display !== "contents" ? box(P.rect(el)) : null;
-    return b !== null && b.right > b.x && (b.right <= page.x || b.bottom <= page.y);
+    return b !== null && b.right > b.x && ((page.rtl ? b.x >= page.right : b.right <= page.x) || b.bottom <= page.y);
   };
   const within = (el, s, clip) => {
     if (s.display === "contents") return clip;
@@ -180,7 +184,10 @@ const SHOWN_SOURCE = `(parts, areaOf) => {
       thing(ref + " " + pseudo + " " + content, font);
     }
     // The number of a note and the numbers and bullets of a list in it have a box only the browser's own tree knows.
-    if (!placed && seen && s.display === "list-item") markers.push({ el, edge: meet(clip, edge), em: turn ? 0 : number((P.style(el, "::marker") || {}).fontSize, 0) * zoom, vertical: font.vertical });
+    if (!placed && seen && s.display === "list-item") {
+      const m = P.style(el, "::marker") || {}, symbol = /^(disc|circle|square)$/u.test(s.listStyleType || "") && (s.listStyleImage || "none") === "none" && /^(normal|none)$/u.test(m.content || "normal");
+      markers.push({ el, edge: meet(clip, edge), em: turn ? 0 : number(m.fontSize, 0) * zoom, vertical: font.vertical, symbol });
+    }
     if (tag === "SVG") { digits += "0".repeat(key(textOf(el)).length); return; }
     const skipped = s.contentVisibility === "hidden", sunk = drowned(s, under);
     for (const child of P.children(el)) {
@@ -191,7 +198,7 @@ const SHOWN_SOURCE = `(parts, areaOf) => {
   for (const part of parts) {
     const chain = [], sheet = P.closest(part, ".pagedjs_page"), area = placed ? null : areaOf(part);
     for (let el = P.parent(part); el && P.nodeType(el) === 1; el = P.parent(el)) chain.unshift(el);
-    page = sheet ? box(P.rect(sheet)) : null;
+    page = sheet ? { ...box(P.rect(sheet)), rtl: P.style(sheet, null).direction === "rtl" } : null;
     edge = placed ? EVERYWHERE : meet(page || EVERYWHERE, box(P.rect(area)));
     let on = false, zoom = 1, turn = false, under = "rgb(255, 255, 255)", hidden = false;
     for (const el of chain) {
@@ -331,11 +338,11 @@ export type MarkerBox = { x: number; y: number; width: number; height: number } 
 /** One fault for every note of which a number or bullet is cut off, or cannot be measured. */
 export function markerFaults(markers: readonly NoteMarker[], boxes: readonly MarkerBox[]): FootnoteFault[] {
   const faults = new Map<number, FootnoteFault>();
-  markers.forEach(({ note, edge, em, vertical }, index) => {
+  markers.forEach(({ note, edge, em, vertical, symbol }, index) => {
     const box = boxes[index];
     if (box === null || faults.get(note) === "number-clipped") return;
     if (box === undefined) { faults.set(note, "number-unmeasured"); return; }
-    const rim = em > 0 ? Math.max(0, ((vertical ? box.width : box.height) - em) / 2) : 0, [across, down] = vertical ? [rim, 0] : [0, rim];
+    const rim = em > 0 ? Math.max(0, ((vertical ? box.width : box.height) - em) / 2) : 0, along = symbol ? 1 : 0, [across, down] = vertical ? [rim, along] : [along, rim];
     const out = box.x + across < edge.x - 1 || box.x + box.width - across > edge.right + 1 || box.y + down < edge.y - 2 || box.y + box.height - down > edge.bottom + 2;
     if (out) faults.set(note, "number-clipped");
   });
