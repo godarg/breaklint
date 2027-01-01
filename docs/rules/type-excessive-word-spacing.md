@@ -30,14 +30,14 @@ median, if all agree within 0.1 px or 3 %; otherwise it declines.
 
 - Blocks with an explicit `word-spacing`, and table cells, are out.
 - A block readable neither way declines as `env/invalid-measurement`; more than half of a
-  document's justified blocks declined ends with exit 4.
-- Right-to-left text is not judged.
+  document's justified blocks: exit 4.
+- A line is read as printed, in either direction. Words in a float or positioned note beside a line
+  are not part of it.
 - A gap in an inline element of another font or size is measured against the block's natural
-  space (monospace in serif read 2.41×). A wrapper is measured on its own text only.
+  space. A wrapper is measured on its own text only.
 - Hidden blocks and margin-box content are excluded; unrecorded lines decline.
 - **Hyphenation can cost text.** Of 40 generated German reports, 14 lost text with
-  `hyphens: auto`, 14 with `&shy;` at those positions, 8 with `&shy;` only in words of 12 or more letters,
-  none without.
+  `hyphens: auto`, 14 with `&shy;` at those positions, none without.
 
 ## Model panel
 

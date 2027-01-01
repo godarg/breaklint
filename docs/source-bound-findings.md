@@ -128,11 +128,12 @@ Named allowed scroll containers and intentional overlays retain reasons, match c
 inert/ARIA alone do not hide geometry. CSS Color 4 solid colors (`oklch()`, `oklab()`, `lab()`, `lch()`,
 `hwb()`, `color(...)`) are parsed for alpha visibility; semi-transparent opacity (`0 < opacity < 1`),
 `filter`, and `backdrop-filter` do not disqualify geometry rules, while an effective opacity of 0
-(`opacity` and `filter: opacity()` multiplied along the ancestors) is excluded as
-`target/not-visible`. Non-axis-aligned transforms, masks, clip-paths, active animations (other than
-of shadows, box colours or background position),
+(`opacity` and `filter: opacity()` multiplied along the ancestors) and SVG shapes without paint are
+excluded as `target/not-visible`, text shortened by `text-overflow` or a line clamp as
+`target/declared-truncation`. Shadow roots and frames that show content are not checked and prevent a clean claim (`screen-subtree-unsampled`), as do non-axis-aligned transforms, masks,
+clip-paths, active animations (other than of shadows, box colours or background position),
 capture drift (reported via `capture.driftDetails` after the bounded stabilization loop), font timeout,
-and truncated inventory prevent a clean claim.
+and truncated inventory.
 
 An example host reuses its existing authenticated end-to-end navigation, scenario fixtures and
 viewports; its own overflow assertions keep running beside breaklint's diagnostics. A scenario

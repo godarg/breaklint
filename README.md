@@ -123,7 +123,7 @@ Print: eighteen rules. Two fail a build by default, the others warn; three run o
 | [`type/straight-quotes`](https://github.com/godarg/breaklint/blob/v0.12.1/docs/rules/type-straight-quotes.md) | typewriter quotes in prose | warn |
 | [`type/short-last-line`](https://github.com/godarg/breaklint/blob/v0.12.1/docs/rules/type-short-last-line.md) | a very short closing line | warn |
 | [`type/excessive-word-spacing`](https://github.com/godarg/breaklint/blob/v0.12.1/docs/rules/type-excessive-word-spacing.md) | stretched word gaps | warn |
-| [`artifact/local-uri`](https://github.com/godarg/breaklint/blob/v0.12.1/docs/rules/artifact-local-uri.md) | `file:` URIs and machine paths | warn |
+| [`artifact/local-uri`](https://github.com/godarg/breaklint/blob/v0.12.1/docs/rules/artifact-local-uri.md) | `file:` URIs and Windows paths | warn |
 | [`layout/half-empty-page`](https://github.com/godarg/breaklint/blob/v0.12.1/docs/rules/layout-half-empty-page.md) | a page left mostly empty (experimental, never gates) | off |
 | [`figure/caption-separated`](https://github.com/godarg/breaklint/blob/v0.12.1/docs/rules/figure-caption-separated.md) | a figure or table on another page than its caption | off |
 | [`figure/dangling-reference`](https://github.com/godarg/breaklint/blob/v0.12.1/docs/rules/figure-dangling-reference.md) | a local figure link without a target | off |

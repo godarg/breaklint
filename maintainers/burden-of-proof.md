@@ -191,6 +191,14 @@ a finding. A painted stroke on a `<tspan>` or other descendant declines even if 
 has `stroke="none"` or no paint of its own; descendant paint remains a candidate, never a silent
 clean result. The dated corpus counts above are not a claim about current coverage.
 
+**The letters, where the font's box leaves the viewport (0.13.0).** The glyph box is measured on a canvas in
+the label's font at 250 px and scaled to its size. It is believed only if the canvas gives the text the
+width the SVG gave it. `SVG_INK_RESOLUTION_PX` (0.5) is a resolution, not a preference: the largest
+deviation from the pixels over ten labels was 0.03 px on macOS and 0.16 px on Linux, rounded up to half a
+pixel, and a live test fails if it is exceeded. For text no canvas run reproduces, the limits are quantities
+of the font: its descent and the height of an x. Text of a nested `<svg>` is compared with what its own
+viewport and those of all SVGs around it leave, as far as they clip.
+
 **Nontrivial viewport boxes are detected but not reconstructed.** `getBoundingClientRect` is the
 border box and becomes only an axis-aligned envelope under rotation or skew. An SVG root with
 border, padding, rounded clipping or a nonzero overflow clip margin therefore declines, as does an

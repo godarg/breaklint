@@ -69,8 +69,8 @@ are the only rules that gate by default. See `docs/known-limits.md` for what "un
 
 ### Whitespace findings need a cause check
 
-`netFill` is glyph/visual-band coverage, not line-box occupancy. Historical collector experiments
-found full prose pages below the 0.60 threshold; those readings are not current population accuracy.
+The page rules compare `fill.occupied`, which includes ordinary line spacing. `fill.net`, glyph and
+visual bands alone, decides only for snapshots without it.
 The candidate compares remaining bottom space with twice the smallest recorded positive line height.
 Low coverage at a natural document ending does not warn; low coverage at an outgoing forced ending
 without a late start declines. A late start can still warn. The rule is experimental, default-off

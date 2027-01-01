@@ -9,7 +9,7 @@
 
 ## What is checked
 
-A `file:` URI or an absolute build-machine path remains in the artefact.
+A `file:` URI, or a path on a Windows drive or network share, remains in the artefact.
 
 ## Why
 
@@ -23,7 +23,8 @@ A `file:` URI or an absolute build-machine path remains in the artefact.
 
 Reads `uriRefs`, which holds every URI-bearing attribute and every CSS `url()` from DOM and CSSOM **whether or not the browser fetched it**. Reading the loaded-resource list instead would miss a `srcset` candidate the browser never chose and a rule that never applied — precisely the references that survive to bite someone later.
 
-`data:` URIs and relative paths are not local URIs.
+`data:` URIs and relative paths are not local URIs. A path starting with `/` is not reported: it can
+be a normal link on a web server.
 
 ## Calibration
 

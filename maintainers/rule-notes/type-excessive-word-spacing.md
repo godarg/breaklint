@@ -61,12 +61,10 @@ coverage. That is the exit-4 consequence: where more than half of a document's j
 are declined, the rule falls below its 0.5 coverage floor and the run ends
 `insufficient-coverage` (exit 4) instead of clean. It used to divide by a third of the font size.
 
-Right-to-left text is not judged. The word gaps are read in the order the words occur in the text,
-and in right-to-left text that order runs against their positions, so every gap reads negative and
-is skipped: such a block is reported as measured with a largest factor of 0 — a check that looked
-at no gap. Lines are grouped by the top edge of their text rectangles, within 0.5 px: an inline
-`<code>` or `<sup>` whose text sits at another height than the rest of its line forms a line of its
-own, and the gaps between it and its neighbours are not measured.
+Since 0.13.0 right-to-left text is judged: gaps are taken between neighbours on the page, in either
+direction, and the way from a line to a float or positioned note beside it is no gap. Raised, smaller or
+differently set inline text joins the line it overlaps by at least half of the smaller height, the
+tallest first. Lines of different author columns never join; the paginator's own columns do not count.
 
 Gaps are measured against the block's own natural space. A gap set in an inline element in another
 font or size is measured against it too: on patched Chromium 141 a monospace `<span>` in a serif

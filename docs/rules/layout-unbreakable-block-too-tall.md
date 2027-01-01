@@ -9,11 +9,12 @@
 
 ## What is checked
 
-A block with `break-inside: avoid` is taller than the page it must fit on.
+A block with `break-inside: avoid` is taller than the page it must fit on. `avoid-column` asks
+nothing of pages and is not judged.
 
 ## Why
 
-One of two rules that carry `error`. Two directly measured heights, a structural boundary: a block taller than every page cannot keep its own promise not to break.
+One of two rules that carry `error`. Two measured heights, a structural boundary: a block taller than every page cannot stay unbroken.
 
 <!-- begin generated basis: layout/unbreakable-block-too-tall -->
 **Basis.** Follows from the CSS specification: a block taller than the page cannot be kept whole. This shows an unmet request, not harm to readers. **Limit.** The page height, not a chosen number. **Sources.** [CSS Fragmentation 3, §4.4](https://www.w3.org/TR/css-break-3/).

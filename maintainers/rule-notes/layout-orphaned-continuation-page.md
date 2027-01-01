@@ -7,6 +7,14 @@
 | proof source | — |
 | calibrated | **no** |
 
+## Since 0.13.0
+
+The rule compares `fill.occupied` (`pageFillShare` in `src/rules/shared.ts`): the printed bands of the
+page, with gaps no wider than one line of the adjoining text counted as filled, as a share of the page's
+content height. Net fill decides only for snapshots without that fact. The figures for net fill at large
+line heights below describe the versions before; such tail pages are no longer reported when full. A page
+that holds only footnotes declines (`env/footnote-area`).
+
 ## What is checked
 
 A page holds nothing but the tail of a block that began earlier.

@@ -7,6 +7,13 @@
 | proof source | — |
 | calibrated | **no** |
 
+## Since 0.13.0
+
+The rule compares `fill.occupied` (`pageFillShare` in `src/rules/shared.ts`), which counts ordinary line
+spacing; net fill decides only for snapshots without that fact. The figures for net fill at large line
+heights below describe the versions before. At the document's end, or without room for two more lines, the
+fill is recorded without a comparison. A page that holds only footnotes declines (`env/footnote-area`).
+
 ## What is checked
 
 This optional page check reviews low glyph/visual-band coverage and unusually late starts. It
