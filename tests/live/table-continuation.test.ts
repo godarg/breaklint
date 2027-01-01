@@ -12,7 +12,7 @@ import { captionSeparated } from "../../src/rules/figure/caption-separated.ts";
 import { coverageFloorMap, resolveConfig } from "../../src/config/resolve.ts";
 
 describe("source-bound table checks, live", () => {
-it("keeps unsupported span attributes out of optional inventory without losing default checks", async () => {
+it("marks a table whose spans cannot be represented and keeps the default checks", async () => {
   // Independent HTML truth: rowspan=0 grows to the end of its row group, rather than one row.
   // The present inventory only represents positive integer spans; malformed values also decline.
   const variants = [
@@ -48,15 +48,43 @@ table { border-collapse: collapse; } th, td { border: 1px solid black; padding: 
       const tables = runDocument(input, { activeRules: [tableHeaderNotRepeated, tableColumnDrift], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
       if (variant.supported) {
         assert.equal(input.snapshot.tableIndex?.complete, true);
+        assert.equal(input.snapshot.tableIndex.tables[0]!.unsupportedSpans, undefined);
         assert.equal(tables.coverage[tableHeaderNotRepeated.id]!.measured, 1);
         assert.equal(tables.findings.length, 0);
       } else {
-        assert.equal(input.snapshot.tableIndex, undefined);
+        assert.deepEqual(input.snapshot.tableIndex!.tables.map(table => [table.unsupportedSpans, table.rows.length, table.fragments.length]), [[true, 0, 0]]);
         assert.equal(tables.verdict, "insufficient-coverage");
-        assert.equal(tables.notMeasured[0]!.reason, "env/table-index-unavailable");
+        assert.deepEqual([tables.notMeasured[0]!.reason, tables.notMeasured[0]!.detail],
+          ["env/table-structure-unsupported", `a cell uses rowspan="0" or an unusable span`]);
       }
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
+});
+it("a rowspan of 0 silences only its own table, and not the caption of another", async () => {
+  const root = mkdtempSync(join(tmpdir(), "breaklint-table-rowspan-live-"));
+  try {
+    const plain = readFileSync(new URL("../fixtures/rowspan-zero.html", import.meta.url), "utf8");
+    // The long table in a figure, with its caption sent to a page of its own.
+    const html = plain.replace("</style>", "figure { margin: 0; } figcaption { break-before: page; }</style>")
+      .replace('<table id="long">', '<figure><table id="long">').replace("</tbody></table>\n</body>", "</tbody></table><figcaption>Table 1</figcaption></figure>\n</body>");
+    assert.match(html, /<figcaption>/u, "premise: the caption was inserted");
+    const judge = async (name: string, text: string) => {
+      const path = join(root, name); writeFileSync(path, text);
+      const rendered = await renderDocuments([path], {
+        outDir: root, evidenceBinding: false, sourceMapInjection: true, locale: "en-US", network: { mode: "offline", allowed: [] },
+      });
+      const input = rendered.documents[0]!;
+      assert.ok(input.snapshot, JSON.stringify(input.infrastructure));
+      return runDocument(input, { activeRules: [tableHeaderNotRepeated, captionSeparated], optionsByRule: {}, coverageFloors: {}, failOn: "warn" }).report;
+    };
+    const report = await judge("rowspan-zero.html", html);
+    const control = await judge("control.html", html.replace('rowspan="0"', 'rowspan="1"'));
+    for (const item of [report, control]) {
+      assert.deepEqual(item.findings.filter(f => f.ruleId === tableHeaderNotRepeated.id).map(f => f.page), [2, 3], "the long table continues on two pages without its header");
+      assert.deepEqual(item.findings.filter(f => f.ruleId === captionSeparated.id).map(f => f.message.slice(0, 41)), ["Figure table body ends on page 3; its capt"]);
+    }
+    assert.deepEqual(report.notMeasured.map(n => [n.reason, n.detail]), [["env/table-structure-unsupported", `a cell uses rowspan="0" or an unusable span`]]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 it("collects actual continued cells and independently witnesses missing heads in the delivered PDF", async () => {
   const root = mkdtempSync(join(tmpdir(), "breaklint-table-live-"));

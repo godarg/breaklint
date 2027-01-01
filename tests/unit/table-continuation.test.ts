@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import { it } from "node:test";
+import { describe, it } from "node:test";
 import { RULES_BY_ID } from "../../src/rules/index.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
 import { runDocument } from "../../src/core/engine.ts";
+import { assembleSnapshot, buildSourceModel, inputIdentity, SNAPSHOT_SOURCE, type RawSnapshot } from "../../src/measure/snapshot.ts";
+import { COLLECTOR_SOURCE, type CollectorResult } from "../../src/paginate/collector.ts";
+import { injectSourceIds } from "../../src/source/inject.ts";
+import { evaluatePayload, pagedDocument, pagedPage, runCollector } from "../fixtures/paged-dom.ts";
 
 // Independent, hand-authored truth: a two-column table has its existing header on page 1,
 // and two data rows on page 2. These facts are not produced by the rules under test.
@@ -186,4 +190,51 @@ it("declines rowspan in thead with its machine code and an observed sub-cause (P
   const ragged = sample(); const rt = ragged.tableIndex!.tables[0]!;
   rt.rows[2]!.cells.pop(); rt.fragments[1]!.rows[0]!.cells.pop();
   assert.equal(judge(alignment, ragged).notMeasured[0]!.detail, "rows have unequal column counts (no regular column grid)");
+});
+
+// A span the inventory cannot represent (0, a fraction, "2px") withheld the tables of the whole
+// document: one small table with rowspan="0" silenced the 60-row table after it.
+describe("a span that cannot be represented silences its own table only", () => {
+  const source = `<html lang="en"><body><table id="odd"><tr id="o1"><td id="o1a" SPAN>x</td></tr></table>` +
+    `<table id="long"><thead><tr id="h"><th id="ha">Name</th></tr></thead><tbody><tr id="r1"><td id="r1a">Alpha</td></tr><tr id="r2"><td id="r2a">Beta</td></tr></tbody></table></body></html>`;
+  const collect = (authored: string, rendered: string, oddStyle = "") => {
+    const html = source.replace("SPAN", authored);
+    const injected = injectSourceIds(html, "spans.html");
+    const at = (id: string): string => {
+      const sid = Object.entries(injected.map).find(([, ref]) => html.slice(ref.offset, ref.endOffset).includes(` id="${id}"`))?.[0];
+      assert.ok(sid, `no source id for #${id}`);
+      return `data-bl-sid="${sid}"`;
+    };
+    const cell = (tag: string, id: string, text: string, y: number, span = "") =>
+      `<tr ${at(id)} data-test-box="20 ${y} 300 20"><${tag} ${at(`${id}a`)} ${span} data-test-box="20 ${y} 300 20">${text}</${tag}></tr>`;
+    const page = (n: number, content: string) => pagedPage({ pageBox: [0, n * 400, 340, 380], contentBox: [20, n * 400 + 20, 300, 340], content });
+    const tree = pagedDocument([
+      page(0, `<table ${at("odd")} style="${oddStyle}" data-test-box="20 20 300 20">${cell("td", "o1", "x", 20, rendered)}</table>` +
+        `<table ${at("long")} data-test-box="20 320 300 40"><thead>${cell("th", "h", "Name", 320)}</thead><tbody>${cell("td", "r1", "Alpha", 340)}</tbody></table>`),
+      page(1, `<table ${at("long")} data-test-box="20 420 300 20"><tbody>${cell("td", "r2", "Beta", 420)}</tbody></table>`),
+    ]);
+    const snapshot = assembleSnapshot({
+      raw: evaluatePayload<RawSnapshot>(SNAPSHOT_SOURCE, tree), collector: runCollector<CollectorResult>(COLLECTOR_SOURCE, tree),
+      sourceModel: buildSourceModel(injected.html, "spans.html"), sourceMap: injected.map, sourceMapInjection: true, renderer: "fake", browserVersion: "fake",
+      layoutSource: { engine: "pagedjs", version: "0.4.3" }, platform: "test", locale: "en-US", freezeSignature: "fake", freezeRetries: 0,
+      inputIdentity: inputIdentity({ html: injected.html, browserVersion: "fake", platform: "test", fontFamilies: [], resources: [] }),
+      evidenceOverlayApplied: false, resources: [],
+    });
+    const report = judge(header, snapshot);
+    return { marked: snapshot.tableIndex?.tables.map((table) => table.unsupportedSpans ?? false), findings: report.findings.map((finding) => finding.page),
+      declined: report.notMeasured.map((item) => item.detail), excluded: report.evaluations.filter((row) => row.status === "excluded").length };
+  };
+  const why = `a cell uses rowspan="0" or an unusable span`;
+
+  it("in the source, in the rendered table only, and with every unusable value", () => {
+    assert.deepEqual(collect("", ""), { marked: [false, false], findings: [2], declined: ["no header row"], excluded: 0 }, "premise: the long table lacks its header on page 2");
+    for (const value of ['rowspan="0"', 'colspan="0"', 'rowspan="1.5"', 'rowspan="2px"']) {
+      assert.deepEqual(collect(value, value), { marked: [true, false], findings: [2], declined: [why], excluded: 0 }, value);
+    }
+    assert.deepEqual(collect("", 'rowspan="0"'), { marked: [true, false], findings: [2], declined: [why], excluded: 0 }, "set by a script");
+  });
+
+  it("and a table that is not displayed is excluded, whatever its spans", () => {
+    assert.deepEqual(collect('rowspan="0"', 'rowspan="0"', "display: none"), { marked: [true, false], findings: [2], declined: [], excluded: 1 });
+  });
 });

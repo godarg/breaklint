@@ -88,7 +88,8 @@ function check(snapshot: Snapshot, ctx: Parameters<typeof makeFinding>[0]["ctx"]
       const target = { ruleId: id, keyType: "generated" as const, nodeKey: `table-inventory:${table.sid}`, sid: table.sid };
       evaluations.push(targetEvaluation({ ...target, status: hidden ? "excluded" : "not-measured",
         countsTowardCoverage: !hidden, reason: hidden ? "rule/target-not-visible" : reason }));
-      if (!hidden) { candidates += 1; notMeasured.push(declined({ scope: "block", ruleId: id, reason, detail: "no visible rendered table fragment" })); }
+      if (!hidden) { candidates += 1; notMeasured.push(declined({ scope: "block", ruleId: id, reason,
+        detail: table.unsupportedSpans ? `a cell uses rowspan="0" or an unusable span` : "no visible rendered table fragment" })); }
       continue;
     }
     const gridColumns = tableGridColumns(table);

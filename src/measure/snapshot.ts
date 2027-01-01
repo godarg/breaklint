@@ -2323,14 +2323,19 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     : "a figure, caption or reference block has no source id";
 
   // HTML rowspan="0" is valid row-group growth, not a unit span. Raw authored values can also
-  // be NaN, zero or fractional even when the browser recovers. Snapshot 7 represents positive
-  // integer spans only. Decline this optional inventory rather than poisoning unrelated rules
-  // or replacing an unsupported span with 1; present malformed snapshots are still refused.
+  // be NaN, zero or fractional even when the browser recovers. The inventory represents positive
+  // integer spans only. A table with another value, in the source or in any rendered fragment, keeps
+  // its entry without rows and says so; replacing the value with 1 would judge another table, and
+  // withholding the inventory silenced every other table of the document.
   const representableSpans = (rows: readonly { cells: readonly { colSpan: number; rowSpan: number }[] }[]): boolean =>
     rows.every(row => row.cells.every(cell => [cell.colSpan, cell.rowSpan].every(span => Number.isSafeInteger(span) && span >= 1)));
-  const tableIndexAvailable = input.sourceMapInjection && input.raw.tables !== undefined &&
-    input.sourceModel.tableIndex.tables.every(table => representableSpans(table.rows)) &&
-    input.raw.tables.every(table => representableSpans(table.rows));
+  const tableIndexAvailable = input.sourceMapInjection && input.raw.tables !== undefined;
+  const indexedTables = !tableIndexAvailable ? [] : input.sourceModel.tableIndex.tables.map(table => {
+    const fragments = input.raw.tables!.filter(fragment => fragment.sid === table.sid);
+    return representableSpans(table.rows) && fragments.every(fragment => representableSpans(fragment.rows))
+      ? { ...table, fragments }
+      : { sid: table.sid, headerRowSids: [], rows: [], fragments: [], unsupportedSpans: true as const };
+  });
 
   return {
     schemaVersion: SNAPSHOT_SCHEMA_VERSION,
@@ -2369,7 +2374,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
       complete: input.sourceMapInjection && figureStructurallyComplete && figureScriptsVerified && input.raw.figureBodies !== undefined,
       figures: input.sourceModel.figureIndex.figures.map(figure => ({ ...figure,
         bodyFragments: figure.body?.tag === "table" ? measuredTableBodyFragments({
-          fragments: (input.raw.tables ?? []).filter(table => table.sid === figure.body?.tableSid),
+          fragments: indexedTables.find(table => table.sid === figure.body?.tableSid)?.fragments ?? [],
         }, figure.body.identity) : (input.raw.figureBodies ?? []).filter(body => body.sid === figure.sid).map(body => ({
           page: body.page, box: body.box, visible: body.visible,
           ...(body.nonRendered ? { nonRendered: true } : {}),
@@ -2380,9 +2385,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     ...(tableIndexAvailable ? { tableIndex: {
       complete: input.sourceModel.tableIndex.complete && input.raw.tables!.every(table =>
         table.sid !== null && input.sourceModel.tableIndex.tables.some(source => source.sid === table.sid)),
-      tables: input.sourceModel.tableIndex.tables.map(table => ({ ...table,
-        fragments: input.raw.tables!.filter(fragment => fragment.sid === table.sid),
-      })),
+      tables: indexedTables,
     } } : {}),
     pages,
     blocks,
