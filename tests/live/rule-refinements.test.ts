@@ -212,10 +212,12 @@ ${svg("fits", 30, 90, '<text transform="translate(20 85) rotate(-90)" font-size=
       return [run.status, document.findings.map((finding) => /<svg id="([^"]+)"/u.exec(html.split("\n")[(finding.source?.line ?? 0) - 1] ?? "")?.[1]), document.notMeasured.map((item) => item.reason)];
     };
     const icon = '<g transform="translate(40,20)"><svg width="16" height="16" overflow="visible"><circle cx="8" cy="8" r="6"/></svg></g>';
-    // Whole: a label and an icon in a shifted group, and a turned label whose font box, not its F, leaves at the left.
+    // Whole: a label and an icon in a shifted group, a turned label whose font box, not its F, leaves at the left,
+    // and a turned L with only the empty corner of its box outside.
     assert.deepEqual(judge([
       label("group", 300, 120, `<text x="5" y="15" font-size="12">Title</text>${icon}<g transform="translate(40,60)"><svg width="160" height="40" overflow="visible"><text x="8" y="18" font-size="12">Label</text></svg></g>`),
       label("turned", 80, 60, '<text transform="translate(4.7 50) rotate(-30)" font-size="12">February</text>'),
+      label("corner", 40, 80, '<text transform="translate(10 30) rotate(45)" font-size="40">L</text>'),
       label("turned-tspan", 80, 60, '<text transform="translate(4.7 50) rotate(-30)" font-size="12"><tspan>February</tspan></text>'),
     ]), [0, [], []]);
     // Cut, each at its last letter. Negative spacing leaves no space after it; the
@@ -228,8 +230,8 @@ ${svg("fits", 30, 90, '<text transform="translate(20 85) rotate(-90)" font-size=
       label("turned-tspan", 40, 60, '<text transform="translate(12 50) rotate(-30)" font-size="12"><tspan>February</tspan></text>'),
       label("group", 80, 120, '<g transform="translate(40,20) scale(2)"><svg width="160" height="60" overflow="visible"><text x="8" y="18" font-size="12">A long label</text></svg></g>'),
     ]), [1, ["tight", "tight-tspan", "unkerned", "turned", "turned-tspan", "group"], []]);
-    // Only the corner of its box lies outside, where a turned L has no ink; the tool cannot tell that from a loss.
-    assert.deepEqual(judge([label("corner", 40, 80, '<text transform="translate(10 30) rotate(45)" font-size="40">L</text>')]), [4, [], ["env/svg-painted-bounds-unsupported"]]);
+    // Letters of two sizes at an angle are not drawn, and only a corner of their box lies outside: nobody can tell.
+    assert.deepEqual(judge([label("sizes", 120, 60, '<text transform="translate(4.7 50) rotate(-30)" font-size="12">February<tspan dy="-4" font-size="8">2</tspan></text>')]), [4, [], ["env/svg-painted-bounds-unsupported"]]);
     // A viewport that is itself turned has no box on the screen.
     assert.deepEqual(judge([label("angle", 300, 120, '<g transform="translate(80,20) rotate(30)"><svg width="60" height="20"><text x="2" y="14" font-size="12">Label</text></svg></g>')]), [4, [], ["env/svg-viewport-geometry-unsupported"]]);
   });

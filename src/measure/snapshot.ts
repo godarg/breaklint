@@ -1681,13 +1681,11 @@ export const SNAPSHOT_SOURCE = `(() => {
   // KNOWN. One canvas run of the same font at the drawn size, if the text is one plain run and the canvas
   // advance is the width the SVG gave it: then the canvas drew the same glyphs, and their box is the ink's.
   // Chrome widens getBBox() by glyphs that overhang their advance (an italic f) as the canvas gives them at
-  // that size, so that width counts too.
+  // that size, so that width counts too. At an angle the letters are drawn one by one (turnedInk).
   // NOT KNOWN otherwise, and then only what the font guarantees counts: the first and the last glyph touch the
   // ends of the font box, less their side bearings, and every letter and digit reaches from the baseline to
-  // the height of an x.
-  // Either way a cut is certain where a line that ink must touch lies outside the clip box from end to end: a
-  // side of a glyph's box, the baseline, the height of an x. Where only a corner lies outside (a label at an
-  // angle) or only the descent, nobody can tell, and the target is declined.
+  // the height of an x. A cut is certain where such a line lies outside the clip box from end to end. Where
+  // only the descent does, or only a corner of a text at an angle, nobody can tell, and the target is declined.
   // Each limit is read from the font. Returns the box, null when nothing better than the font box is known,
   // or false when the target has to be declined.
   const PLAIN_VARIANTS = ["fontFeatureSettings", "fontVariantLigatures", "fontVariantNumeric", "fontVariantEastAsian",
@@ -1722,24 +1720,33 @@ export const SNAPSHOT_SOURCE = `(() => {
   const positionsGlyphs = (el) => ["x", "y", "dx", "dy"].some((name) => /[\\s,]/u.test((P.attr(el, name) || "").trim()))
     || P.hasAttr(el, "rotate") || P.hasAttr(el, "textLength");
   const plainBaseline = (style) => /^(?:auto|alphabetic)$/u.test(style.dominantBaseline || "auto") && /^(?:baseline|0(?:px|%)?)$/u.test(style.baselineShift || "baseline");
-  // The boxes of the single glyphs of a text set in one font, each where the SVG put it, in the text's own
-  // units; null where a canvas cannot draw them or the SVG counts other characters.
-  const eachGlyph = (textEl, font, text, bb, scale) => {
-    const parts = [], room = ${SVG_INK_RESOLUTION_PX} / scale;
+  // What the letters of a text set in one font paint at an angle, each where the SVG put it: their extent on the
+  // screen. The corners of their boxes reach further than any letter. Null where a canvas cannot draw them or
+  // the SVG counts other characters.
+  const rowsCache = new Map();
+  const turnedInk = (textEl, font, text, bb, scale, at) => {
+    const style = P.style(font, null), size = number(style.fontSize, 0) * scale, face = spaceFacts(style, font, String(size) + "px").font;
+    const room = ${SVG_INK_RESOLUTION_PX} / scale, ink = { x: Infinity, y: Infinity, right: -Infinity, bottom: -Infinity };
     // textLength may widen the letters themselves, all by the same factor.
     const whole = P.attr(textEl, "lengthAdjust") === "spacingAndGlyphs" && P.hasAttr(textEl, "textLength") ? glyphsOf(font, text, scale) : null;
     const wider = whole ? bb.width / whole.width : 1;
     let index = 0;
     for (const char of text) {
-      const start = P.svgTextStart(textEl, index), glyph = char === " " ? null : glyphsOf(font, char, scale);
+      const start = P.svgTextStart(textEl, index), key = face + "|" + char;
       index += char.length;
       if (char === " ") continue;
-      if (!start || !glyph || !/^[\\p{L}\\p{N}\\p{P}\\p{S}]$/u.test(char)) return null;
-      const part = [start.x - glyph.left * wider, start.y - glyph.ascent, start.x + glyph.right * wider, start.y + glyph.descent];
-      if (part[0] < bb.x - room || part[1] < bb.y - room || part[2] > bb.x + bb.width + room || part[3] > bb.y + bb.height + room) return null;
-      parts.push(part);
+      if (!start || !/^[\\p{L}\\p{N}\\p{P}\\p{S}]$/u.test(char) || !glyphsOf(font, char, scale)) return null;
+      if (!rowsCache.has(key)) rowsCache.set(key, P.glyphRows(face, size, char));
+      const rows = rowsCache.get(key);
+      if (!rows) return null;
+      for (const row of rows) {
+        const x = start.x + row[0] / scale * wider, y = start.y + row[1] / scale;
+        if (x < bb.x - room || y < bb.y - room || x > bb.x + bb.width + room || y > bb.y + bb.height + room) return null;
+        const point = at(x, y);
+        ink.x = Math.min(ink.x, point.x); ink.y = Math.min(ink.y, point.y); ink.right = Math.max(ink.right, point.x); ink.bottom = Math.max(ink.bottom, point.y);
+      }
     }
-    return parts.length > 0 && P.svgTextStart(textEl, index) === null ? parts : null;
+    return ink.x < Infinity && P.svgTextStart(textEl, index) === null ? ink : null;
   };
   const zeroSpacing = (value) => !value || value === "normal" || !nonzeroLength(value);
   const inkOf = (textEl, style, bounds, clip) => {
@@ -1772,23 +1779,15 @@ export const SNAPSHOT_SOURCE = `(() => {
     const ltr = (style.direction || "ltr") === "ltr";
     const written = (P.text(textEl) || "").replace(/[ \\t\\n\\r\\f]/gu, " ");
     const text = collapses ? written.replace(/ +/gu, " ").replace(/^ | $/gu, "") : written;
-    // The answer where the ink is known, as boxes that it touches on every side.
-    const judged = (parts) => {
-      const boxes = parts.map((part) => boxOf(...part));
-      const all = { x: Math.min(...boxes.map((b) => b.x)), y: Math.min(...boxes.map((b) => b.y)), right: Math.max(...boxes.map((b) => b.right)), bottom: Math.max(...boxes.map((b) => b.bottom)) };
-      const cut = parts.some(([l, t, r, b]) => [[l, t, l, b], [r, t, r, b], [l, t, r, t], [l, b, r, b]].some((side) => outside(...side, ${SVG_INK_RESOLUTION_PX})));
-      return cut || beyond(all) <= ${SVG_INK_RESOLUTION_PX} ? all : false;
-    };
     const nodes = textNodes(textEl);
     if (nodes.length === 0) return null;
-    // At an angle the corners of the text's box reach further than any letter, those of each glyph less far.
     const level = Math.min(Math.abs(ax.x), Math.abs(ax.y)) < 1e-6 && Math.min(Math.abs(ay.x), Math.abs(ay.y)) < 1e-6;
     if (!level && ltr && nodes.length === 1 && [textEl, ...inner].every((el) => el.tagName !== "textPath" && !P.hasAttr(el, "rotate")
       && (el === textEl || !P.hasAttr(el, "textLength")) && plainBaseline(P.style(el, null)))) {
-      const parts = eachGlyph(textEl, P.parent(nodes[0]), text, bb, scale);
-      if (parts) return judged(parts);
+      const ink = turnedInk(textEl, P.parent(nodes[0]), text, bb, scale, at);
+      if (ink) return ink;
     }
-    if (ltr && inner.length === 0 && !positionsGlyphs(textEl) && zeroSpacing(style.letterSpacing) && zeroSpacing(style.wordSpacing)
+    if (level && ltr && inner.length === 0 && !positionsGlyphs(textEl) && zeroSpacing(style.letterSpacing) && zeroSpacing(style.wordSpacing)
       && plainBaseline(style)) {
       const glyphs = glyphsOf(textEl, text, scale), start = P.svgTextStart(textEl, 0);
       if (glyphs && start) {
@@ -1798,7 +1797,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         const width = same(glyphs.width, start.x) ? glyphs.width : same(wide, start.x - overhang) ? wide : null;
         if (width !== null) {
           // The last glyph stands where the SVG put it: on a long label the accepted difference is pixels.
-          return judged([[start.x - glyphs.left, start.y - glyphs.ascent, start.x + glyphs.right + bb.width - width, start.y + glyphs.descent]]);
+          return boxOf(start.x - glyphs.left, start.y - glyphs.ascent, start.x + glyphs.right + bb.width - width, start.y + glyphs.descent);
         }
       }
     }
@@ -2002,8 +2001,8 @@ export const SNAPSHOT_SOURCE = `(() => {
 
         // All four corners, not two opposite ones: under a rotation the min/max over one diagonal
         // is smaller than the real extent in both axes, and the rules compare extents. Measured on
-        // the 45-degree fixture: four corners put the label 21.02 px outside the viewport, two put
-        // it 23 px inside it.
+        // the 45-degree fixture: four corners put the label 15.82 px outside the viewport, two put
+        // it 28 px inside it.
         let minX = bounds.corners[0].x, maxX = minX, minY = bounds.corners[0].y, maxY = minY;
         for (const corner of bounds.corners) {
           if (corner.x < minX) minX = corner.x;

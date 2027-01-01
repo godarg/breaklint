@@ -854,7 +854,7 @@ describe("the M2d live production chain", () => {
     // The four-corner claim, bound to a number rather than to a comment. At 90 degrees two
     // opposite corners span the same axis-aligned box as four, so the first rotated figure cannot
     // tell the two apart. #rotated45 is placed in the gap between them: its four-corner box
-    // crosses the viewport edge by 21.02 px and its two-corner box stays 23 px inside. Rebuilding
+    // crosses the viewport edge by 15.82 px and its two-corner box stays 28 px inside. Rebuilding
     // the collector on [first, last] drops exactly this finding and leaves the other two.
     const corners = viewport.find((item) => item.target.nodeKey === "svg:2:1");
     assert.ok(corners, "the 45-degree label was not reported: two corners would also miss it");

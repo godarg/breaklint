@@ -113,6 +113,9 @@ const LABELS: readonly [attributes: string, text: string, svg?: string][] = [
   ['font-size="20" font-family="serif"', "\n  ÅÉ   (ß)\n"], ['font-size="60" font-family="serif"', "Ag"], ['font-size="20" font-family="system-ui"', "Typing"],
   // Ten pixels to a unit: the font is smaller than any that a canvas draws well.
   ['font-size="1.5" font-family="sans-serif"', "Revenue", 'viewBox="0 0 1 1"'],
+  // At an angle, where the corners of the letters' boxes are not the letters.
+  ['font-size="16" font-family="serif" transform="rotate(-30)"', "July"], ['font-size="30" font-family="sans-serif" transform="rotate(45)"', "<tspan>J</tspan>"],
+  ['font-size="14" font-family="serif" transform="rotate(-60)" textLength="60" lengthAdjust="spacingAndGlyphs"', "Total"],
 ];
 const LABEL_SOURCE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
 body { margin: 0; background: #fff } .pagedjs_page_content { position: relative; height: ${LABELS.length * 100 + 100}px }

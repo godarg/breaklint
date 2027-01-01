@@ -239,6 +239,8 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const measureTextFn = CanvasRenderingContext2D.prototype.measureText;
   const canvasFontGet = getter(CanvasRenderingContext2D.prototype, "font");
   const canvasFontSet = setter(CanvasRenderingContext2D.prototype, "font");
+  const canvasWidthSet = setter(HTMLCanvasElement.prototype, "width"), canvasHeightSet = setter(HTMLCanvasElement.prototype, "height");
+  const setTransformFn = CanvasRenderingContext2D.prototype.setTransform, fillTextFn = CanvasRenderingContext2D.prototype.fillText;
   const canvasLetterSpacingSet = setter(CanvasRenderingContext2D.prototype, "letterSpacing");
   const canvasLetterSpacingGet = getter(CanvasRenderingContext2D.prototype, "letterSpacing");
   const metricsWidthGet = getter(TextMetrics.prototype, "width");
@@ -538,6 +540,33 @@ const PRIMITIVES_TEMPLATE = `(() => {
         },
         sentinel: SPACE_FONT_SENTINEL,
       }),
+      // Where a glyph paints: the left and right end of every row of a drawing 128 px to the em, as x and y from
+      // the start of its baseline in pixels of the font's size. Drawn through a transform, so that a font with an
+      // optical size keeps the letters of that size. Null where it cannot be drawn or paints nothing.
+      glyphRows: (font, size, text) => {
+        try {
+          if (call.call(fontCheckFn, call.call(fontsGet, document), font, text) !== true) return null;
+          const canvas = call.call(createElementFn, document, "canvas"), em = 128, side = em * 4, x0 = em, y0 = em * 2.5;
+          call.call(canvasWidthSet, canvas, side); call.call(canvasHeightSet, canvas, side);
+          const context = call.call(canvasContextFn, canvas, "2d"), times = em / size;
+          call.call(setTransformFn, context, times, 0, 0, times, x0, y0);
+          call.call(canvasFontSet, context, SPACE_FONT_SENTINEL); call.call(canvasFontSet, context, font);
+          if (call.call(canvasFontGet, context) === SPACE_FONT_SENTINEL) return null;
+          call.call(fillTextFn, context, text, 0, 0);
+          const data = call.call(imageDataGet, call.call(imageDataFn, context, 0, 0, side, side)), points = [];
+          for (let y = 0; y < side; y += 1) {
+            let left = 0, right = side - 1;
+            while (left < side && data[(y * side + left) * 4 + 3] < 128) left += 1;
+            if (left === side) continue;
+            while (data[(y * side + right) * 4 + 3] < 128) right -= 1;
+            // Ink at the edge of the drawing goes on beyond it.
+            if (left === 0 || right === side - 1 || y === 0 || y === side - 1) return null;
+            const at = (y + 0.5 - y0) / times;
+            points[points.length] = [(left - x0) / times, at]; points[points.length] = [(right + 1 - x0) / times, at];
+          }
+          return points.length > 0 ? points : null;
+        } catch (_) { return null; }
+      },
       styleSheets: () => {
         const regular = call.call(sliceFn, call.call(styleSheetsGet, document));
         const adopted = adoptedStyleSheetsGet ? call.call(sliceFn, call.call(adoptedStyleSheetsGet, document)) : [];
@@ -646,7 +675,7 @@ export const PRIMITIVES_CHECK = `(() => {
   if (!d || d.writable === true || d.configurable === true) {
     return { ok: false, reason: "the primitive references are replaceable, so they prove nothing" };
   }
-  for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds", "svgViewport", "svgTextStart", "textInk",
+  for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds", "svgViewport", "svgTextStart", "textInk", "glyphRows",
     "outerHtml", "painted", "shadowHost", "byId", "replaced", "canvas", "spaceAdvance", "styleSheets", "sheetHref", "sheetRules", "ruleCssText", "nestedRules",
     "rects", "setAttr", "setText", "nodeType", "parent", "next", "create", "append", "remove", "setCssText",
     "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityPreviewFigureTree",
