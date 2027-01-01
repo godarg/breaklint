@@ -284,9 +284,11 @@ export function verdictContradiction(report: Pick<Report, "schemaVersion" | "run
       if (wrong >= 0) return `summary.exitReasons[${wrong}].exitCode does not belong to its verdict`;
     }
   }
-  // The gate stands twice in a report and decides which findings fail it: one copy changed alone is an edit.
+  // The gate stands twice in a report and decides which findings fail it: one copy changed or taken out alone is an
+  // edit. Reports have held both since schema 3, which is older than any that is still read.
   const gate = report.config?.effective?.failOn;
-  if (gate !== undefined && report.config!.failOn !== gate) return `config.failOn ${JSON.stringify(report.config!.failOn)} is not the gate the run had, ${JSON.stringify(gate)}`;
+  if (gate === undefined) return "config.effective.failOn, the gate the run had, is missing";
+  if (report.config!.failOn !== gate) return `config.failOn ${JSON.stringify(report.config!.failOn)} is not the gate the run had, ${JSON.stringify(gate)}`;
   for (const [index, document] of report.documents.entries()) {
     const known = strongestListed(document, report.config?.failOn);
     if (known !== null && VERDICT_PRECEDENCE.indexOf(known.verdict) < VERDICT_PRECEDENCE.indexOf(document.verdict)) {
