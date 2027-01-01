@@ -484,12 +484,17 @@ class ResourceLimitError extends Error {
   }
 }
 
+/** The path in a reference as the browser reads it: a backslash is a slash, and only `%5C` is a backslash. */
+function referencePath(raw: string): string {
+  return (raw.trim().split(/[?#]/u, 1)[0] ?? "").replaceAll("\\", "/");
+}
+
 function resolveLocalReference(realRoot: string, raw: string, from: string): { real: string; route: string } | null {
-  const ref = raw.trim().split(/[?#]/u, 1)[0] ?? "";
+  const ref = referencePath(raw);
   if (!localReference(ref)) return null;
   const name = localRoute(ref);
   // No file the bounded reader accepts, and the browser does not take either for a separator.
-  if (name !== ref && /[\\\0]/u.test(name)) return null;
+  if (/[\\\0]/u.test(name)) return null;
   // Keep the lexical components until the bounded reader has lstat'ed every one. Calling
   // realpath here would collapse an in-root symlink before that check and turn it into an
   // apparently ordinary file.
@@ -515,10 +520,13 @@ function filesNamedBy(realRoot: string, raw: string, from: string): string[] {
   if (/^file:/iu.test(ref)) {
     try { return [fileURLToPath(ref)]; } catch { return []; }
   }
-  if (!localReference(ref)) return [];
-  return [ref, localRoute(ref)].flatMap((name) => name.startsWith("/")
+  const path = referencePath(raw);
+  if (!localReference(path)) return [];
+  // The browser does not leave the root: `../x.css` in the root folder is `/x.css` to it.
+  const route = virtualHttpRoute(routeOf(realRoot, from), raw);
+  return [...new Set([ref, path, localRoute(path)].flatMap((name) => name.startsWith("/")
     ? [resolve(realRoot, `.${name}`), resolve(name)]
-    : [resolve(dirname(from), name)]);
+    : [resolve(dirname(from), name)]).concat(route === null ? [] : resolve(realRoot, `.${route}`)))];
 }
 
 type ParsedNode = DefaultTreeAdapterMap["node"];
@@ -535,7 +543,7 @@ function parsedText(node: ParsedNode): string {
   return ((node as { childNodes?: ParsedNode[] }).childNodes ?? []).map(parsedText).join("");
 }
 
-/** Comment; string; `url()` without quotes; `@import`; the name before a bracket; what ends one. */
+/** Comment; string; `url()` without quotes; `@import`; a custom property; the name before a bracket; what ends one. */
 const CSS_TOKEN = new RegExp([
   String.raw`\/\*[\s\S]*?(?:\*\/|$)`,
   String.raw`"([^"\\\n]*(?:\\[\s\S][^"\\\n]*)*)"`,
@@ -543,7 +551,9 @@ const CSS_TOKEN = new RegExp([
   // The whitespace behind a hexadecimal escape ends the escape, not the name.
   String.raw`\burl\(\s*([^\s"'()\\]*(?:\\(?:[0-9a-f]{1,6}\s|[\s\S])[^\s"'()\\]*)*)\s*\)`,
   String.raw`(@import)\b`,
-  String.raw`([a-z-]*)\(`,
+  String.raw`(?<![\w-])(--)[\w-]{1,100}\s*:`,
+  // Bounded, and tried at the start of a word only: a word of 100 000 letters would take seconds.
+  String.raw`((?<![a-z-])[a-z-]{1,40})?\(`,
   String.raw`[);{}]`,
 ].join("|"), "giu");
 
@@ -556,29 +566,42 @@ function cssUnescaped(raw: string): string {
   });
 }
 
-/** The files a stylesheet names: `url()`, `@import "x.css"` and the quoted names of `image-set()`. */
-function cssReferences(text: string): string[] {
-  const refs: string[] = [];
+/**
+ * The files a stylesheet names: `url()`, `@import "x.css"` and the quoted names of `image-set()`.
+ * `dropped`: Paged.js 0.4.3 writes every `url()` back without quotes. With a bracket in the name that
+ * is no valid CSS, and the browser leaves the declaration out. It leaves a custom property as it is.
+ */
+function cssUrls(text: string): { raw: string; dropped: boolean }[] {
+  const refs: { raw: string; dropped: boolean }[] = [];
   let open: string[] = [];
   let importing = false;
-  for (const [token, double, single, url, atImport, name] of text.matchAll(CSS_TOKEN)) {
+  let custom = false;
+  for (const [token, double, single, url, atImport, customProperty, name] of text.matchAll(CSS_TOKEN)) {
     if (token.startsWith("/*")) continue;
     const quoted = double ?? single;
     const within = open.at(-1);
-    if (url || (quoted && (importing || within === "url" || within?.endsWith("image-set")))) refs.push(cssUnescaped(url || quoted!));
+    if (url || (quoted && (importing || within === "url" || within?.endsWith("image-set")))) {
+      const raw = cssUnescaped(url || quoted!);
+      refs.push({ raw, dropped: within === "url" && !importing && !custom && /[()]/u.test(raw) && !/^\s*(?:#|data:)/iu.test(raw) });
+    }
     if (atImport !== undefined) importing = true;
-    else if (name !== undefined) open.push(name.toLowerCase());
+    else if (customProperty !== undefined) custom = true;
+    else if (token.endsWith("(")) open.push((name ?? "").toLowerCase());
     else if (token === ")") open.pop();
     else importing = false;
-    if (token === ";" || token === "{" || token === "}") open = [];
+    if (token === ";" || token === "{" || token === "}") { open = []; custom = false; }
   }
   return refs;
+}
+
+function cssReferences(text: string): string[] {
+  return cssUrls(text).map(({ raw }) => raw);
 }
 
 /** CSS references for `--out` to keep away from: those above, and names in comments or with their escapes unread. */
 function cssNames(text: string): string[] {
   const names = cssReferences(text);
-  for (const match of text.matchAll(/(?:url\(\s*|@import(?:\s|\/\*[\s\S]*?\*\/)*)(?:"([^"]+)"|'([^']+)')|url\(\s*([^\s)'";]+)/giu)) names.push((match[1] ?? match[2] ?? match[3])!);
+  for (const match of text.matchAll(/(?:url\(\s*|@import(?:\s|\/\*[^*]*\*+(?:[^*/][^*]*\*+)*\/)*)(?:"([^"]+)"|'([^']+)')|url\(\s*([^\s)'";]+)/giu)) names.push((match[1] ?? match[2] ?? match[3])!);
   return names;
 }
 
@@ -591,33 +614,29 @@ function srcsetNames(value: string): string[] {
 type HtmlResourceReference = {
   raw: string;
   requiredStylesheet: boolean;
-  /** "drawn": an image here is drawn by something other than an `<img>`, whose own barrier does not see it. */
-  use: "drawn" | "icon" | null;
+  icon: boolean;
 };
 
 function htmlResourceReferences(html: string, document: ParsedNode = parse(html)): HtmlResourceReference[] {
   const references: HtmlResourceReference[] = [];
-  const add = (raw: string, use: HtmlResourceReference["use"], requiredStylesheet = false): void => {
-    references.push({ raw, requiredStylesheet, use });
-  };
+  const add = (raw: string, icon = false, requiredStylesheet = false): void => { references.push({ raw, requiredStylesheet, icon }); };
   const walk = (node: ParsedNode): void => {
     if (parsedElement(node)) {
       const tag = node.tagName.toLowerCase();
       const attrs = Object.fromEntries(node.attrs.map((attr) => [attr.name.toLowerCase(), attr.value]));
       const linkRel = new Set((attrs.rel ?? "").toLowerCase().split(/\s+/u));
-      // A `<link rel="preload">` asks for an image and does not draw it.
-      const use = tag === "link" && linkRel.has("icon") ? "icon" : ["img", "source", "link"].includes(tag) ? null : "drawn";
+      const icon = tag === "link" && linkRel.has("icon");
       const hrefIsResource = tag === "link" && ["stylesheet", "preload", "modulepreload", "icon", "manifest"].some((rel) => linkRel.has(rel));
       if (attrs.href && (hrefIsResource || tag === "image" || tag === "feimage" || tag === "use")) {
-        add(attrs.href, use, tag === "link" && linkRel.has("stylesheet"));
+        add(attrs.href, icon, tag === "link" && linkRel.has("stylesheet"));
       }
-      for (const attribute of ["src", "poster", "data"]) if (attrs[attribute]) add(attrs[attribute]!, use);
-      if (attrs.background && /^(?:body|table|thead|tbody|tfoot|tr|td|th)$/u.test(tag)) add(attrs.background, "drawn");
+      for (const attribute of ["src", "poster", "data"]) if (attrs[attribute]) add(attrs[attribute]!);
+      if (attrs.background && /^(?:body|table|thead|tbody|tfoot|tr|td|th)$/u.test(tag)) add(attrs.background);
       for (const list of [attrs.srcset, tag === "link" ? attrs.imagesrcset : undefined]) {
-        if (list) for (const reference of srcsetNames(list)) add(reference, use);
+        if (list) for (const reference of srcsetNames(list)) add(reference);
       }
-      if (attrs.style) for (const raw of cssReferences(attrs.style)) add(raw, "drawn");
-      if (tag === "style") for (const raw of cssReferences(parsedText(node))) add(raw, "drawn");
+      if (attrs.style) for (const raw of cssReferences(attrs.style)) add(raw);
+      if (tag === "style") for (const raw of cssReferences(parsedText(node))) add(raw);
     }
     for (const child of (node as { childNodes?: ParsedNode[] }).childNodes ?? []) walk(child);
   };
@@ -628,15 +647,19 @@ function htmlResourceReferences(html: string, document: ParsedNode = parse(html)
 /**
  * What `htmlResourceReferences()` leaves out or resolves differently from the browser, for `--out`
  * only: serving these would change what is loaded and so what is measured. `base` is the first
- * `<base href>`, which applies to the names in the document, not to those in its stylesheets.
+ * `<base href>`, which applies to the names in the document, not to those in its stylesheets. `active`:
+ * scripts or frames can ask for files that no name here tells.
  */
-function htmlNames(document: ParsedNode): { names: string[]; base: string | null } {
+function htmlNames(document: ParsedNode): { names: string[]; base: string | null; active: boolean } {
   const names: string[] = [];
   let base: string | null = null;
+  let active = false;
   const walk = (node: ParsedNode): void => {
     if (parsedElement(node)) {
       const tag = node.tagName.toLowerCase();
+      if (/^(?:script|i?frame|object|embed)$/u.test(tag)) active = true;
       for (const { name, value } of node.attrs) {
+        if (/^on/iu.test(name)) active = true;
         if (tag === "base" && name === "href") base ??= value;
         const found = name === "srcset" || name === "imagesrcset" ? srcsetNames(value) : name === "style" ? cssNames(value) : [];
         for (const reference of found) names.push(reference);
@@ -646,7 +669,7 @@ function htmlNames(document: ParsedNode): { names: string[]; base: string | null
     for (const child of (node as { childNodes?: ParsedNode[] }).childNodes ?? []) walk(child);
   };
   walk(document);
-  return { names, base };
+  return { names, base, active };
 }
 
 /**
@@ -678,15 +701,43 @@ interface LocalAssetDiscovery {
    * set only says that another root may be meant.
    */
   absentRoutes: Set<string>;
-  /** Routes by the use a reference states, present or not. */
-  usedRoutes: { drawn: Set<string>; icon: Set<string> };
+  /** Routes of the icons of the browser tab, present or not. */
+  iconRoutes: Set<string>;
+}
+
+/** The names that Paged.js reads otherwise than the browser does, by the route it asks for. */
+interface PaginatorNames {
+  /** In a `url()` it writes back as invalid CSS; see `cssUrls()`. */
+  dropped: Set<string>;
+  /** In a `<style>`: it starts from the address of the document, whatever `<base href>` says. */
+  baseIgnored: Set<string>;
+}
+
+function paginatorNames(html: string, documentRoute: string, assets: ReadonlyMap<string, CapturedAsset>): PaginatorNames {
+  const document = parse(html);
+  const based = baseRouteOf(document, documentRoute) !== documentRoute;
+  const names: PaginatorNames = { dropped: new Set(), baseIgnored: new Set() };
+  const read = (css: string, from: string, embedded: boolean): void => {
+    for (const { raw, dropped } of cssUrls(css)) {
+      const route = virtualHttpRoute(from, raw);
+      if (dropped) names.dropped.add(route ?? raw.trim().split(/[?#]/u, 1)[0]!);
+      if (embedded && based && route !== null && !referencePath(raw).startsWith("/")) names.baseIgnored.add(route);
+    }
+  };
+  const walk = (node: ParsedNode): void => {
+    if (parsedElement(node) && node.tagName.toLowerCase() === "style") read(parsedText(node), documentRoute, true);
+    for (const child of (node as { childNodes?: ParsedNode[] }).childNodes ?? []) walk(child);
+  };
+  walk(document);
+  for (const [route, { text }] of assets) if (text !== null) read(text, route, false);
+  return names;
 }
 
 /** Behind a refusal that another root would resolve. */
 const ROOT_HINT = "The document's own folder is the server root; for absolute paths or files above that folder pass --root <folder of the website>";
 
 function virtualLogicalReference(fromLogicalPath: string, raw: string): string | null {
-  const ref = raw.trim().split(/[?#]/u, 1)[0] ?? "";
+  const ref = referencePath(raw);
   if (!localReference(ref)) return null;
   const name = localRoute(ref);
   const absolute = ref.startsWith("/")
@@ -702,7 +753,7 @@ function isSafeVirtualLogicalPath(value: string): boolean {
 }
 
 function virtualHttpRoute(fromRoute: string, raw: string): string | null {
-  const ref = raw.trim().split(/[?#]/u, 1)[0] ?? "";
+  const ref = referencePath(raw);
   if (!localReference(ref)) return null;
   try {
     const pathname = new URL(ref, `http://breaklint.invalid${routeInUrl(fromRoute)}`).pathname;
@@ -733,8 +784,7 @@ export function capturedResourceClosure(
   const assets = new Map<string, { bytes: Buffer; logicalPath: string }>();
   const visitedCss = new Set<string>();
   const add = (raw: string, fromLogicalPath: string, fromRoute: string): void => {
-    const local = raw.trim().split(/[?#]/u, 1)[0] ?? "";
-    if (!localReference(local)) return;
+    if (!localReference(referencePath(raw))) return;
     const logicalPath = virtualLogicalReference(fromLogicalPath, raw);
     const route = virtualHttpRoute(fromRoute, raw);
     if (logicalPath === null || route === null) {
@@ -756,7 +806,12 @@ export function capturedResourceClosure(
     const css = decodeUtf8Strict(resource.bytes, logicalPath);
     for (const reference of cssReferences(css)) add(reference, logicalPath, route);
   };
-  for (const reference of htmlResourceReferences(html)) add(reference.raw, outputPath, `/${outputPath}`);
+  // The names in the document start from its `<base href>`, as in `discoverLocalAssetClosure()`.
+  const document = parse(html);
+  const start = baseRouteOf(document, `/${outputPath}`);
+  if (start !== null) for (const reference of htmlResourceReferences(html, document)) {
+    add(reference.raw, `${start.slice(1)}${start.endsWith("/") ? "_" : ""}`, start);
+  }
   return assets;
 }
 
@@ -776,7 +831,7 @@ function discoverLocalAssetClosure(
   const root = siteRoot ?? folder;
   const assets = new Map<string, CapturedAsset>();
   const absentRoutes = new Set<string>();
-  const usedRoutes = { drawn: new Set<string>(), icon: new Set<string>() };
+  const iconRoutes = new Set<string>();
   // `folder` is canonical (macOS commonly exposes both /var and /private/var), and so is a site
   // root, so an alias does not look like an escape, while asset components themselves remain
   // lexical until the bounded reader validates them.
@@ -796,9 +851,9 @@ function discoverLocalAssetClosure(
     const resolved = resolveLocalReference(root, raw, from);
     // The browser's own reading: `../x.png` in the root folder is `/x.png` to it.
     const route = virtualHttpRoute(routeOf(root, from), raw);
-    if (route !== null && reference.use) usedRoutes[reference.use].add(route);
+    if (route !== null && reference.icon) iconRoutes.add(route);
     if (!resolved) {
-      if (requiredStylesheet && localReference(raw.trim().split(/[?#]/u, 1)[0] ?? "")) {
+      if (requiredStylesheet && localReference(referencePath(raw))) {
         throw new Error(`required local resource is absent or outside the document root: ${raw}${siteRoot === undefined ? `. ${ROOT_HINT}` : ""}`);
       }
       if (route !== null) absentRoutes.add(route);
@@ -850,7 +905,7 @@ function discoverLocalAssetClosure(
     const css = captured.text;
     if (css === null) return;
     if (onReference) for (const raw of cssNames(css)) report(raw, resolved.real);
-    for (const raw of cssReferences(css)) add({ raw, requiredStylesheet: false, use: "drawn" }, resolved.real);
+    for (const raw of cssReferences(css)) add({ raw, requiredStylesheet: false, icon: false }, resolved.real);
   };
   const references = htmlResourceReferences(html, document);
   if (onReference) {
@@ -862,21 +917,29 @@ function discoverLocalAssetClosure(
   }
   // A base that ends with a slash is a folder; any name in it stands for the place the names start from.
   if (startRoute !== null) for (const reference of references) add(reference, join(root, `${startRoute}${startRoute.endsWith("/") ? "_" : ""}`));
-  return { assets, absentRoutes, usedRoutes };
+  return { assets, absentRoutes, iconRoutes };
 }
 
 export function discoverLocalAssets(html: string, file: string, maxBytes = MAX_RESOURCE_BYTES): Map<string, CapturedAsset> {
   return discoverLocalAssetClosure(html, file, maxBytes).assets;
 }
 
+/** UTF-16 or UTF-32 without a mark, ISO-2022-JP or no text at all: valid UTF-8 in which no name can be found. */
+function hidesNames(bytes: Buffer): boolean {
+  return bytes.includes(0) || bytes.includes(0x1b);
+}
+
 /**
  * The files an input names, for one the run did not get to or refused: `--out` must not replace them
  * either. Tolerant where the discovery above refuses, because nothing is measured from it: a page in
- * another encoding and a missing stylesheet still name files. False when a file that may name more
- * could not be read. `budget` is shared by all inputs of a run, as one input has it in the discovery.
+ * another encoding and a missing stylesheet still name files. False when there may be more: a file could
+ * not be read, nothing says how to read it, or the document holds a script or a frame, which nobody ran.
+ * `budget` is shared by all inputs of a run, as one input has it in the discovery.
  */
 export function nameLocalFiles(file: string, onReference: (path: string) => void, budget: { bytes: number }, siteRoot?: string): boolean {
   let complete = true;
+  /** What the document says about its encoding; a stylesheet that says nothing follows it. */
+  let charset: string | undefined;
   const read = (path: string): string => {
     const { size } = statSync(path);
     if (size > budget.bytes) throw new Error("too large");
@@ -884,11 +947,20 @@ export function nameLocalFiles(file: string, onReference: (path: string) => void
     const bytes = readFileSync(path);
     if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
     if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
-    // UTF-16 or UTF-32 without a mark, or no text at all: no name in it could be found.
-    if (bytes.includes(0)) throw new Error("not a text of single bytes");
-    try { return decodeUtf8Strict(bytes, path); } catch { return new TextDecoder("windows-1252").decode(bytes); }
+    if (hidesNames(bytes)) throw new Error("not a text of single bytes");
+    const head = bytes.subarray(0, 1024).toString("latin1");
+    const declared = /^@charset "([^"]+)";/u.exec(head)?.[1] ?? /<meta\s[^>]*charset\s*=\s*["']?([^\s"'/>;]+)/iu.exec(head)?.[1];
+    if (path === documentBase) charset = declared;
+    try { return decodeUtf8Strict(bytes, path); } catch { /* in another encoding */ }
+    try {
+      const decoder = new TextDecoder(declared ?? charset ?? "");
+      if (!decoder.encoding.startsWith("utf-")) return decoder.decode(bytes);
+    } catch { /* not declared, or not known here */ }
+    complete = false;
+    return new TextDecoder("windows-1252").decode(bytes);
   };
   const visited = new Set<string>();
+  let documentBase = "";
   try {
     const folder = realpathSync(dirname(resolve(file)));
     const root = siteRoot ?? folder;
@@ -900,10 +972,11 @@ export function nameLocalFiles(file: string, onReference: (path: string) => void
         try { for (const name of cssNames(read(path))) report(name, path); } catch { complete = false; }
       }
     };
-    const documentBase = join(folder, basename(resolve(file)));
+    documentBase = join(folder, basename(resolve(file)));
     const html = read(documentBase);
     const document = parse(html);
-    const { names, base } = htmlNames(document);
+    const { names, base, active } = htmlNames(document);
+    if (active) complete = false;
     for (const from of [documentBase, ...(base === null ? [] : filesInBase(root, base, documentBase))]) {
       for (const raw of [...htmlResourceReferences(html, document).map((reference) => reference.raw), ...names]) report(raw, from);
     }
@@ -2002,7 +2075,7 @@ export function runtimeFigureTreeMatches(
   return figureIndexTreeFingerprint(staticIndex) === figureIndexTreeFingerprint(runtimeIndex);
 }
 
-function explicitlyReferencedLocalRoutes(html: string, documentRoute: string, assets: ReadonlyMap<string, CapturedAsset>): Set<string> {
+export function explicitlyReferencedLocalRoutes(html: string, documentRoute: string, assets: ReadonlyMap<string, CapturedAsset>): Set<string> {
   const routes = new Set<string>(assets.keys());
   const document = parse(html);
   const start = baseRouteOf(document, documentRoute);
@@ -2572,22 +2645,17 @@ interface ResourceUse {
   /** CSS values that hold a `url()`, and the addresses of images that no `<img>` draws. */
   css: string[];
   drawn: string[];
-  /** Addresses of `<img>`: inside `<noscript>`, and elsewhere. */
-  noscript: string[];
-  images: string[];
   icons: string[];
 }
 
 const RESOURCE_USE_SOURCE = `(() => {
   const P = window.__blPrimitives;
-  const css = new Set(), drawn = new Set(), noscript = new Set(), images = new Set(), icons = new Set();
+  const css = new Set(), drawn = new Set(), icons = new Set();
   const add = (set, value) => { if (value) try { set.add(new URL(value, document.baseURI).href); } catch (_) { /* no address */ } };
   for (const el of P.all(document, "*")) {
     const tag = el.localName;
     if (tag === "link") { if (/(?:^|\\s)icon(?:\\s|$)/iu.test(P.attr(el, "rel") || "")) add(icons, P.attr(el, "href")); continue; }
-    if (P.closest(el, "noscript") !== null) { if (tag === "img") add(noscript, P.imageUri(el)); continue; }
-    if (tag === "img") add(images, P.imageUri(el));
-    else if (["image", "feImage", "use", "video", "input"].includes(tag)) for (const name of ["href", "xlink:href", "src", "poster"]) add(drawn, P.attr(el, name));
+    if (["image", "feImage", "use", "video", "input"].includes(tag)) for (const name of ["href", "xlink:href", "src", "poster"]) add(drawn, P.attr(el, name));
     for (const pseudo of [null, "::before", "::after", "::marker", "::first-letter", "::first-line"]) {
       const style = P.style(el, pseudo);
       for (const name of ["backgroundImage", "maskImage", "webkitMaskBoxImageSource", "content", "listStyleImage", "borderImageSource", "shapeOutside"]) {
@@ -2595,7 +2663,7 @@ const RESOURCE_USE_SOURCE = `(() => {
       }
     }
   }
-  return { css: [...css], drawn: [...drawn], noscript: [...noscript], images: [...images], icons: [...icons] };
+  return { css: [...css], drawn: [...drawn], icons: [...icons] };
 })()`;
 
 async function openContentPage(
@@ -2895,26 +2963,31 @@ function localDeclines(input: {
   /** Routes of images whose absence is stated elsewhere or cannot be seen. */
   excusedImages: ReadonlySet<string | null>;
   icons: ReadonlySet<string | null>;
+  /** Names of `PaginatorNames.dropped`. */
+  dropped: ReadonlySet<string>;
 }): NotMeasured[] {
-  const images = new Map<string, ResourceRecord>();
-  const data = new Map<string, ResourceRecord>();
+  const images = new Map<string, string>();
+  const data = new Map<string, string>();
   for (const resource of input.failed) {
     const route = input.routeOf(resource);
     if (route === undefined) continue;
     const roles = input.rolesOf(route);
-    if (roles.has("image") && !input.excusedImages.has(route)) images.set(route, resource);
+    if (roles.has("image") && !input.excusedImages.has(route)) images.set(route, input.detail(resource));
     // A stylesheet has ended the run already, and Paged.js asks for it a second time with fetch().
     if (roles.has("stylesheet")) continue;
     // Every other role counts, also one this version does not know: fetch, xhr, eventsource; "document",
     // the source of an `<iframe>` (the document's own route is never recorded); and "other", under which
     // data preloaded for a script goes, but also the icon of the browser tab, which nobody prints.
-    if ([...roles].some((role) => !ROLES_WITHOUT_DATA.has(role) && !(role === "other" && input.icons.has(route)))) data.set(route, resource);
+    if ([...roles].some((role) => !ROLES_WITHOUT_DATA.has(role) && !(role === "other" && input.icons.has(route)))) data.set(route, input.detail(resource));
   }
-  const row = (reason: "env/image-not-loaded" | "env/local-data-blocked", found: Map<string, ResourceRecord>): NotMeasured[] => {
+  for (const name of input.dropped) {
+    if (!images.has(name)) images.set(name, `${name} (Paged.js drops a url() with brackets in the name; write %28 and %29)`);
+  }
+  const row = (reason: "env/image-not-loaded" | "env/local-data-blocked", found: Map<string, string>): NotMeasured[] => {
     if (found.size === 0) return [];
     const more = found.size > 4 ? ` and ${found.size - 4} more` : "";
     return [{ scope: "document", ruleId: null, reason, target: null, count: found.size,
-      detail: `${[...found.values()].slice(0, 4).map(input.detail).join(", ")}${more}` }];
+      detail: `${[...found.values()].slice(0, 4).join(", ")}${more}` }];
   };
   return [...row("env/image-not-loaded", images), ...row("env/local-data-blocked", data)];
 }
@@ -2939,7 +3012,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
   }
   let assets: Map<string, CapturedAsset>;
   let absentRoutes = new Set<string>();
-  let usedRoutes: LocalAssetDiscovery["usedRoutes"] = { drawn: new Set(), icon: new Set() };
+  let iconRoutes = new Set<string>();
   const siteRoot = captured ? undefined : context.options.documentRoot;
   try {
     if (captured) {
@@ -2950,9 +3023,8 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       }]));
     } else {
       const discovery = discoverLocalAssetClosure(original, file, MAX_RESOURCE_BYTES, (named) => context.localResources.add(named), siteRoot);
-      // UTF-16 without a mark is valid UTF-8 full of NUL, and no name was found in it.
-      if (!originalBytes.includes(0)) context.listed.add(ordinal);
-      ({ assets, absentRoutes, usedRoutes } = discovery);
+      if (!hidesNames(originalBytes)) context.listed.add(ordinal);
+      ({ assets, absentRoutes, iconRoutes } = discovery);
     }
   } catch (error) {
     if (error instanceof ResourceLimitError) {
@@ -3278,31 +3350,41 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     // The roles of this run: a request that only the control run made (a random name) is not part of
     // the measured page, though the server records it too.
     const rolesOf = (route: string): ReadonlySet<string> => opened.network.localRequestRoles.get(route) ?? new Set();
+    const names = paginatorNames(original, served.documentRoute, assets);
+    const fonts = [...names.dropped].filter((name) => /\.(?:woff2?|[ot]tf|otc|ttc|eot)$/iu.test(name));
+    if (fonts.length > 0) {
+      infrastructure.push({
+        kind: "font-load-failed",
+        detail: `Paged.js drops a url() with brackets in the name, so the pages are set in another font: ${fonts.slice(0, 4).join(", ")}; write %28 and %29`,
+        measured: { stage: "paginator-names", fonts: fonts.length },
+      });
+    }
+    // Refused although it is there: a symlink, or a name that neither the HTML nor a stylesheet holds.
+    // Not looked up outside the root, where `/..%2f` leads: a report must not tell what is there.
+    const refused = (route: string | null | undefined): boolean => {
+      const place = join(documentRoot, route ?? "");
+      return !!route && !captured && isInside(documentRoot, place) && isFile(place);
+    };
     const failureDetail = (resource: ResourceRecord): string => {
       const route = served.resourceRoutes.get(resource);
-      const detail = resourceFailureDetail(resource, route);
-      // Refused although it is there: a symlink, or a name that neither the HTML nor a stylesheet holds.
-      // Not looked up outside the root, where `/..%2f` leads: a report must not tell what is there.
-      const place = join(documentRoot, route ?? "");
-      return route && !captured && isInside(documentRoot, place) && isFile(place) ? detail.replace(/\)$/u, ", the file exists but is not served)") : detail;
+      const note = names.baseIgnored.has(route ?? "") ? "Paged.js ignores <base href> in a <style>"
+        : refused(route) ? "the file exists but is not served" : null;
+      return resourceFailureDetail(resource, route).replace(/\)$/u, note === null ? ")" : `, ${note})`);
     };
     const routesOf = (addresses: readonly string[]): (string | null)[] => addresses.map((address) => localRouteOf(address, served.origin));
-    // The same file can also be a background, which keeps no space free for it. A script can have
-    // set that, so the finished pages are asked as well as the source.
-    const drawn = new Set([...usedRoutes.drawn, ...(use === null ? [] : [...routesOf(use.css.flatMap(cssReferences)), ...routesOf(use.drawn)])]);
-    const elsewhere = new Set(use === null ? [] : routesOf(use.images));
+    // The same file can also be a background, which keeps no space free for it. The finished pages tell,
+    // not the source: a script can have set it, and a rule that no element uses draws nothing.
+    const drawn = new Set(use === null ? [] : [...routesOf(use.css.flatMap((value) => cssReferences(value))), ...routesOf(use.drawn)]);
     const missingData = localDeclines({
       failed: resources.filter((resource) => resource.outcome !== "loaded"),
       routeOf: (resource) => served.resourceRoutes.get(resource),
       rolesOf,
       detail: failureDetail,
-      excusedImages: new Set([
-        // `<img>` elements of a fixed size, already stated as `image-content-unavailable`.
-        ...routesOf(opened.imageFailures.map((image) => image.uri)),
-        // Paged.js turns the text of a `<noscript>` into elements. They are not displayed, and only their images are asked for.
-        ...(use === null ? [] : routesOf(use.noscript).filter((route) => !elsewhere.has(route))),
-      ].filter((route) => !drawn.has(route))),
-      icons: new Set([...usedRoutes.icon, ...(use === null ? [] : routesOf(use.icons))]),
+      // `<img>` elements of a fixed size, already stated as `image-content-unavailable`; but not when it
+      // is this tool that keeps the file back.
+      excusedImages: new Set(routesOf(opened.imageFailures.map((image) => image.uri)).filter((route) => !drawn.has(route) && !refused(route))),
+      dropped: new Set([...names.dropped].filter((name) => !fonts.includes(name))),
+      icons: new Set([...iconRoutes, ...(use === null ? [] : routesOf(use.icons))]),
     });
     const stateDeclines = (): void => { declines = [...missingData, ...canvasDeclines(opened.canvases, printedCanvases, injected.map)]; };
     stateDeclines();

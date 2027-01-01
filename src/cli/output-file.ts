@@ -42,8 +42,8 @@ function fileIdentity(path: string): FileIdentity | null {
  * forgotten, so the first document becomes the target. It is no input of that run, and the input
  * check cannot see it.
  *
- * Any existing file that is not a breaklint report, when an input in `unlisted` could not be read:
- * the file may be one that input uses.
+ * Any existing file that is not a breaklint report, when the files of an input in `unlisted` are not
+ * all known: the file may be one of them.
  */
 export function assertOutputDestroysNothing(outFile: string, inputs: readonly NamedInput[], format: string, unlisted: readonly string[] = []): void {
   // The same resolution the writer uses, so the check and the write name one file.
@@ -103,7 +103,7 @@ function assertReplacesOnlyAReport(outFile: string, destination: string, input: 
     if (tool?.name === "breaklint" && READABLE_REPORT_SCHEMA_VERSIONS.includes(schemaVersion as number) && typeof runId === "string" && Array.isArray(documents)) return;
   } catch { /* neither of the two reports that can be told for certain */ }
   throw new UsageError(
-    `--out names an existing file, and ${input} could not be read, so breaklint cannot tell whether that document uses it: ${outFile}. ` +
+    `--out names an existing file, and breaklint could not find out which files ${input} uses, so it may be one of them: ${outFile}. ` +
     "It was not changed. Choose a new file name.",
   );
 }

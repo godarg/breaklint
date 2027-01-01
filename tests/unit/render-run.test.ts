@@ -13,7 +13,7 @@ import { createServer } from "node:http";
 import { createConnection } from "node:net";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, it } from "node:test";
 
 import { buildReport } from "../../src/core/build-report.ts";
@@ -31,6 +31,7 @@ import {
   documentArtifactKey,
   finalizeEvidenceAcquisition,
   nameLocalFiles,
+  explicitlyReferencedLocalRoutes,
   withdrawFatalCleanupDocuments,
   operationalLimitEvents,
   orderedSourceSids,
@@ -393,13 +394,18 @@ describe("the live path fails closed at its process boundary", () => {
     const root = mkdtempSync(join(tmpdir(), "breaklint-css-spelling-"));
     try {
       for (const folder of ["img", "assets"]) mkdirSync(join(root, folder));
-      for (const name of ["blatt(2).svg", "mein bild.svg", "a.svg", "b.svg", "c;d.svg", "e.css", "x,y.svg", "img/ok.svg", "assets/site.css", "assets/grund.svg"]) writeFileSync(join(root, name), "");
+      for (const name of ["blatt(2).svg", "mein bild.svg", "a.svg", "b.svg", "c;d.svg", "\ufffdz.svg", "e.css", "x,y.svg", "img/ok.svg", "assets/site.css", "assets/grund.svg"]) writeFileSync(join(root, name), "");
       const served = (html: string): string[] => [...discoverLocalAssets(html, join(root, "doc.html")).keys()].sort();
       const css = (value: string): string[] => served(`<style>.b { background-image: ${value} }</style>`);
       assert.deepEqual(css('image-set("blatt(2).svg" 1x, url(a.svg) 2x type("b.svg"))'), ["/a.svg", "/blatt(2).svg"]);
       assert.deepEqual(css("-webkit-image-set('a.svg' 1x)"), ["/a.svg"]);
       for (const name of ["url(mein\\ bild.svg)", "url(mein\\20 bild.svg)", 'url("mein\\000020bild.svg")', "url( 'mein bild.svg' )", 'URL("mein bild.svg")']) assert.deepEqual(css(name), ["/mein bild.svg"], name);
       assert.deepEqual(css("url(c;d.svg)"), ["/c;d.svg"]);
+      // No character of Unicode: the browser takes U+FFFD. And an escaped backslash is one, which it reads as a slash.
+      assert.deepEqual(css('url("\\110000 z.svg")'), ["/\ufffdz.svg"]);
+      assert.deepEqual(css('url("\\\\a.svg")'), ["/a.svg"]);
+      assert.deepEqual(css('url("img\\\\ok.svg")'), ["/img/ok.svg"]);
+      assert.deepEqual(served('<img src="img\\ok.svg"><img src="\\\\server\\a.svg"><img src="..\\..\\x.svg">'), ["/img/ok.svg"]);
       assert.deepEqual(css('url("/img//ok.svg")'), ["/img/ok.svg"]);
       assert.deepEqual(css('none; content: "url(a.svg)"; /* url(b.svg) */ color: red'), []);
       // A string without its end stops at the line, and what follows is read again.
@@ -412,6 +418,11 @@ describe("the live path fails closed at its process boundary", () => {
       writeFileSync(join(root, "assets/site.css"), ".b { background: url(grund.svg) }");
       assert.deepEqual(served('<base href="/assets/"><link rel="stylesheet" href="site.css">'), ["/assets/grund.svg", "/assets/site.css"]);
       assert.deepEqual(served('<base href="assets/x.html?y"><base href="/img/"><link rel="stylesheet" href="site.css">'), ["/assets/grund.svg", "/assets/site.css"]);
+      // The browser takes neither of these for a base.
+      for (const base of ["data:text/html,x", "javascript:1"]) assert.deepEqual(served(`<base href="${base}"><img src="a.svg">`), ["/a.svg"], base);
+      // The one icon a browser asks for unnamed is `/favicon.ico`; whether the document names it depends on its base too.
+      const named = (html: string): boolean => explicitlyReferencedLocalRoutes(html, "/docs/x.html", new Map()).has("/favicon.ico");
+      assert.deepEqual(['<base href="/">', "", '<base href="../">', '<base href="https://example.org/">'].map((base) => named(`${base}<link rel="icon" href="favicon.ico">`)), [true, false, true, false]);
       assert.deepEqual(served('<base href="https://example.org/"><link rel="stylesheet" href="site.css"><img src="a.svg">'), []);
       // Named as the author wrote it, never by its place on this machine.
       const missing = (html: string): string => { try { served(html); return ""; } catch (error) { return (error as Error).message; } };
@@ -421,6 +432,56 @@ describe("the live path fails closed at its process boundary", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("reads long words and many comments in a stylesheet in a time that grows with them only", () => {
+    // Each took seconds to minutes with a pattern that tries again at every letter or splits comments in every way.
+    for (const css of [`.${"abcdefgh".repeat(12_500)}{}`, `@import ${"/* k */ ".repeat(60)}x`]) {
+      const began = performance.now();
+      assert.equal(discoverLocalAssets(`<style>${css}</style>`, join(tmpdir(), "x.html")).size, 0);
+      assert.ok(performance.now() - began < 2_000, css.slice(0, 20));
+    }
+    const folder = mkdtempSync(join(tmpdir(), "breaklint-comments-"));
+    try {
+      writeFileSync(join(folder, "x.html"), `<style>@import ${"/* k */ ".repeat(60)}"x.css"; /* url(alt.svg) */</style>`);
+      const names: string[] = [];
+      assert.equal(nameLocalFiles(join(folder, "x.html"), (path) => names.push(basename(path)), { bytes: 10_000 }), true);
+      assert.ok(names.includes("x.css") && names.includes("alt.svg"), names.join());
+    } finally { rmSync(folder, { recursive: true, force: true }); }
+  });
+
+  it("lists the files of a document in its own encoding, and says when there may be more", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "breaklint-names-")));
+    try {
+      mkdirSync(join(root, "site/docs"), { recursive: true });
+      const list = (html: string | Buffer, siteRoot?: string): { complete: boolean; names: string[] } => {
+        const file = join(root, "site/docs/x.html");
+        writeFileSync(file, html);
+        const names: string[] = [];
+        return { complete: nameLocalFiles(file, (path) => names.push(path.replace(`${root}/site`, "")), { bytes: 10_000 }, siteRoot), names };
+      };
+      // "стиль" in windows-1251; the stylesheet says its own encoding, or follows the document.
+      const style = Buffer.from([0xf1, 0xf2, 0xe8, 0xeb, 0xfc]).toString("latin1");
+      for (const meta of ['<meta charset="windows-1251">', "<meta http-equiv='Content-Type' content='text/html; charset=windows-1251'>"]) {
+        writeFileSync(join(root, "site/docs/стиль.css"), Buffer.from(`p { background: url(${style}.png) }`, "latin1"));
+        const found = list(Buffer.from(`${meta}<link rel="stylesheet" href="${style}.css">`, "latin1"));
+        assert.ok(found.names.includes("/docs/стиль.css") && found.names.includes("/docs/стиль.png"), found.names.join());
+        assert.equal(found.complete, true);
+      }
+      writeFileSync(join(root, "site/docs/a.css"), Buffer.from(`@charset "windows-1251"; p { background: url(${style}.png) }`, "latin1"));
+      assert.deepEqual([list('<link rel="stylesheet" href="a.css">').names.includes("/docs/стиль.png"), list('<link rel="stylesheet" href="a.css">').complete], [true, true]);
+      // Nothing says how to read it, or what it says cannot be: the names are a guess.
+      for (const meta of ["", '<meta charset="utf-8">', '<meta charset="unbekannt">']) assert.equal(list(Buffer.from(`${meta}<img src="${style}.png">`, "latin1")).complete, false, meta);
+      // A stylesheet that cannot be read may name more, and so may what nobody ran.
+      writeFileSync(join(root, "site/docs/b.css"), Buffer.from("p { background: url(a.png) }", "utf16le"));
+      for (const html of ['<link rel="stylesheet" href="b.css">', '<script>fetch("data.json")</script>', '<p onclick="lade()">x</p>', '<iframe src="teil.html"></iframe>', "\u001b$B<p>x</p>"]) {
+        assert.equal(list(html).complete, false, html);
+      }
+      assert.equal(list("<p>x</p>").complete, true);
+      // The browser stops `..` at the root.
+      assert.ok(list('<base href="../../../assets/"><img src="x.png">', join(root, "site")).names.includes("/assets/x.png"));
+      assert.ok(list('<img src="../../x.png">', join(root, "site")).names.includes("/x.png"));
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it("caps a referenced local resource before read and keeps duplicate evidence keys disjoint", () => {
@@ -876,7 +937,7 @@ describe("the live path fails closed at its process boundary", () => {
     try {
       for (const name of ["a", "b"]) writeFileSync(join(root, `${name}.html`), "<!doctype html><p>x</p>");
       // Not UTF-8, so the run would refuse it; it names its files all the same.
-      writeFileSync(join(root, "c.html"), Buffer.from('<!doctype html><link rel="stylesheet" href="spät.css"><img src="bild.png"><p>x</p>', "latin1"));
+      writeFileSync(join(root, "c.html"), Buffer.from('<!doctype html><meta charset="iso-8859-1"><link rel="stylesheet" href="spät.css"><img src="bild.png"><p>x</p>', "latin1"));
       writeFileSync(join(root, "spät.css"), '@import "tiefer.css"; p { background: url(grund.png) }');
       const inputs = ["a.html", "b.html", "c.html", "c.html"].map((name) => join(root, name));
       const result = await renderDocuments(inputs, { ...OPTIONS, sourceMapInjection: false }, dependencies);

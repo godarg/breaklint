@@ -139,6 +139,27 @@ describe("the CLI evidence directory, live", { skip: optional && missing.length 
       assert.match(run.stderr, /--out would overwrite an input \(a file the document uses, /u);
       assert.equal(run.stdout, "");
     }
+    // Refused before anything ran, so the names have to be read from the bytes: in the encoding the document
+    // says, and not at all where only a script, which nobody ran, knows them.
+    writeFileSync(join(cwd, "стиль.css"), "p { color: #222; }\n");
+    writeFileSync(join(cwd, "cp1251.html"), Buffer.concat([Buffer.from('<!doctype html><meta charset="windows-1251"><link rel="stylesheet" href="'),
+      Buffer.from([0xf1, 0xf2, 0xe8, 0xeb, 0xfc]), Buffer.from('.css"><p>x</p>')]));
+    writeFileSync(join(cwd, "utf16-script.html"), Buffer.from(`\ufeff<p>x</p><script>fetch("data.json")</script>`, "utf16le"));
+    mkdirSync(join(cwd, "assets"));
+    writeFileSync(join(cwd, "assets/x.js"), "1;\n");
+    writeFileSync(join(cwd, "utf16-base.html"), Buffer.from(`\ufeff<base href="../assets/"><link rel="preload" href="x.js"><p>x</p>`, "utf16le"));
+    for (const [out, doc, message, ...more] of [
+      ["стиль.css", "cp1251.html", /a file the document uses/u],
+      ["data.json", "utf16-script.html", /could not find out which files utf16-script\.html uses/u],
+      // The browser stops `..` at the root.
+      ["assets/x.js", "utf16-base.html", /a file the document uses/u, "--root", "."],
+    ] as [string, string, RegExp, ...string[]][]) {
+      const before = readFileSync(join(cwd, out), "utf8");
+      const run = spawnSync(process.execPath, ["--experimental-strip-types", CLI, ...more, "--format", "json", "--out", out, doc], { cwd, encoding: "utf8", timeout: 300_000 });
+      assert.equal(readFileSync(join(cwd, out), "utf8"), before, `--out ${out} replaced a file of ${doc}`);
+      assert.equal(run.status, 2, `${doc}: ${run.stdout}${run.stderr}`);
+      assert.match(run.stderr, message);
+    }
     // A file the document does not use is an ordinary target, as it always was.
     const control = check("unrelated.css");
     assert.ok(control.status === 0 || control.status === 1, `${control.stdout}${control.stderr}`);

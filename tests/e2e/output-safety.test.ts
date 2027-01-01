@@ -506,7 +506,7 @@ describe("--out keeps writing where it always wrote", () => {
   });
 });
 
-describe("--out when an input could not be read", () => {
+describe("--out when the files of an input are not all known", () => {
   it("replaces a breaklint report and an empty file, and no file the input may use", () => {
     const dir = caseDir();
     // Asked directly: an input that vanishes during the run cannot be staged through the CLI.
@@ -518,7 +518,7 @@ describe("--out when an input could not be read", () => {
     writeFileSync(join(dir, "empty.txt"), "");
     cpSync(REPORT, join(dir, "report.json"));
     for (const name of ["late.css", "daten.json", "index.json", "later.json"]) {
-      assert.throws(refused(name, ["kapitel.html"]), /--out names an existing file, and kapitel\.html could not be read/u);
+      assert.throws(refused(name, ["kapitel.html"]), /--out names an existing file, and breaklint could not find out which files kapitel\.html uses/u);
       refused(name, [])();
     }
     for (const name of ["report.json", "empty.txt", "new.json"]) refused(name, ["kapitel.html"])();
