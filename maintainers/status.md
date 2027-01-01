@@ -30,8 +30,8 @@ A document with Paged.js footnotes is judged (`src/paginate/footnotes.ts`). In e
 without a footnote, the control run compares addresses element by element, and every id that stands in the
 source, that a local link names, or that replaced one of the source (`compareControlSignatures` in
 `src/measure/snapshot.ts`). Other random ids, such as those chart and accessibility scripts give their own
-parts, are no difference. Not noticed: a script that gives an element without a source id (an inline one)
-another random id in place of its own while no link names the old one. Refused although the page is the
+parts, are no difference. Not noticed: a script that gives an element without a source id, such as an inline
+footnote, another random id in place of its own while no link names the old one. Refused although the page is the
 same, by 0.12.1 as well: a random id used through an address, as in `<use href="#…">`,
 `style="fill: url(#…)"` or a table of contents with random anchors; one in the text of a `<style>`, as
 Mermaid writes it; a cache-busting query; and a script that sorts or replaces blocks of the source, which
