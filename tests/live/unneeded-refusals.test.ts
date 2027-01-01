@@ -104,12 +104,14 @@ describe("ordinary documents are not refused for a fault of the tools, live", { 
     }
   });
 
-  it("a frame whose page stands in the document itself (srcdoc), near and far down", async () => {
-    const frame = (word: string, lazy = ""): string => `<iframe ${lazy} width="200" height="60" srcdoc="<p>Rahmen ${word}.</p>"></iframe>`;
-    const { status, shown, report } = run(document_(PLAIN, `${frame("oben")}${`<p>${TEXT}</p>`.repeat(14)}${frame("unten")}<p>${TEXT}</p>${frame("danach")}${`<p>${TEXT}</p>`.repeat(6)}${frame("träge", 'loading="lazy"')}`), "--no-evidence-binding");
+  it("frames whose page stands in the document itself (srcdoc), also those that Paged.js takes out while they are read", async () => {
+    // Some of twelve stand at the end of a page.
+    const words = Array.from({ length: 12 }, (_, i) => `Rahmen ${i}.`);
+    const { status, shown, report } = run(document_(PLAIN, words.map((word, i) =>
+      `<p><iframe ${i % 4 === 3 ? 'loading="lazy"' : ""} width="200" height="60" srcdoc="<p>${word}</p>"></iframe></p>${`<p>${TEXT}</p>`.repeat(1 + (i % 3))}`).join("\n")), "--no-evidence-binding");
     assert.equal(status, 0, shown);
     const { text } = await paperOf(report as unknown as FalseCleanReport, root);
-    assert.deepEqual(["oben", "unten", "danach", "träge"].filter((word) => !text.includes(`Rahmen ${word}.`)), []);
+    assert.deepEqual(words.filter((word) => !text.includes(word)), []);
   });
 
   it("names the file when a request keeps the network from getting quiet", () => {

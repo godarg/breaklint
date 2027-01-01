@@ -687,7 +687,7 @@ describe("the M2d live production chain", () => {
       unstable,
       `no render-unstable event: ${JSON.stringify(document.infrastructure.map((e) => e.kind))}`,
     );
-    assert.match(unstable.detail, /freeze component\(s\) boxes/u, unstable.detail);
+    assert.match(unstable.detail, /^a script changed the pages for the print \(boxes, paint\)/u, unstable.detail);
     const measured = unstable.measured as Record<string, unknown>;
     assert.deepEqual(measured.driftedComponents, ["boxes"]);
     assert.ok(Array.isArray(measured.driftSample) && measured.driftSample.length > 0);
