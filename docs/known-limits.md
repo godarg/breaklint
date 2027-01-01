@@ -14,7 +14,7 @@ The PDF's text is not compared with the source. Still exit 0:
 
 ## Results
 
-- **Every threshold is uncalibrated.** Fixtures do not show that a rule suits you.
+- **Every threshold is uncalibrated:** our choice.
 - **Repair advice can fail.** Re-run after repairing.
 - **Typography: one language per document,** German or English from `<html lang>` (others
   unchecked), `de-DE` without one, or `--locale`. Nested text in another `lang` is skipped.
@@ -55,7 +55,7 @@ without egress ([security](../SECURITY.md)).
   linked stylesheet, a hidden canvas shown late, a pseudo-element that fades in.
 - **Page margin boxes and `position: fixed` elements** are not measured by block, line and page rules.
 - **Multi-column `body` or `display: contents` headings with text** end with exit 3: Paged.js can
-  lose content.
+  lose content. A paragraph split over inner columns can end so.
 - **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
   excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older stored
   snapshot's textless copy too); an in-flow block or ink beyond the page edge: exit 4. A legacy
@@ -89,8 +89,8 @@ element with `page:` still forces one.
 
 - **Not rendered means not measured:** hidden and off-viewport elements, closed `<details>` bodies,
   content under `content-visibility: hidden`, effective opacity 0.
-- **No clean claim** with non-axis-aligned transforms, masks, clip paths, active animations (except of
-  shadows and box colours), capture drift, a font timeout or a truncated inventory.
+- **No clean claim** with non-axis-aligned transforms, masks, clip paths, shadow roots, frames, most
+  animations, capture drift, a font timeout or a truncated inventory.
 - **Overflow** is measured on HTML boxes, SVG text against its viewport; clipping by an HTML
   ancestor is still reported.
 - **Small text and touch targets** are measured in CSS pixels, ignoring scaling.
