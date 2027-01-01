@@ -42,7 +42,7 @@ function fileIdentity(path: string): FileIdentity | null {
  * forgotten, so the first document becomes the target. It is no input of that run, and the input
  * check cannot see it.
  *
- * Any existing file that is not a breaklint report, when the files of an input in `unlisted` are not
+ * Any existing file that is not one of the outputs `assertReplacesOnlyAReport()` knows, when the files of an input in `unlisted` are not
  * all known: the file may be one of them.
  */
 export function assertOutputDestroysNothing(outFile: string, inputs: readonly NamedInput[], format: string, unlisted: readonly string[] = []): void {
@@ -93,15 +93,24 @@ export function assertOutputDestroysNothing(outFile: string, inputs: readonly Na
   }
 }
 
+/** How the formats without a field for the tool begin: JUnit, Markdown, agent, GitHub, console. */
+const TEXT_OUTPUT = new RegExp(`^(?:${[
+  String.raw`<\?xml version="1\.0" encoding="UTF-8"\?>\n<testsuites name="breaklint" `, "# breaklint — findings\n",
+  String.raw`breaklint \d+\.\d+\.\d+ verdict=`, "::(?:notice|warning|error) title=breaklint ",
+  String.raw`(?:PASS|FAIL|INCOMPLETE|ERROR) [a-z ]+ · exit \d\nchecked \d`,
+].join("|")})`, "u");
+
 function assertReplacesOnlyAReport(outFile: string, destination: string, input: string): void {
   const existing = statSync(destination, { throwIfNoEntry: false });
   if (!existing?.isFile() || existing.size === 0) return;
   try {
     const text = readFileSync(destination, "utf8");
-    if (isHtmlReport(text)) return;
-    const { schemaVersion, runId, documents, tool } = JSON.parse(text) as { [key: string]: unknown; tool?: { name?: unknown } };
+    // The next run of the same command writes to the same file.
+    if (isHtmlReport(text) || TEXT_OUTPUT.test(text)) return;
+    const { schemaVersion, runId, documents, tool, version, runs } = JSON.parse(text) as { [key: string]: unknown; tool?: { name?: unknown }; runs?: { tool?: { driver?: { name?: unknown } } }[] };
+    if (version === "2.1.0" && runs?.[0]?.tool?.driver?.name === "breaklint") return;
     if (tool?.name === "breaklint" && READABLE_REPORT_SCHEMA_VERSIONS.includes(schemaVersion as number) && typeof runId === "string" && Array.isArray(documents)) return;
-  } catch { /* neither of the two reports that can be told for certain */ }
+  } catch { /* nothing that can be told for certain to be of breaklint */ }
   throw new UsageError(
     `--out names an existing file, and breaklint could not find out which files ${input} uses, so it may be one of them: ${outFile}. ` +
     "It was not changed. Choose a new file name.",

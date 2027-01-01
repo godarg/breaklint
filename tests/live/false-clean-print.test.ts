@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
 
-import { falseCleanSuite, paperOf, script, SVG, SVG_COLOUR, TEXT, type Case, type LiveReport } from "../fixtures/false-clean.ts";
+import { falseCleanSuite, paperOf, script, SVG, TEXT, type Case, type LiveReport } from "../fixtures/false-clean.ts";
 
 const CANVAS = "coverage/canvas-content-lost";
 const PAGES = "infrastructure/render-unstable";
@@ -85,16 +85,16 @@ falseCleanSuite("what is missing in the PDF is no clean run, live", CASES, ({ ro
     assert.deepEqual(report.summary.exitReasons, []);
   });
 
-  it("keeps what an animation ends with: it is what the paper shows", async () => {
+  it("keeps what an animation ends with: it is what the paper shows, in print media", async () => {
     // Without the last state the first two are invisible; the third runs for ever and holds none.
     const { status, shown, report } = run({ head: `<style>@keyframes ein { from { opacity: 0 } to { opacity: 1 } } @keyframes puls { 50% { opacity: 0.5 } } .f { opacity: 0; animation: ein 0.6s ease 0.2s forwards } .s { animation: ein 0.3s 20s both } .p { animation: puls 1s infinite }
-      @keyframes schmal { to { width: 10px } } .w { width: 80px; height: 40px; background: #246; animation: schmal 0.1s forwards } @media print { .w { animation: none } }</style>`,
-      body: `<p class="f">Kennwort eins</p><p class="f s">Kennwort zwei</p><p class="p">Kennwort drei</p><p id="w" style="opacity: 0">Kennwort vier</p><div class="w"></div>${script('document.getElementById("w").animate([{ opacity: 0 }, { opacity: 1 }], { duration: 100, fill: "forwards" });')}` }, {}, false);
+      @keyframes weg { to { opacity: 0 } } .w { animation: weg 0.1s forwards } @media print { .w { animation: none } }</style>`,
+      body: `<p class="f">Kennwort eins</p><p class="f s">Kennwort zwei</p><p class="p">Kennwort drei</p><p id="w" style="opacity: 0">Kennwort vier</p><p class="w">Kennwort fünf</p>${script('document.getElementById("w").animate([{ opacity: 0 }, { opacity: 1 }], { duration: 100, fill: "forwards" });')}` }, {}, false);
     assert.equal(status, 0, shown);
     assert.deepEqual(report.summary.exitReasons, []);
+    // The last one vanishes on the screen only.
     const paper = await paperOf(report, root());
-    assert.deepEqual(["eins", "zwei", "drei", "vier"].filter((word) => !paper.text.includes(`Kennwort ${word}`)), []);
-    assert.ok(paper.colours.includes(SVG_COLOUR));
+    assert.deepEqual(["eins", "zwei", "drei", "vier", "fünf"].filter((word) => !paper.text.includes(`Kennwort ${word}`)), []);
   });
 
   it("accepts what scripts do after the pages are made, as long as nothing is missing: a list sorted anew, a note that goes again", () => {

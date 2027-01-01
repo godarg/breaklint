@@ -522,5 +522,15 @@ describe("--out when the files of an input are not all known", () => {
       refused(name, [])();
     }
     for (const name of ["report.json", "empty.txt", "new.json"]) refused(name, ["kapitel.html"])();
+    // The outputs of an earlier run; and files of others in the same formats.
+    for (const format of ["sarif", "junit", "markdown", "agent", "github", "console", "html"]) {
+      const run = cli(dir, ["render", "report.json", "--format", format, "--out", `own.${format}`]);
+      assert.equal(run.code, 0, run.stderr);
+      assert.doesNotThrow(() => assertOutputDestroysNothing(join(dir, `own.${format}`), [], format, ["kapitel.html"]), format);
+    }
+    writeFileSync(join(dir, "other.sarif"), '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"eslint"}}}]}');
+    writeFileSync(join(dir, "other.xml"), '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="jest" tests="1"></testsuites>');
+    writeFileSync(join(dir, "other.md"), "# breaklint\n\nNotes on breaklint.\n");
+    for (const name of ["other.sarif", "other.xml", "other.md"]) assert.throws(refused(name, ["kapitel.html"]), /may be one of them/u);
   });
 });
