@@ -564,6 +564,12 @@ describe("the occupied height of a page, as the collector records it", () => {
     assert.deepEqual(fill(text([0, 20, 40], "20px")), [0.06, 0.06], "nothing to close");
   });
 
+  it("and not by the line height of an SVG's text, which is in user units", () => {
+    // 960 units, drawn at a fiftieth: 19 px.
+    const chart = '<svg data-test-box="20 20 100 20"><text style="line-height: 960px" data-test-box="24 20 20 20">A</text></svg>';
+    assert.deepEqual(fill(chart + footer), [0.04, 0.04]);
+  });
+
   it("and no wider one: a footer, a large margin, pictures", () => {
     assert.deepEqual(fill(text([0], "24px") + footer), [0.04, 0.04], "a line at the top and a footer 960 px below it");
     assert.deepEqual(fill(text([0, 60, 120], "60px") + footer), [0.08, 0.16]);

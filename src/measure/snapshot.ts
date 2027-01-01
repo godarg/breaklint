@@ -1600,7 +1600,8 @@ export const SNAPSHOT_SOURCE = `(() => {
   const lineHeightAt = (parent) => {
     if (lineHeightCache.has(parent)) return lineHeightCache.get(parent);
     let value = 0;
-    for (let at = parent; at && P.nodeType(at) === 1; at = P.parent(at)) {
+    // Nothing in an SVG is spaced by it, and there it is in user units: 960 of them may be 19 px.
+    for (let at = P.closest(parent, "svg") ? null : parent; at && P.nodeType(at) === 1; at = P.parent(at)) {
       const style = P.style(at, null);
       value = Math.max(value, number(style.lineHeight, number(style.fontSize, 0) * 1.2));
       if (style.display !== "inline" && style.display !== "contents") break;

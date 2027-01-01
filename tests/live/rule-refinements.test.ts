@@ -148,6 +148,9 @@ describe("refined rules on rendered documents, live", { skip: optional && missin
     // Seven lines leave one for the second page; the footer stands at its foot and belongs to the paragraph.
     const sparse = check(rule, html.replace(/<br>line 8 of 11.*?<\/p>/u, '<span style="position: absolute; bottom: 0; left: 0; line-height: 14px">footer</span></p>'));
     assert.deepEqual([sparse.code, sparse.document.findings.map((finding) => finding.page)], [1, [2]]);
+    // The same with a small chart for the line, whose units are a fiftieth of a pixel.
+    const chart = check(rule, html.replace(/<br>line 8 of 11.*?<\/p>/u, '<br><svg width="100" height="20" viewBox="0 0 5000 1000"><text x="200" y="800" style="font-size: 800px; line-height: 1.2">A chart</text></svg><span style="position: absolute; bottom: 0; left: 0; line-height: 14px">footer</span></p>'));
+    assert.deepEqual([chart.code, chart.document.findings.map((finding) => finding.page)], [1, [2]]);
   });
 
   it("an outer viewport cuts the text of an inner SVG that does not clip", () => {
