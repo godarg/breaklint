@@ -3,14 +3,15 @@
 | | |
 |---|---|
 | severity | warn (experimental, never gates) |
-| threshold | `netFill < 0.60` with remaining room, or `topGap > 0.50` |
+| threshold | `occupied-height < 0.60` with remaining room, or `topGap > 0.50` |
 | proof source | — |
 | calibrated | **no** |
 
 ## What is checked
 
-Reviews low glyph/visual-band coverage and unusually late starts.
-Records `net-fill`, `top-gap`, `bottom-space`, `minimum-recorded-line-height`,
+Reviews pages with little content and unusually late starts. `occupied-height` is the share of the
+page's content height that print covers, line spacing included; a wider gap does not count.
+Records `net-fill`, `occupied-height`, `top-gap`, `bottom-space`, `minimum-recorded-line-height`,
 `natural-document-end` and `outgoing-paginator-break` in each measured evaluation.
 
 Low coverage can warn only when the page is not a natural document ending and its bottom space
@@ -21,11 +22,7 @@ A late start above `maxTopGap` can warn independently, including at document end
 
 ## Why the rule remains experimental
 
-Net fill sums merged glyph/visual bands rather than occupied line boxes, so leading and margins
-make a page look emptier than it is: full prose pages measured 0.58–0.72 at `line-height: 1.5` and
-0.34–0.36 at 3. Hence off by default.
-
-The two-line-height guard does not prove that a following block could fit or that the gap is
+It is off by default. The two-line-height guard does not prove that a following block could fit or that the gap is
 avoidable. The warning never triggers exit 1, even at `--fail-on warn`; coverage requirements can
 still end the run with exit 4.
 
@@ -68,8 +65,8 @@ alone does not.
 ### Accepted low coverage
 
 The final page ends naturally with a short paragraph and no unusually late start. It receives
-no low-coverage warning. A full prose page with low net fill but less remaining space than
-twice the smallest recorded line height also receives none.
+no low-coverage warning. A page with less remaining space than twice the smallest recorded line
+height also receives none.
 
 Illustrative cases, not a tested repair pair: the advice ships `tested: false`. Measurement record:
 [rule notes](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/rule-notes/layout-half-empty-page.md).
