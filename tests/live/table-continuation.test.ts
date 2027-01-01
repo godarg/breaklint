@@ -81,7 +81,7 @@ it("a rowspan of 0 silences only its own table, and not the caption of another",
     const control = await judge("control.html", html.replace('rowspan="0"', 'rowspan="1"'));
     for (const item of [report, control]) {
       assert.deepEqual(item.findings.filter(f => f.ruleId === tableHeaderNotRepeated.id).map(f => f.page), [2, 3], "the long table continues on two pages without its header");
-      assert.deepEqual(item.findings.filter(f => f.ruleId === captionSeparated.id).map(f => f.message.slice(0, 41)), ["Figure table body ends on page 3; its capt"]);
+      assert.deepEqual(item.findings.filter(f => f.ruleId === captionSeparated.id).map(f => f.message.split(";")[0]), ["Figure table body ends on page 3"]);
     }
     assert.deepEqual(report.notMeasured.map(n => [n.reason, n.detail]), [["env/table-structure-unsupported", `a cell uses rowspan="0" or an unusable span`]]);
   } finally { rmSync(root, { recursive: true, force: true }); }
