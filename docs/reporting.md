@@ -1,15 +1,15 @@
 # Reports and output formats
 
 A breaklint run produces one canonical record, the JSON report. Every other format is a
-projection of it for a particular reader: a person in a terminal, a reviewer opening a file, a CI
-system or a coding agent.
+projection of it for a particular reader.
 
 ## Choosing a format
 
 `--format` selects one format per run; `--out <file>` writes it to a file instead of stdout and
 replaces an earlier report there; `--out /dev/stdout` prints only the report. Exit 2, unchanged, if
 that file is a document, the configuration, a local file it recognised as used by a document (best
-effort), or a non-empty HTML file that is not a breaklint report (update with `--format html`).
+effort), or a non-empty HTML file that is not a breaklint report (update with `--format html`). When a
+document's files are unknown, only an empty file or a JSON or HTML breaklint report is replaced.
 
 | Format | For | Contains |
 |---|---|---|
@@ -32,7 +32,7 @@ the checked PDF. The JSON report records each evidence file's byte length and SH
 record's `overlayCheck.rasterDiffPx` counts the pixels only the evidence overlay explains; any
 removes the overlay. Optional `unattributedDiffPx` is that count before the rasteriser's own noise
 was excused, `baselineSelfDiffPx` that noise: the unmarked PDF rasterised twice. All three are -1
-when the pages are not comparable.
+when pages are not comparable.
 
 ## Why this exit code
 
@@ -45,6 +45,14 @@ evaluations stand only in `documents[].evaluations`. Report 7 names the paginato
 `environment.layoutSource`, no longer in `pagedjsVersion`. Every human format prints one
 `why exit N:` line; all but `github` add a `first issue` line naming the most severe gating finding.
 
+Exit 4 also names missing content: `coverage/image-not-loaded` (CSS and SVG images, posters),
+`coverage/local-data-blocked` (data a script reads, `<iframe>` pages) and
+`coverage/canvas-content-lost`. Exit 3 is `infrastructure/source-acquisition-failed` for a missing
+stylesheet or script, `infrastructure/render-unstable` also when the PDF has another number of pages
+than were measured, and `infrastructure/pagination-aborted` with a count of missing blocks when
+Paged.js stopped before the end. `infrastructure/document-not-attempted` marks a document behind one
+that stopped the run: check it again.
+
 `coverage/requested-rule-not-measured` names a rule you
 [asked for by name](configuration.md#resolution-and-profiles) that could judge none of its places;
 its coverage row says `requested: true`. `targetPainted: false` marks an evaluation whose target is
@@ -52,14 +60,9 @@ known to be hidden on its page.
 
 ## What every human-readable format shows first
 
-Console, HTML and Markdown answer four questions before any detail:
-
-1. What verdict did the run reach?
-2. What did that verdict do to the build gate?
-3. How many errors, warnings and informational findings exist?
-4. Did the measured coverage meet the configured floors?
-
-The four verdicts:
+Before any detail, console, HTML and Markdown state the verdict, what it did to the build gate, the
+number of errors, warnings and informational findings, and whether the measured coverage met the
+configured floors.
 
 | Verdict | Heading | Exit |
 |---|---|---:|
@@ -69,15 +72,15 @@ The four verdicts:
 | `insufficient-coverage` | `Not enough was measured` | 4 |
 
 Findings beside an infrastructure or coverage failure are labelled partial: a complete run might
-find more. An infrastructure run is always `Not trustworthy`; its counters are marked partial ("24
-of 26 candidates measured before the checker failed"), never as `Coverage met`. A run in which no
-rule measured a candidate is `insufficient-coverage` and its summary says `Not established`, even
-though each zero-candidate rule is `ok: true` in the JSON. A rule with a real shortfall shows `Below
-required floor`, a requested one `Requested rule not measured`.
+find more. An infrastructure run is always `Not trustworthy`; its counters are marked partial, never as
+`Coverage met`. A run in which no rule measured a candidate is `insufficient-coverage` and its
+summary says `Not established`, even though each zero-candidate rule is `ok: true` in the JSON. A
+rule with a real shortfall shows `Below required floor`, a requested one `Requested rule not
+measured`.
 
-**Next checks.** Up to three suggestions drawn from the report itself: an infrastructure or
-coverage failure first, then individual coverage shortfalls, then rule groups ordered by severity
-and rule id, experimental groups last. When a finding gates, one slot is always its rule group.
+**Next checks.** Up to three suggestions: an infrastructure or coverage failure first, then coverage
+shortfalls, then rule groups by severity and rule id, experimental groups last. When a finding gates,
+one slot is always its rule group.
 
 **Findings by rule** counts every finding without merging identities.
 **Declined candidates** lists, by document, rule and scope, why candidates were not measured; the
@@ -90,7 +93,7 @@ edge: exit 4 (`env/content-not-printed`). Lost text can go [unnoticed](known-lim
 
 ## One finding
 
-In the HTML report each finding is a vertical card, in this order:
+HTML cards show each finding in this order:
 
 ```text
 severity and experimental status
@@ -105,10 +108,9 @@ evidence status and ambiguity
 An unknown source stays unknown. Evidence is a link only when its path has the relative
 page-artifact form breaklint writes; any other reference is shown as text.
 
-Every rule declares remediation advice, and no test shows any of it removing its finding
+Every rule declares remediation advice; no test shows it removing its finding
 (`remediation.tested: false`). The report says so once, under the Findings heading, with the count
-it applies to; each remediation box then carries a short `untested` marker. Treat the advice as a
-starting point and run breaklint again after any change.
+it applies to; each remediation box is marked `untested`. Run breaklint again after any change.
 
 ## The HTML report
 
@@ -125,7 +127,7 @@ starting point and run breaklint again after any change.
   rule. Every page carries "Page N of M"; every page from the second carries a running head with
   the verdict, exit code and run id. Chrome before 131 prints no page numbers.
 
-The report uses system fonts, so rendering differs across systems.
+It uses system fonts, so rendering differs across systems.
 
 ## Context packs, bundles and comparisons
 
@@ -208,8 +210,5 @@ coordinates (`css-viewport-pixels` for viewport captures, `css-document-pixels` 
 captures) and without page or PDF claims. The HTML renderer, `context` and `bundle` accept it.
 [`screen-checks.md`](screen-checks.md) describes the checks.
 
-## Related pages
-
-- [`configuration.md`](configuration.md) — the CLI and JSON configuration contract.
-- [`agent-contract.md`](agent-contract.md) — how a coding agent reads exit codes and reports.
-- [`known-limits.md`](known-limits.md) — what breaklint does not measure.
+See also [configuration](configuration.md), the [agent contract](agent-contract.md) and
+[known limits](known-limits.md).

@@ -22,7 +22,7 @@ its heading; exit 1. *After:* its rows may break; exit 0.
 npx breaklint --demo
 ```
 
-No browser needed: the rules run over a stored snapshot with planted bugs, so the demo
+No browser needed: the rules run over a stored snapshot with planted bugs, so it
 exits 1. One of its five findings and the counter line, as printed (`…` marks cuts):
 
 ```
@@ -56,8 +56,9 @@ npx breaklint dist/print/*.html      # the shell expands the glob
 npx breaklint --format json --out report.json book.html
 ```
 
-A finding names its element's file and line in your HTML (not for elements the paginator
-creates), as in the run behind the image (`…` marks cuts):
+Absolute paths such as `/assets/site.css` usually need `--root <folder>`. A finding names
+its element's file and line in your HTML (not for elements the paginator creates), as in the run
+behind the image:
 
 ```
 error layout/unbreakable-block-too-tall  page 2
@@ -71,7 +72,7 @@ languages not; without `lang`, `de-DE`. `--locale` pins one.
 `--format agent` is compact text for coding agents; `github` writes Actions annotations; also
 html, sarif, junit, markdown. `breaklint render report.json --format …` converts a saved report;
 `doctor` checks the setup. Evidence (one PNG per page, the PDF) goes to
-`./breaklint-report`. Options and profiles:
+`./breaklint-report`. Options:
 [configuration](https://github.com/godarg/breaklint/blob/v0.12.1/docs/configuration.md).
 
 ## Check Playwright pages
@@ -101,13 +102,13 @@ test('dashboard layout', async ({ page }, testInfo) => {
 });
 ```
 
-Screen checks are uncalibrated: for a first run, drop the last line and read the findings. Runnable example:
+Screen checks are uncalibrated: for a first run, drop the last line and read the findings. Example:
 [`examples/playwright/`](https://github.com/godarg/breaklint/blob/v0.12.1/examples/playwright/layout.spec.ts);
 options, rules and exceptions: [screen checks](https://github.com/godarg/breaklint/blob/v0.12.1/docs/screen-checks.md).
 
 ## What is checked
 
-Print: eighteen rules. Two fail a build by default; the others warn, and three run only when enabled.
+Print: eighteen rules. Two fail a build by default, the others warn; three run only when enabled.
 
 | rule | measures | default |
 |---|---|---|
@@ -159,8 +160,8 @@ permissions, pinning.
 | 0 | checked, coverage met, nothing reached the threshold |
 | 1 | a finding reached the threshold (experimental print rules never gate) |
 | 2 | invalid invocation or input; no report is written |
-| 3 | infrastructure: renderer, font, pagination or output failed |
-| 4 | too little was measured to judge |
+| 3 | infrastructure: renderer, font, stylesheet, script, pagination or output failed |
+| 4 | too little was measured, or a CSS image, canvas drawing or local data is missing |
 
 `checkPage` returns these verdicts, never exits. Human formats print `why exit N`; JSON states
 `summary.exitReasons`. Subcommands have their own codes:
@@ -168,16 +169,16 @@ permissions, pinning.
 
 ## Untrusted HTML
 
-breaklint runs the document's scripts in Chrome and blocks page requests, but that is no egress
-control. Check untrusted HTML in a container without network; see [SECURITY.md](https://github.com/godarg/breaklint/blob/v0.12.1/SECURITY.md).
+breaklint runs the document's scripts in Chrome and blocks page requests, which is no egress
+control. Check untrusted HTML in a container without network: [SECURITY.md](https://github.com/godarg/breaklint/blob/v0.12.1/SECURITY.md).
 
 ## Limits
 
-- **Uncalibrated.** No threshold is backed by a labelled corpus of real documents.
-- **Paged.js 0.4.3 is the measured paginator.** Any other installed version ends with exit 3.
-- **Footnotes.** Paged.js footnotes end with exit 3.
+- **Uncalibrated.** No labelled corpus of real documents backs a threshold.
+- **Paged.js 0.4.3 is the measured paginator.** Any other version ends with exit 3.
+- **Paged.js footnotes** end with exit 3.
 - **Exit 0 does not prove the PDF is complete.** Paged.js 0.4.3 can drop text at a page break.
-- **Fonts must load.** A failed font stops the run.
+- **A failed font** stops the run.
 
 Not a PDF validator, visual diff or prose linter (see veraPDF, BackstopJS, vale). More
 limits: [known limits](https://github.com/godarg/breaklint/blob/v0.12.1/docs/known-limits.md).
@@ -186,7 +187,7 @@ limits: [known limits](https://github.com/godarg/breaklint/blob/v0.12.1/docs/kno
 
 breaklint was written with AI assistance: code, tests and documentation. Rules citing a CSS
 specification or the German orthography rules were checked against the published text and
-against measurements in a real browser; the model panel used AI judges. breaklint itself
+measured in a real browser; the model panel used AI judges. breaklint itself
 contains no language model and sends no document anywhere.
 
 ## Help calibrate it
@@ -197,4 +198,4 @@ about ten minutes; use only publishable material.
 
 ## License
 
-MIT. Runtime and development dependencies are limited to permissive licences, checked in CI.
+MIT. Runtime and development dependencies have permissive licences, checked in CI.
