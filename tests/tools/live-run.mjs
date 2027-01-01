@@ -31,7 +31,7 @@ const DEFAULT_SPECS = [
   { file: "tests/live/evidence.test.ts", suite: "evidence path, live", leaves: 19 },
   { file: "tests/live/check-page.test.ts", suite: "screen checkPage host-page adapter, live", leaves: 44 },
   { file: "tests/live/overlay-page-membership.test.ts", suite: "evidence overlay page membership, live", leaves: 3 },
-  { file: "tests/live/measure.test.ts", suite: "the measurement probe, live", leaves: 8 },
+  { file: "tests/live/measure.test.ts", suite: "the measurement probe, live", leaves: 9 },
   { file: "tests/live/breaks.test.ts", suite: "the collector, live", leaves: 22 },
   { file: "tests/live/named-page-regions.test.ts", suite: "named-page regions through the production chain, live", leaves: 1 },
   { file: "tests/live/fragmentation-levers.test.ts", suite: "fragmentation levers under Paged.js, live", leaves: 6 },
@@ -43,7 +43,7 @@ const DEFAULT_SPECS = [
   { file: "tests/live/cli-out-dir.test.ts", suite: "the CLI evidence directory, live", leaves: 3 },
   { file: "tests/live/locale-auto.test.ts", suite: "locale auto on rendered documents, live", leaves: 4 },
   { file: "tests/live/cli-compare-repository.test.ts", suite: "compare --repository and --fail-on-new on producer-bound reports, live", leaves: 2 },
-  { file: "tests/live/rule-refinements.test.ts", suite: "refined rules on rendered documents, live", leaves: 11 },
+  { file: "tests/live/rule-refinements.test.ts", suite: "refined rules on rendered documents, live", leaves: 13 },
 ];
 
 function structuredChildResult(file, terminal, state) {

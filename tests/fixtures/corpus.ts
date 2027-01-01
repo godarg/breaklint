@@ -998,6 +998,26 @@ export function loadCorpus(): CorpusEntry[] {
         })],
       }),
     },
+    {
+      name: "svg-overflow-trigger-ink",
+      kind: "trigger",
+      about: "svg/text-overflows-viewport",
+      complication: "A label whose descenders end 3 px below the viewport; its font box ends 4 px below.",
+      snapshot: snapshot({
+        blocks: [block("svg1", { tag: "figure" })],
+        svg: [svgWith([svgText("cut", 100, 100, { boxScreen: box(60, 232, 80, 20), inkScreen: box(61, 236, 78, 15), clipState: "none" })])],
+      }),
+    },
+    {
+      name: "svg-overflow-clean-ink",
+      kind: "clean",
+      about: "svg/text-overflows-viewport",
+      complication: "The same font box, and letters that end on the baseline: what leaves the viewport is the font's empty space.",
+      snapshot: snapshot({
+        blocks: [block("svg1", { tag: "figure" })],
+        svg: [svgWith([svgText("whole", 100, 100, { boxScreen: box(60, 232, 80, 20), inkScreen: box(61, 234, 78, 14), clipState: "none" })])],
+      }),
+    },
 
     // ------------------------------------------------------------- svg/text-clipped
     {

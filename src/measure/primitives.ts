@@ -72,6 +72,31 @@ export const SPACE_ADVANCE_FACTORY_SOURCE = `(deps) => (font, letterSpacing) => 
   }
 }`;
 
+/**
+ * What the glyphs of a text cover, measured on the same canvas and under the same conditions as the space
+ * above: the advance, the glyphs' extent around the start of the baseline, and the ascent and descent of
+ * the font. Null where the font is not loaded or not accepted, or an answer is not a number.
+ */
+export const TEXT_INK_FACTORY_SOURCE = `(deps) => (font, text) => {
+  try {
+    if (!deps.loaded(font, text)) return null;
+    const context = deps.context();
+    if (!context) return null;
+    deps.setFont(context, deps.sentinel);
+    deps.setFont(context, font);
+    if (deps.getFont(context) === deps.sentinel) return null;
+    if (deps.setLetterSpacing) deps.setLetterSpacing(context, "0px");
+    const ink = deps.measure(context, text);
+    for (const name of ["width", "left", "right", "ascent", "descent", "fontAscent", "fontDescent"]) {
+      const value = ink[name];
+      if (typeof value !== "number" || !(value > -Infinity && value < Infinity)) return null;
+    }
+    return ink;
+  } catch (_) {
+    return null;
+  }
+}`;
+
 const PRIMITIVES_TEMPLATE = `(() => {
   const apparatusCapability = "${APPARATUS_CAPABILITY_MARKER}";
   const call = Function.prototype.call;
@@ -176,6 +201,9 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const frameSrcGet = getter(HTMLIFrameElement.prototype, "src");
   const svgBBoxFn = SVGGraphicsElement.prototype.getBBox;
   const svgScreenCtmFn = SVGGraphicsElement.prototype.getScreenCTM;
+  const svgTextStartFn = SVGTextContentElement.prototype.getStartPositionOfChar;
+  const svgPointXGet = getter(SVGPoint.prototype, "x");
+  const svgPointYGet = getter(SVGPoint.prototype, "y");
   const SVGGraphicsElementCtor = SVGGraphicsElement;
   const svgXGet = getter(SVGSVGElement.prototype, "x");
   const svgYGet = getter(SVGSVGElement.prototype, "y");
@@ -214,8 +242,18 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const canvasLetterSpacingSet = setter(CanvasRenderingContext2D.prototype, "letterSpacing");
   const canvasLetterSpacingGet = getter(CanvasRenderingContext2D.prototype, "letterSpacing");
   const metricsWidthGet = getter(TextMetrics.prototype, "width");
+  const metricsLeftGet = getter(TextMetrics.prototype, "actualBoundingBoxLeft");
+  const metricsRightGet = getter(TextMetrics.prototype, "actualBoundingBoxRight");
+  const metricsAscentGet = getter(TextMetrics.prototype, "actualBoundingBoxAscent");
+  const metricsDescentGet = getter(TextMetrics.prototype, "actualBoundingBoxDescent");
+  const metricsFontAscentGet = getter(TextMetrics.prototype, "fontBoundingBoxAscent");
+  const metricsFontDescentGet = getter(TextMetrics.prototype, "fontBoundingBoxDescent");
   const SPACE_FONT_SENTINEL = "7px __breaklint_space_sentinel__";
   let spaceContext = null;
+  const canvasText = () => {
+    if (spaceContext === null) spaceContext = call.call(canvasContextFn, call.call(createElementFn, document, "canvas"), "2d");
+    return spaceContext;
+  };
   const styleSheetsGet = getter(Document.prototype, "styleSheets");
   const adoptedStyleSheetsGet = getter(Document.prototype, "adoptedStyleSheets");
   const sheetHrefGet = getter(StyleSheet.prototype, "href");
@@ -417,6 +455,13 @@ const PRIMITIVES_TEMPLATE = `(() => {
           ],
         };
       },
+      // Where the baseline of an SVG text starts, in its own coordinates; null where it has no character.
+      svgTextStart: (el) => {
+        try {
+          const at = call.call(svgTextStartFn, el, 0);
+          return { x: call.call(svgPointXGet, at), y: call.call(svgPointYGet, at) };
+        } catch (_) { return null; }
+      },
       // The viewport an <svg> clips to, on the screen. The bounding rectangle is that for an outer SVG; for
       // one inside another SVG it is the box of its contents, which nothing in it can leave. There the
       // viewport is x, y, width and height in the coordinates of the parent. Null where it cannot be read.
@@ -465,15 +510,28 @@ const PRIMITIVES_TEMPLATE = `(() => {
       // The advance of one U+0020 in a CSS font shorthand; see SPACE_ADVANCE_FACTORY_SOURCE.
       spaceAdvance: (${SPACE_ADVANCE_FACTORY_SOURCE})({
         loaded: (font) => call.call(fontCheckFn, call.call(fontsGet, document), font, " ") === true,
-        context: () => {
-          if (spaceContext === null) spaceContext = call.call(canvasContextFn, call.call(createElementFn, document, "canvas"), "2d");
-          return spaceContext;
-        },
+        context: canvasText,
         setFont: (context, value) => call.call(canvasFontSet, context, value),
         getFont: (context) => call.call(canvasFontGet, context),
         setLetterSpacing: canvasLetterSpacingSet ? (context, value) => call.call(canvasLetterSpacingSet, context, value) : null,
         getLetterSpacing: (context) => call.call(canvasLetterSpacingGet, context),
         measureSpace: (context) => call.call(metricsWidthGet, call.call(measureTextFn, context, " ")),
+        sentinel: SPACE_FONT_SENTINEL,
+      }),
+      // The glyphs of a text in a CSS font shorthand; see TEXT_INK_FACTORY_SOURCE.
+      textInk: (${TEXT_INK_FACTORY_SOURCE})({
+        loaded: (font, text) => call.call(fontCheckFn, call.call(fontsGet, document), font, text) === true,
+        context: canvasText,
+        setFont: (context, value) => call.call(canvasFontSet, context, value),
+        getFont: (context) => call.call(canvasFontGet, context),
+        setLetterSpacing: canvasLetterSpacingSet ? (context, value) => call.call(canvasLetterSpacingSet, context, value) : null,
+        measure: (context, text) => {
+          const metrics = call.call(measureTextFn, context, text);
+          return { width: call.call(metricsWidthGet, metrics),
+            left: call.call(metricsLeftGet, metrics), right: call.call(metricsRightGet, metrics),
+            ascent: call.call(metricsAscentGet, metrics), descent: call.call(metricsDescentGet, metrics),
+            fontAscent: call.call(metricsFontAscentGet, metrics), fontDescent: call.call(metricsFontDescentGet, metrics) };
+        },
         sentinel: SPACE_FONT_SENTINEL,
       }),
       styleSheets: () => {
@@ -584,7 +642,7 @@ export const PRIMITIVES_CHECK = `(() => {
   if (!d || d.writable === true || d.configurable === true) {
     return { ok: false, reason: "the primitive references are replaceable, so they prove nothing" };
   }
-  for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds", "svgViewport",
+  for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds", "svgViewport", "svgTextStart", "textInk",
     "outerHtml", "painted", "shadowHost", "byId", "replaced", "canvas", "spaceAdvance", "styleSheets", "sheetHref", "sheetRules", "ruleCssText", "nestedRules",
     "rects", "setAttr", "setText", "nodeType", "parent", "next", "create", "append", "remove", "setCssText",
     "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityPreviewFigureTree",

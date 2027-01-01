@@ -391,6 +391,13 @@ export const COVERAGE_FLOOR_BY_SEVERITY: Readonly<Record<Severity, number>> = {
  */
 export const SNAPSHOT_ROUNDING_PX = 0.01;
 
+/**
+ * How far the glyph box of an SVG text (`SvgTextTarget.inkScreen`) can lie from the pixels it paints: the
+ * resolution of the canvas measurement behind it. It is the largest deviation over the labels of the live
+ * pixel test on macOS and Linux, rounded up to half a pixel, not a tolerance, and no option changes it.
+ */
+export const SVG_INK_RESOLUTION_PX = 0.5;
+
 /** The one Paged.js version this release is measured against. Not a range — see `docs/`. */
 export const SUPPORTED_PAGEDJS_VERSION = "0.4.3";
 export const SUPPORTED_PDFJS_VERSION = "6.2.108";
