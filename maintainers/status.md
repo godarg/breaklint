@@ -21,15 +21,21 @@ name begins with two dots, and a document that names a local file percent-encode
 are measured instead of ending with exit 3; `render`, `context` and `compare` refuse with exit 2 a
 report whose verdict does not fit its exit code, its documents, its causes, or a finding, event,
 decline or coverage row that a document lists (`verdictContradiction` in `src/core/exit-reasons.ts`,
-`src/cli/report-input.ts`), whose two copies of `failOn` differ, whose root and document findings do not
+`src/cli/report-input.ts`), whose two copies of `failOn` differ or that lost one, whose root and document findings do not
 agree on `experimental`, or that names a triggered gate beside `clean`. A report from which such an entry
 was removed everywhere, whose gate was changed in every place, or that calls a document clean in which no
 rule measured anything, is still read.
 
-A document with Paged.js footnotes is judged (`src/paginate/footnotes.ts`). The control run compares its
-addresses and ids element by element. **Older gap, still open:** without a footnote the control run
-compares only the set of addresses and no ids, so a script that exchanges two links or images between the
-two runs, or changes an id, goes unnoticed and the run can end clean.
+A document with Paged.js footnotes is judged (`src/paginate/footnotes.ts`). In every document, with or
+without a footnote, the control run compares addresses element by element, and every id that stands in the
+source, that a local link names, or that replaced one of the source (`compareControlSignatures` in
+`src/measure/snapshot.ts`). Other random ids, such as those chart and accessibility scripts give their own
+parts, are no difference. Not noticed: a script that gives an element without a source id (an inline one)
+another random id in place of its own while no link names the old one. Refused although the page is the
+same, by 0.12.1 as well: a random id used through an address, as in `<use href="#…">`,
+`style="fill: url(#…)"` or a table of contents with random anchors; one in the text of a `<style>`, as
+Mermaid writes it; a cache-busting query; and a script that sorts or replaces blocks of the source, which
+ends at the source-id order check.
 
 The engine also refuses a snapshot, with exit 3, that has no page, whose records, lines or text runs
 belong to no listed page or block, whose blocks name lines that are gone, whose boxes lack a side, or

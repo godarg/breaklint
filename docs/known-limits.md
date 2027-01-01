@@ -4,13 +4,13 @@ What breaklint 0.12 does not measure.
 
 ## Content a clean run can miss
 
-breaklint does not compare the source's text with the PDF. These can end with exit 0:
+breaklint does not compare source text with the PDF. These can end with exit 0:
 
 - **Text at a page break.** Paged.js 0.4.3 can drop text where a page ends inside a hyphenated word
   (`hyphens: auto` or `&shy;`) or a long `<pre>` block, with or without `break-inside: avoid`.
-- **Cut text:** a line running past the paper edge, or text cut or covered by a box, such as a fixed
-  height with `overflow: hidden`.
-- **Canvas.** What a script draws on a `<canvas>` is not printed.
+- **Cut text:** a line past the paper edge, or text cut or covered by a box, such as a fixed height
+  with `overflow: hidden`.
+- **Canvas.** Script drawings on a `<canvas>` are not printed.
 - **Missing or blocked files.** The document's own folder is the server root. A stylesheet or script
   linked as `/assets/app.css` and missing there is ignored; the unstyled document is judged. Local
   data read with `fetch()` is always blocked. A missing CSS background, mask or
@@ -20,39 +20,41 @@ breaklint does not compare the source's text with the PDF. These can end with ex
 
 - **Every threshold is uncalibrated.** Fixtures show that a rule does what it says, not that it is
   right for your document.
-- **Remediation advice is untested.** Re-run after repairing.
+- **Remediation advice is untested:** re-run after repairing.
 - **Typography: one language per document,** German or English from `<html lang>` (others
   unchecked), `de-DE` without one, or `--locale`. Nested text in another `lang` is skipped.
 
 ## Environment
 
 - **Input.** Only `.html` and `.htm` (exit 2 otherwise); Markdown named `.html`: exit 3.
-- **Paged.js exactly 0.4.3.** Any other version ends with exit 3: the break cause is read from
-  attributes it does not guarantee.
+- **Paged.js exactly 0.4.3.** Other versions end with exit 3: the break cause is read from
+  attributes they do not guarantee.
 - **macOS and Linux.** On Windows only `--demo` and the rule and reporter chain work.
 - **Declared fonts must load,** or the run stops. Rendering varies across machines; page images are
   no baseline.
 - **`<img>`.** A failed decode is tolerated only when the HTML declares a positive `width` and
   `height` and the rendered box matches both; otherwise the run stops.
 - **Time and memory.** One document may take 600000 ms by default (`--document-timeout-ms`,
-  30000–1800000); reaching it ends with exit 3. Expect roughly 16 MiB per page.
+  30000–1800000), then exit 3. Expect roughly 16 MiB per page.
 
 ## Untrusted HTML
 
-The document's scripts run in Chrome. Page requests are blocked by default, but that is no egress
-control: WebSocket, WebTransport, WebRTC and the browser's own traffic are not covered. Run untrusted
-documents in a container without egress ([SECURITY.md](../SECURITY.md)).
+The document's scripts run in Chrome. Page requests are blocked by default; WebSocket,
+WebTransport, WebRTC and browser traffic are not. Run untrusted documents in a container without egress ([SECURITY.md](../SECURITY.md)).
 
 ## Print documents
 
 - **Footnotes.** Page-break rules skip them, line rules inline ones
-  (`rule/target-in-footnote`). Links to a note's `id` break. Notes cut off or hidden there, or
-  `--no-source-map`: exit 3. Unchecked in notes: backgrounds, borders, SVG text, cut block-level
-  generated text.
+  (`rule/target-in-footnote`). Links to a note's `id` break. Notes or numbers cut off, hidden or
+  printed twice, or `--no-source-map`: exit 3. `display: block` on a note removes its number
+  unnoticed. Unchecked in notes: backgrounds, borders, form fields, SVG text, masks, filters,
+  covers, near-background colours, cut generated blocks.
+- **Scripts** that change an address, or an `id` of the source or behind a link, between two loads:
+  exit 3. Other random ids pass.
 - **Margin boxes and fixed elements.** Block, line and page rules do not measure page margin boxes
   or `position: fixed` elements.
 - **Multi-column `body` or `display: contents` headings with text** end with exit 3: Paged.js can
-  lose content there.
+  lose content.
 - **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
   excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older stored
   snapshot's textless copy too); an in-flow block or ink whose box lies beyond the page edge: exit 4
@@ -79,20 +81,18 @@ documents in a container without egress ([SECURITY.md](../SECURITY.md)).
 ### The break cause of a page boundary
 
 A forced break (`break-before`, `break-after`, a change of named page) is the author's choice: widow,
-orphan and continuation-page checks decline the fragments beside it as `env/forced-break`, which
-counts against coverage. A `display: none` element that carries `page:` still forces a break.
+orphan and continuation-page checks decline fragments beside it (`env/forced-break`, counted against
+coverage). A `display: none` element that carries `page:` still forces a break.
 
 ## Screen checks (Playwright)
 
-- **Not rendered means not measured.** Hidden and off-viewport elements, the body of a closed
-  `<details>`, content under `content-visibility: hidden`, and elements whose effective opacity is
-  0 are excluded.
+- **Not rendered means not measured:** hidden and off-viewport elements, closed `<details>` bodies,
+  content under `content-visibility: hidden`, effective opacity 0.
 - **No clean claim** with non-axis-aligned transforms, masks, clip paths, active animations (other
   than of shadows and box colours), capture drift, a font timeout or a truncated inventory.
-- **Overflow** is measured on HTML boxes; SVG text is judged against its viewport, and clipping
-  by an HTML ancestor is still reported.
-- **Small text and touch targets** are measured in CSS pixels; `viewBox` or transform scaling is
-  ignored.
+- **Overflow** is measured on HTML boxes, SVG text against its viewport; clipping by an HTML ancestor
+  is still reported.
+- **Small text and touch targets** are measured in CSS pixels, ignoring `viewBox` or transform scaling.
 - **Source locations** point to a verified build container at best, never a JSX line.
 
 ## Repair comparison
@@ -100,9 +100,8 @@ counts against coverage. A `display: none` element that carries `page:` still fo
 Only findings with a stable identity, which producer-bound runs record, can be confirmed
 repaired. System or fallback fonts cannot prove a repair.
 
-`compare` does not see every way to hide a target. Transparent or background-coloured text, an
-opacity just above 0, `filter: opacity(0)`, a transparent mask, covered content and text cut off in
-a visible frame count as shown. A `clip-path` it cannot compute (a circle, a slanted polygon)
+`compare` counts as shown: transparent or background-coloured text, an opacity just above 0,
+`filter: opacity(0)`, a transparent mask, covered content and text cut off in a visible frame. A `clip-path` it cannot compute (a circle, a slanted polygon)
 and an empty box without a frame count as hidden: that repair is not confirmed.
 
 Release records: [maintainers](https://github.com/godarg/breaklint/tree/v0.12.1/maintainers).
