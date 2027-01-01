@@ -48,7 +48,7 @@ WebTransport, WebRTC and browser traffic are not. Run untrusted documents in a c
   (`rule/target-in-footnote`). Links to a note's `id` break. Notes or numbers cut off, hidden or
   printed twice, or `--no-source-map`: exit 3. `display: block` on a note removes its number
   unnoticed. Unchecked in notes: backgrounds, borders, form fields, SVG text, masks, filters,
-  covers, near-background colours, cut generated blocks.
+  covers, faint/tiny text, cut generated blocks.
 - **Scripts** that change an address, or an `id` of the source or behind a link, between two loads:
   exit 3. Other random ids pass.
 - **Margin boxes and fixed elements.** Block, line and page rules do not measure page margin boxes

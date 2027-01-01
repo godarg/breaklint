@@ -28,7 +28,7 @@
  * What its author hides in both places is no loss.
  *
  * NOT SEEN: backgrounds and borders; text inside an SVG; where generated text ends in an element that is a
- * block; what a mask, a filter other than `opacity(0)`, a cover or a colour close to the one below it hides;
+ * block; what a mask, a filter other than `opacity(0)`, a cover, a tiny size or a colour close to the one below it hides;
  * form fields; and a note that has no number because its author gave it another `display`.
  */
 
