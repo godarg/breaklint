@@ -91,6 +91,17 @@ describe("text of a nested SVG is cut by every SVG around it that clips", () => 
     assert.deepEqual(unreadable.declined, ["env/svg-viewport-geometry-unsupported"]);
   });
 
+  it("a group between the two that only moves or scales them leaves the answer as it is", () => {
+    const moved = (style: string, width: number, overflow = "visible") => collected(chart(overflow, "hidden", width).replace('<svg style="overflow: visible" data', `<g style="${style}"><svg style="overflow: visible" data`).replace("</svg></svg>", "</svg></g></svg>"))[1]!;
+    for (const style of ["transform: matrix(1, 0, 0, 1, 5, 5)", "translate: 5px 5px"]) {
+      assert.deepEqual([moved(style, 30).exit, moved(style, 30).declined, moved(style, 90).values], ["clean", [], [50]], style);
+    }
+    const icon = collected('<svg style="overflow: hidden" data-test-box="20 20 230 100"><g style="transform: matrix(1, 0, 0, 1, 5, 5)"><svg style="overflow: visible" data-test-box="25 25 16 16"><circle></circle></svg></g></svg>')[1]!;
+    assert.deepEqual([icon.raw.measurable, icon.declined], [true, []], "and nothing to judge where there is no text");
+    const page = collected(`<div style="transform: matrix(1, 0, 0, 1, 5, 5)">${chart("visible", "hidden", 30)}</div>`)[1]!;
+    assert.deepEqual(page.declined, ["env/svg-viewport-geometry-unsupported"], "outside the outer SVG a transform still counts");
+  });
+
   it("an outlined label is measured against the box that cuts it", () => {
     const outlined = (width: number) => collected(chart("visible", "hidden", width).replace('fill: black; stroke: none"', 'fill: none; stroke: black; stroke-width: 1px; stroke-miterlimit: 1; stroke-linejoin: round; stroke-linecap: butt"'))[1]!;
     assert.deepEqual([outlined(30).declined, outlined(30).exit], [[], "clean"]);
@@ -142,6 +153,37 @@ describe("the font box of an SVG text leaves the viewport, and its letters may n
     // Five letters of 10 px, each followed by 6 px.
     const spaced = (width: number) => said(label("TOTAL", "22 28 80 20", `${width} 30`, { style: "letter-spacing: 6px" }));
     assert.deepEqual([spaced(75), spaced(70)], [[[], []], [[4], []]]);
+  });
+
+  it("negative letter-spacing takes from the space after the last letter", () => {
+    // Five letters of 10 px, each with 2 px of space at its right, set closer by as much and by half of it.
+    for (const [spacing, width, svg, cut] of [[-2, 40, 39, 1], [-1, 45, 43, 1], [-1, 45, 44.5, 0]] as const) {
+      const spaced = { style: `letter-spacing: ${spacing}px` };
+      for (const text of ["TOTAL", `<tspan style="fill: black; stroke: none; font-size: 20px; letter-spacing: ${spacing}px">TOTAL</tspan>`]) {
+        assert.deepEqual(said(label(text, `22 28 ${width} 20`, `${svg + 2} 30`, spaced)), [cut ? [cut] : [], []], `${spacing}px: ${text}`);
+      }
+    }
+  });
+
+  it("the last letter is where the SVG put it, not where the canvas did", () => {
+    // 504 px wide against 500 on the canvas, within the accepted 1 %. The last letter ends at 506, the SVG at 503.
+    assert.deepEqual(said(label("TOTAL", "22 28 504 200", "483 300", { style: "font-size: 200px" })), [[3], []]);
+  });
+
+  it("only the ends were measured: half a pixel of a descender is not waved through", () => {
+    assert.deepEqual(said(label("gypsy", "22 28 50 20", "200 27.7", { style: "word-spacing: 1px" })), DECLINED);
+  });
+
+  it("a letter proves nothing about a run on another baseline", () => {
+    const run = (text: string, attrs = "") => `<tspan ${attrs} style="fill: black; stroke: none; font-size: 20px">${text}</tspan>`;
+    const lines = (second: string) => said(label(run("A") + second, "22 0 50 48", "200 30"));
+    assert.deepEqual([lines(run(".", 'y="8"')), lines(run(".", 'dy="-20"'))], [DECLINED, DECLINED]);
+    assert.deepEqual(lines(run("B", 'y="8"')), [[20], []], "two lines of letters, one of them cut through");
+  });
+
+  it("a position on the only tspan is that of the text", () => {
+    const run = (width: string, second = "") => said(label(`<tspan x="22" style="fill: black; stroke: none; font-size: 20px">TOTAL</tspan>${second}`, "22 28 50 20", width));
+    assert.deepEqual([run("50.5 30"), run("44 30")], [[[], []], [[6], []]]);
   });
 
   it("nothing is taken from a font that cannot be measured", () => {

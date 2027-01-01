@@ -455,16 +455,17 @@ const PRIMITIVES_TEMPLATE = `(() => {
           ],
         };
       },
-      // Where the baseline of an SVG text starts, in its own coordinates; null where it has no character.
-      svgTextStart: (el) => {
+      // Where the baseline of a character of an SVG text starts, in its own coordinates; null where it has none.
+      svgTextStart: (el, index) => {
         try {
-          const at = call.call(svgTextStartFn, el, 0);
+          const at = call.call(svgTextStartFn, el, index);
           return { x: call.call(svgPointXGet, at), y: call.call(svgPointYGet, at) };
         } catch (_) { return null; }
       },
       // The viewport an <svg> clips to, on the screen. The bounding rectangle is that for an outer SVG; for
       // one inside another SVG it is the box of its contents, which nothing in it can leave. There the
-      // viewport is x, y, width and height in the coordinates of the parent. Null where it cannot be read.
+      // viewport is x, y, width and height in the coordinates of the parent. Null where it cannot be read, or
+      // stands at an angle on the screen.
       svgViewport: (el) => {
         const parent = call.call(parentOf, el);
         if (!(parent instanceof SVGGraphicsElementCtor) || call.call(localNameGet, parent) === "foreignObject") return rectValue(call.call(rectFn, el));
@@ -475,6 +476,9 @@ const PRIMITIVES_TEMPLATE = `(() => {
           const x = length(svgXGet), y = length(svgYGet);
           const from = call.call(matrixTransformFn, new DOMPointCtor(x, y), matrix);
           const to = call.call(matrixTransformFn, new DOMPointCtor(x + length(svgWidthGet), y + length(svgHeightGet)), matrix);
+          const turn = call.call(matrixTransformFn, new DOMPointCtor(x + length(svgWidthGet), y), matrix);
+          const apart = (a, b) => a - b > 0.001 || b - a > 0.001;
+          if (apart(turn.y, from.y) || apart(turn.x, to.x)) return null;
           const left = from.x < to.x ? from.x : to.x, top = from.y < to.y ? from.y : to.y;
           return { x: left, y: top, width: from.x + to.x - 2 * left, height: from.y + to.y - 2 * top };
         } catch (_) { return null; }

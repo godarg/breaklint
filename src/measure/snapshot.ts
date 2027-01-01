@@ -1682,11 +1682,12 @@ export const SNAPSHOT_SOURCE = `(() => {
   // advance is the width the SVG gave it: then the canvas drew the same glyphs, and their box is the ink's.
   // Chrome widens getBBox() by glyphs that overhang their advance (an italic f) as the canvas gives them at
   // that size, so that width counts too.
-  // NOT KNOWN otherwise, and then only what the font guarantees counts. Look at the text as a strip between
-  // its first and last glyph that can stand at any height of the font box. Where the strip leaves the clip
-  // box at every height, letters are cut at the side. Where it leaves it only in the descent, or above the
-  // height of an x, the cut may have met no ink: nobody can tell, and the target is declined. A cut further
-  // in takes ink from every letter and digit. Text without either (an ellipsis, a dash) has no such height.
+  // NOT KNOWN otherwise, and then only what the font guarantees counts: the first and the last glyph touch the
+  // ends of the font box, less their side bearings, and every letter and digit reaches from the baseline to
+  // the height of an x.
+  // Either way a cut is certain where a line that ink must touch lies outside the clip box from end to end: a
+  // side of a glyph's box, the baseline, the height of an x. Where only a corner lies outside (a label at an
+  // angle) or only the descent, nobody can tell, and the target is declined.
   // Each limit is read from the font. Returns the box, null when nothing better than the font box is known,
   // or false when the target has to be declined.
   const PLAIN_VARIANTS = ["fontFeatureSettings", "fontVariantLigatures", "fontVariantNumeric", "fontVariantEastAsian",
@@ -1720,6 +1721,21 @@ export const SNAPSHOT_SOURCE = `(() => {
   };
   const positionsGlyphs = (el) => ["x", "y", "dx", "dy"].some((name) => /[\\s,]/u.test((P.attr(el, name) || "").trim()))
     || P.hasAttr(el, "rotate") || P.hasAttr(el, "textLength");
+  const unshifted = (style) => /^(?:baseline|0(?:px|%)?)$/u.test(style.baselineShift || "baseline");
+  // The boxes of the single glyphs of a run, in the text's own units; null where they are not the run's.
+  const eachGlyph = (textEl, text, scale, run, along) => {
+    const parts = [];
+    let index = 0;
+    for (const char of text) {
+      const start = P.svgTextStart(textEl, index), glyph = char === " " ? null : glyphsOf(textEl, char, scale);
+      index += char.length;
+      if (char === " ") continue;
+      if (!start || !glyph || !/^[\\p{L}\\p{N}\\p{P}\\p{S}]$/u.test(char)) return null;
+      parts.push([start.x - glyph.left, start.y - glyph.ascent, start.x + glyph.right, start.y + glyph.descent]);
+    }
+    const union = [0, 1, 2, 3].map((side) => (side < 2 ? Math.min : Math.max)(...parts.map((part) => part[side])));
+    return parts.length > 0 && union.every((value, side) => Math.abs(value - run[side]) * along <= ${SVG_INK_RESOLUTION_PX}) ? parts : null;
+  };
   const zeroSpacing = (value) => !value || value === "normal" || !nonzeroLength(value);
   const inkOf = (textEl, style, bounds, clip) => {
     const bb = bounds.bb, origin = bounds.corners[0];
@@ -1734,56 +1750,78 @@ export const SNAPSHOT_SOURCE = `(() => {
       const points = [at(left, top), at(right, top), at(right, bottom), at(left, bottom)], xs = points.map((p) => p.x), ys = points.map((p) => p.y);
       return { x: Math.min(...xs), y: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
     };
+    const beyond = (b) => Math.max(clip.x - b.x, clip.y - b.y, b.right - clip.x - clip.width, b.bottom - clip.y - clip.height);
+    // Whether the line between two points of the text lies outside the clip box from end to end.
+    const outside = (x1, y1, x2, y2, slack) => {
+      const a = at(x1, y1), b = at(x2, y2);
+      let from = 0, to = 1;
+      for (const [p, q, min, max] of [[a.x, b.x, clip.x, clip.x + clip.width], [a.y, b.y, clip.y, clip.y + clip.height]]) {
+        if (Math.abs(q - p) < 1e-9) { if (p < min - slack || p > max + slack) return true; continue; }
+        const s = (min - slack - p) / (q - p), t = (max + slack - p) / (q - p);
+        from = Math.max(from, Math.min(s, t)); to = Math.min(to, Math.max(s, t));
+      }
+      return from > to;
+    };
     const collapses = COLLAPSING_WHITE_SPACE[style.whiteSpace || "normal"] === true;
     const inner = P.all(textEl, "*");
     const ltr = (style.direction || "ltr") === "ltr";
     if (ltr && inner.length === 0 && !positionsGlyphs(textEl) && zeroSpacing(style.letterSpacing) && zeroSpacing(style.wordSpacing)
-      && /^(?:auto|alphabetic)$/u.test(style.dominantBaseline || "auto") && /^(?:baseline|0(?:px|%)?)$/u.test(style.baselineShift || "baseline")) {
+      && /^(?:auto|alphabetic)$/u.test(style.dominantBaseline || "auto") && unshifted(style)) {
       const written = (P.text(textEl) || "").replace(/[ \\t\\n\\r\\f]/gu, " ");
-      const glyphs = glyphsOf(textEl, collapses ? written.replace(/ +/gu, " ").replace(/^ | $/gu, "") : written, scale);
-      const start = P.svgTextStart(textEl);
+      const text = collapses ? written.replace(/ +/gu, " ").replace(/^ | $/gu, "") : written;
+      const glyphs = glyphsOf(textEl, text, scale), start = P.svgTextStart(textEl, 0);
       if (glyphs && start) {
         const overhang = Math.max(0, glyphs.drawnLeft);
         const same = (width, left) => Math.abs(bb.width - width) * along <= Math.max(0.5, 0.01 * bb.width * along) && Math.abs(bb.x - left) * along <= 0.5;
-        if (same(glyphs.width, start.x) || same(overhang + Math.max(glyphs.width, glyphs.drawnRight), start.x - overhang)) {
-          return boxOf(start.x - glyphs.left, start.y - glyphs.ascent, start.x + glyphs.right, start.y + glyphs.descent);
+        const wide = overhang + Math.max(glyphs.width, glyphs.drawnRight);
+        const width = same(glyphs.width, start.x) ? glyphs.width : same(wide, start.x - overhang) ? wide : null;
+        if (width !== null) {
+          // The last glyph stands where the SVG put it: on a long label the accepted difference is pixels.
+          const run = [start.x - glyphs.left, start.y - glyphs.ascent, start.x + glyphs.right + bb.width - width, start.y + glyphs.descent];
+          // At an angle the corners of that box reach further than any letter, those of each glyph less far.
+          const level = Math.min(Math.abs(ax.x), Math.abs(ax.y)) < 1e-6 && Math.min(Math.abs(ay.x), Math.abs(ay.y)) < 1e-6;
+          const parts = (!level && eachGlyph(textEl, text, scale, run, along)) || [run], boxes = parts.map((part) => boxOf(...part));
+          const all = { x: Math.min(...boxes.map((b) => b.x)), y: Math.min(...boxes.map((b) => b.y)), right: Math.max(...boxes.map((b) => b.right)), bottom: Math.max(...boxes.map((b) => b.bottom)) };
+          const cut = parts.some(([l, t, r, b]) => [[l, t, l, b], [r, t, r, b], [l, t, r, t], [l, b, r, b]].some((side) => outside(...side, ${SVG_INK_RESOLUTION_PX})));
+          return cut || beyond(all) <= ${SVG_INK_RESOLUTION_PX} ? all : false;
         }
       }
     }
     const nodes = textNodes(textEl);
     if (nodes.length === 0) return null;
     // The empty part of the first and the last glyph's advance, where the text is one line from left to right.
+    // Negative letter-spacing takes from it. Where nothing is left, Chrome's getBBox() ends with the letter.
     const bearing = (node, last) => {
       const parent = P.parent(node), chars = [...(P.text(node) || "").trim()], char = chars[last ? chars.length - 1 : 0];
       const glyph = /^[\\p{L}\\p{N}\\p{P}\\p{S}]$/u.test(char) ? glyphsOf(parent, char, scale) : null;
       if (!glyph) return 0;
-      return Math.max(0, last ? glyph.width - glyph.right + Math.max(0, number(P.style(parent, null).letterSpacing, 0)) : -glyph.left);
+      return Math.max(0, last ? glyph.width - glyph.right + number(P.style(parent, null).letterSpacing, 0) : -glyph.left);
     };
     const oneLine = ltr && collapses && !positionsGlyphs(textEl) && !/[\\u0590-\\u08ff\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufb1d-\\ufdff\\ufe70-\\ufefc]/u.test(P.text(textEl) || "")
-      && inner.every((el) => el.tagName !== "textPath" && !["x", "y", "dx", "dy", "rotate", "textLength"].some((name) => P.hasAttr(el, name)));
+      && inner.every((el) => el.tagName !== "textPath" && !positionsGlyphs(el) && (nodes.length === 1 || !["x", "y", "dx", "dy"].some((name) => P.hasAttr(el, name))));
     let left = oneLine ? bearing(nodes[0], false) : 0, right = oneLine ? bearing(nodes[nodes.length - 1], true) : 0;
     if (left + right >= bb.width) { left = 0; right = 0; }
-    const trimmed = left + right > 0;
-    // The heights, as a share of the font box from its top, at which the strip lies inside the clip box.
-    const slack = trimmed ? ${SVG_INK_RESOLUTION_PX} : 0.01;
-    let from = 0, to = 1;
-    for (const x of [bb.x + left, bb.x + bb.width - right]) {
-      const high = at(x, bb.y), low = at(x, bb.y + bb.height);
-      for (const [a, b, min, max] of [[high.x, low.x, clip.x, clip.x + clip.width], [high.y, low.y, clip.y, clip.y + clip.height]]) {
-        const d = b - a;
-        if (Math.abs(d) < 1e-9) { if (a < min - slack || a > max + slack) to = -1; continue; }
-        const s = (min - slack - a) / d, t = (max + slack - a) / d;
-        from = Math.max(from, Math.min(s, t)); to = Math.min(to, Math.max(s, t));
-      }
-    }
-    const without = trimmed ? boxOf(bb.x + left, bb.y, bb.x + bb.width - right, bb.y + bb.height) : null;
-    if (from > to || (from <= 0 && to >= 1)) return without;
-    let largest = P.parent(nodes[0]);
-    for (const node of nodes) if (number(P.style(P.parent(node), null).fontSize, 0) > number(P.style(largest, null).fontSize, 0)) largest = P.parent(node);
-    const x = /[\\p{L}\\p{N}]/u.test(P.text(textEl) || "") ? glyphsOf(largest, "x", scale, true) : null;
+    const without = left + right > 0 ? boxOf(bb.x + left, bb.y, bb.x + bb.width - right, bb.y + bb.height) : null;
+    // Below the resolution the rule sees nothing in that box; then the font box speaks.
+    const certain = () => without !== null && beyond(without) > ${SVG_INK_RESOLUTION_PX} ? without : null;
+    // The resolution of the canvas belongs to the ends it measured, not to the top and the bottom.
+    const first = bb.x + left + (left > 0 ? ${SVG_INK_RESOLUTION_PX} / along : 0), last = bb.x + bb.width - right - (right > 0 ? ${SVG_INK_RESOLUTION_PX} / along : 0);
+    const over = bb.y, under = bb.y + bb.height;
+    if (outside(first, over, first, under, 0.01) || outside(last, over, last, under, 0.01)) return certain();
+    if (beyond(boxOf(Math.min(first, last), over, Math.max(first, last), under)) <= 0.01) return without;
+    // The font box begins and ends with the largest letters. Lines at several heights prove something only if
+    // each of them has letters of that size.
+    const fonts = nodes.map((node) => P.style(P.parent(node), null));
+    let largest = 0;
+    fonts.forEach((font, i) => { if (number(font.fontSize, 0) > number(fonts[largest].fontSize, 0)) largest = i; });
+    const oneBaseline = !positionsGlyphs(textEl) && (nodes.length === 1 || inner.every((el) => !P.hasAttr(el, "y") && !P.hasAttr(el, "dy") && unshifted(P.style(el, null))));
+    const lettered = (text) => /[\\p{L}\\p{N}]/u.test(text || "");
+    const proves = !inner.some((el) => el.tagName === "textPath" || positionsGlyphs(el)) && (oneBaseline ? lettered(P.text(textEl))
+      : nodes.every((node, i) => lettered(P.text(node)) && fonts[i].fontSize === fonts[largest].fontSize && fonts[i].fontFamily === fonts[largest].fontFamily));
+    const x = proves ? glyphsOf(P.parent(nodes[largest]), "x", scale, true) : null;
     if (!x) return false;
-    const top = (x.fontAscent - x.ascent) / bb.height, baseline = 1 - x.fontDescent / bb.height;
-    return from <= top && to >= baseline ? false : without;
+    const middle = over + x.fontAscent - x.ascent, baseline = under - x.fontDescent;
+    return outside(first, middle, last, middle, 0.01) || outside(first, baseline, last, baseline, 0.01) ? certain() : false;
   };
   const svg = [];
   pagesEls.forEach((page, pageIndex) => P.all(page, "svg").forEach((el, i) => {
@@ -1884,9 +1922,13 @@ export const SNAPSHOT_SOURCE = `(() => {
     // A transform on an HTML/SVG ancestor rotates or skews BOTH the viewport and target into
     // screen space. Their getBoundingClientRect boxes are then merely axis-aligned envelopes;
     // containment between those envelopes is not containment in the transformed viewport.
-    let viewportAncestor = P.parent(el);
+    // A group between two SVGs is no such case: P.svgViewport reads through its transform, and
+    // answers null where that turns or skews a viewport that clips.
+    let viewportAncestor = P.parent(el), drawing = true;
     while (!viewportUnsupported && viewportAncestor && P.nodeType(viewportAncestor) === 1) {
-      viewportUnsupported = transformedGeometry(P.style(viewportAncestor, null));
+      const tag = viewportAncestor.tagName.toLowerCase(), group = drawing && /^(?:g|a|switch)$/u.test(tag);
+      drawing = group || (drawing && tag === "svg");
+      if (!group) viewportUnsupported = transformedGeometry(P.style(viewportAncestor, null));
       viewportAncestor = P.parent(viewportAncestor);
     }
     // What the elements around the SVG leave of its content (SvgTextTarget.clipped).
