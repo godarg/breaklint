@@ -13,7 +13,11 @@ The closing lines of a block on a page are fewer than the author asked for.
 
 ## Why
 
-The mirror of `layout/widow`, with the same permanent ceiling of `warn` for the same reason: CSS Fragmentation Level 3 §4.3 lets the browser drop the widow/orphan rule when no conforming split exists, so `lines < orphans` does not prove a defect.
+The mirror of `layout/widow`, with the same permanent ceiling of `warn` for the same reason: CSS Fragmentation Level 3 §4.4 lets the browser drop the widow/orphan rule when no conforming split exists, so `lines < orphans` does not prove a defect.
+
+<!-- begin generated basis: layout/orphan -->
+**Basis.** Specification: the line count the block's own CSS asks for. The convention behind it is contested: the U.S. GPO manual permits a paragraph's first line at the page foot. No controlled reader experiment found. **Limit.** The block's CSS value; no source found shows that the default of 2 is best. **Sources.** [CSS Fragmentation 3, §4.4](https://www.w3.org/TR/css-break-3/); [GPO Style Manual, rule 2.7](https://www.govinfo.gov/content/pkg/GPO-STYLEMANUAL-2016/pdf/GPO-STYLEMANUAL-2016.pdf); [Chernoff 2022](https://www.tug.org/TUGboat/tb43-1/tb133chernoff-widows.pdf).
+<!-- end generated basis: layout/orphan -->
 
 ## Limits and known false alarms
 
@@ -23,10 +27,9 @@ The mirror of `layout/widow`, with the same permanent ceiling of `warn` for the 
   [`layout/widow`](layout-widow.md): a `<section>` whose second paragraph moved whole to the next
   page is not reported for its first paragraph's last line.
 - Fragments are counted in the chain that printed: a copy Paged.js left in the overflow column
-  beside the page is excluded (`rule/overflow-residue`), and so is never a fragment with a
-  successor; the same holds for `layout/widow`.
+  beside the page is excluded (`rule/overflow-residue`), here and in `layout/widow`.
 - The known false alarms of `layout/widow` apply here too; see the
-  [measurement record](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/rule-notes/layout-orphan.md).
+  [measurement record](https://github.com/godarg/breaklint/blob/v0.13.0/maintainers/rule-notes/layout-orphan.md).
 
 ## Model panel
 
@@ -47,11 +50,7 @@ A block fragment ENDS at a page break carrying fewer lines than the block's own 
 > `orphans` 1 case splits it 1+8 while the initial 2 and `orphans: 4` move it whole to the next
 > page; with room for three lines, the 1 case and the initial value split it 3+6 and
 > `orphans: 4` moves it.
-> `tests/live/fragmentation-levers.test.ts` pins those splits and goes red when the browser stops
-> producing them. Earlier versions of this page and of the advice said the opposite without
-> having asked the browser.
->
-> The value is also this rule's threshold, so changing it moves the threshold and is not a fix.
+> `tests/live/fragmentation-levers.test.ts` pins those splits.
 
 ## Examples
 

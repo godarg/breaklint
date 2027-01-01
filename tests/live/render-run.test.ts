@@ -16,8 +16,8 @@ import { after, before, describe, it, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  cleanupBrowserProfile, closeBrowserBounded, integritySource, judgePostPdfOofDrift, paginationApparatusSource,
-  paginationBundleSource, PAGINATION_PREVIEW_SOURCE, readOofFacts, renderDocuments, type RenderOptions, type RenderResult,
+  cleanupBrowserProfile, closeBrowserBounded, integritySource, onlyStaleCoordinates, paginationApparatusSource,
+  paginationBundleSource, PAGINATION_PREVIEW_SOURCE, renderDocuments, type RenderOptions, type RenderResult,
 } from "../../src/acquire/render-run.ts";
 import { freezeSource, sampleParts } from "../../src/measure/freeze.ts";
 import { PRIMITIVES_SOURCE, TEST_PRIMITIVES_CAPABILITY } from "../../src/measure/primitives.ts";
@@ -224,7 +224,7 @@ describe("the M2d live production chain", () => {
     assert.notEqual(result.environment.browserVersion, "");
     assert.equal(result.environment.rendererPresent, true);
     assert.ok(result.environment.rendererPath);
-    assert.equal(result.environment.pagedjsVersion, "0.4.3");
+    assert.deepEqual(result.environment.layoutSource, { engine: "pagedjs", version: "0.4.3" });
     assert.ok(result.environment.rasterizer);
     assert.ok(result.environment.fontFamiliesResolved.some((family) => family.includes("Georgia")));
     assert.ok(result.environment.fontFamiliesResolved.some((family) => family === "serif"));
@@ -270,6 +270,12 @@ describe("the M2d live production chain", () => {
       resources.map(({ resolvedUri, status, bytes, sha256, outcome }) => ({ resolvedUri, status, bytes, sha256, outcome }))
         .sort((a, b) => a.resolvedUri.localeCompare(b.resolvedUri)),
     );
+    // The page was measured, and what its scripts asked for is not in it: exit 4, with both names.
+    const [blocked] = document.notMeasured!;
+    assert.deepEqual([blocked!.scope, blocked!.reason, blocked!.count], ["document", "env/local-data-blocked", 2]);
+    assert.match(blocked!.detail!, /^\/escape\.txt \(403, .*\), \/secret\.txt \(403, the file exists but is not served\)$/u);
+    const outcome = runDocument(document, { failOn: "never", activeRules: [straightQuotes], optionsByRule: {}, coverageFloors: {} });
+    assert.deepEqual([outcome.report.verdict, outcome.report.exitReason], ["insufficient-coverage", "env/local-data-blocked"]);
   });
 
   it("keeps measuring without source ids and never treats data-ref as source identity", (t) => {
@@ -353,7 +359,7 @@ describe("the M2d live production chain", () => {
     assert.ok(snapshot.pages[0]!.fill.net > 0.45, `full net=${snapshot.pages[0]!.fill.net}`);
     const blank = result!.documents[0]!.snapshot!.pages.find((page) => page.blank);
     assert.ok(blank);
-    assert.deepEqual(blank.fill, { vertical: 0, topGap: 0, net: 0, area: 0 });
+    assert.deepEqual(blank.fill, { vertical: 0, topGap: 0, net: 0, occupied: 0, area: 0 });
   });
 
   it("turns a failed @font-face into fatal font-load-failed", (t) => {
@@ -369,6 +375,8 @@ describe("the M2d live production chain", () => {
     const declared = join(root, "missing-image-declared.html");
     const undeclared = join(root, "missing-image-undeclared.html");
     const cssOverridden = join(root, "missing-image-css-overridden.html");
+    const absolute = join(root, "missing-image-absolute.html");
+    writeFileSync(absolute, '<!doctype html><img src="/assets/shot.png" alt="Map"><p>an absolute path</p>');
     writeFileSync(
       declared,
       '<!doctype html><img src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==" ' +
@@ -387,7 +395,7 @@ describe("the M2d live production chain", () => {
     );
 
     const imageRun = await renderDocuments(
-      [declared, undeclared, cssOverridden],
+      [declared, undeclared, cssOverridden, absolute],
       options(join(root, "missing-image-evidence")),
     );
     const declaredDocument = imageRun.documents[0]!;
@@ -402,14 +410,17 @@ describe("the M2d live production chain", () => {
     assert.equal(undeclaredDocument.snapshot, null, "a replacement-text box is not stable image geometry");
     assert.ok(
       undeclaredDocument.infrastructure.some((event) =>
-        event.kind === "checker-crashed" && /equal to explicit authored width and height/iu.test(event.detail)),
+        event.kind === "source-acquisition-failed" && /equal to explicit authored width and height/iu.test(event.detail)),
       `missing fatal image diagnostic: ${JSON.stringify(undeclaredDocument.infrastructure)}`,
     );
+    assert.equal(undeclaredDocument.infrastructure.some((event) => event.kind === "checker-crashed"), false, "the author's missing file is no crash of the checker");
     const fatalImageDiagnostics = JSON.stringify(undeclaredDocument.infrastructure);
     const failedResource = undeclaredDocument.infrastructure.find((event) => event.kind === "source-acquisition-failed");
     assert.ok(failedResource, "the failed image must retain a named resource outcome");
     assert.match(failedResource.detail, /\/missing-image\.png \(403\)/u,
       "the diagnostic must identify the observed logical route and status");
+    assert.doesNotMatch(failedResource.detail, /--root/u, "a relative path has nothing to do with the folder of a website");
+    assert.match(imageRun.documents[3]!.infrastructure.map((event) => event.detail).join(), /\/assets\/shot\.png \(403\)\. .*pass --root <folder of the website>/u);
     assert.doesNotMatch(fatalImageDiagnostics, /file:/u, "diagnostics must not expose host file URIs");
     assert.equal(fatalImageDiagnostics.includes(root), false, "diagnostics must not expose the host input directory");
     assert.equal(fatalImageDiagnostics.includes(outside), false, "diagnostics must not expose the sibling host directory");
@@ -418,7 +429,7 @@ describe("the M2d live production chain", () => {
     assert.equal(cssOverriddenDocument.snapshot, null, "authored CSS detached the failed-image box from its attributes");
     assert.ok(
       cssOverriddenDocument.infrastructure.some((event) =>
-        event.kind === "checker-crashed" && /equal to explicit authored width and height/iu.test(event.detail)),
+        event.kind === "source-acquisition-failed" && /equal to explicit authored width and height/iu.test(event.detail)),
       `missing CSS-drift diagnostic: ${JSON.stringify(cssOverriddenDocument.infrastructure)}`,
     );
   });
@@ -435,7 +446,7 @@ describe("the M2d live production chain", () => {
     assert.deepEqual(hidden.lines, []);
     const hiddenPage = snapshot.pages[hidden.page - 1]!;
     assert.equal(hiddenPage.blank, false, "an authored empty-visual block became a generated blank page");
-    assert.deepEqual(hiddenPage.fill, { vertical: 0, topGap: 0, net: 0, area: 0 });
+    assert.deepEqual(hiddenPage.fill, { vertical: 0, topGap: 0, net: 0, occupied: 0, area: 0 });
   });
 
   it("judges a continuation page only where what it carries ends, and keeps the collector's document order", async (t) => {
@@ -681,7 +692,7 @@ describe("the M2d live production chain", () => {
       unstable,
       `no render-unstable event: ${JSON.stringify(document.infrastructure.map((e) => e.kind))}`,
     );
-    assert.match(unstable.detail, /freeze component\(s\) boxes/u, unstable.detail);
+    assert.match(unstable.detail, /^a script changed the pages for the print \(boxes, paint\)/u, unstable.detail);
     const measured = unstable.measured as Record<string, unknown>;
     assert.deepEqual(measured.driftedComponents, ["boxes"]);
     assert.ok(Array.isArray(measured.driftSample) && measured.driftSample.length > 0);
@@ -753,7 +764,7 @@ describe("the M2d live production chain", () => {
     const document = noSource!.documents[3]!;
     assert.equal(document.snapshot, null);
     assert.ok(document.infrastructure.some((event) =>
-      event.kind === "checker-crashed" && /sid-less exact source identity join ambiguous/iu.test(event.detail)));
+      event.kind === "checker-crashed" && /^a block on the pages could not be matched to the source by its text; run without --no-source-map/u.test(event.detail)));
   });
 
   /**
@@ -1333,11 +1344,10 @@ matchMedia("print").addEventListener("change", e => { if (e.matches && !once && 
       assert.ok(unstable, `a CSSOM transform during PDF production must not pass as the OOF artifact: ${JSON.stringify(badDoc.infrastructure)}`);
       assert.deepEqual((unstable.measured as { driftedComponents?: string[] }).driftedComponents, ["boxes"]);
 
-      // The facts pipeline on a real paginated page, one page.pdf() in between: every candidate is
-      // found with stable identity and unchanged styles, and its CSS offsets explain its position.
-      // The browser available here does not reproduce the stale-coordinate artifact itself
-      // (measured: with the tolerance disabled the 42-page control stays clean), so a synthetic
-      // shift by each page's content origin is applied to the real facts and must be accepted.
+      // The decision on a real paginated page, one page.pdf() in between. The browser available here does
+      // not reproduce the stale-coordinate artifact itself on this document (measured: with the tolerance
+      // disabled the 42-page control stays clean), so a synthetic shift by each page's content origin is
+      // applied to the real boxes and must be accepted, with the rounding of 42 real page heights.
       const pagedjs = readFileSync(join(resolvePackageRoot("pagedjs", REPO)!, "dist", "paged.js"), "utf8");
       const launched = await launchBrowser(REPO);
       assert.ok(launched.browser, launched.detail);
@@ -1351,29 +1361,30 @@ matchMedia("print").addEventListener("change", e => { if (e.matches && !once && 
         assert.equal((await page.evaluate<{ paginationError: string | null }>(PAGINATION_PREVIEW_SOURCE)).paginationError, null);
         await page.evaluate<void>(freezeSource(TEST_PRIMITIVES_CAPABILITY));
         const beforeParts = await sampleParts(page);
-        const before = await readOofFacts(page, TEST_PRIMITIVES_CAPABILITY, "before");
         await page.pdf({ printBackground: true, preferCSSPageSize: true });
-        const afterParts = await sampleParts(page);
-        const afterFacts = await readOofFacts(page, TEST_PRIMITIVES_CAPABILITY, "after");
-        assert.ok(before.pageHeights.length >= 40);
-        assert.equal(before.elements.length, before.pageHeights.length, "one absolutely positioned candidate per page");
-        assert.ok(afterFacts.elements.every((f) => f.sameNode === true && f.sameParent === true));
-        assert.deepEqual(afterFacts.elements.map((f) => f.style), before.elements.map((f) => f.style));
-        assert.equal(beforeParts.boxes, afterParts.boxes, "this browser kept every box across the PDF");
-        const entries = beforeParts.boxes.split(";");
-        const shifted = entries.map((entry, index) => {
-          const fact = before.elements.find((f) => f.index === index);
-          if (!fact) return entry;
-          const [tag, rest] = [entry.slice(0, entry.indexOf(":")), entry.slice(entry.indexOf(":") + 1)];
-          const [x, y, w, h] = rest.split(",").map(Number) as [number, number, number, number];
-          return `${tag}:${x - fact.content.x},${y - fact.content.y},${w},${h}`;
-        }).join(";");
-        assert.equal(judgePostPdfOofDrift({ beforeBoxes: beforeParts.boxes, afterBoxes: shifted, before, after: afterFacts }), true);
-        // Same real facts, but the shift on the last page exceeds the actual rounding allowance.
-        const last = before.elements.at(-1)!;
-        const tooFar = shifted.split(";").map((entry, index) => index !== last.index ? entry
-          : entry.replace(/^([^:]+):([^,]+),([^,]+),/u, (_m, tag: string, x: string, y: string) => `${tag}:${x},${Number(y) - 40},`)).join(";");
-        assert.equal(judgePostPdfOofDrift({ beforeBoxes: beforeParts.boxes, afterBoxes: tooFar, before, after: afterFacts }), false);
+        assert.equal(beforeParts.boxes, (await sampleParts(page)).boxes, "this browser kept every box across the PDF");
+        const moved = await page.evaluate<{ index: number; x: number; y: number }[]>(`(() => {
+          let index = -1;
+          return [...document.querySelectorAll(".pagedjs_page")].flatMap((page) => [...page.querySelectorAll("*")].flatMap((el) => {
+            if (getComputedStyle(el).display === "none") return [];
+            index += 1;
+            const { x, y } = page.querySelector(".pagedjs_page_content").getBoundingClientRect();
+            return el.id.startsWith("m") && getComputedStyle(el).position === "absolute" ? [{ index, x, y }] : [];
+          }));
+        })()`);
+        assert.ok(moved.length >= 40, "one absolutely positioned element per page");
+        const shifted = (extra: number): string => {
+          const entries = beforeParts.boxes.split(";");
+          for (const [at, { index, x, y }] of moved.entries()) {
+            entries[index] = entries[index]!.replace(/^([^:]+):([^,]+),([^,]+),/u, (_m, tag: string, left: string, top: string) =>
+              `${tag}:${Number(left) - x},${Number(top) - y - (at === moved.length - 1 ? extra : 0)},`);
+          }
+          return entries.join(";");
+        };
+        const residue = { count: 0 } as Parameters<typeof onlyStaleCoordinates>[3];
+        assert.equal(await onlyStaleCoordinates(page, beforeParts, { ...beforeParts, boxes: shifted(0) }, residue), true);
+        // The same, but the shift on the last page exceeds the actual rounding allowance.
+        assert.equal(await onlyStaleCoordinates(page, beforeParts, { ...beforeParts, boxes: shifted(40) }, residue), false);
         await page.close();
       } finally { await launched.browser.close(); }
     } finally {

@@ -11,6 +11,7 @@ import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { dirname, resolve } from "node:path";
 
 import { blockKey, normaliseSignature, sha256, svgRootKey, svgTextKey } from "../core/fingerprint.ts";
+import { printedKey } from "../core/printed-key.ts";
 import { resolveDocumentUri } from "../acquire/browser.ts";
 import {
   BREAK_CAUSE_CASCADE_HINTS,
@@ -18,10 +19,14 @@ import {
   BREAK_CAUSE_KINDS,
   NON_RENDERED_TEXT_TAGS,
   SNAPSHOT_SCHEMA_VERSION,
+  SVG_INK_RESOLUTION_PX,
 } from "../core/enums.ts";
 import type {
   BlockRecord,
+  InfraEvent,
+  InlineFootnotePart,
   InputIdentity,
+  LayoutSource,
   PageRecord,
   Snapshot,
   SourceRef,
@@ -33,7 +38,8 @@ import type {
   ResourceRecord,
 } from "../core/types.ts";
 import { assignPageCauses } from "../paginate/breaks.ts";
-import { boundaryFactsFrom, PAGE_AREA_SELECTOR, type CollectorResult } from "../paginate/collector.ts";
+import { boundaryFactsFrom, FOOTNOTE_AREA_SELECTOR, FOOTNOTE_NOTE_SELECTOR, PAGE_AREA_SELECTOR, type CollectorResult } from "../paginate/collector.ts";
+import { FOOTNOTE_PAIRS_SOURCE, type FootnoteFault, type NoteMarker } from "../paginate/footnotes.ts";
 import type { BreakCauseCascadeHint } from "../core/enums.ts";
 import type { InjectionResult } from "../source/inject.ts";
 import { coordinateAtUtf8Byte } from "../source/bytes.ts";
@@ -44,6 +50,8 @@ import { buildTableIndex, measuredTableBodyFragments } from "../source/table-ind
 
 type Node = DefaultTreeAdapterMap["node"];
 type Element = DefaultTreeAdapterMap["element"];
+
+export { printedKey };
 
 const URI_ATTRIBUTES = new Set(["href", "src", "srcset", "poster", "data", "xlink:href"]);
 
@@ -74,6 +82,8 @@ export interface SourceModel {
   blocks: Record<string, SourceBlockModel>;
   orderedBlocks: OrderedSourceBlockModel[];
   runs: SourceRunModel[];
+  /** Every id the source gives an element, before any script runs, with the tag of that element. */
+  ids: ReadonlyMap<string, string>;
   uriRefs: Omit<UriRef, "nodeKey" | "requested">[];
   scriptBearing: boolean;
   elementCount?: number;
@@ -152,6 +162,22 @@ function textOf(node: Node): string {
   return ((node as { childNodes?: Node[] }).childNodes ?? []).map(textOf).join("");
 }
 
+/**
+ * The identity of a file on a network share, `\\server\share\x` or `file://server/share/x`: null for
+ * anything else. No path of this machine leads there. On macOS and Linux the first form is a relative
+ * file name, and resolved as one its identity held the folder of the document; the second cannot be
+ * resolved at all.
+ */
+function shareUri(value: string): string | null {
+  if (!/^(?:\\\\|file:[\\/]{2})[^\\/]+[\\/]/iu.test(value)) return null;
+  try {
+    const url = new URL(value.startsWith("\\") ? `file:${value}` : value);
+    return url.hostname === "" ? null : url.href;
+  } catch {
+    return value.replaceAll("\\", "/").replace(/^(?:file:)?/iu, "file:");
+  }
+}
+
 function uriParts(
   rawValue: string,
   file: string,
@@ -159,6 +185,10 @@ function uriParts(
 ): Omit<UriRef, "nodeKey" | "requested"> {
   const trimmed = rawValue.trim();
   const absolute = /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(trimmed);
+  const share = shareUri(trimmed);
+  if (share !== null) {
+    return { attribute: "", rawValue: trimmed, resolvedUri: share, scheme: absolute ? "file" : "", origin: absolute ? "file://" : "", insideDistributionRoot: false };
+  }
   let scheme = "";
   let origin = "";
   let resolvedUri = trimmed;
@@ -189,6 +219,20 @@ function uriParts(
   };
 }
 
+/**
+ * What a `url()` or `@import` string names, its escapes resolved (CSS Syntax 3, §4.3.7). A Windows path
+ * written with single backslashes is kept as written: CSS reads its backslashes as escapes too, so the
+ * file is missing, and the path in the source is what the author has to find.
+ */
+function cssString(written: string): string {
+  if (/^\s*(?:[A-Za-z]:|\\\\[^\\/]+)\\(?!\\)/u.test(written)) return written;
+  return written.replace(/\\(?:([0-9a-f]{1,6})\s?|\r?\n|([^]))/giu, (_all, hex?: string, char?: string) => {
+    if (hex === undefined) return char ?? "";
+    const code = Number.parseInt(hex, 16);
+    return code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ? "\ufffd" : String.fromCodePoint(code);
+  });
+}
+
 function cssUriParts(
   text: string,
   file: string,
@@ -197,7 +241,7 @@ function cssUriParts(
 ): SourceModel["uriRefs"] {
   const refs: SourceModel["uriRefs"] = [];
   const add = (raw: string): void => {
-    const value = raw.trim();
+    const value = cssString(raw).trim();
     if (value.length > 0) refs.push({ ...uriParts(value, file, distributionRoot), attribute });
   };
   // Quoted @import without url(). url(...) imports are covered exactly once by the second loop.
@@ -219,6 +263,7 @@ export function buildSourceModel(
   const blocks: Record<string, SourceBlockModel> = {};
   const orderedBlocks: OrderedSourceBlockModel[] = [];
   const runs: SourceRunModel[] = [];
+  const ids = new Map<string, string>();
   const uriRefs: SourceModel["uriRefs"] = [];
   let scriptBearing = false;
   let elementCount = 0;
@@ -234,6 +279,7 @@ export function buildSourceModel(
     if (isElement(node)) {
       elementCount += 1;
       const attrs = attrsOf(node);
+      if (attrs.id) ids.set(attrs.id, node.tagName.toLowerCase());
       const sid = attrs["data-bl-sid"] ?? currentSid;
       const lang = attrs.lang ?? inheritedLang;
       if ((node.tagName.toLowerCase() === "script" && isExecutableScript(attrs))
@@ -309,7 +355,7 @@ export function buildSourceModel(
   const htmlLang = htmlElement ? attrsOf(htmlElement).lang ?? null : null;
   return {
     htmlLang,
-    blocks, orderedBlocks, runs, uriRefs, scriptBearing, elementCount,
+    blocks, orderedBlocks, runs, ids, uriRefs, scriptBearing, elementCount,
     figureIndex: figureDetail.index,
     figureIndexStructuralComplete: figureDetail.structuralComplete,
     tableIndex: buildTableIndex(document),
@@ -322,15 +368,70 @@ export interface ControlSignature {
   text: string;
   style: string;
   resources: string;
+  /** Every id on the pages: its place, its value, the source id of its element, its tag. Not those of whole footnotes. */
+  ids?: [place: string, value: string, sid: string | null, tag: string][];
+  /** What the links inside the document name, and the ids Paged.js took from footnotes. */
+  targets?: string[];
+  takenIds?: string[];
+  /** What keeps footnotes of Paged.js from being whole on the pages (src/paginate/footnotes.ts). Absent: none. */
+  footnotes?: FootnoteFault[];
+  /** Where the numbers of whole footnotes have room. Not compared; the browser is asked for their boxes. */
+  markers?: NoteMarker[];
+}
+
+export interface ControlComparison {
+  equal: boolean;
+  changed: (keyof ControlSignature)[];
+  /** An id that is not the same in both runs; null for none at that place. */
+  changedId?: [injected: string | null, control: string | null];
+}
+
+/**
+ * The first id that differs between the runs and that somebody can have meant. Chart and accessibility
+ * scripts give their parts a random id in every run and use it themselves: that changes nothing a reader
+ * sees. It matters where the id stands in the source, where a link of the document leads to it, and where
+ * the element had another one in the source; an element without a source id cannot tell, so there a link
+ * speaks for it that leads to an id only the source still has, on an element of the same kind. A link to
+ * <body>, or to something a script removed, says nothing of the parts of a chart.
+ */
+function changedId(injected: ControlSignature, control: ControlSignature, source: Pick<SourceModel, "ids" | "blocks">): ControlComparison["changedId"] {
+  const values = (run: ControlSignature) => new Map((run.ids ?? []).map(([place, value]) => [place, value]));
+  const one = values(injected), two = values(control), elements = new Map((injected.ids ?? []).map(([place, , sid, tag]) => [place, { sid, tag }]));
+  const held = new Set([...one.values(), ...two.values(), ...injected.takenIds ?? []]), targets = new Set([...injected.targets ?? [], ...control.targets ?? []]);
+  const lost = new Set([...targets].filter((target) => !held.has(target)).map((target) => source.ids.get(target)));
+  for (const place of new Set([...one.keys(), ...two.keys()])) {
+    const pair = [one.get(place) ?? null, two.get(place) ?? null] as [string | null, string | null];
+    if (pair[0] === pair[1]) continue;
+    const { sid, tag } = elements.get(place) ?? { sid: null, tag: undefined }, authored = source.blocks[sid ?? ""]?.authorId ?? null;
+    if ((sid === null && tag !== undefined && lost.has(tag)) || (authored !== null && authored !== pair[0]) || pair.some((value) => value !== null && (source.ids.has(value) || targets.has(value)))) return pair;
+  }
+  return undefined;
 }
 
 export function compareControlSignatures(
   injected: ControlSignature,
   control: ControlSignature,
-): { equal: boolean; changed: (keyof ControlSignature)[] } {
+  source: Pick<SourceModel, "ids" | "blocks">,
+): ControlComparison {
   const keys: (keyof ControlSignature)[] = ["pages", "geometry", "text", "style", "resources"];
   const changed = keys.filter((key) => injected[key] !== control[key]);
-  return { equal: changed.length === 0, changed };
+  // With other boxes, the same place is another element.
+  const id = injected.geometry === control.geometry ? changedId(injected, control, source) : undefined;
+  if (id) changed.push("ids");
+  if ((injected.footnotes ?? []).join() !== (control.footnotes ?? []).join()) changed.push("footnotes");
+  return { equal: changed.length === 0, changed, ...(id ? { changedId: id } : {}) };
+}
+
+/** The refusal for two runs that differ, or null. */
+export function controlDifference({ equal, changed, changedId: pair }: ControlComparison): InfraEvent | null {
+  if (equal) return null;
+  const named = (value: string | null) => value === null ? "missing" : JSON.stringify(value.slice(0, 80));
+  return {
+    kind: "injection-interference",
+    detail: `source-id injection changed the §10.5 control quantities: ${changed.join(", ")}` +
+      (pair ? `; the id of an element is ${named(pair[0])} in one run and ${named(pair[1])} in the other` : ""),
+    measured: { changed },
+  };
 }
 
 /** Five §10.5 quantities. It deliberately does not depend on injected ids. */
@@ -342,11 +443,21 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
   const styles = [];
   const texts = [];
   const resourceUris = new Set();
+  const footnotes = (${FOOTNOTE_PAIRS_SOURCE})(P);
+  // The set of addresses alone would not stop a script that hands the same ones round between the runs.
+  // So every address counts at its own element as well.
+  const placed = [], ids = [], targets = new Set();
+  // An id that Paged.js drew for a footnote: either the note is whole and has a name, or it is refused on its own.
+  const drawn = new Set(P.footnotes().filter((note) => note.drawn).map((note) => "note-" + note.ref));
+  let place = "";
   const sourceBase = location.origin + "/source.html";
   const addResource = (raw, base = sourceBase) => {
     const value = (raw || "").trim();
     if (!value) return;
-    try { resourceUris.add(new URL(value, base).href); } catch (_) { resourceUris.add(value); }
+    let uri = value;
+    try { uri = new URL(value, base).href; } catch (_) {}
+    resourceUris.add(uri);
+    if (place) placed.push([place, uri]);
   };
   const addCssResources = (css, base) => {
     for (const match of css.matchAll(/url\\(\\s*(?:"([^"]*)"|'([^']*)'|([^\\s)'";]+))\\s*\\)/giu)) {
@@ -363,13 +474,23 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
         s.fontWeight, s.color, s.backgroundColor, s.textDecorationLine,
         s.breakBefore, s.breakAfter, s.breakInside, s.writingMode].join(":"));
       for (const attribute of ["href", "src", "poster", "data", "xlink:href"]) {
+        place = geometry.length + " " + attribute + " ";
+        if (attribute === "href" && footnotes.calls.has(el)) { placed.push([place + footnotes.names.get(el)]); continue; }
         const value = P.attr(el, attribute); if (value) addResource(value);
+        if (value && attribute === "href" && el.tagName === "A" && value[0] === "#") { try { targets.add(decodeURIComponent(value.slice(1))); } catch (_) { targets.add(value.slice(1)); } }
       }
+      place = geometry.length + " in ";
       const srcset = P.attr(el, "srcset");
       if (srcset) for (const candidate of srcset.split(",")) addResource(candidate.trim().split(/\\s+/u)[0] || "");
       const inlineStyle = P.attr(el, "style"); if (inlineStyle) addCssResources(inlineStyle, sourceBase);
+      for (const attribute of ["id", "data-id"]) {
+        const value = P.attr(el, attribute), name = attribute === "id" && footnotes.names.get(el);
+        if (name) placed.push([geometry.length + " id " + name]);
+        else if (value && !drawn.has(value)) ids.push([geometry.length + " " + attribute, value, P.attr(el, "data-bl-sid"), el.tagName.toLowerCase()]);
+      }
     }
   }
+  place = "";
   const sheets = P.styleSheets();
   const visitRules = (rules, base) => {
     for (const rule of rules) {
@@ -381,9 +502,12 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
     const base = P.sheetHref(sheet) || sourceBase;
     try { visitRules(P.sheetRules(sheet), base); } catch (_) { resourceUris.add("unreadable-css:" + base); }
   }
-  const resources = [...resourceUris].sort().join(";");
+  // An element names its address by number: a picture written into the document can be large and stand on every page.
+  const addresses = [...resourceUris].sort(), rank = new Map(addresses.map((uri, at) => [uri, at]));
+  const resources = addresses.concat(placed.map(([at, uri]) => uri === undefined ? at : at + rank.get(uri))).join(";");
   return { pages: pages.length, geometry: geometry.join(";"), text: texts.join("\\n"),
-    style: styles.join(";"), resources };
+    style: styles.join(";"), resources, ids, targets: [...targets], takenIds: P.footnotes().map((note) => note.id).filter(Boolean),
+    footnotes: footnotes.faults, markers: footnotes.markers };
 })()`;
 
 interface RawBlock extends Omit<BlockRecord, "authorId" | "blockSignature" | "fragmentIndex" | "fragmentCount"> {
@@ -398,12 +522,7 @@ interface RawBlock extends Omit<BlockRecord, "authorId" | "blockSignature" | "fr
    * Absent on raw snapshots written before the field existed, which then count all of their text
    * as printed, as before.
    */
-  printSegments?: { text: string; printed: boolean }[];
-}
-
-/** Whitespace, soft hyphens and Paged.js's split hyphen (U+2011) never decide whether text printed. */
-export function printedKey(value: string): string {
-  return value.replace(/[\s\u00ad\u2011]+/gu, "");
+  printSegments?: { text: string; printed: boolean; /** Text of an inline footnote, at its call: which entry of `RawSnapshot.footnotes`. */ footnote?: number }[];
 }
 
 /**
@@ -430,6 +549,7 @@ interface RawSvg extends Omit<SvgRecord, "sourceKey" | "texts"> {
 export interface RawSnapshot {
   pages: Omit<PageRecord, "incomingBreakCause" | "outgoingBreakCause" | "firstSemanticBlockKey">[];
   blocks: RawBlock[];
+  footnotes?: InlineFootnotePart[];
   textLines: TextLine[];
   svg: RawSvg[];
   requestedUrls: string[];
@@ -516,6 +636,8 @@ export const SNAPSHOT_SOURCE = `(() => {
   // cannot prevent is author markup inside a margin box that itself reproduces the page structure;
   // that only brings back the old whole-page behaviour for that element, never a silent exclusion.
   const PAGE_AREA_SELECTOR = ${JSON.stringify(PAGE_AREA_SELECTOR)};
+  const FOOTNOTE_AREA_SELECTOR = ${JSON.stringify(FOOTNOTE_AREA_SELECTOR)};
+  const FOOTNOTE_NOTE_SELECTOR = ${JSON.stringify(FOOTNOTE_NOTE_SELECTOR)};
   const inFlow = (el) => P.closest(el, PAGE_AREA_SELECTOR) !== null;
   // Without an area on a page, every block on it would be excluded and the rules would judge an
   // empty document: a clean result about nothing. That is refused, never measured.
@@ -638,10 +760,11 @@ export const SNAPSHOT_SOURCE = `(() => {
   const STRETCH_KEYWORDS = { "50%": "ultra-condensed", "62.5%": "extra-condensed", "75%": "condensed",
     "87.5%": "semi-condensed", "100%": "normal", "112.5%": "semi-expanded", "125%": "expanded",
     "150%": "extra-expanded", "200%": "ultra-expanded" };
+  const zoomCache = new Map();
   const effectiveZoom = (el) => {
-    let zoom = 1;
-    for (let at = el; at && P.nodeType(at) === 1; at = P.parent(at)) zoom *= number(P.style(at, null).zoom, 1);
-    return zoom;
+    if (!el || P.nodeType(el) !== 1) return 1;
+    if (!zoomCache.has(el)) zoomCache.set(el, number(P.style(el, null).zoom, 1) * effectiveZoom(P.parent(el)));
+    return zoomCache.get(el);
   };
   // Variation settings a canvas reproduces: none, or only "wght" at the computed weight, which
   // says nothing the weight did not say. Any other axis (opsz, wdth, a custom one) or another
@@ -655,13 +778,13 @@ export const SNAPSHOT_SOURCE = `(() => {
       return match !== null && Number(match[1]) === number(weight, NaN);
     });
   };
-  const spaceFacts = (s, el) => {
+  const spaceFacts = (s, el, size) => {
     const stretch = STRETCH_KEYWORDS[s.fontStretch || "100%"] || null;
     const caps = s.fontVariantCaps || "normal";
     const letterSpacing = !s.letterSpacing || s.letterSpacing === "normal" ? "0px" : s.letterSpacing;
     const zoom = effectiveZoom(el);
     const font = [s.fontStyle || "normal", caps === "small-caps" ? "small-caps" : "normal",
-      s.fontWeight || "400", stretch || (s.fontStretch || ""), s.fontSize, s.fontFamily].join(" ");
+      s.fontWeight || "400", stretch || (s.fontStretch || ""), size || s.fontSize, s.fontFamily].join(" ");
     // Every value that decides a rendered space, for pooling layout samples: two blocks share a
     // natural space only if all of it agrees.
     const layoutKey = [font, caps, letterSpacing, s.wordSpacing || "normal", s.fontVariationSettings || "normal",
@@ -734,6 +857,15 @@ export const SNAPSHOT_SOURCE = `(() => {
     for (let at = P.parent(node); at && at !== el && P.nodeType(at) === 1; at = P.parent(at)) {
       const position = P.style(at, null).position;
       if (position === "absolute" || position === "fixed") return true;
+    }
+    return false;
+  };
+  // Whether a text node stands beside the record's lines rather than in them: under a float or a
+  // positioned element inside the record.
+  const besideLines = (node, el) => {
+    for (let at = P.parent(node); at && at !== el && P.nodeType(at) === 1; at = P.parent(at)) {
+      const style = P.style(at, null);
+      if ((style.float || style.cssFloat || "none") !== "none" || style.position === "absolute" || style.position === "fixed") return true;
     }
     return false;
   };
@@ -947,6 +1079,72 @@ export const SNAPSHOT_SOURCE = `(() => {
   // area of it is painted). An empty clip rectangle clips everything.
   const outsideClip = (r, clip) => clip !== null && (clip.right <= clip.x || clip.bottom <= clip.y
     || r.x >= clip.right || r.x + r.width <= clip.x || r.y >= clip.bottom || r.y + r.height <= clip.y);
+  // Whether an inline element between a text node and the block around it moves the text off the top
+  // edge of its line: another font, whose ascent differs, or another height (vertical-align, or the
+  // position: relative with top or bottom that normalize.css gives sup). Asked of the node's parent.
+  const shiftCache = new Map();
+  const shiftedInline = (parent) => {
+    if (shiftCache.has(parent)) return shiftCache.get(parent);
+    const own = P.style(parent, null);
+    let value = false, style = own;
+    for (let at = parent; ; style = P.style(at, null)) {
+      if ((style.display !== "inline" && style.display !== "contents") || P.closest(at, SOURCE_BLOCK_SELECTOR) === at) break;
+      const align = style.verticalAlign || "baseline";
+      if (style.display === "inline" && ((align !== "baseline" && align !== "0px")
+        || (style.position === "relative" && (nonzeroLength(style.top) || nonzeroLength(style.bottom))))) { value = true; break; }
+      at = P.parent(at);
+      if (!at || P.nodeType(at) !== 1) break;
+    }
+    // Without an inline element between them, both are the style of one element.
+    if (style !== own) for (const name of ["fontSize", "fontFamily", "fontWeight", "fontStyle"]) if (own[name] !== style[name]) value = true;
+    shiftCache.set(parent, value);
+    return value;
+  };
+  // INNER COLUMNS. Two lines of two columns an author set inside the page stand at the same height and
+  // less than an overflow column apart; joined, the space between the columns read as a word gap of
+  // fourteen natural spaces. Each rectangle gets the number of its column in the nearest multi-column
+  // element around it, and rectangles of different columns never share a line. Paged.js lays out the page
+  // content and the footnotes in columns of its own; those hold one page and are no author's.
+  const PAGED_COLUMNS = PAGE_AREA_SELECTOR + " > .pagedjs_page_content," + PAGE_AREA_SELECTOR + " > .pagedjs_footnote_area .pagedjs_footnote_inner_content";
+  let columnContainers = 0;
+  const columnCache = new Map();
+  // The columns an element lays out: their pitch and where they start, or null for one column or none.
+  // Only a block container has any; a flex or grid box ignores the properties.
+  const columnsOf = (el, style) => {
+    const count = parseInt(style.columnCount, 10), width = parseFloat(style.columnWidth);
+    if (!/^(?:block|flow-root|inline-block|list-item|table-cell|table-caption)$/u.test(style.display)) return null;
+    const first = P.rects(el)[0];
+    if (!first || (style.writingMode && style.writingMode !== "horizontal-tb")) return null;
+    // The content box of the element's first piece: computed lengths are unzoomed, rectangles zoomed.
+    const zoom = effectiveZoom(el), edge = (name) => number(style[name], 0) * zoom;
+    const left = first.x + edge("borderLeftWidth") + edge("paddingLeft");
+    const right = first.x + first.width - edge("borderRightWidth") - edge("paddingRight");
+    const gap = style.columnGap && style.columnGap !== "normal"
+      ? (/%$/u.test(style.columnGap) ? parseFloat(style.columnGap) / 100 * (right - left) : number(style.columnGap, 0) * zoom)
+      : number(style.fontSize, 0) * zoom;
+    const fitting = width > 0 ? Math.max(1, Math.floor((right - left + gap) / (width * zoom + gap))) : Infinity;
+    const used = Math.min(count > 0 ? count : Infinity, fitting);
+    if (!(used > 1)) return null;
+    columnContainers += 1;
+    return { id: columnContainers, left, right, gap, pitch: (right - left + gap) / used, rtl: style.direction === "rtl" };
+  };
+  // The columns the content of an element stands in. A box that spans all columns stands in none of them.
+  const columnsAround = (el) => {
+    if (columnCache.has(el)) return columnCache.get(el);
+    if (!el || P.nodeType(el) !== 1) return null;
+    const style = P.style(el, null), declared = parseInt(style.columnCount, 10) > 1 || parseFloat(style.columnWidth) > 0;
+    const value = declared && P.closest(el, PAGED_COLUMNS) === el ? null
+      : (declared && columnsOf(el, style)) || (style.columnSpan === "all" ? null : columnsAround(P.parent(el)));
+    columnCache.set(el, value);
+    return value;
+  };
+  const columnAt = (columns, r) => {
+    if (columns === null) return null;
+    // The middle of the part that can stand in one column: a line of code too long for its column begins there.
+    const half = Math.min(r.width, columns.pitch - columns.gap) / 2, centre = columns.rtl ? r.x + r.width - half : r.x + half;
+    return { id: columns.id, number: Math.floor(((columns.rtl ? columns.right - centre : centre - columns.left) + columns.gap / 2) / columns.pitch) };
+  };
+  const sameColumn = (a, b) => a === b || (a !== null && b !== null && a.id === b.id && a.number === b.number);
   // Whitespace that collapses to one space where the text node's white-space collapses it.
   const COLLAPSING_WHITE_SPACE = { normal: true, nowrap: true };
   const linesFor = (el, justify, blockWordSpacing, blockFacts) => {
@@ -986,9 +1184,9 @@ export const SNAPSHOT_SOURCE = `(() => {
     // line's text in flow (fx..fright; all its text while it has none), so positioned text it took
     // in never bridges it to a tail in the overflow column: a margin note set beside the page level
     // with a printed line would otherwise reach within one gap of a tail on that baseline.
-    const joins = (g, r) => Math.abs(g.y - r.y) <= 0.5
+    const joins = (g, r, column) => Math.abs(g.y - r.y) <= 0.5 && sameColumn(g.column, column)
       && r.x - g.fright < ${OVERFLOW_COLUMN_MIN_GAP_PX} && g.fx - (r.x + r.width) < ${OVERFLOW_COLUMN_MIN_GAP_PX};
-    const newLine = (r) => ({ x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, fx: r.x, fright: r.x + r.width,
+    const newLine = (r, column) => ({ column, x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, fx: r.x, fright: r.x + r.width,
       words: [], visible: false, own: false, inFlow: false, clipped: true });
     // Widens a line by a rectangle; its flow extent by a rectangle in flow, which replaces the
     // extent of positioned text the line held alone until then.
@@ -1000,14 +1198,14 @@ export const SNAPSHOT_SOURCE = `(() => {
     };
     // Puts a text rectangle on the line it joins, or on a new one. A line is clipped by its author
     // (TextLine.clipped) only when every text on it is (AUTHOR CLIPPING, above).
-    const place = (r, visible, own, inFlow, clipped) => {
+    const place = (r, visible, own, inFlow, clipped, column) => {
       // The nearest line it joins, measured from that line's text in flow.
       let existing = null, nearest = Infinity;
       for (const g of groups) {
         const distance = Math.max(0, r.x - g.fright, g.fx - (r.x + r.width));
-        if (joins(g, r) && distance < nearest) { existing = g; nearest = distance; }
+        if (joins(g, r, column) && distance < nearest) { existing = g; nearest = distance; }
       }
-      const entry = existing || newLine(r);
+      const entry = existing || newLine(r, column);
       if (visible) entry.visible = true;
       if (own) entry.own = true;
       if (!clipped) entry.clipped = false;
@@ -1020,6 +1218,10 @@ export const SNAPSHOT_SOURCE = `(() => {
     // order never widen a line into a bridge to a tail in the overflow column, as they did when
     // lines were formed in document order (sixth audit round).
     const positioned = [];
+    // Shifted text (shiftedInline) has a top edge of its own as well: the 2 of m² made a one-line widow
+    // two lines. It is placed after the other text in flow, as atomic inlines are, by the band it
+    // overlaps, with its own rectangle for a box.
+    const shifted = [];
     const atomBoxes = new Map();
     const ATOMIC_INLINE = /^inline-(block|flex|grid|table)$/u;
     const atomOf = (node) => {
@@ -1047,6 +1249,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       // widened by the author on purpose. Its gaps are not judged: each of its line pieces is one
       // unit in the word boxes, so no gap falls inside it (the block-level rule already leaves a
       // block with its own word-spacing alone).
+      const beside = justify && besideLines(node, el);
       const ownSpacing = justify && P.style(P.parent(node), null).wordSpacing !== blockWordSpacing;
       // A line is visible when any text on it is: visibility is read from each text node's own
       // element, not from the block, because a hidden block may hold a visible descendant
@@ -1057,21 +1260,25 @@ export const SNAPSHOT_SOURCE = `(() => {
       // makes no visible line box of its own. Hidden because the block itself is hidden, it forms
       // an invisible line (TextLine.visible false); shown again inside a hidden descendant, a line.
       if (!nodeVisible && hiddenBetween(node, el)) { printed.set(node, false); continue; }
+      const raised = !atom && inFlow && shiftedInline(P.parent(node));
+      const columns = columnsAround(P.parent(node));
       let laidOut = false;
       for (const r of P.range(node)) {
         if (r.width <= 0 || r.height <= 0) continue;
         laidOut = true;
         const clipped = outsideClip(r, clipOfText(node));
         if (atom) { deferred.push({ r, atom, atomClips: atomClips(node, atom), visible: nodeVisible, own, inFlow, clipped }); continue; }
-        if (!inFlow) { positioned.push({ r, visible: nodeVisible, own, clipped }); continue; }
-        place(r, nodeVisible, own, true, clipped);
+        const column = columnAt(columns, r);
+        if (!inFlow) { positioned.push({ r, visible: nodeVisible, own, clipped, column }); continue; }
+        if (raised) { shifted.push({ r, box: r, node, visible: nodeVisible, own, inFlow, clipped, column }); continue; }
+        place(r, nodeVisible, own, true, clipped, column);
       }
       printed.set(node, laidOut && nodeVisible);
       // An atomic inline's words are one unit: its border box, added once it has a line.
       if (atom) continue;
       if (ownSpacing) {
         for (const r of P.range(node)) {
-          if (r.width > 0 && r.height > 0) words.push({ text: value.trim(), x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height) });
+          if (r.width > 0 && r.height > 0) words.push({ text: value.trim(), x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height), beside, raised: raised ? node : null });
         }
         continue;
       }
@@ -1087,7 +1294,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         previousEnd = end;
         const rs = P.range(node, start, end);
         for (const r of rs) {
-          words.push({ text: match[0], x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height) });
+          words.push({ text: match[0], x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height), beside, raised: raised ? node : null });
           if (eligible) sampleWords.push({ sepOk, x: r.x, right: r.x + r.width, y: r.y });
         }
       }
@@ -1099,12 +1306,12 @@ export const SNAPSHOT_SOURCE = `(() => {
     // (re-audit seven). Atomic inlines out of the flow follow the positioned text, as it does.
     const atomLines = new Set();
     const lineOfAtom = new Map();
-    const settleAtoms = (items) => {
-      const hosts = groups.filter((g) => !atomLines.has(g));
+    const settle = (items) => {
       for (const item of items) {
-        if (!atomBoxes.has(item.atom)) atomBoxes.set(item.atom, P.rect(item.atom));
-        const atomBox = atomBoxes.get(item.atom);
-        const top = atomBox.y, bottom = atomBox.y + atomBox.height;
+        if (item.atom && !atomBoxes.has(item.atom)) atomBoxes.set(item.atom, P.rect(item.atom));
+        const itemBox = item.box || atomBoxes.get(item.atom);
+        const top = itemBox.y, bottom = itemBox.y + itemBox.height;
+        const column = item.atom ? columnAt(columnsAround(P.parent(item.atom)), itemBox) : item.column;
         // Where the atomic inline sits on its line is its own layout box, and its host line is
         // chosen by that box. Its text can lie far from it — an image-replacement icon
         // (direction: rtl; text-indent: -9999px; overflow: hidden) draws its glyphs ten thousand
@@ -1115,37 +1322,81 @@ export const SNAPSHOT_SOURCE = `(() => {
         // a full closing line an 8 px runt (re-audit seven). An atomic inline whose box itself lies
         // in the overflow column is still more than one gap from the lines on the page and joins
         // none of them.
-        const outside = !(item.r.x < atomBox.x + atomBox.width && item.r.x + item.r.width > atomBox.x);
-        const r = outside && item.atomClips ? { x: atomBox.x, y: item.r.y, width: atomBox.width, height: item.r.height } : item.r;
+        const outside = !(item.r.x < itemBox.x + itemBox.width && item.r.x + item.r.width > itemBox.x);
+        const r = outside && item.atomClips ? { x: itemBox.x, y: item.r.y, width: itemBox.width, height: item.r.height } : item.r;
+        // Of two lines overlapped alike (large text over tight leading covers the line above, too), the
+        // one whose bottom is nearest: text on one baseline differs there only by its descent.
         let host = null, best = 0;
-        for (const g of hosts) {
-          if (atomBox.x - g.fright >= ${OVERFLOW_COLUMN_MIN_GAP_PX} || g.fx - (atomBox.x + atomBox.width) >= ${OVERFLOW_COLUMN_MIN_GAP_PX}) continue;
+        for (const g of groups) {
+          if (atomLines.has(g) || !sameColumn(g.column, column)) continue;
+          if (itemBox.x - g.fright >= ${OVERFLOW_COLUMN_MIN_GAP_PX} || g.fx - (itemBox.x + itemBox.width) >= ${OVERFLOW_COLUMN_MIN_GAP_PX}) continue;
           const overlap = Math.min(bottom, g.bottom) - Math.max(top, g.y);
-          const enough = overlap >= 0.5 * Math.min(atomBox.height, g.bottom - g.y);
-          if (overlap > 0 && enough && overlap > best) { best = overlap; host = g; }
+          const enough = overlap >= 0.5 * Math.min(itemBox.height, g.bottom - g.y);
+          const nearer = host !== null && Math.abs(overlap - best) < 0.01 && Math.abs(g.bottom - bottom) < Math.abs(host.bottom - bottom);
+          if (overlap > 0 && enough && (overlap > best || nearer)) { best = Math.max(best, overlap); host = g; }
         }
-        const existing = host || groups.find((g) => joins(g, r));
-        const entry = existing || newLine(r);
+        const existing = host || groups.find((g) => joins(g, r, column));
+        const entry = existing || newLine(r, column);
         if (item.visible) entry.visible = true;
         if (item.own) entry.own = true;
         if (!item.clipped) entry.clipped = false;
         widen(entry, r, item.inFlow);
         if (!host) { entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height); }
-        if (!existing) { groups.push(entry); atomLines.add(entry); }
-        if (!lineOfAtom.has(item.atom)) lineOfAtom.set(item.atom, entry);
+        if (!existing) { groups.push(entry); if (item.atom) atomLines.add(entry); }
+        if (!item.atom) item.line = entry;
+        else if (!lineOfAtom.has(item.atom)) lineOfAtom.set(item.atom, entry);
       }
     };
-    settleAtoms(deferred.filter((item) => item.inFlow));
-    for (const item of positioned) place(item.r, item.visible, item.own, false, item.clipped);
-    settleAtoms(deferred.filter((item) => !item.inFlow));
+    // The tallest first: in a line of small text with a smaller note in it, the text forms the line.
+    settle(shifted.sort((a, b) => b.r.height - a.r.height));
+    for (const word of words) {
+      if (!word.raised) continue;
+      const on = shifted.find((item) => item.node === word.raised && Math.abs(item.r.y - word.y) <= 0.5
+        && word.x >= item.r.x - 0.5 && word.x + word.width <= item.r.x + item.r.width + 0.5);
+      if (on) word.line = on.line;
+    }
+    settle(deferred.filter((item) => item.inFlow));
+    for (const item of positioned) place(item.r, item.visible, item.own, false, item.clipped, item.column);
+    settle(deferred.filter((item) => !item.inFlow));
     if (justify) {
       for (const [atom, line] of lineOfAtom) {
         const b = atomBoxes.get(atom);
         words.push({ text: (P.text(atom) || "").replace(/\\s+/gu, " ").trim(), x: round(b.x), y: round(b.y),
-          width: round(b.width), height: round(b.height), line });
+          width: round(b.width), height: round(b.height), line, atom: true, beside: besideLines(atom, el) });
+      }
+      // What is printed in a line and is no text of the document stands between two words like a word:
+      // the number of a footnote call, which ::after generates, other generated text, a picture. Without
+      // it the way from the word before to the word after read as one wide space. Only inside the line's
+      // own text, so that it can divide a gap and never make one.
+      for (const item of P.all(el, "*")) {
+        const generated = generatedContent(item), texts = textNodes(item);
+        if (!generated && P.text(item) !== "" && item.localName !== "svg") continue;
+        if (P.closest(P.parent(item), "svg") !== null || besideLines(item, el)) continue;
+        const style = P.style(item, null);
+        if (!/^inline/u.test(style.display || "") || (style.float || style.cssFloat || "none") !== "none" || /^(?:absolute|fixed)$/u.test(style.position || "")) continue;
+        const inner = item.localName === "svg" ? [] : texts.flatMap((node) => P.range(node)).filter((r) => r.width > 0);
+        for (const r of P.rects(item)) {
+          const column = columnAt(columnsAround(P.parent(item)), r);
+          const overlap = (g) => Math.min(r.y + r.height, g.bottom) - Math.max(r.y, g.y);
+          const line = groups.filter((g) => sameColumn(g.column, column) && overlap(g) >= 0.5 * Math.min(r.height, g.bottom - g.y))
+            .sort((a, b) => overlap(b) - overlap(a))[0];
+          if (!line) continue;
+          const own = inner.filter((t) => t.x < r.x + r.width && t.x + t.width > r.x && Math.min(t.y + t.height, r.y + r.height) - Math.max(t.y, r.y) >= 0.5 * Math.min(t.height, r.height));
+          const pieces = own.length === 0 ? [[r.x, r.x + r.width]]
+            : [[r.x, Math.min(...own.map((t) => t.x))], [Math.max(...own.map((t) => t.x + t.width)), r.x + r.width]];
+          for (const [from, to] of pieces) {
+            if (to - from < 0.5 || from < line.x || to > line.right) continue;
+            words.push({ text: "", x: round(from), y: round(r.y), width: round(to - from), height: round(r.height), line, atom: true, beside: false });
+          }
+        }
       }
     }
-    groups.sort((a, b) => a.y - b.y || a.x - b.x);
+    // In reading order: one column after the other, where its multi-column element begins.
+    const start = new Map();
+    for (const g of groups) if (g.column) start.set(g.column.id, Math.min(start.has(g.column.id) ? start.get(g.column.id) : Infinity, g.y));
+    const at = (g) => g.column ? start.get(g.column.id) : g.y;
+    groups.sort((a, b) => at(a) - at(b) || (a.column ? a.column.id : 0) - (b.column ? b.column.id : 0)
+      || (a.column ? a.column.number : 0) - (b.column ? b.column.number : 0) || a.y - b.y || a.x - b.x);
     return { groups, words: justify ? words : null, sampleWords, printed };
   };
 
@@ -1204,14 +1455,21 @@ export const SNAPSHOT_SOURCE = `(() => {
   const listMarker = (el, st) => st.display === "list-item" && !P.hasAttr(el, "data-split-from")
     && ((st.listStyleType || "none") !== "none" || (st.listStyleImage || "none") !== "none");
   // Everything else a fragment without a visible line can print: generated content (::before and
-  // ::after labels, icon-font glyphs), a list marker, and a descendant box that paints — a bar of a
-  // CSS chart, a background figure. A descendant that is itself a fragment of a box broken here
+  // ::after labels, icon-font glyphs), a list marker, a shadow tree, and a descendant box that paints
+  // — a bar of a CSS chart, a background figure. A descendant that is itself a fragment of a box broken here
   // (data-split-to/-from) does not count: an empty frame inside an empty frame is still empty.
   // Counted only where no line is visible, the only case in which it decides anything.
+  // An element with a shadow tree prints text and images no query of the document reaches: its box is
+  // all there is to see of them, so a host with a box counts.
+  const shadowInk = (el, s) => {
+    if (!P.shadowHost(el)) return false;
+    const r = P.rect(el);
+    return s.display === "contents" || (r.width > 0 && r.height > 0);
+  };
   const otherInk = (el, s) => {
     let count = 0;
     if (!faded(el) && s.visibility !== "hidden" && s.visibility !== "collapse") {
-      if (generatedContent(el)) count += 1;
+      if (generatedContent(el) || shadowInk(el, s)) count += 1;
       if (listMarker(el, s)) count += 1;
     }
     const visit = (node) => {
@@ -1221,7 +1479,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         if (cs.display === "none") continue;
         const r = P.rect(child);
         if (shown(child) && !splitPart(child) && (r.width > 0 || r.height > 0 || cs.display === "contents")) {
-          if ((r.width > 0 && r.height > 0 && decorationOf(child, cs).length > 0) || generatedContent(child) || listMarker(child, cs)) count += 1;
+          if ((r.width > 0 && r.height > 0 && decorationOf(child, cs).length > 0) || generatedContent(child) || listMarker(child, cs) || shadowInk(child, cs)) count += 1;
         }
         visit(child);
       }
@@ -1247,12 +1505,29 @@ export const SNAPSHOT_SOURCE = `(() => {
   // element, whose copies print in the margins. Every own node is listed, display: none ones
   // included, so that Node can place each source run at its position and tell a hidden duplicate
   // from the printed one (see printedRunsOf in assembleSnapshot).
-  const printSegmentsOf = (el, printedByNode) => {
+  // An inline footnote is no block. Paged.js took its text out of the block that calls it; it is listed
+  // where the call stands, each piece with the part of the note that holds it (Snapshot.footnotes).
+  const inlineNotes = new Map(), footnotes = [];
+  for (const el of P.all(document, FOOTNOTE_NOTE_SELECTOR)) {
+    if (P.closest(el, SOURCE_BLOCK_SELECTOR) === el) continue;
+    const ref = P.attr(el, "data-ref");
+    if (inlineNotes.has(ref)) inlineNotes.get(ref).push(el); else inlineNotes.set(ref, [el]);
+  }
+  let noteCount = 0;
+  const printSegmentsOf = (el, printedByNode, nodeKey) => {
     const segments = [];
-    const push = (text, printed) => {
+    const push = (text, printed, footnote) => {
       const last = segments[segments.length - 1];
-      if (last && last.printed === printed) last.text += text;
-      else segments.push({ text, printed });
+      if (last && last.printed === printed && last.footnote === footnote) last.text += text;
+      else segments.push({ text, printed, ...(footnote === undefined ? {} : { footnote }) });
+    };
+    const noteText = (node, footnote) => {
+      for (const child of P.children(node)) {
+        if (P.nodeType(child) === 3) {
+          const text = P.text(child) || "";
+          if (text.trim()) push(text, shown(node) && P.range(child).some((r) => r.width > 0 && r.height > 0), footnote);
+        } else if (P.nodeType(child) === 1 && !/^(SCRIPT|STYLE)$/u.test(child.tagName) && P.closest(child, SOURCE_BLOCK_SELECTOR) !== child) noteText(child, footnote);
+      }
     };
     const visit = (node) => {
       for (const child of P.children(node)) {
@@ -1265,6 +1540,12 @@ export const SNAPSHOT_SOURCE = `(() => {
         }
         if (type !== 1 || /^(SCRIPT|STYLE)$/u.test(child.tagName)) continue;
         if (P.closest(child, SOURCE_BLOCK_SELECTOR) === child) continue;
+        const parts = P.hasAttr(child, "data-footnote-call") ? inlineNotes.get(P.attr(child, "data-footnote-call")) || [] : [];
+        for (const part of parts) {
+          footnotes.push({ note: noteCount, blockKey: nodeKey, page: pagesEls.indexOf(P.closest(part, ".pagedjs_page")) + 1, box: box(part) });
+          noteText(part, footnotes.length - 1);
+        }
+        if (parts.length > 0) noteCount += 1;
         visit(child);
       }
     };
@@ -1311,6 +1592,16 @@ export const SNAPSHOT_SOURCE = `(() => {
     if (b.width > 0 && b.height > 0) return outsideClip(b, clipOfBox(el));
     return groups.length > 0 && groups.every((line) => line.clipped);
   };
+  // Whether an element's own clip or clip-path leaves nothing of its box, or cannot be computed, or
+  // its content is skipped (BlockRecord.clippedAway): by its own content-visibility: hidden, by that of
+  // an ancestor or by a closed <details>. Skipped text still answers with boxes and counts as a visible
+  // line. Its overflow is left out: it clips the content, not the box.
+  const clippedAway = (el, s) => {
+    const b = P.rect(el);
+    if (!(b.width > 0 && b.height > 0)) return false;
+    return s.contentVisibility === "hidden" || P.skipped(el) === true || (effect(s.clipPath) && outsideClip(b, clipPathRegion(el, s)))
+      || ((s.position === "absolute" || s.position === "fixed") && !!s.clip && s.clip !== "auto" && outsideClip(b, clipPropertyRegion(el, s)));
+  };
   fragments.forEach((item, sourceOrder) => {
     const { page, el, sid, sourceIdentity } = item;
     const s = P.style(el, null);
@@ -1350,11 +1641,16 @@ export const SNAPSHOT_SOURCE = `(() => {
       let lineWords = null;
       if (measured.words !== null) {
         // Text words in document order, as before; an atomic inline's one box goes before the first
-        // word to its right, so that its gaps are measured to its edges and not across it.
-        lineWords = measured.words.filter((w) => !w.line && Math.abs(w.y - line.y) <= 0.5 && within(w, line));
-        for (const w of measured.words) {
-          if (w.line !== line) continue;
-          const word = { text: w.text, x: w.x, y: w.y, width: w.width, height: w.height };
+        // word to its right, so that its gaps are measured to its edges and not across it. The way from
+        // a line to a note its author set beside it, a float or a positioned element, is no word gap:
+        // the note's words are left out of a line that has others. A line of its own keeps them.
+        const onLine = measured.words.filter((w) => w.line ? w.line === line : Math.abs(w.y - line.y) <= 0.5 && within(w, line));
+        const words = onLine.some((w) => !w.beside) ? onLine.filter((w) => !w.beside) : onLine;
+        const plain = (w) => ({ text: w.text, x: w.x, y: w.y, width: w.width, height: w.height });
+        lineWords = words.filter((w) => !w.atom).map(plain);
+        for (const w of words) {
+          if (!w.atom) continue;
+          const word = plain(w);
           const at = lineWords.findIndex((other) => other.x > w.x);
           if (at < 0) lineWords.push(word); else lineWords.splice(at, 0, word);
         }
@@ -1369,7 +1665,7 @@ export const SNAPSHOT_SOURCE = `(() => {
     const plainText = P.text(el) || "";
     blocks.push({
       nodeKey, sid, sourceIdentity, sourceOrder, plainText: plainText.replace(/\\s+/g, " ").trim(),
-      printSegments: printSegmentsOf(el, measured.printed),
+      printSegments: printSegmentsOf(el, measured.printed, nodeKey),
       page: pagesEls.indexOf(page) + 1, box: box(el), tag: el.tagName.toLowerCase(),
       classList: (P.attr(el, "class") || "").split(/\\s+/u).filter(Boolean), lineHeight,
       spaceWidth: 0, spaceFacts: facts,
@@ -1382,6 +1678,8 @@ export const SNAPSHOT_SOURCE = `(() => {
       float: s.float || s.cssFloat || "none", position: s.position || "static",
       ...(outOfFlowAncestor(el) ? { outOfFlowAncestor: true } : {}),
       ...(clippedRecord(el, measured.groups) ? { clipped: true } : {}),
+      ...(clippedAway(el, s) ? { clippedAway: true } : {}),
+      ...(P.closest(el, FOOTNOTE_NOTE_SELECTOR) !== null ? { footnote: true } : {}),
       boundaryHyphen: boundaryHyphenOf(el), paint: paintOf(el, s, measured.groups.some((line) => line.visible)),
       ...(P.painted(el) === null ? {} : { painted: P.painted(el) }),
       lines: measured.groups.map((_, i) => base + i), inertBreak: null,
@@ -1433,30 +1731,63 @@ export const SNAPSHOT_SOURCE = `(() => {
     return area;
   };
 
+  // The line height text is set at: the largest from its parent up to the block around it, whose lines
+  // are never closer than its own. Cached per parent.
+  const lineHeightCache = new Map();
+  const lineHeightAt = (parent) => {
+    if (lineHeightCache.has(parent)) return lineHeightCache.get(parent);
+    let value = 0;
+    // Nothing in an SVG is spaced by it, and there it is in user units: 960 of them may be 19 px.
+    for (let at = P.closest(parent, "svg") ? null : parent; at && P.nodeType(at) === 1; at = P.parent(at)) {
+      const style = P.style(at, null);
+      value = Math.max(value, number(style.lineHeight, number(style.fontSize, 0) * 1.2));
+      if (style.display !== "inline" && style.display !== "contents") break;
+    }
+    value *= effectiveZoom(parent);
+    lineHeightCache.set(parent, value);
+    return value;
+  };
   const pages = pagesEls.map((page, index) => {
     const content = P.all(page, ".pagedjs_page_content")[0] || page;
     const cb = box(content);
     const pageBlocks = blocks.filter((b) => b.page === index + 1);
+    const notes = P.all(page, FOOTNOTE_NOTE_SELECTOR)[0];
     // Page fill is independent of source-block identity. Anonymous/inline-only authored text has
     // no BlockRecord, but its visible Range boxes still consume the page and must prevent blank.
     const rectangles = [];
     for (const node of textNodes(content)) {
       if (!shown(P.parent(node))) continue;
-      for (const rect of P.range(node)) if (rect.width > 0 && rect.height > 0) rectangles.push(rect);
+      for (const rect of P.range(node)) if (rect.width > 0 && rect.height > 0) rectangles.push({ ...rect, lineHeight: lineHeightAt(P.parent(node)) });
     }
     for (const el of P.all(content, "img,svg,canvas,video,table")) {
       const style = P.style(el, null);
       if (style.display === "none" || !shown(el)) continue;
       rectangles.push(box(el));
     }
-    const measuredRects = rectangles.map((rect) => clipped(rect, cb)).filter(Boolean);
+    const measuredRects = [];
+    for (const rect of rectangles) { const inside = clipped(rect, cb); if (inside) measuredRects.push({ ...inside, lineHeight: rect.lineHeight || 0 }); }
     const merged = mergedBands(measuredRects);
     const netHeight = merged.reduce((sum, band) => sum + band[1] - band[0], 0);
+    // The same with the gaps closed that line spacing explains: no wider than the line height of the text
+    // on either side. At line-height: 3 a full page reads a third full by its letters alone. A footer far
+    // below the last line closes nothing.
+    const spacing = merged.map(() => 0);
+    let band = 0;
+    for (const rect of measuredRects.sort((a, b) => a.y - b.y)) {
+      while (rect.y > merged[band][1]) band += 1;
+      spacing[band] = Math.max(spacing[band], rect.lineHeight);
+    }
+    let occupiedHeight = netHeight;
+    for (let i = 1; i < merged.length; i += 1) {
+      const gap = merged[i][0] - merged[i - 1][1];
+      if (gap <= Math.max(spacing[i - 1], spacing[i])) occupiedHeight += gap;
+    }
     const first = merged[0] || null;
     const last = merged[merged.length - 1] || null;
     return { pageNumber: index + 1, nodeKey: "page:" + (index + 1), epoch: 0,
-      blank: measuredRects.length === 0 && pageBlocks.length === 0,
+      blank: measuredRects.length === 0 && pageBlocks.length === 0 && !notes,
       isLast: index === pagesEls.length - 1, contentBox: cb, pageBox: box(page),
+      ...(notes ? { footnoteArea: box(P.closest(notes, FOOTNOTE_AREA_SELECTOR)) } : {}),
       // The inline direction of the page's fragmentainer: its overflow column lies on the
       // inline-end side, to the right in ltr and to the LEFT in rtl (PageRecord.direction).
       direction: P.style(content, null).direction === "rtl" ? "rtl" : "ltr",
@@ -1464,6 +1795,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       fill: { vertical: cb.height > 0 && last ? round((last[1] - cb.y) / cb.height) : 0,
         topGap: cb.height > 0 && first ? round((first[0] - cb.y) / cb.height) : 0,
         net: cb.height > 0 ? round(netHeight / cb.height) : 0,
+        occupied: cb.height > 0 ? round(occupiedHeight / cb.height) : 0,
         area: cb.width > 0 && cb.height > 0 ? round(unionArea(measuredRects) / (cb.width * cb.height)) : 0 },
       notMeasured: [] };
   });
@@ -1480,6 +1812,167 @@ export const SNAPSHOT_SOURCE = `(() => {
       if (position === "absolute" || position === "fixed") return true;
     }
     return false;
+  };
+  // INK. getBBox() answers with the ascent and descent of the font, not with the letters: "TOTAL" has nothing
+  // in the space below its baseline, and a viewport that ends there cuts nothing off. Where the font box of a
+  // text leaves the clip box, this says what the glyphs cover.
+  //
+  // KNOWN. One canvas run of the same font at the drawn size, if the text is one plain run and the canvas
+  // advance is the width the SVG gave it: then the canvas drew the same glyphs, and their box is the ink's.
+  // Chrome widens getBBox() by glyphs that overhang their advance (an italic f) as the canvas gives them at
+  // that size, so that width counts too. At an angle the letters are drawn one by one (turnedInk).
+  // NOT KNOWN otherwise, and then only what the font guarantees counts: the first and the last glyph touch the
+  // ends of the font box, less their side bearings, and every letter and digit reaches from the baseline to
+  // the height of an x. A cut is certain where such a line lies outside the clip box from end to end. Where
+  // only the descent does, or only a corner of a text at an angle, nobody can tell, and the target is declined.
+  // Each limit is read from the font. Returns the box, null when nothing better than the font box is known,
+  // or false when the target has to be declined.
+  const PLAIN_VARIANTS = ["fontFeatureSettings", "fontVariantLigatures", "fontVariantNumeric", "fontVariantEastAsian",
+    "fontVariantAlternates", "fontVariantPosition", "fontVariantEmoji"];
+  const inkCache = new Map();
+  // The glyphs of a text in an element's font, in its own units; null where a canvas cannot reproduce the font,
+  // or, unless only the font is asked about, the style of the text in it.
+  const glyphsOf = (el, text, scale, fontOnly) => {
+    const style = P.style(el, null);
+    const size = number(style.fontSize, 0) * scale;
+    const facts = spaceFacts(style, el, String(size) + "px");
+    if (!facts.canvas || (!fontOnly && ((style.textTransform || "none") !== "none" || PLAIN_VARIANTS.some((name) => (style[name] || "normal") !== "normal")))) return null;
+    const key = facts.font + "|" + text;
+    if (!inkCache.has(key)) {
+      // The outline is what a PDF prints, and a canvas on Linux answers with something else at small sizes: the
+      // hinted glyph, up to 1.5 px lower, in whole pixels. At 250 px neither matters; from 256 px on Chrome
+      // computes the box at 64 px and enlarges it. A font with an optical size has other glyphs there, which
+      // the width shows; then the box at the drawn size stays.
+      const ink = P.textInk(facts.font, text), times = 250 / size, large = ink && P.textInk(spaceFacts(style, el, "250px").font, text);
+      if (ink) { ink.drawnLeft = ink.left; ink.drawnRight = ink.right; }
+      if (large && Math.abs(large.width / times - ink.width) <= 0.01 * ink.width) {
+        for (const name of ["left", "right", "ascent", "descent"]) ink[name] = large[name] / times;
+      }
+      inkCache.set(key, ink);
+    }
+    const ink = inkCache.get(key);
+    if (!ink) return null;
+    const out = {};
+    for (const name in ink) out[name] = ink[name] / scale;
+    return out;
+  };
+  const positionsGlyphs = (el) => ["x", "y", "dx", "dy"].some((name) => /[\\s,]/u.test((P.attr(el, name) || "").trim()))
+    || P.hasAttr(el, "rotate") || P.hasAttr(el, "textLength");
+  const plainBaseline = (style) => /^(?:auto|alphabetic)$/u.test(style.dominantBaseline || "auto") && /^(?:baseline|0(?:px|%)?)$/u.test(style.baselineShift || "baseline");
+  // What the letters of a text set in one font paint at an angle, each where the SVG put it: their extent on the
+  // screen. The corners of their boxes reach further than any letter. Null where a canvas cannot draw them or
+  // the SVG counts other characters.
+  const rowsCache = new Map();
+  const turnedInk = (textEl, font, text, bb, scale, at) => {
+    const style = P.style(font, null), size = number(style.fontSize, 0) * scale, face = spaceFacts(style, font, String(size) + "px").font;
+    const room = ${SVG_INK_RESOLUTION_PX} / scale, ink = { x: Infinity, y: Infinity, right: -Infinity, bottom: -Infinity };
+    // textLength may widen the letters themselves, all by the same factor.
+    const whole = P.attr(textEl, "lengthAdjust") === "spacingAndGlyphs" && P.hasAttr(textEl, "textLength") ? glyphsOf(font, text, scale) : null;
+    const wider = whole ? bb.width / whole.width : 1;
+    let index = 0;
+    for (const char of text) {
+      const start = P.svgTextStart(textEl, index), key = face + "|" + char;
+      index += char.length;
+      if (char === " ") continue;
+      if (!start || !/^[\\p{L}\\p{N}\\p{P}\\p{S}]$/u.test(char) || !glyphsOf(font, char, scale)) return null;
+      if (!rowsCache.has(key)) rowsCache.set(key, P.glyphRows(face, size, char));
+      const rows = rowsCache.get(key);
+      if (!rows) return null;
+      for (const row of rows) {
+        const x = start.x + row[0] / scale * wider, y = start.y + row[1] / scale;
+        if (x < bb.x - room || y < bb.y - room || x > bb.x + bb.width + room || y > bb.y + bb.height + room) return null;
+        const point = at(x, y);
+        ink.x = Math.min(ink.x, point.x); ink.y = Math.min(ink.y, point.y); ink.right = Math.max(ink.right, point.x); ink.bottom = Math.max(ink.bottom, point.y);
+      }
+    }
+    return ink.x < Infinity && P.svgTextStart(textEl, index) === null ? ink : null;
+  };
+  const zeroSpacing = (value) => !value || value === "normal" || !nonzeroLength(value);
+  const inkOf = (textEl, style, bounds, clip) => {
+    const bb = bounds.bb, origin = bounds.corners[0];
+    if (!(bb.width > 0 && bb.height > 0) || (style.writingMode || "horizontal-tb") !== "horizontal-tb") return null;
+    // The text's own axes on the screen, per unit.
+    const ax = { x: (bounds.corners[1].x - origin.x) / bb.width, y: (bounds.corners[1].y - origin.y) / bb.width };
+    const ay = { x: (bounds.corners[3].x - origin.x) / bb.height, y: (bounds.corners[3].y - origin.y) / bb.height };
+    const scale = Math.sqrt(Math.abs(ax.x * ay.y - ax.y * ay.x)), along = Math.hypot(ax.x, ax.y);
+    if (!(scale > 0 && scale < Infinity)) return null;
+    const at = (x, y) => ({ x: origin.x + (x - bb.x) * ax.x + (y - bb.y) * ay.x, y: origin.y + (x - bb.x) * ax.y + (y - bb.y) * ay.y });
+    const boxOf = (left, top, right, bottom) => {
+      const points = [at(left, top), at(right, top), at(right, bottom), at(left, bottom)], xs = points.map((p) => p.x), ys = points.map((p) => p.y);
+      return { x: Math.min(...xs), y: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+    };
+    const beyond = (b) => Math.max(clip.x - b.x, clip.y - b.y, b.right - clip.x - clip.width, b.bottom - clip.y - clip.height);
+    // Whether the line between two points of the text lies outside the clip box from end to end.
+    const outside = (x1, y1, x2, y2, slack) => {
+      const a = at(x1, y1), b = at(x2, y2);
+      let from = 0, to = 1;
+      for (const [p, q, min, max] of [[a.x, b.x, clip.x, clip.x + clip.width], [a.y, b.y, clip.y, clip.y + clip.height]]) {
+        if (Math.abs(q - p) < 1e-9) { if (p < min - slack || p > max + slack) return true; continue; }
+        const s = (min - slack - p) / (q - p), t = (max + slack - p) / (q - p);
+        from = Math.max(from, Math.min(s, t)); to = Math.min(to, Math.max(s, t));
+      }
+      return from > to;
+    };
+    const collapses = COLLAPSING_WHITE_SPACE[style.whiteSpace || "normal"] === true;
+    const inner = P.all(textEl, "*");
+    const ltr = (style.direction || "ltr") === "ltr";
+    const written = (P.text(textEl) || "").replace(/[ \\t\\n\\r\\f]/gu, " ");
+    const text = collapses ? written.replace(/ +/gu, " ").replace(/^ | $/gu, "") : written;
+    const nodes = textNodes(textEl);
+    if (nodes.length === 0) return null;
+    const level = Math.min(Math.abs(ax.x), Math.abs(ax.y)) < 1e-6 && Math.min(Math.abs(ay.x), Math.abs(ay.y)) < 1e-6;
+    if (!level && ltr && nodes.length === 1 && [textEl, ...inner].every((el) => el.tagName !== "textPath" && !P.hasAttr(el, "rotate")
+      && (el === textEl || !P.hasAttr(el, "textLength")) && plainBaseline(P.style(el, null)))) {
+      const ink = turnedInk(textEl, P.parent(nodes[0]), text, bb, scale, at);
+      if (ink) return ink;
+    }
+    if (level && ltr && inner.length === 0 && !positionsGlyphs(textEl) && zeroSpacing(style.letterSpacing) && zeroSpacing(style.wordSpacing)
+      && plainBaseline(style)) {
+      const glyphs = glyphsOf(textEl, text, scale), start = P.svgTextStart(textEl, 0);
+      if (glyphs && start) {
+        const overhang = Math.max(0, glyphs.drawnLeft);
+        const same = (width, left) => Math.abs(bb.width - width) * along <= Math.max(0.5, 0.01 * bb.width * along) && Math.abs(bb.x - left) * along <= 0.5;
+        const wide = overhang + Math.max(glyphs.width, glyphs.drawnRight);
+        const width = same(glyphs.width, start.x) ? glyphs.width : same(wide, start.x - overhang) ? wide : null;
+        if (width !== null) {
+          // The last glyph stands where the SVG put it: on a long label the accepted difference is pixels.
+          return boxOf(start.x - glyphs.left, start.y - glyphs.ascent, start.x + glyphs.right + bb.width - width, start.y + glyphs.descent);
+        }
+      }
+    }
+    // The empty part of the first and the last glyph's advance, where the text is one line from left to right.
+    // Negative letter-spacing takes from it. Where nothing is left, Chrome's getBBox() ends with the letter.
+    const bearing = (node, last) => {
+      const parent = P.parent(node), chars = [...(P.text(node) || "").trim()], char = chars[last ? chars.length - 1 : 0];
+      const glyph = /^[\\p{L}\\p{N}\\p{P}\\p{S}]$/u.test(char) ? glyphsOf(parent, char, scale) : null;
+      if (!glyph) return 0;
+      return Math.max(0, last ? glyph.width - glyph.right + number(P.style(parent, null).letterSpacing, 0) : -glyph.left);
+    };
+    const oneLine = ltr && collapses && !positionsGlyphs(textEl) && !/[\\u0590-\\u08ff\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufb1d-\\ufdff\\ufe70-\\ufefc]/u.test(P.text(textEl) || "")
+      && inner.every((el) => el.tagName !== "textPath" && !positionsGlyphs(el) && (nodes.length === 1 || !["x", "y", "dx", "dy"].some((name) => P.hasAttr(el, name))));
+    let left = oneLine ? bearing(nodes[0], false) : 0, right = oneLine ? bearing(nodes[nodes.length - 1], true) : 0;
+    if (left + right >= bb.width) { left = 0; right = 0; }
+    const without = left + right > 0 ? boxOf(bb.x + left, bb.y, bb.x + bb.width - right, bb.y + bb.height) : null;
+    // Below the resolution the rule sees nothing in that box; then the font box speaks.
+    const certain = () => without !== null && beyond(without) > ${SVG_INK_RESOLUTION_PX} ? without : null;
+    // The resolution of the canvas belongs to the ends it measured, not to the top and the bottom.
+    const first = bb.x + left + (left > 0 ? ${SVG_INK_RESOLUTION_PX} / along : 0), last = bb.x + bb.width - right - (right > 0 ? ${SVG_INK_RESOLUTION_PX} / along : 0);
+    const over = bb.y, under = bb.y + bb.height;
+    if (outside(first, over, first, under, 0.01) || outside(last, over, last, under, 0.01)) return certain();
+    if (beyond(boxOf(Math.min(first, last), over, Math.max(first, last), under)) <= 0.01) return without;
+    // The font box begins and ends with the largest letters. Lines at several heights prove something only if
+    // each of them has letters of that size.
+    const fonts = nodes.map((node) => P.style(P.parent(node), null));
+    let largest = 0;
+    fonts.forEach((font, i) => { if (number(font.fontSize, 0) > number(fonts[largest].fontSize, 0)) largest = i; });
+    const oneBaseline = !positionsGlyphs(textEl) && (nodes.length === 1 || inner.every((el) => !P.hasAttr(el, "y") && !P.hasAttr(el, "dy") && plainBaseline(P.style(el, null))));
+    const lettered = (text) => /[\\p{L}\\p{N}]/u.test(text || "");
+    const proves = !inner.some((el) => el.tagName === "textPath" || positionsGlyphs(el)) && (oneBaseline ? lettered(P.text(textEl))
+      : nodes.every((node, i) => lettered(P.text(node)) && fonts[i].fontSize === fonts[largest].fontSize && fonts[i].fontFamily === fonts[largest].fontFamily));
+    const x = proves ? glyphsOf(P.parent(nodes[largest]), "x", scale, true) : null;
+    if (!x) return false;
+    const middle = over + x.fontAscent - x.ascent, baseline = under - x.fontDescent;
+    return outside(first, middle, last, middle, 0.01) || outside(first, baseline, last, baseline, 0.01) ? certain() : false;
   };
   const svg = [];
   pagesEls.forEach((page, pageIndex) => P.all(page, "svg").forEach((el, i) => {
@@ -1549,25 +2042,48 @@ export const SNAPSHOT_SOURCE = `(() => {
     }
     const capped = rawCapped || candidateTextEls.length + unsupportedTargets > ${SVG_TEXT_TARGET_CAP};
     const svgStyle = P.style(el, null);
+    // THE CLIP BOX. Text is cut by its own SVG and by every SVG around that one that clips: a legend in a
+    // nested SVG with overflow: visible ends at the edge of the chart. What is left is the intersection of
+    // their viewports, null when none of them clips.
+    const clipping = [];
+    for (let at = el; at; at = P.closest(P.parent(at), "svg")) {
+      if (!/\\bvisible\\b/u.test(P.style(at, null).overflow || "hidden")) clipping.push(at);
+    }
     // getBoundingClientRect is the border box. It is the viewport only when CSS has not inserted
     // another box edge or transformed that rectangle. Rounded clipping has the same problem:
     // containment in the axis-aligned rectangle is not containment in its rounded corners.
-    let viewportUnsupported = [
-      svgStyle.borderTopWidth, svgStyle.borderRightWidth,
-      svgStyle.borderBottomWidth, svgStyle.borderLeftWidth,
-      svgStyle.paddingTop, svgStyle.paddingRight, svgStyle.paddingBottom, svgStyle.paddingLeft,
-      svgStyle.borderTopLeftRadius, svgStyle.borderTopRightRadius,
-      svgStyle.borderBottomRightRadius, svgStyle.borderBottomLeftRadius,
-      svgStyle.overflowClipMargin,
-    ].some(nonzeroLength) || transformedGeometry(svgStyle);
+    let viewportUnsupported = (clipping.length > 0 ? clipping.map((at) => P.style(at, null)) : [svgStyle]).some((style) => [
+      style.borderTopWidth, style.borderRightWidth,
+      style.borderBottomWidth, style.borderLeftWidth,
+      style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft,
+      style.borderTopLeftRadius, style.borderTopRightRadius,
+      style.borderBottomRightRadius, style.borderBottomLeftRadius,
+      style.overflowClipMargin,
+    ].some(nonzeroLength)) || transformedGeometry(svgStyle);
+    let clipBox = null;
+    for (const at of clipping) {
+      // A viewport that cannot be read makes the SVG unmeasurable; its rectangle only stands in.
+      const viewport = P.svgViewport(at), box = viewport || P.rect(at);
+      viewportUnsupported = viewportUnsupported || viewport === null;
+      if (clipBox === null) { clipBox = box; continue; }
+      const x = Math.max(clipBox.x, box.x), y = Math.max(clipBox.y, box.y);
+      clipBox = { x, y, width: Math.max(0, Math.min(clipBox.x + clipBox.width, box.x + box.width) - x),
+        height: Math.max(0, Math.min(clipBox.y + clipBox.height, box.y + box.height) - y) };
+    }
     // A transform on an HTML/SVG ancestor rotates or skews BOTH the viewport and target into
     // screen space. Their getBoundingClientRect boxes are then merely axis-aligned envelopes;
     // containment between those envelopes is not containment in the transformed viewport.
-    let viewportAncestor = P.parent(el);
+    // A group between two SVGs is no such case: P.svgViewport reads through its transform, and
+    // answers null where that turns or skews a viewport that clips.
+    let viewportAncestor = P.parent(el), drawing = true;
     while (!viewportUnsupported && viewportAncestor && P.nodeType(viewportAncestor) === 1) {
-      viewportUnsupported = transformedGeometry(P.style(viewportAncestor, null));
+      const tag = viewportAncestor.tagName.toLowerCase(), group = drawing && /^(?:g|a|switch)$/u.test(tag);
+      drawing = group || (drawing && tag === "svg");
+      if (!group) viewportUnsupported = transformedGeometry(P.style(viewportAncestor, null));
       viewportAncestor = P.parent(viewportAncestor);
     }
+    // What the elements around the SVG leave of its content (SvgTextTarget.clipped).
+    const around = clipOfBox(el);
     if (!capped && !viewportUnsupported) {
       for (const { textEl, descendants } of candidateTextEls) {
         // Is this element painted at all? Asked FIRST, because getBBox alone gets it wrong exactly
@@ -1668,7 +2184,7 @@ export const SNAPSHOT_SOURCE = `(() => {
             const dy2 = (corners[3].y - corners[0].y) / bb.height;
             const padX = localRadius * (Math.abs(dx1) + Math.abs(dx2));
             const padY = localRadius * (Math.abs(dy1) + Math.abs(dy2));
-            const viewport = P.rect(el);
+            const viewport = clipBox || P.rect(el);
             // The 0.02 px gap covers the subsequent two-decimal snapshot rounding and floating
             // arithmetic. At the boundary we decline; the error rule's coverage floor stays 1.
             const gap = 0.02;
@@ -1682,6 +2198,11 @@ export const SNAPSHOT_SOURCE = `(() => {
           }
           if (!safelyContained) { unsupportedTargets += 1; continue; }
         }
+        let ink = null;
+        if (clipBox !== null && (minX < clipBox.x || minY < clipBox.y || maxX > clipBox.x + clipBox.width || maxY > clipBox.y + clipBox.height)) {
+          ink = inkOf(textEl, style, bounds, clipBox);
+          if (ink === false) { unsupportedTargets += 1; continue; }
+        }
         const textStyle = style;
         const clipped = !!textStyle.clipPath && textStyle.clipPath !== "none";
         const masked = !!textStyle.mask && textStyle.mask !== "none" && !P.startsWith(textStyle.mask, "none ");
@@ -1691,7 +2212,11 @@ export const SNAPSHOT_SOURCE = `(() => {
           sourceAddressKey: P.attr(textEl, "data-bl-svg-target"),
           signature: P.text(textEl) || "",
           boxScreen: { x: round(minX), y: round(minY), width: round(maxX - minX), height: round(maxY - minY) },
+          ...(ink === null ? {} : { inkScreen: { x: round(ink.x), y: round(ink.y), width: round(Math.max(0, ink.right - ink.x)), height: round(Math.max(0, ink.bottom - ink.y)) } }),
           clipState: clipped && masked ? "both" : clipped ? "clip-path" : masked ? "mask" : "none",
+          // 0.02 px: both boxes are stored rounded to 0.01.
+          ...(around !== null && (minX < around.x - 0.02 || minY < around.y - 0.02
+            || maxX > around.right + 0.02 || maxY > around.bottom + 0.02) ? { clipped: true } : {}),
         });
       }
     }
@@ -1713,6 +2238,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         : viewportUnsupported ? "env/svg-viewport-geometry-unsupported" : null,
       unreadableTargets, unsupportedTargets, notRenderedTargets,
       viewportScreen: box(el), overflow: svgStyle.overflow || "hidden",
+      clipScreen: clipBox && { x: round(clipBox.x), y: round(clipBox.y), width: round(clipBox.width), height: round(clipBox.height) },
       ...(svgOutOfFlow(el) ? { outOfFlowAncestor: true } : {}),
       ...(P.rect(el).width > 0 && P.rect(el).height > 0 && outsideClip(P.rect(el), clipOfBox(el)) ? { clipped: true } : {}),
       textTargetCount, textTargetsCapped: capped, texts, shapes: [], paths: [],
@@ -1779,7 +2305,7 @@ export const SNAPSHOT_SOURCE = `(() => {
     }));
     tables.push({ sid: P.attr(table, "data-bl-sid"), page: pageIndex + 1, box: box(table), visible: P.painted(table) === true, ...(nonRendered ? { nonRendered: true } : {}), flowReason, rows });
   }));
-  return { pages, blocks, textLines, svg, figureBodies, tables,
+  return { pages, blocks, footnotes, textLines, svg, figureBodies, tables,
     requestedUrls: performance.getEntriesByType("resource").map((e) => e.name),
     fontFamilies: [...fonts].filter(Boolean).sort(),
     control: (${CONTROL_SIGNATURE_SOURCE}) };
@@ -1793,7 +2319,7 @@ export interface AssembleSnapshotInput {
   sourceMapInjection: boolean;
   renderer: string | null;
   browserVersion: string;
-  pagedjsVersion: string;
+  layoutSource: LayoutSource;
   platform: string;
   locale: string;
   freezeSignature: string;
@@ -2086,7 +2612,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
         cascadeHint: null,
       },
       firstSemanticBlockKey: identity,
-      fill: page.blank ? { vertical: 0, topGap: 0, net: 0, area: 0 } : page.fill,
+      fill: page.blank ? { vertical: 0, topGap: 0, net: 0, occupied: 0, area: 0 } : page.fill,
     };
   });
 
@@ -2121,20 +2647,22 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
   if (!input.sourceMapInjection) {
     for (const [identity, source] of fallbackSourceByIdentity) identityBySourceIndex.set(source.sourceBlockIndex, identity);
   }
-  interface Placement { text: string; printed: boolean[]; cursor: number }
+  // The text of an inline footnote is listed at its call, so a run of it is known by its place, too, and
+  // with it the part of the note, and so the page, that each piece of the run is printed on.
+  interface Placement { text: string; printed: boolean[]; footnote: (number | undefined)[]; cursor: number }
   const placementByIdentity = new Map<string, Placement | null>();
   const placementOf = (identity: string): Placement | null => {
     if (placementByIdentity.has(identity)) return placementByIdentity.get(identity) ?? null;
     const fragments = fragmentsByIdentity.get(identity) ?? [];
     let placement: Placement | null = null;
     if (!fragments.some((raw) => raw.marginCopies > 0) && fragments.some((raw) => raw.printSegments !== undefined)
-      && fragments.some((raw) => (raw.printSegments ?? []).some((segment) => !segment.printed))) {
-      placement = { text: "", printed: [], cursor: 0 };
+      && fragments.some((raw) => (raw.printSegments ?? []).some((segment) => !segment.printed || segment.footnote !== undefined))) {
+      placement = { text: "", printed: [], footnote: [], cursor: 0 };
       for (const raw of fragments) {
-        for (const segment of raw.printSegments ?? [{ text: raw.plainText, printed: true }]) {
+        for (const segment of raw.printSegments ?? [{ text: raw.plainText, printed: true, footnote: undefined }]) {
           const key = printedKey(segment.text);
           placement.text += key;
-          for (let i = 0; i < key.length; i += 1) placement.printed.push(segment.printed);
+          for (let i = 0; i < key.length; i += 1) { placement.printed.push(segment.printed); placement.footnote.push(segment.footnote); }
         }
       }
     }
@@ -2142,16 +2670,16 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     return placement;
   };
   const UNLISTED_TEXT_REASONS = new Set(["not-rendered:script", "not-rendered:style", "not-rendered:template"]);
-  /** False only for a run placed on text that did not print. */
-  const runPrinted = (identity: string, text: string): boolean => {
+  /** `printed` is false only for a run placed on text that did not print. */
+  const placeRun = (identity: string, text: string): { printed: boolean; footnote?: { part: number; from: number }[] } => {
     const placement = placementOf(identity);
-    if (placement === null) return true;
     const key = printedKey(text);
-    if (key.length === 0) return true;
-    const at = placement.text.indexOf(key, placement.cursor);
-    if (at < 0) return true;
+    const at = placement === null || key.length === 0 ? -1 : placement.text.indexOf(key, placement.cursor);
+    if (placement === null || at < 0) return { printed: true };
     placement.cursor = at + key.length;
-    return placement.printed.slice(at, at + key.length).some(Boolean);
+    const parts = placement.footnote.slice(at, at + key.length)
+      .flatMap((part, from, all) => part === undefined || part === all[from - 1] ? [] : [{ part, from }]);
+    return { printed: placement.printed.slice(at, at + key.length).some(Boolean), ...(parts.length > 0 ? { footnote: parts } : {}) };
   };
   const textRuns: TextRun[] = input.sourceModel.runs.flatMap((run) => {
     const blockKeyValue = input.sourceMapInjection
@@ -2161,14 +2689,16 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     const { sid: _sid, sourceBlockIndex: _sourceBlockIndex, ...textRun } = run;
     const identity = input.sourceMapInjection ? run.sid : identityBySourceIndex.get(run.sourceBlockIndex);
     if (!textRun.excluded) {
-      if (identity && !runPrinted(identity, textRun.text)) {
+      const placed = identity ? placeRun(identity, textRun.text) : { printed: true };
+      if (placed.printed && placed.footnote) return [{ ...textRun, blockKey: blockKeyValue, footnote: placed.footnote }];
+      if (!placed.printed) {
         return [{ ...textRun, excluded: true, excludeReason: "not-rendered:not-printed", blockKey: blockKeyValue }];
       }
     } else if (identity && !UNLISTED_TEXT_REASONS.has(textRun.excludeReason ?? "")) {
       // Excluded by its tag, but present in the page's text (a <noscript>'s raw text, an SVG
       // <title>): it takes its place, so that a later run is not placed on it. Script and style
       // text is never listed by the collector and takes none.
-      runPrinted(identity, textRun.text);
+      placeRun(identity, textRun.text);
     }
     return [{ ...textRun, blockKey: blockKeyValue }];
   });
@@ -2251,21 +2781,26 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     : "a figure, caption or reference block has no source id";
 
   // HTML rowspan="0" is valid row-group growth, not a unit span. Raw authored values can also
-  // be NaN, zero or fractional even when the browser recovers. Snapshot 7 represents positive
-  // integer spans only. Decline this optional inventory rather than poisoning unrelated rules
-  // or replacing an unsupported span with 1; present malformed snapshots are still refused.
+  // be NaN, zero or fractional even when the browser recovers. The inventory represents positive
+  // integer spans only. A table with another value, in the source or in any rendered fragment, keeps
+  // its entry without rows and says so; replacing the value with 1 would judge another table, and
+  // withholding the inventory silenced every other table of the document.
   const representableSpans = (rows: readonly { cells: readonly { colSpan: number; rowSpan: number }[] }[]): boolean =>
     rows.every(row => row.cells.every(cell => [cell.colSpan, cell.rowSpan].every(span => Number.isSafeInteger(span) && span >= 1)));
-  const tableIndexAvailable = input.sourceMapInjection && input.raw.tables !== undefined &&
-    input.sourceModel.tableIndex.tables.every(table => representableSpans(table.rows)) &&
-    input.raw.tables.every(table => representableSpans(table.rows));
+  const tableIndexAvailable = input.sourceMapInjection && input.raw.tables !== undefined;
+  const indexedTables = !tableIndexAvailable ? [] : input.sourceModel.tableIndex.tables.map(table => {
+    const fragments = input.raw.tables!.filter(fragment => fragment.sid === table.sid);
+    return representableSpans(table.rows) && fragments.every(fragment => representableSpans(fragment.rows))
+      ? { ...table, fragments }
+      : { sid: table.sid, headerRowSids: [], rows: [], fragments: [], unsupportedSpans: true as const };
+  });
 
   return {
     schemaVersion: SNAPSHOT_SCHEMA_VERSION,
     meta: {
       renderer: input.renderer,
       browserVersion: input.browserVersion,
-      pagedjsVersion: input.pagedjsVersion,
+      layoutSource: input.layoutSource,
       platform: input.platform,
       locale: input.locale,
       inputIdentity: input.inputIdentity,
@@ -2297,7 +2832,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
       complete: input.sourceMapInjection && figureStructurallyComplete && figureScriptsVerified && input.raw.figureBodies !== undefined,
       figures: input.sourceModel.figureIndex.figures.map(figure => ({ ...figure,
         bodyFragments: figure.body?.tag === "table" ? measuredTableBodyFragments({
-          fragments: (input.raw.tables ?? []).filter(table => table.sid === figure.body?.tableSid),
+          fragments: indexedTables.find(table => table.sid === figure.body?.tableSid)?.fragments ?? [],
         }, figure.body.identity) : (input.raw.figureBodies ?? []).filter(body => body.sid === figure.sid).map(body => ({
           page: body.page, box: body.box, visible: body.visible,
           ...(body.nonRendered ? { nonRendered: true } : {}),
@@ -2308,14 +2843,13 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     ...(tableIndexAvailable ? { tableIndex: {
       complete: input.sourceModel.tableIndex.complete && input.raw.tables!.every(table =>
         table.sid !== null && input.sourceModel.tableIndex.tables.some(source => source.sid === table.sid)),
-      tables: input.sourceModel.tableIndex.tables.map(table => ({ ...table,
-        fragments: input.raw.tables!.filter(fragment => fragment.sid === table.sid),
-      })),
+      tables: indexedTables,
     } } : {}),
     pages,
     blocks,
     textLines: input.raw.textLines,
     textRuns,
+    ...((input.raw.footnotes ?? []).length > 0 ? { footnotes: input.raw.footnotes! } : {}),
     svg,
     uriRefs,
     resources: input.resources,

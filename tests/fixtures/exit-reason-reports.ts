@@ -46,7 +46,7 @@ export function demoReport(): Report {
   return buildReport({
     outcomes: [outcome], mode: "demo", source: "handwritten snapshot fixture", toolVersion: "0.0.0-test", commit: null,
     startedAt: new Date(0).toISOString(), durationMs: 0, rulesRun: resolved.activeRules.length, failOn: "error", runId: "exit-reasons",
-    environment: { browserVersion: "", platform: "test", rendererPath: null, rendererPresent: false, pagedjsVersion: "0.4.3", rasterizer: null,
+    environment: { browserVersion: "", platform: "test", rendererPath: null, rendererPresent: false, layoutSource: { engine: "pagedjs", version: "0.4.3" }, rasterizer: null,
       rasterizerVersion: null, textPositionExtractor: null, fontFamiliesResolved: [], locale: "de-DE" },
     config: toReportConfig(resolved, { interventions: [], networkBlocked: 0 }),
   });

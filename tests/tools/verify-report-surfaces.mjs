@@ -336,7 +336,7 @@ function rasterTextDepth(source, rasterDpi) {
 /** The first line of each section's first unit, as documented, per section heading. */
 const SECTION_FIRST_UNITS = {
   "Run summary": /^COVERAGE TRUST\b/u,
-  "Measurement apparatus": /^These non-fatal diagnostics/u,
+  "Measurement apparatus": /^Notes on the measurement itself,/u,
   "Checker failure": /^This is not a clean run\./u,
   "Coverage did not meet the contract": /^This is not a clean run\./u,
   Findings: /^(?:\d+ measured findings?|0 findings\.|Partial findings only:)/u,

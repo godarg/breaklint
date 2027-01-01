@@ -1,6 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
-import { declined, makeFinding, num, targetEvaluation } from "../shared.ts";
-import { SNAPSHOT_ROUNDING_PX } from "../../core/enums.ts";
+import { declined, exceedsRounding, makeFinding, num, targetEvaluation } from "../shared.ts";
+import { SNAPSHOT_ROUNDING_PX, SVG_INK_RESOLUTION_PX } from "../../core/enums.ts";
+import type { Box } from "../../core/types.ts";
 
 /**
  * svg/text-overflows-viewport — a `<text>` sits outside the SVG's viewport and is clipped away.
@@ -13,6 +14,9 @@ import { SNAPSHOT_ROUNDING_PX } from "../../core/enums.ts";
  * coordinates; measured on a transformed group, local (60, 0) is absolute (284.57, 70.78) — an
  * error of 235.46 px. Comparing a local box against an absolute viewport is not an approximation,
  * it is a different measurement.
+ *
+ * `getBBox()` is the box of the font, with room below the baseline that "TOTAL" leaves empty. Where
+ * that box leaves the viewport and the collector knows what the glyphs cover, the glyphs decide.
  *
  * The exemption matters as much as the rule: with `overflow: visible` on the SVG, the text *is*
  * drawn, and the rule declines rather than reports.
@@ -44,10 +48,9 @@ export const textOverflowsViewport = defineRule(
     ],
     remediation: {
       advice:
-        "Text rendered inside an SVG extends outside the SVG viewport bounds and is clipped. Enlarge the SVG 'viewBox' or its width/height, or adjust the <text> coordinates ('x', 'y', 'text-anchor'). 'overflow: visible' on the container also clears the finding, but it does not move the text: the viewport then no longer clips, the target becomes non-applicable and this rule stops measuring it. Use that only where the overflow is intended.",
-      // No trigger/remedied pair ships with this package and no gate re-runs one, so this
-      // advice is untested in the sense the field defines.
-      tested: false,
+        "Text rendered inside an SVG extends outside the SVG viewport bounds and is clipped. Enlarge the 'viewBox', or the 'width' or 'height' of an SVG that has none (with a 'viewBox', enlarging both only scales the drawing), or move the <text> with 'x', 'y' or 'text-anchor'. 'overflow: visible' on every SVG around the text also clears the finding, but it does not move the text: no viewport then clips it, the target becomes non-applicable and this rule stops measuring it. Use that only where the overflow is intended.",
+      // One pair per suggestion: tests/fixtures/advice, judged by tests/live/advice-pairs.test.ts.
+      tested: true,
     },
   },
   (snapshot, ctx) => {
@@ -65,7 +68,10 @@ export const textOverflowsViewport = defineRule(
         svg.measurable ? 0 : 1,
       );
 
-      const overflowVisible = /\bvisible\b/u.test(svg.overflow);
+      // What cuts this SVG's text: its own viewport and those of the SVGs around it, as far as they
+      // clip. A snapshot before this was recorded knows only the SVG itself.
+      const clip = svg.clipScreen !== undefined ? svg.clipScreen : /\bvisible\b/u.test(svg.overflow) ? null : svg.viewportScreen;
+      const overflowVisible = clip === null;
       // Text that did not render is explicitly outside this rule's observable target set. Keep
       // the unknown count visible so removing/hiding text cannot resemble a visible repair.
       if (svg.notRenderedTargets > 0) {
@@ -79,7 +85,7 @@ export const textOverflowsViewport = defineRule(
           ], connective: "all", violated: null,
         }));
       }
-      // With overflow visible the SVG viewport does not clip its descendants, so this rule's
+      // With overflow visible here and around it no viewport clips the text, so this rule's
       // question does not arise. Decide that before asking whether target paint or viewport
       // geometry was measurable: neither can change this non-applicability fact.
       if (overflowVisible) {
@@ -180,18 +186,26 @@ export const textOverflowsViewport = defineRule(
       }
       measured += targets;
 
-      const vp = svg.viewportScreen;
+      const vp = clip;
       const permitted = num(ctx.options.maxOvershootPx, 0);
       for (const [textIndex, text] of svg.texts.entries()) {
         const b = text.boxScreen;
-        const overshoot = Math.max(
-          vp.x - b.x,
-          vp.y - b.y,
-          b.x + b.width - (vp.x + vp.width),
-          b.y + b.height - (vp.y + vp.height),
-        );
-        const violated = overshoot > permitted + SNAPSHOT_ROUNDING_PX;
-        evaluations.push(targetEvaluation({ ruleId: "svg/text-overflows-viewport", keyType: "svg-text", nodeKey: svg.nodeKey, sid: text.sourceAddressKey ?? null, occurrenceKey: `${svg.nodeKey}:${textIndex}`, boxScreen: b, status: "measured", measurements: [{ name: "viewport-overshoot", value: overshoot, unit: "px", operator: ">", threshold: permitted + SNAPSHOT_ROUNDING_PX }], violated }));
+        // In the two decimals the snapshot holds: the sums of doubles below carry further digits.
+        const beyond = (box: Box) => Number(Math.max(
+          vp.x - box.x,
+          vp.y - box.y,
+          box.x + box.width - (vp.x + vp.width),
+          box.y + box.height - (vp.y + vp.height),
+        ).toFixed(2));
+        const fontOvershoot = beyond(b);
+        const fontLeaves = exceedsRounding(fontOvershoot, permitted, 2);
+        const inkOvershoot = fontLeaves && text.inkScreen !== undefined ? beyond(text.inkScreen) : null;
+        const overshoot = inkOvershoot ?? fontOvershoot;
+        const violated = fontLeaves && (inkOvershoot === null || inkOvershoot > permitted + SVG_INK_RESOLUTION_PX);
+        evaluations.push(targetEvaluation({ ruleId: "svg/text-overflows-viewport", keyType: "svg-text", nodeKey: svg.nodeKey, sid: text.sourceAddressKey ?? null, occurrenceKey: `${svg.nodeKey}:${textIndex}`, boxScreen: b, status: "measured", measurements: [
+          { name: "viewport-overshoot", value: fontOvershoot, unit: "px", operator: ">", threshold: permitted + SNAPSHOT_ROUNDING_PX },
+          ...(inkOvershoot === null ? [] : [{ name: "ink-overshoot", value: inkOvershoot, unit: "px" as const, operator: ">" as const, threshold: permitted + SVG_INK_RESOLUTION_PX }]),
+        ], ...(inkOvershoot === null ? {} : { connective: "all" as const }), violated }));
         // The two boxes come from different APIs — the viewport from getBoundingClientRect, the
         // target from CTM-transformed getBBox corners — and the collector stores both rounded to
         // two decimals. Each value therefore carries up to 0.005 px of rounding, and a difference
@@ -211,7 +225,7 @@ export const textOverflowsViewport = defineRule(
             ruleId: "svg/text-overflows-viewport",
             severity: "error",
             message:
-              `This text extends ${overshoot.toFixed(2)} px beyond the SVG viewport and is not ` +
+              `This text extends ${overshoot.toFixed(2)} px beyond the ${/\bvisible\b/u.test(svg.overflow) ? "viewport of an SVG around its own" : "SVG viewport"} and is not ` +
               `drawn. Coordinates are normalised through getScreenCTM().`,
             page: svg.page,
             keyType: "svg-text",
@@ -220,7 +234,7 @@ export const textOverflowsViewport = defineRule(
             sid: text.sourceAddressKey ?? null,
             boxScreen: b,
             source: text.sourceAddressKey ? snapshot.source.map[text.sourceAddressKey] ?? null : null,
-            value: Number(overshoot.toFixed(2)),
+            value: overshoot,
             threshold: permitted,
             unit: "px",
             proofSource: "A",

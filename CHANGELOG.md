@@ -1,5 +1,293 @@
 # Changelog
 
+## 0.13.0 — 2027-01-01
+
+This version checks documents with footnotes, and it stops calling a document clean when part of it is
+missing from the PDF. Several rules decide differently in some documents, so a build can turn red, or
+green, without a change of yours. No threshold, option name or fingerprint of a finding changed. What
+exit 0 does not prove is in [known limits](docs/known-limits.md): text that Paged.js drops at a page
+break is still not noticed.
+
+### What can change an exit code
+
+- **0, 1 or 4 → 3, something is missing:** a stylesheet or script linked with an absolute path does
+  not exist, the PDF has another number of pages than were measured, or a local request fails whose
+  kind breaklint cannot tell.
+- **0, 1 or 4 → 3, a script changes the document:** it fills in form fields, changes the rules of a
+  `<style>`, adds elements after the pages were made, changes the pages only for the print, or it
+  swaps links or images, or changes a block's own `id` or a linked one, from one load to the next.
+- **0, 1 or 4 → 3, a font:** a stylesheet names a font file with brackets in `url()`.
+- **0 or 1 → 4, something is missing:** a CSS or SVG image, local data, the page of an `<iframe>` or a
+  `<canvas>` drawing is missing from the PDF.
+- **0 or 1 → 4, nothing was measured:** a rule you ask for by name could not judge any of its places.
+- **0 or 1 → 4, `compare --fail-on-new`:** a finding cannot be classified as new or old.
+- **0 → 1:** text of an SVG that lies in another SVG is cut by the outer one. With `--fail-on warn`
+  also: Windows drive and network paths, widows with a raised word on their line, headings followed
+  only by empty elements, and word gaps in right-to-left paragraphs.
+- **1 → 0:** SVG text that crosses the edge of its viewport only with the empty space of its font, a
+  difference of 0.01 px, and `break-inside: avoid-column`. With `--fail-on warn` also: a heading with
+  two lines of text under it, pages that looked empty because of their line spacing, and word gaps
+  that were a picture or generated text.
+- **1 → 4:** an SVG label at the edge whose letters cannot be measured exactly, when the cut may have
+  met only empty space.
+- **3 → the document's own result:** documents with Paged.js footnotes, as long as every note is
+  printed whole with its own number; a document in a folder that is a symlink, a document or linked file whose name begins
+  with two dots, and a document that names a local file in percent-encoded form or with a bare `%`;
+  lazy images, frames that move to the next page or hold their page in `srcdoc`, positioned footers,
+  `<base href>` and `<link rel="prefetch">`, each as described below.
+- **3 → 4:** the file of an `<object>` is missing.
+- **Another file is checked:** `link/../x.html`, when a symlink stands before the `..`.
+- **2 instead of a result:** `render`, `context`, `bundle` and `compare` refuse a report that
+  contradicts itself or lost its gate setting; a run refuses an `--out` that names an existing file
+  when it cannot tell which files one of its documents uses.
+- **`checkPage`, `clean` or `findings` → `insufficient-coverage`:** the page shows content in an open
+  shadow root, in a frame or in a custom element that cannot be read. Fixes in the other direction are
+  listed below.
+
+The entries below give the details.
+
+### Added
+
+- **Documents with footnotes are checked** (`float: footnote`). Rules about page breaks skip the
+  notes, and rules about lines skip a note that stands inside a paragraph; the other text rules read
+  them. A note that is cut off, hidden or printed twice, or whose number is cut off or wrong, ends the run
+  with exit 3 and a hint. Wrong numbers come from `counter(footnote)` in `::footnote-marker`; Paged.js
+  needs `counter(footnote-marker)` there. The table rules do not judge a table with a note in a cell. What is not checked inside a note is in known limits. A block that fits its page
+  only without the footnotes of that page is not judged (`env/footnote-area`, which counts against
+  coverage).
+- **`--root <dir>` and the Action input `root`** name the folder of a website, so that absolute paths
+  such as `/assets/app.css` find their files. Every input must lie below it. It changes where files
+  are looked up, not which are served.
+- **Each rule states what it rests on:** a reader experiment, a norm or specification, or a
+  convention, where its limit comes from, and its sources. It stands on the rule's page, in `breaklint
+  rules` and as `basis` in `rules --json`. An experiment on the case itself was found for one rule
+  only, `type/excessive-word-spacing`.
+
+### Changed
+
+- **A missing stylesheet or script ends with exit 3, also when it is linked with an absolute path.**
+  Before, a file such as `/assets/app.css` that the document's folder does not hold was ignored and
+  the unstyled document was judged. The message names the file and, where it applies, `--root`.
+- **Images that did not load and local data that was refused end with exit 4** and are named:
+  `coverage/image-not-loaded` for CSS backgrounds, masks, `content`, SVG images and video posters,
+  `coverage/local-data-blocked` for data that a script reads or preloads and for `<iframe>` pages. Such
+  a run could end with exit 0. Images used only on screen, a `cursor` image and a preloaded image count
+  too. A missing `<img>` with a fixed size and no `alt` text stays a note in the report, unless something
+  else draws the same file; with `alt` text the run ends with exit 3, because that text changes the box. breaklint still serves only files that the HTML or its stylesheets name, so a file that
+  only a script names counts as missing, even when it exists; the message then says so. That holds for
+  an `<img>` of a fixed size too.
+- **A name with brackets in `url()`** ends with exit 4, for example `url("photo (1).png")` in a
+  stylesheet, and with exit 3 for a font. Paged.js writes the name back without quotes, which is no
+  valid CSS, so the image was missing with exit 0. Write `%28` and `%29`; a `style` attribute is not
+  concerned.
+- **What a script does to the document, and Paged.js does not print, ends with exit 3.** Each ended with
+  exit 0 and is now named: values put into form fields, rules changed with `insertRule()` in a
+  `<style>`, elements added after the pages were made, and pages that are changed when the print begins
+  and restored when it ends.
+- **A drawing on a `<canvas>` ends with exit 4** (`coverage/canvas-content-lost`), because Paged.js
+  prints an empty copy. The report gives the number of the canvas and, if it can, the line of the element
+  around it. A drawing made on that canvas after pagination or for the print counts as well; a canvas
+  nobody drew on or a hidden one does not. A script that draws on the printed copy must draw the same
+  there.
+- **The number of pages in the PDF is compared with the measured pages,** also with
+  `--no-evidence-binding`. A difference ends with exit 3, for example when a fixed height on `html` or
+  `body` hides the rest. Without `pdfjs-dist` the pages of the PDF cannot be counted.
+- **A local request whose kind breaklint cannot tell** ends with exit 3 when it fails, for example a
+  WebSocket to the document's own server.
+- **Every input appears in the report when a run stops early,** for example at the time limit of one
+  document. The documents behind it are listed as `document-not-attempted` with the one that stopped
+  the run; before, they were missing. `--out` protects the files they use as well.
+- **When breaklint cannot tell which files a document uses,** `--out` replaces an existing file only if
+  it is empty or an earlier breaklint output. Otherwise the run ends with exit 2. That is so when
+  the document declares no encoding it can be read in, or holds a script or frame and its run stopped
+  before it was measured.
+- **A rule you ask for by name must measure something.** That is a rule in `--only`, one set to
+  `true` in the configuration, or one that your options turn on although the profile leaves it off.
+  If the document has places for it and none can be measured, the run ends with exit 4 and the
+  reason `coverage/requested-rule-not-measured`, whatever the coverage floor. Such a run could end
+  with exit 0. A rule without a place in the document does not count. The report marks these rules
+  with `requested: true`. The mark is part of the configuration fingerprint, so `compare` treats a
+  run with it and one without it as configured differently.
+- **`compare --fail-on-new` says when it cannot tell.** It ends with exit 1 only when every new
+  finding is known to be new, and with exit 4 when a finding cannot be classified as new or old; the
+  message names both counts. Before, it ended with 0 when no finding was certainly new. A finding is
+  new only if the earlier run could have shown it: its rule met its coverage floor there and had not
+  declined that target, or one that may be it. Findings without a stable identity, such as those
+  about a whole page, are paired one for one by document, rule and fingerprint, so an unchanged
+  project still ends with 0. When no finding can be matched at all, as between plain CLI runs, the
+  exit code is 4 as before. Across two commits pass `--repository`; without it no finding can be
+  confirmed as new.
+- **`compare` confirms a repair only when the target can be seen.** A finding is no longer
+  `resolved` when its target is hidden by `display`, `visibility` or `opacity: 0`, lies off the
+  page, is cut away by a `clip` or `clip-path`, lies in a closed `<details>` or in anything with
+  `content-visibility: hidden`, is a one-pixel box, or shows no line, image or frame; nor when an
+  SVG text lies partly off the paper or is cut by an element around the SVG. The same holds when
+  either document lost content, or when the rule missed its coverage floor in the before report.
+  Reports before 7 cannot say that a target was hidden, so two of them confirm no repair either.
+  [Known limits](docs/known-limits.md) names what `compare` does not see.
+- **Report 7, Snapshot 9 and context pack 3.**
+  - `environment.layoutSource` in the report and `meta.layoutSource` in the snapshot (`engine`,
+    `version`) say what laid the document out and replace `pagedjsVersion`. `engine` is always
+    `pagedjs`. The console footer reads `layout: Paged.js 0.4.3`. Reports 4 to 6 and Snapshots 5 to
+    8 stay readable.
+  - Evaluations carry `targetPainted: false` when the target is known to be hidden on its page, or
+    when part of an SVG text is.
+  - The context pack also counts and lists what the whole document was declined for, such as
+    content that printed on no page. `ruleId` is `null` in these entries of `whatWasNotMeasured`.
+  - `config.documentRoot` says whether absolute paths started at the document's own folder
+    (`document-folder`) or at `--root` (`site-root`).
+- **Advice says whether it was tested.** Twelve rules now carry `tested: true`: for each, documents
+  before and after the repair are printed through Paged.js in this repository's tests, and every
+  suggestion of the advice removes the finding. Six remain untested.
+- **Some advice was wrong and is corrected.** `svg/text-overflows-viewport` no longer suggests
+  widening an SVG that has a `viewBox`. `layout/heading-at-page-bottom` says what to do when a
+  subheading or an empty box follows. `figure/caption-separated` warns against `break-before: avoid`
+  on a caption below a table longer than a page, which made Paged.js print rows twice.
+  `artifact/local-uri` advises an absolute address for links, because a relative link in a PDF leads
+  to where it was printed. The `--format agent` hint of `type/straight-quotes` names the apostrophe
+  first.
+- **`layout/heading-at-page-bottom` accepts a heading with two lines of text under it** on the page.
+  Text beside it (a sidebar, the next column, a float or a positioned note) does not count.
+- **A web address, a `file:` address or a PDF as input** is answered with what to pass instead. The
+  exit code stays 2. User name, password, query and fragment of a web address are not printed.
+- **Reports are easier to read.** The line `first issue` is now `first gating finding`, or `most
+  severe finding` when nothing reaches the gate. The HTML report links to that finding, says beside
+  exit 3 and 4 that error findings did not set the code, and explains coverage and proof source in
+  words. In print, run facts and short lists are no longer split.
+- **`checkPage`: content that is not checked is never clean.** Open shadow roots, visible frames and
+  custom elements that cannot be read or are too large to look through give
+  `screen/unsampled-subtree`; the event `screen-subtree-unsampled` names the first three.
+- **`checkPage`: text turned by `rotate`, `scale`, `translate` or `offset-path`** is not measured, as
+  with `transform`.
+- **`checkPage`: text shortened with `text-overflow` or a working `-webkit-line-clamp`** is no finding
+  (`target/declared-truncation`). Images and blocks in such a box, and cuts at another edge, are still
+  reported.
+
+### Fixed
+
+- **Images and frames with `loading="lazy"` are loaded,** also far down the document. Before, such a
+  document could run into the time limit.
+- **A frame that Paged.js moves to the next page while it loads** no longer ends the run with exit 3, as
+  it could before. Nor does an `<iframe srcdoc>`, which always did.
+- **Content that fades in stays on paper.** breaklint switches animations off; what an animation ends
+  with (`forwards`) is now kept. Before, such content was missing from the PDF, with exit 0.
+- **Nothing in a `<noscript>` acts any more.** Paged.js makes elements of it, so its styles and frames
+  took effect in the PDF although scripts run.
+- **A missing or refused `<link rel="prefetch">`** no longer ends the run with exit 3.
+- **Messages name the file** when a request keeps the network from getting quiet, or say that it is a web
+  worker, and the image when a `<picture>` or `srcset` chooses another one for the paper (both exit 3).
+- **A positioned header or footer on coloured pages** no longer ends with `render-unstable` when Chrome
+  only reports old coordinates after printing. breaklint accepts this only if all moved boxes of a page
+  moved by the offset of that page and a new layout puts everything back where it was measured.
+- **File names in the HTML resolve from `<base href>`, as in the browser,** also with the producer API.
+  Paged.js ignores it for `url()` in a `<style>`; that image is missing on paper, and the message says so.
+- **A backslash in a file name is read as a slash, as in the browser,** also after a CSS escape. It
+  ended the run with exit 3 and `unsafe document resource relative path`.
+- **More ways to name a file are understood:** `image-set()`, `<feImage>`, `@import"x.css"` without a
+  space, `imagesrcset`, the `background` attribute, and names with brackets, two slashes, `#` or `?`.
+- **When Paged.js stops before the end of a document, the report says so,** with the number of missing
+  blocks and the line of the first. Before, it read like a crash of breaklint. The exit code stays 3.
+- **A missing stylesheet is named as the document writes it,** not by a path of your machine.
+- **`--out` recognises the files of a document in UTF-16 or in an encoding it declares,** which it could
+  overwrite.
+- **`link/../x.html` checks the file the operating system means.** breaklint shortened the path
+  first and could check another file without saying so. `--out-dir link/../proof` follows the same
+  rule; it used to end with exit 3 and a message about the browser.
+- **A document in a folder that is a symlink is checked.** It used to end with exit 3. A document
+  that is itself a symlink is still refused with exit 3.
+- **Percent-encoded file names are found.** An existing stylesheet, script or image `my style.css`,
+  linked as `my%20style.css`, ended the run with exit 3. So did a name with a bare `%` beside a space
+  or an umlaut, such as `50% new.css`.
+- **A document or a file it uses may have a name that begins with two dots,** such as
+  `..chapter.html` or `..theme.css`; it was refused as lying outside its folder.
+- **A source file that delivers more or fewer bytes than the size it reports** is refused instead
+  of used in part.
+- **`--out /dev/stdout` writes the report alone,** without a confirmation behind it, and a long
+  report no longer ends in an `EAGAIN` error on a pipe. No confirmation lands behind a report that
+  the shell appends to the same file (`--out r.json >> r.json`).
+- **`--out` protects two more files:** an input that the shell also appends to through
+  `/dev/stdout`, `/dev/stderr` or `/dev/fd/N`, which macOS let through, and the snapshot that `--demo`
+  reads.
+- **`breaklint doctor --out-dir link/../proof` checks the folder a run writes to,** and no longer the
+  one that the shortened path names.
+- **`compare` counts and explains correctly.** An id used twice before no longer turns an old
+  finding into a new one, a deleted target is named as such, and the order of keys in a report file
+  does not matter.
+- **Damaged reports are refused with exit 2** by `render`, `context`, `bundle` and `compare`: an
+  exit code that does not belong to the verdict, a verdict that is not the strongest of its documents
+  or of the causes it names, a failed run that names no cause, two lists of findings that differ, or
+  a coverage row, target box or decline of the wrong type. `compare` ended with exit 0 when the
+  documents' list had lost a new finding. `createContextPack()` and `renderReport()` mark a report
+  whose verdict, exit code and causes disagree as invalid instead of summarising it.
+- **Reports name the real cause of an incomplete run.** The HTML report no longer blames a coverage
+  floor for every exit 4, console and HTML say when this build cannot measure the places of a
+  requested rule, and JUnit no longer calls a coverage of 0 below a floor of 0. The console no longer
+  says that all checks passed when it lists a finding that did not reach the gate.
+- **Large documents are checked faster.** Looking up a source line no longer takes longer the
+  longer the document is; positions are the same.
+- **SVG text is judged by its letters,** not by the box of its font, also at an angle and in groups
+  that are moved or scaled. Text of a nested SVG is held against every SVG around it that clips.
+- **Differences of 0.01 px are no longer errors** in `svg/text-overflows-viewport` and
+  `layout/unbreakable-block-too-tall`; they come from rounding. `break-inside: avoid-column` no longer
+  triggers the second one: it says nothing about pages.
+- **`artifact/local-uri` finds Windows paths:** `C:\...`, `\\server\...` and `file://server/share`,
+  with the same fingerprint in every checkout folder.
+- **`type/excessive-word-spacing` measures right-to-left text** and lines that mix directions. The
+  space between two columns, or from a line to a float or note beside it, is no longer read as a word
+  gap, nor is a footnote number, a picture or generated text between two words.
+- **JUnit and SARIF name every cause of exit 4.** An image that did not load, a lost canvas drawing,
+  refused data, content printed nowhere and unbound evidence are now a failure in JUnit and an error
+  notification in SARIF; the JUnit file of such a run showed none.
+- **Modules named `.mjs` run, and frames may show a `.htm` page.** Chrome refused the module because of
+  its type, and the document was judged without it, with exit 0.
+- **A missing image is no longer called a crash of breaklint.** The run still ends with exit 3, now
+  with the cause `source-acquisition-failed` instead of `checker-crashed`, the name of the file and,
+  where it applies, `--root`.
+- **The closing lines say what was checked.** When a rule could judge none of its places, the console
+  says so instead of "all requested checks ran and passed", and a run that stopped after some of its
+  documents no longer says that it checked nothing.
+- **`--out` writes no colour codes into a file** when breaklint is started in a terminal.
+- **`layout/heading-at-page-bottom` finds a heading followed only by empty or hidden elements,** and
+  no longer reports a heading that is itself hidden with `visibility: hidden`.
+- **`layout/widow` finds a one-line widow** whose line holds raised text, a footnote mark or another
+  font.
+- **`layout/half-empty-page` and `layout/orphaned-continuation-page` count ordinary line spacing as
+  filled.** Nearly full pages with wide lines were called almost empty. The option names `minNetFill`
+  and `maxNetFill` stay.
+- **A cell with `rowspan="0"` silences only its own table** in `layout/table-header-not-repeated` and
+  `layout/table-column-drift`, not all tables of the document.
+- **A block whose text is in a shadow root** no longer counts as empty in `layout/empty-box-fragment`.
+- **`checkPage` judges each axis by its own `overflow`.** Content cut behind a border, or before the
+  start of a scrolling box where nobody can scroll to it, is found. A positioned element is judged
+  only by the boxes that hold it.
+- **`checkPage` no longer reports as cut** the legend of a `<fieldset>`, the caption of a table,
+  inline elements with `overflow: hidden` and text in tight lines. Icons with `fill="none"` or an
+  unpainted spacer path no longer end the check as `insufficient-coverage`.
+
+### Documentation
+
+- The pages of `layout/widow` and `layout/orphan` cite the right section of CSS Fragmentation Level
+  3: 4.4, not 4.3.
+
+### Upgrading from 0.12.1
+
+- **Programs that read `report.environment.pagedjsVersion`** read
+  `report.environment.layoutSource.version` and check `layoutSource.engine === "pagedjs"`. The
+  exported type `Report` no longer has the old field.
+- **Make a new baseline for `compare`.** Between a Report 7 and an older one nothing is confirmed
+  as repaired or new, so `--fail-on-new` ends with exit 4 for any finding the old report does not
+  have. Between two older ones no repair is confirmed.
+- **Readers of the context pack** accept `schemaVersion` 3 and a `ruleId` of `null` in
+  `whatWasNotMeasured`.
+- **Documents of a website with absolute paths** need `--root`, or the Action input `root`.
+- **Data that a script fetches** has to stand in the document. A request that nothing depends on can be
+  left out of the checked run: `if (!navigator.webdriver) fetch(…)`.
+- **TypeScript code that handles every value one by one** meets four new ones: the infrastructure
+  kind `document-not-attempted` and, in `notMeasured`, the reasons `env/image-not-loaded`,
+  `env/local-data-blocked` and `env/footnote-area`.
+- **Scripts that look for `first issue`** in console or Markdown output look for `first gating finding`
+  or `most severe finding`.
+
 ## 0.12.1 — 2026-12-31
 
 A patch release for data safety and correct advice. What the rules detect, their thresholds,

@@ -55,12 +55,11 @@ function assertEvidenceIn(dir: string, report: { documents: { evidence: { path: 
   }
 }
 
-describe("the CLI evidence directory, live", () => {
+describe("the CLI evidence directory, live", { skip: optional && missing.length > 0 && `missing: ${missing.join(", ")}` }, () => {
   let root = "";
 
-  before((t) => {
+  before(() => {
     if (missing.length > 0) {
-      if (optional) return (t as { skip(message: string): void }).skip(`missing: ${missing.join(", ")}`);
       assert.fail(`the evidence-directory check requires ${missing.join(", ")}`);
     }
     root = mkdtempSync(join(tmpdir(), "breaklint-out-dir-"));
@@ -103,7 +102,7 @@ describe("the CLI evidence directory, live", () => {
       // Named by the document, never requested by the browser: read all the same.
       "logo-2x.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="navy"/></svg>\n',
       "my logo.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"/>\n',
-      // Blocked while rendering, and the author's all the same: known from the CSS, and from the request.
+      // Read through an @import without a blank; and blocked while rendering, known from the request.
       "tight.css": "h2 { color: navy; }\n",
       "data.json": '{"chapters":3}\n',
       "unrelated.css": "body { color: red; }\n",
@@ -123,13 +122,15 @@ describe("the CLI evidence directory, live", () => {
     writeFileSync(join(cwd, "encoded.html"), DOCUMENT.replace("</body>", '<img src="my%20logo.svg" width="40" height="40" alt=""></body>'));
     writeFileSync(join(cwd, "tight.html"), DOCUMENT.replace("</head>", '<style>@import"tight.css";</style></head>'));
     writeFileSync(join(cwd, "script.html"), DOCUMENT.replace("</head>", '<script>fetch("data" + ".json").catch(() => {});</script></head>'));
+    // UTF-16 is refused before anything is measured, and its stylesheet is the user's all the same.
+    writeFileSync(join(cwd, "utf16.html"), Buffer.from(`\ufeff${DOCUMENT.replace("</head>", '<link rel="stylesheet" href="style.css"></head>')}`, "utf16le"));
     const check = (out: string, doc = "doc.html") => spawnSync(process.execPath, ["--experimental-strip-types", CLI, "--no-evidence-binding", "--format", "json", "--out", out, doc], {
       cwd, encoding: "utf8", timeout: 300_000,
     });
     for (const [out, doc] of [
       ["style.css"], ["base.css"], ["print.js"], ["logo.svg"], ["logo-2x.svg"], ["hard.json"], ["new/../style.css"],
       ["style.css", "broken.html"], ["style.css", "sub/outside.html"], ["style.css", "file-url.html"], ["my logo.svg", "encoded.html"],
-      ["tight.css", "tight.html"], ["data.json", "script.html"],
+      ["tight.css", "tight.html"], ["data.json", "script.html"], ["style.css", "utf16.html"],
     ] as const) {
       const run = check(out, doc);
       const file = out === "hard.json" || out === "new/../style.css" ? "style.css" : out;
@@ -137,6 +138,27 @@ describe("the CLI evidence directory, live", () => {
       assert.equal(run.status, 2, `--out ${out}: ${run.stdout}${run.stderr}`);
       assert.match(run.stderr, /--out would overwrite an input \(a file the document uses, /u);
       assert.equal(run.stdout, "");
+    }
+    // Refused before anything ran, so the names have to be read from the bytes: in the encoding the document
+    // says, and not at all where only a script, which nobody ran, knows them.
+    writeFileSync(join(cwd, "стиль.css"), "p { color: #222; }\n");
+    writeFileSync(join(cwd, "cp1251.html"), Buffer.concat([Buffer.from('<!doctype html><meta charset="windows-1251"><link rel="stylesheet" href="'),
+      Buffer.from([0xf1, 0xf2, 0xe8, 0xeb, 0xfc]), Buffer.from('.css"><p>x</p>')]));
+    writeFileSync(join(cwd, "utf16-script.html"), Buffer.from(`\ufeff<p>x</p><script>fetch("data.json")</script>`, "utf16le"));
+    mkdirSync(join(cwd, "assets"));
+    writeFileSync(join(cwd, "assets/x.js"), "1;\n");
+    writeFileSync(join(cwd, "utf16-base.html"), Buffer.from(`\ufeff<base href="../assets/"><link rel="preload" href="x.js"><p>x</p>`, "utf16le"));
+    for (const [out, doc, message, ...more] of [
+      ["стиль.css", "cp1251.html", /a file the document uses/u],
+      ["data.json", "utf16-script.html", /could not find out which files utf16-script\.html uses/u],
+      // The browser stops `..` at the root.
+      ["assets/x.js", "utf16-base.html", /a file the document uses/u, "--root", "."],
+    ] as [string, string, RegExp, ...string[]][]) {
+      const before = readFileSync(join(cwd, out), "utf8");
+      const run = spawnSync(process.execPath, ["--experimental-strip-types", CLI, ...more, "--format", "json", "--out", out, doc], { cwd, encoding: "utf8", timeout: 300_000 });
+      assert.equal(readFileSync(join(cwd, out), "utf8"), before, `--out ${out} replaced a file of ${doc}`);
+      assert.equal(run.status, 2, `${doc}: ${run.stdout}${run.stderr}`);
+      assert.match(run.stderr, message);
     }
     // A file the document does not use is an ordinary target, as it always was.
     const control = check("unrelated.css");

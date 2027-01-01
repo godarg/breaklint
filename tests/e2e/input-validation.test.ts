@@ -75,6 +75,47 @@ describe("input validation before any renderer", () => {
   });
 });
 
+describe("an input that is no local HTML file is told what to pass instead", () => {
+  it("a web address, also one that ends in .html", () => {
+    for (const address of ["https://example.org/guide", "HTTP://example.org/guide.html"]) {
+      assertUsage([address], /^breaklint: https?:\/\/example\.org\/guide(?:\.html)? is a web address\. breaklint checks local HTML files: save or generate the page and pass the \.html file\. For a page open in a browser use checkPage \(docs\/screen-checks\.md\)\.\n$/u);
+    }
+  });
+
+  it("a web address with a token is not echoed", () => {
+    // An address can carry a password or a token, and a CI log keeps what is printed.
+    for (const address of [
+      "https://ann:s3cret@example.org/guide.html?token=s3cret#s3cret",
+      // Not parseable (port out of range): then no part of it is shown.
+      "https://ann:s3cret@example.org:99999/guide.html",
+      // Pasted with a space in front.
+      " https://ann:s3cret@example.org/guide.html?token=s3cret",
+      // Browsers read these as web addresses too.
+      "https:ann:s3cret@example.org/guide.html?token=s3cret",
+      "https:\\\\ann:s3cret@example.org\\guide.html?token=s3cret",
+    ]) {
+      const run = cli([address]);
+      assert.equal(run.code, 2);
+      assert.equal(run.stdout, "");
+      assert.match(run.stderr, /is a web address/u);
+      assert.doesNotMatch(run.stderr, /s3cret|ann/u);
+    }
+  });
+
+  it("a file: address, with the path it names", () => {
+    assertUsage(["file:///tmp/My%20Guide.html?token=s3cret"], /^breaklint: pass a path, not a file: address: \/tmp\/My Guide\.html\n$/u);
+    // Escaped control characters stay escaped: the message goes to a terminal.
+    assertUsage(["file:///tmp/%1b%5B2Jx.html"], /address: \/tmp\/%1b%5B2Jx\.html\n$/u);
+  });
+
+  it("a PDF, whether it exists or not", () => {
+    writeFileSync(join(dir, "print.pdf"), "%PDF-1.7\n");
+    for (const name of ["print.pdf", "missing.PDF"]) {
+      assertUsage([join(dir, name)], /(?:print\.pdf|missing\.PDF) is a PDF\. breaklint checks the HTML before it is printed and names the source line; pass the HTML file\.\n$/u);
+    }
+  });
+});
+
 describe("--out-dir at the process boundary", () => {
   it("is listed in --help with its default", () => {
     const run = cli(["--help"]);

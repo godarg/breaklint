@@ -1,0 +1,10 @@
+{
+  "rule": "layout/widow",
+  "engine": "pagedjs",
+  "advicePart": "keep the block together with 'break-inside: avoid'",
+  "target": "probe",
+  "replace": {
+    "from": ".probe { color",
+    "to": ".probe { break-inside: avoid; color"
+  }
+}

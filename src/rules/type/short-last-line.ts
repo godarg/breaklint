@@ -1,15 +1,14 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
-import { declined, layoutOutOfScope, linesOfBlock, makeFinding, num, sourceOf, targetEvaluation } from "../shared.ts";
+import { declined, inlineFootnoteEvaluations, layoutOutOfScope, linesOfBlock, makeFinding, num, sourceOf, targetEvaluation } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
 
 /**
  * type/short-last-line — a paragraph ends on a stub of a line.
  *
  * Both conditions have to hold: below a share of the paragraph width *and* below two ems in
- * absolute terms. The relative test alone fires on narrow columns where a short last line is
- * unavoidable; the absolute test alone fires on wide measures where a 15 % line is still a
- * perfectly good line.
+ * absolute terms. The relative test alone would fire on wide measures, where 15 % is still
+ * several words; the absolute test alone would fire on narrow columns.
  *
  * Three exclusions, each for a reason rather than for tidiness: a single-line paragraph has no
  * last line in the relevant sense, centred text is set that way on purpose, and the last
@@ -29,16 +28,15 @@ export const shortLastLine = defineRule(
     declines: ["env/multicolumn", "env/vertical-writing", "env/invalid-measurement", "env/target-outside-page"],
     remediation: {
       advice:
-        "The final line of a paragraph is shorter than the uncalibrated threshold (a runt). Insert a non-breaking space ('&nbsp;') between the last two words to prevent a single word from standing alone, or reword the paragraph to balance line lengths.",
-      // No trigger/remedied pair ships with this package and no gate re-runs one, so this
-      // advice is untested in the sense the field defines.
-      tested: false,
+        "The final line of a paragraph is shorter than the uncalibrated threshold (a runt). Insert a non-breaking space ('&nbsp;') between the last two words, so that a short last word does not stand alone.",
+      // One pair per suggestion: tests/fixtures/advice, judged by tests/live/advice-pairs.test.ts.
+      tested: true,
     },
   },
   (snapshot, ctx) => {
     const findings = [];
     const notMeasured = [];
-    const evaluations = [];
+    const evaluations = inlineFootnoteEvaluations("type/short-last-line", snapshot, { split: false });
     let candidates = 0;
     let measured = 0;
     const maxRatio = num(ctx.options.maxWidthRatio, 0.15);

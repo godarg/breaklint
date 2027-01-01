@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 
-import { compareReports, type ReportComparison } from "../api/compare.ts";
+import { compareReports, newFindings, type ReportComparison } from "../api/compare.ts";
 import { CONTEXT_MAX_FINDINGS, CONTEXT_MAX_TEXT, CONTEXT_MIN_TEXT, createContextPack } from "../api/context.ts";
 import { writeReportBundle } from "../api/bundle.ts";
 import { newOrEmptyDirectoryProblem } from "../api/output-path.ts";
@@ -34,11 +34,12 @@ const NOT_WRITTEN = "the output could not be written";
 export const SUBCOMMAND_EXIT_CODES: Readonly<Record<string, readonly (readonly [code: number, meaning: string])[]>> = {
   compare: [
     [0, WRITTEN],
-    [1, "--fail-on-new only: at least one comparison result is \"new\""],
+    [1, "--fail-on-new only: at least one finding is new, and every other one is known to be old"],
     [2, BAD_INPUT],
     [3, `${NOT_WRITTEN}, or the after report is "infrastructure"`],
     [4, "the after report is \"insufficient-coverage\", or findings exist and none of them can be\n" +
-      "     matched: no stable identity, or no document of the same comparison scope"],
+      "     matched: no stable identity, or no document of the same comparison scope;\n" +
+      "     with --fail-on-new also: a finding cannot be classified as new or old"],
   ],
   context: [[0, WRITTEN], [2, BAD_INPUT], [3, NOT_WRITTEN]],
   bundle: [[0, WRITTEN], [2, `${BAD_INPUT}, a non-empty --out-dir`], [3, NOT_WRITTEN]],
@@ -171,7 +172,8 @@ across the two reports only when it carries a stable identity, which producer-bo
   --repository <dir>   The Git repository both producer-bound reports were captured from. Needed to
                        confirm a repair across two commits (the ancestry is read there); it has no
                        effect on reports without a verified revision.
-  --fail-on-new        End with exit 1 when at least one result is "new".
+  --fail-on-new        End with exit 1 when a finding is new, and with exit 4 when a finding of
+                       the after report cannot be classified as new or old.
 
 ${exitCodeHelp(name)}`;
   }
@@ -276,10 +278,17 @@ async function runCompare(argv: readonly string[]): Promise<number> {
   // missing scope compared nothing: two different documents handed in by mistake used to end 0.
   const unscoped = (result: ReportComparison["results"][number]) => result.reasons.includes("scope-incompatible-or-unknown") &&
     !(result.beforeRunFindingId !== null && result.afterRunFindingIds.length > 0);
-  const withoutIdentity = comparison.results.filter((result) => result.status === "unmatchable").length;
+  const deleted = comparison.results.filter((result) => result.reasons.includes("target-deleted-or-replaced")).length;
+  const withoutIdentity = comparison.results.filter((result) => result.status === "unmatchable").length - deleted;
   const withoutScope = comparison.results.filter((result) => result.status !== "unmatchable" && unscoped(result)).length;
-  if (comparison.results.length > 0 && withoutIdentity + withoutScope === comparison.results.length) {
-    const why = withoutScope === 0
+  if (comparison.results.length > 0 && withoutIdentity + deleted + withoutScope === comparison.results.length) {
+    const why = deleted === comparison.results.length
+      ? `the target of ${deleted === 1 ? "the compared finding is" : `each of the ${deleted} compared findings is`} not in the after report, so nothing shows that it was repaired (exit 4).\n`
+      : deleted > 0
+      ? `none of the ${comparison.results.length} compared finding(s) could be matched (exit 4): ${[
+        ...(withoutIdentity > 0 ? [`${withoutIdentity} carry no stable identity`] : []), `${deleted} name a target that is not in the after report`,
+        ...(withoutScope > 0 ? [`${withoutScope} have no document of the same comparison scope in the other report`] : [])].join(", ")}.\n`
+      : withoutScope === 0
       ? `none of the ${comparison.results.length} compared finding(s) carries a stable identity, so no result could be matched (exit 4). ` +
         "compare needs producer-bound reports (checkProducedDocuments); findings of a plain CLI run are always unmatchable.\n"
       : `none of the ${comparison.results.length} compared finding(s) could be matched (exit 4): ${withoutIdentity} carry no stable identity and ` +
@@ -287,9 +296,16 @@ async function runCompare(argv: readonly string[]): Promise<number> {
     err(`breaklint: ${why}`);
     return 4;
   }
-  if (failOnNew && comparison.results.some((result) => result.status === "new")) {
-    err(`breaklint: ${comparison.results.filter((result) => result.status === "new").length} new finding(s) (--fail-on-new, exit 1).\n`);
-    return 1;
+  if (failOnNew) {
+    const { added, unclassified } = newFindings(before, after, comparison);
+    if (unclassified > 0) {
+      err(`breaklint: ${added} new finding(s), ${unclassified} finding(s) that cannot be classified as new or old (--fail-on-new, exit 4).\n`);
+      return 4;
+    }
+    if (added > 0) {
+      err(`breaklint: ${added} new finding(s) (--fail-on-new, exit 1).\n`);
+      return 1;
+    }
   }
   return 0;
 }

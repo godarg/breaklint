@@ -15,22 +15,22 @@ describe("console, Markdown and HTML name what decides the exit", () => {
     const run = withRaisedFloor((config) => cli(["--demo", "--config", config]));
     assert.equal(run.code, 4);
     assert.match(run.stdout, /^why exit 4: layout\/orphaned-continuation-page below its coverage floor in examples\/demo\.html \(1 not measured\); behind it: 2 gating error findings \(exit 1\)$/mu);
-    assert.match(run.stdout, /^first issue: error layout\/unbreakable-block-too-tall on page 2 \(examples\/demo\.html\) · reaches fail-on error$/mu);
+    assert.match(run.stdout, /^first gating finding: error layout\/unbreakable-block-too-tall on page 2 of examples\/demo\.html · reaches fail-on error$/mu);
     assert.match(run.stdout, /^gate: fail-on error · triggered by: error$/mu);
     const checks = /Next checks[^\n]*\n([\s\S]*?)\n\n/u.exec(run.stdout)?.[1] ?? "";
     assert.match(checks, /3\. Inspect findings for layout\/unbreakable-block-too-tall\n {5}1 finding, reaching fail-on error behind this partial run/u);
   });
 
-  it("names the gating error, not a warning earlier in reading order, as the first issue", () => {
+  it("names the gating error, not a warning earlier in reading order, as the first gating finding", () => {
     // Measured before: `first issue: warn artifact/local-uri on page 1` while two errors gated.
     const run = cli(["--demo"]);
     assert.equal(run.code, 1);
-    assert.match(run.stdout, /^first issue: error layout\/unbreakable-block-too-tall on page 2 \(examples\/demo\.html\) · reaches fail-on error$/mu);
+    assert.match(run.stdout, /^first gating finding: error layout\/unbreakable-block-too-tall on page 2 of examples\/demo\.html · reaches fail-on error$/mu);
     assert.match(run.stdout, /^why exit 1: 1 error finding of layout\/unbreakable-block-too-tall in examples\/demo\.html; 1 error finding of svg\/text-overflows-viewport in examples\/demo\.html$/mu);
     // fail-on never: nothing gates, so the most severe finding is named and nothing claims the gate.
     const never = cli(["--demo", "--fail-on", "never"]);
     assert.equal(never.code, 0);
-    assert.match(never.stdout, /^why exit 0: every requested check ran, coverage met its floors and no finding reached fail-on never$/mu);
+    assert.match(never.stdout, /^why exit 0: every requested check ran, coverage met its floors and no finding reached fail-on never; 2 rules could judge none of their places$/mu);
   });
 
   it("keeps one Next checks slot for a gating finding when coverage notes would fill all three", () => {
@@ -46,12 +46,18 @@ describe("console, Markdown and HTML name what decides the exit", () => {
   });
 });
 
-describe("the first issue on every human surface", () => {
+describe("the first gating finding on every human surface", () => {
   it("names the first gating finding in Markdown, HTML and agent, as on the console", () => {
-    const expected = "first issue: error layout/unbreakable-block-too-tall on page 2 (examples/demo.html) · reaches fail-on error";
+    const expected = "first gating finding: error layout/unbreakable-block-too-tall on page 2 of examples/demo.html · reaches fail-on error";
     const report = demoReport();
     assert.ok(render(report, "markdown").split("\n").includes(expected), "markdown");
-    assert.ok(render(report, "html").includes(`<p class="first-issue">${expected}</p>`), "html");
+    const html = render(report, "html");
+    const line = /<p class="first-issue">(.*)<\/p>/u.exec(html)?.[1] ?? "";
+    assert.equal(line.replace(/<[^>]+>/gu, ""), `${expected} · Finding 02`, "html");
+    assert.ok(line.includes('<a href="#finding-2-title">Finding 02</a>'), "html: the line leads to the finding it names, which is not number 01");
+    // On a phone the rule id broke after an inner hyphen; as a rule id it may break after its slash only.
+    assert.ok(line.includes('<code class="rule-id"><span>layout/</span><wbr><span>unbreakable-block-too-tall</span></code>'), "html: rule id");
+    assert.ok(line.includes(' of <span class="path-id"><span>examples/</span><wbr><span>demo.html</span></span>'), "html: path");
     assert.ok(render(report, "agent").split("\n").includes(expected), "agent");
     assert.ok(render(report, "console").split("\n").includes(expected), "console");
   });
@@ -60,7 +66,7 @@ describe("the first issue on every human surface", () => {
     const html = render(demoReport(), "html");
     const header = /<header class="report-header[\s\S]*?<\/header>/u.exec(html)?.[0] ?? "";
     assert.ok(header.length > 0);
-    assert.doesNotMatch(header, /why exit|first issue/u);
+    assert.doesNotMatch(header, /why exit|first gating finding/u);
     assert.match(html, /<main id="report">\n<div class="exit-explanation">\n<p class="exit-reason">why exit 4: /u);
   });
 });
@@ -136,10 +142,10 @@ describe("unplaced-content residue on the console", () => {
     // The residue sentence is replaced; the producer's closing sentence after it stays, uncut.
     assert.match(text, /^ {2}detail {5}the PDF does not reproduce the state the rules measured: freeze component\(s\) boxes changed across final PDF production\. Unplaced content is listed below\. The PDF is rendered in print media, where Paged\.js re-sizes the fragmentainer, so that content is laid out somewhere else than where it was measured\.$/mu);
     assert.doesNotMatch(text, /detail .*… \(\d+ chars\)/u);
-    assert.match(text, /^ {2}unplaced {3}14 element\(s\) left in an overflow column on page\(s\) 3, 7; 4 unsplittable table box\(es\)$/mu);
+    assert.match(text, /^ {2}unplaced {3}14 elements left in an overflow column on pages 3, 7; 4 unsplittable table boxes$/mu);
     assert.match(text, /^ {2}unplaced {3}page 3 <tr> display=table-row sourceId=s-12 "Zeile 0 der Tabelle mit sehr langem Inhalt"$/mu);
     assert.equal((text.match(/^ {2}unplaced {3}page /gmu) ?? []).length, 6);
-    assert.match(text, /^ {2}unplaced {3}8 more element\(s\); the JSON report keeps the sample of 8$/mu);
+    assert.match(text, /^ {2}unplaced {3}8 more elements; the JSON report keeps the sample of 8$/mu);
     assert.match(text, /^ {2}hint {7}content could not be placed: allow breaks inside \/ shrink the element$/mu);
     assert.doesNotMatch(text, /fragmentainerResidue=\{/u);
     assert.match(text, /^why exit 3: render-unstable in book\.html$/mu);
@@ -158,7 +164,7 @@ describe("unplaced-content residue on the console", () => {
     const report = buildReport({ outcomes: [outcome], mode: "live", source: "rendered", toolVersion: "0.0.0-test", commit: null,
       startedAt: new Date(0).toISOString(), durationMs: 0, rulesRun: 0, failOn: "error", environment: base.environment, config: base.config });
     const text = render(report, "console");
-    assert.match(text, /^ {2}detail {5}the in-page probe and the browser's layout tree disagree about 1 measurement\(s\) of 8 element\(s\) sampled, by up to 1816\.0000 px against a tolerance of [\d.]+ px\. Unplaced content is listed below\. Every number in the report comes from the probe, so the report is not written\.$/mu);
+    assert.match(text, /^ {2}detail {5}the in-page probe and the browser's layout tree disagree about 1 measurement of 8 elements sampled, by up to 1816\.0000 px against a tolerance of [\d.]+ px\. Unplaced content is listed below\. Every number in the report comes from the probe, so the report is not written\.$/mu);
     assert.match(text, new RegExp(`^ {2}hint {7}${CROSS_CHECK_RESIDUE_HINT.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}$`, "mu"));
     assert.ok(!text.includes(RESIDUE_HINT), "the placement hint belongs to render-unstable");
     assert.equal(report.summary.exitReasons![0]!.hint, CROSS_CHECK_RESIDUE_HINT);

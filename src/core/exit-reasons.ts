@@ -13,8 +13,8 @@
  */
 
 import { EXIT_CODE_BY_VERDICT, IS, VERDICT_PRECEDENCE } from "./enums.ts";
-import type { FailOn, RunVerdict } from "./enums.ts";
-import { isGatingFinding } from "./engine.ts";
+import type { DocumentDeclineEnvId, FailOn, RunVerdict } from "./enums.ts";
+import { aggregateVerdict, documentDeclines, isGatingFinding, requestedButUnmeasured, requestedRuleGap } from "./engine.ts";
 import type { DocumentReport, ExitReason, Finding, InfraEvent, Report, TargetEvaluation } from "./types.ts";
 
 /** The subset of a report this derivation reads. */
@@ -63,22 +63,56 @@ function infraHint(event: InfraEvent): string {
   if (residue) return residue;
   switch (event.kind) {
     case "render-unstable":
+      if (event.measured?.stage === "pdf-page-count") return "the PDF and the measured pages differ; a fixed height or overflow on html or body is a common cause";
       return "the PDF did not reproduce the measured layout; read the event's drift sample before changing the document";
     case "font-load-failed":
       return "a font did not load; check its @font-face URL and the network policy";
     case "pagination-aborted":
+      if (event.measured?.missingBlocks) return "Paged.js could not place what stands there; a table inside a table that runs over a page end is a common cause";
+      return "Paged.js did not finish; check the document's scripts and CSS for errors";
     case "after-rendered-missing":
       return "Paged.js did not finish; check the document's scripts and CSS for errors";
+    case "source-acquisition-failed":
+      if (event.measured?.stage !== "image-load") break;
+      return "an image did not load; correct its path, or pass --root for a website with absolute paths";
     case "checker-crashed":
       return "a check crashed, which is a breaklint defect; keep the JSON report for the issue";
     case "limit-exceeded":
       return "the document exceeds a measurement limit; split it or check fewer pages per run";
-    default:
-      return "the run could not measure; the document may be fine. Read documents[].infrastructure";
+    case "source-layout-unsupported":
+      if (event.measured?.stage !== "footnotes") break;
+      if (event.measured["number-clipped"] !== undefined) return "give the notes room for their number (.note { margin-left: 2em }) or leave out list-style-position: outside, then rerun";
+      if (event.measured["number-unmeasured"] !== undefined) return "set list-style-position: inside on the notes, then rerun";
+      if (event.measured["number-wrong"] !== undefined) return "write counter(footnote-marker) instead of counter(footnote) in ::footnote-marker, then rerun";
+      if (event.measured["text-twice"] !== undefined) return "a footnote is printed twice; move its call away from the end of the page, or shorten the note, then rerun";
+      if (event.measured.clipped !== undefined) return "let long words and addresses in footnotes wrap (overflow-wrap: anywhere) and make images and tables fit, then rerun";
+      if (event.measured["not-visible"] !== undefined) return "a style rule changes when Paged.js moves the note out of its paragraph; write it without the paragraph (.note a, not p a), then rerun";
+      return "look for a footnote inside a footnote, a very long one, or a script that changes footnotes; simplify it, then rerun";
+    case "injection-interference":
+      if (!Array.isArray(event.measured?.changed) || !event.measured.changed.includes("ids")) break;
+      return "a script gives an element another id in every run, so a link to it can lead nowhere; give it the same id in every run, then rerun";
+    case "document-not-attempted":
+      return "check this document in a new run; the document named in the detail stopped this one";
   }
+  return "the run could not measure; the document may be fine. Read documents[].infrastructure";
 }
 
-const FINDINGS_HINT = "read each finding's message, source and evidence; findings[].remediation is untested advice";
+const DECLINE_HINTS: Readonly<Record<DocumentDeclineEnvId, string>> = {
+  "env/content-not-printed": "content was left beside or clipped at a page edge; let it break across pages or fit the page width, then rerun",
+  "env/image-not-loaded": "correct the path of the image, name it in the HTML or a stylesheet if only a script does, or pass --root for a website with absolute paths",
+  "env/canvas-content-lost": "Paged.js does not keep canvas drawings; insert the drawing as an image or SVG before printing",
+  "env/local-data-blocked": "the document loads a local file that breaklint does not serve; write the data into the document, or leave the request out when printing",
+};
+
+/** For a row that brings no detail of its own. */
+const DECLINE_DETAILS: Readonly<Record<DocumentDeclineEnvId, string>> = {
+  "env/content-not-printed": "content of the document printed on no page",
+  "env/image-not-loaded": "an image of the document did not load",
+  "env/canvas-content-lost": "a canvas drawing is not in the PDF",
+  "env/local-data-blocked": "a local file the document asked for was not served",
+};
+
+const FINDINGS_HINT = "read each finding's message, source and evidence; findings[].remediation says whether its advice was tested";
 
 function reason(verdict: ExitReason["verdict"], fields: Omit<ExitReason, "verdict" | "exitCode">): ExitReason {
   return { code: fields.code, verdict, exitCode: EXIT_CODE_BY_VERDICT[verdict] as ExitReason["exitCode"], ruleId: fields.ruleId,
@@ -117,21 +151,21 @@ export function computeExitReasons(input: ExitReasonInput): ExitReason[] {
         detail: document.exitReason ?? "the document verdict is infrastructure", hint: infraHint({ kind: "renderer-missing", detail: "", measured: null }) }));
     }
 
+    const coverageReasonsBefore = out.length;
+    // Stated beside an infrastructure reason too, with a snapshot or without: content that printed
+    // nowhere or an image that did not load is established whatever else failed, and precedence
+    // decides the exit code.
+    for (const decline of documentDeclines(Array.isArray(document.notMeasured) ? document.notMeasured : [])) {
+      const name = decline.reason.slice("env/".length);
+      out.push(reason("insufficient-coverage", { code: `coverage/${name}`, ruleId: null, document: document.path,
+        count: decline.rows.reduce((sum, row) => sum + row.count, 0),
+        detail: decline.rows.flatMap((row) => row.detail ?? []).join("; ") || DECLINE_DETAILS[decline.reason],
+        hint: DECLINE_HINTS[decline.reason] }));
+    }
     // A document that never produced a snapshot has no coverage of its own; its gaps are the
     // infrastructure failure's consequence and are stated by it.
-    const coverageReasonsBefore = out.length;
     const unmeasuredBecauseBroken = fatal.length > 0 && document.pages === 0;
     if (!unmeasuredBecauseBroken) {
-      const notPrinted = (Array.isArray(document.notMeasured) ? document.notMeasured : [])
-        .filter((row) => row.scope === "document" && row.reason === "env/content-not-printed");
-      // Stated beside an infrastructure reason too: content that printed nowhere is established
-      // whatever else failed, and precedence decides the exit code.
-      if (notPrinted.length > 0) {
-        out.push(reason("insufficient-coverage", { code: "coverage/content-not-printed", ruleId: null, document: document.path,
-          count: notPrinted.reduce((sum, row) => sum + row.count, 0),
-          detail: notPrinted[0]!.detail ?? "content of the document printed on no page",
-          hint: "content was left beside or clipped at a page edge; let it break across pages or fit the page width, then rerun" }));
-      }
       const evidence = document.evidenceCoverage;
       if (evidence?.required && evidence.status !== "complete") {
         out.push(reason("insufficient-coverage", { code: "coverage/evidence-incomplete", ruleId: null, document: document.path,
@@ -145,12 +179,18 @@ export function computeExitReasons(input: ExitReasonInput): ExitReason[] {
       }
       const rows = Object.entries(document.coverage ?? {}).sort(([a], [b]) => compareText(a, b));
       if (fatal.length === 0 && !infrastructure.some((event) => event.kind === "empty-input") &&
-        !rows.some(([, coverage]) => coverage.measured > 0)) {
+        !rows.some(([, coverage]) => coverage.measured > 0 || requestedButUnmeasured(coverage))) {
         out.push(reason("insufficient-coverage", { code: "coverage/no-rule-measured", ruleId: null, document: document.path, count: 0,
           detail: "no rule measured a single candidate", hint: "check --only/--disable and that the input is the paginated document" }));
       }
       for (const [ruleId, coverage] of rows) {
         if (coverage.ok) continue;
+        if (requestedButUnmeasured(coverage)) {
+          const { places, detail } = requestedRuleGap(ruleId, coverage);
+          out.push(reason("insufficient-coverage", { code: "coverage/requested-rule-not-measured", ruleId, document: document.path, count: places, detail,
+            hint: "read documents[].notMeasured for this rule; it was asked for and could not judge any place" }));
+          continue;
+        }
         const ratio = coverage.coverage === null ? "no applicable base" : `${Math.floor(coverage.coverage * 1000) / 10}%`;
         out.push(reason("insufficient-coverage", { code: "coverage/below-floor", ruleId, document: document.path,
           count: Math.max(0, coverage.candidates - coverage.measured),
@@ -192,6 +232,62 @@ export function exitReasonsOf(report: Pick<Report, "summary" | "inputsFound" | "
   const stated = report.summary?.exitReasons;
   if (Array.isArray(stated)) return stated;
   return computeExitReasons({ inputsFound: report.inputsFound, documents: report.documents ?? [], failOn: report.config?.failOn ?? "error" });
+}
+
+/**
+ * What a document lists that settles its verdict whatever else it holds, strongest first, or null: the
+ * same conditions as the engine's own. A finding counts only when the report says what its run failed on.
+ */
+function strongestListed(document: DocumentReport, failOn: FailOn | undefined): { verdict: RunVerdict; what: string } | null {
+  const event = document.infrastructure.find(({ kind }) => !IS.nonFatalInfraEventKind.has(kind));
+  if (event) return { verdict: "infrastructure", what: `the infrastructure event ${JSON.stringify(event.kind)}` };
+  // Not fatal, and still no pass: an empty document has nothing that could have been judged.
+  if (document.infrastructure.some(({ kind }) => kind === "empty-input")) return { verdict: "insufficient-coverage", what: 'the infrastructure event "empty-input"' };
+  const decline = documentDeclines(document.notMeasured)[0];
+  if (decline) return { verdict: "insufficient-coverage", what: `the decline ${JSON.stringify(decline.reason)}` };
+  if (document.evidenceCoverage?.required === true && document.evidenceCoverage.status !== "complete") return { verdict: "insufficient-coverage", what: "page evidence that is not complete" };
+  const short = Object.entries(document.coverage).find(([, row]) => row.ok === false);
+  if (short) return { verdict: "insufficient-coverage", what: `${short[0]} below its coverage floor` };
+  const finding = failOn === undefined ? undefined : document.findings.find((item) => isGatingFinding(item, failOn));
+  return finding ? { verdict: "findings", what: `a finding of ${finding.ruleId} that its run fails on` } : null;
+}
+
+/**
+ * What a report says about its verdict that cannot all be true, or null. In every report breaklint has
+ * written, the exit code belongs to the verdict, the verdict is the strongest of its documents, and
+ * (since Report 6) the causes named are those of that verdict, and no document lists something that rules
+ * its verdict out. One that was changed or cut since can read as a pass, so neither the command line nor
+ * the context pack reads it.
+ */
+export function verdictContradiction(report: Pick<Report, "schemaVersion" | "runVerdict" | "exitCode" | "documents" | "summary"> & Partial<Pick<Report, "config">>): string | null {
+  const { runVerdict } = report, stated = JSON.stringify(runVerdict);
+  if (report.exitCode !== EXIT_CODE_BY_VERDICT[runVerdict]) return `exitCode ${String(report.exitCode)} does not belong to the verdict ${stated}`;
+  const strongest = aggregateVerdict(report.documents.map((document) => document.verdict), report.documents.length);
+  if (strongest !== runVerdict) return `runVerdict ${stated} is not the verdict of its documents, ${JSON.stringify(strongest)}`;
+  if (report.schemaVersion >= 6) {
+    const reasons = report.summary.exitReasons!;
+    if (reasons.length === 0 && runVerdict !== "clean") return `summary.exitReasons names no cause for the verdict ${stated}`;
+    if (reasons.length > 0) {
+      if (runVerdict === "clean") return `summary.exitReasons names a cause for exit code ${String(reasons[0]!.exitCode)} beside the verdict "clean"`;
+      if (aggregateVerdict(reasons.map((item) => item.verdict), 1) !== runVerdict) return `summary.exitReasons names its strongest cause for another verdict than ${stated}`;
+      const wrong = reasons.findIndex((item) => item.exitCode !== EXIT_CODE_BY_VERDICT[item.verdict]);
+      if (wrong >= 0) return `summary.exitReasons[${wrong}].exitCode does not belong to its verdict`;
+    }
+  }
+  // The gate stands twice in a report and decides which findings fail it: one copy changed or taken out alone is an
+  // edit. Reports have held both since schema 3, which is older than any that is still read.
+  const gate = report.config?.effective?.failOn;
+  if (gate === undefined) return "config.effective.failOn, the gate the run had, is missing";
+  if (report.config!.failOn !== gate) return `config.failOn ${JSON.stringify(report.config!.failOn)} is not the gate the run had, ${JSON.stringify(gate)}`;
+  for (const [index, document] of report.documents.entries()) {
+    const known = strongestListed(document, report.config?.failOn);
+    if (known !== null && VERDICT_PRECEDENCE.indexOf(known.verdict) < VERDICT_PRECEDENCE.indexOf(document.verdict)) {
+      return `documents[${index}] has the verdict ${JSON.stringify(document.verdict)} and lists ${known.what}`;
+    }
+  }
+  const triggered = report.summary?.gateTriggeredBy ?? null;
+  if (triggered !== null && runVerdict === "clean") return `summary.gateTriggeredBy ${JSON.stringify(triggered)} does not belong to the verdict "clean"`;
+  return null;
 }
 
 /** Target decisions of a document report: `documents[].evaluations`, or the legacy root copy. */

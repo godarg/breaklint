@@ -1,0 +1,10 @@
+{
+  "rule": "figure/caption-separated",
+  "engine": "pagedjs",
+  "advicePart": "set 'break-inside: avoid' on the figure",
+  "target": "caption",
+  "replace": {
+    "from": "figure { margin",
+    "to": "figure { break-inside: avoid; margin"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "rule": "layout/heading-at-page-bottom",
+  "engine": "pagedjs",
+  "advicePart": "Where a subheading follows directly, use the page break if the upper heading stays behind",
+  "target": "chapter",
+  "replace": {
+    "from": "#chapter { }",
+    "to": "#chapter { break-before: page; }"
+  }
+}

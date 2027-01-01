@@ -42,6 +42,10 @@ export const ENV_IDS = [
    * the per-rule coverage floors say: a document whose content went missing must not come back clean.
    */
   "env/content-not-printed",
+  /** Document-level: an image named in CSS or SVG did not load, so its place in the PDF is empty. */
+  "env/image-not-loaded",
+  /** Document-level: the document asked for a local file at run time that breaklint does not serve. */
+  "env/local-data-blocked",
   /** A collector projection supplied unusable geometry; never report it as a clean measurement. */
   "env/invalid-measurement",
   "env/figure-index-unavailable",
@@ -51,8 +55,24 @@ export const ENV_IDS = [
   "env/table-structure-unsupported",
   /** The snapshot carries no `BlockRecord.paint` for the block (Snapshot 5–7, a hand-built one). */
   "env/block-paint-unavailable",
+  /** The footnotes of the page decide the answer: it holds nothing else, or they took the room the block needed. */
+  "env/footnote-area",
 ] as const;
 export type EnvId = (typeof ENV_IDS)[number];
+
+/**
+ * The reasons that end a run with exit 4 on their own, whatever the per-rule floors say, when they
+ * stand in a document-level row that no rule wrote (`documentDeclines`, src/core/engine.ts): the
+ * document's content is missing from the PDF, or nobody could tell. In order: the first one
+ * present is `documents[].exitReason`.
+ */
+export const DOCUMENT_DECLINE_ENV_IDS = [
+  "env/content-not-printed",
+  "env/image-not-loaded",
+  "env/canvas-content-lost",
+  "env/local-data-blocked",
+] as const satisfies readonly EnvId[];
+export type DocumentDeclineEnvId = (typeof DOCUMENT_DECLINE_ENV_IDS)[number];
 
 /** The parts of a box's own decoration that paint, as recorded in `BlockPaint.decoration` (Snapshot 8). */
 export const BLOCK_DECORATIONS = [
@@ -149,6 +169,8 @@ export const INFRA_EVENT_KINDS = [
   "source-layout-unsupported",
   "source-acquisition-failed",
   "source-producer-record-mismatch",
+  /** The run stopped at an earlier document, so this input was never opened. */
+  "document-not-attempted",
 ] as const;
 export type InfraEventKind = (typeof INFRA_EVENT_KINDS)[number];
 
@@ -179,6 +201,10 @@ export const NON_FATAL_INFRA_EVENT_KINDS = [
   "image-content-unavailable",
   "geometry-cross-check-passed",
 ] as const satisfies readonly InfraEventKind[];
+
+/** What laid the document out. Every report and snapshot names it in `layoutSource`. */
+export const LAYOUT_ENGINES = ["pagedjs"] as const;
+export type LayoutEngine = (typeof LAYOUT_ENGINES)[number];
 
 /** Fingerprint key types. */
 export const KEY_TYPES = ["block", "page", "resource", "generated", "svg-text"] as const;
@@ -334,6 +360,13 @@ export const COVERAGE_FLOOR_BY_SEVERITY: Readonly<Record<Severity, number>> = {
  */
 export const SNAPSHOT_ROUNDING_PX = 0.01;
 
+/**
+ * How far the glyph box of an SVG text (`SvgTextTarget.inkScreen`) can lie from the pixels it paints: the
+ * resolution of the canvas measurement behind it. It is the largest deviation over the labels of the live
+ * pixel test on macOS and Linux, rounded up to half a pixel, not a tolerance, and no option changes it.
+ */
+export const SVG_INK_RESOLUTION_PX = 0.5;
+
 /** The one Paged.js version this release is measured against. Not a range — see `docs/`. */
 export const SUPPORTED_PAGEDJS_VERSION = "0.4.3";
 export const SUPPORTED_PDFJS_VERSION = "6.2.108";
@@ -344,14 +377,17 @@ export const SUPPORTED_PDFJS_VERSION = "6.2.108";
  * stamp. 5 adds the optional `Finding.remediation`. 6 adds `summary.exitReasons` and the optional
  * `evidence[].overlayCheck.unattributedDiffPx` and `baselineSelfDiffPx`, sets
  * `summary.gateTriggeredBy` whatever verdict decided, and drops the root `evaluations`, which was a
- * byte-identical copy of `documents[].evaluations`. Readers accept 4, 5 and 6.
+ * byte-identical copy of `documents[].evaluations`. 7 replaces `environment.pagedjsVersion` by
+ * `environment.layoutSource` and adds the optional
+ * `coverage[].requested`, `config.effective.rules[].requested`, `config.documentRoot` and
+ * `evaluations[].targetPainted`. Readers accept 4 to 7.
  */
-export const REPORT_SCHEMA_VERSION = 6;
+export const REPORT_SCHEMA_VERSION = 7;
 /**
  * Document report shapes this build can read. A 4 carries no `remediation`; a 4 or 5 carries the
  * root `evaluations` copy and no `exitReasons`, which readers derive from its documents.
  */
-export const READABLE_REPORT_SCHEMA_VERSIONS: readonly number[] = [4, 5, 6];
+export const READABLE_REPORT_SCHEMA_VERSIONS: readonly number[] = [4, 5, 6, 7];
 /**
  * Elements whose text is part of the source but never printed: the contents of a script, a style
  * sheet, a `<noscript>` (raw text while scripting is on, which it is under Paged.js), a
@@ -384,18 +420,22 @@ export const NON_RENDERED_TEXT_TAGS: ReadonlySet<string> = new Set([
  * with an ancestor's overflow or clip-path. 8 also changes what `TextRun.excluded` covers: a run the page
  * did not print (inside a tag of NON_RENDERED_TEXT_TAGS, `excludeReason` `not-rendered:<tag>`, or
  * placed on hidden text, `not-rendered:not-printed`) is excluded; a 5–7 marks neither, and the text
- * rules apply the tag test to its `ancestorTags` themselves. Readers retain 5: absent figure data stays unknown and
+ * rules apply the tag test to its `ancestorTags` themselves. 9 replaces `meta.pagedjsVersion` by the
+ * required `meta.layoutSource` and adds the optional
+ * `SvgTextTarget.inkScreen`, `SvgRecord.clipScreen`, `PageFill.occupied`,
+ * `TableIndex.tables[].unsupportedSpans`, `BlockRecord.clippedAway` and `SvgTextTarget.clipped`; absent, each is unknown. Readers retain 5: absent figure data stays unknown and
  * enabled figure rules decline it. Schemas before 5 are refused.
  */
-export const SNAPSHOT_SCHEMA_VERSION = 8;
+export const SNAPSHOT_SCHEMA_VERSION = 9;
 /** Old snapshots retain their old inventory limits; new rules decline absent figure data. */
-export const READABLE_SNAPSHOT_SCHEMA_VERSIONS: readonly number[] = [5, 6, 7, 8];
+export const READABLE_SNAPSHOT_SCHEMA_VERSIONS: readonly number[] = [5, 6, 7, 8, 9];
 
 const asSet = <T extends string>(values: readonly T[]): ReadonlySet<string> => new Set(values);
 
 /** Membership tests, used by the report validator and by the registry check. */
 export const IS = {
   envId: asSet(ENV_IDS),
+  layoutEngine: asSet(LAYOUT_ENGINES),
   toolCapabilityEnvId: asSet(TOOL_CAPABILITY_ENV_IDS),
   nonApplicableEnvId: asSet(NON_APPLICABLE_ENV_IDS),
   infraEventKind: asSet(INFRA_EVENT_KINDS),

@@ -2,6 +2,7 @@
 import type { PageLike, CdpSessionLike } from "../acquire/browser.ts";
 import type { DocumentFontIdentity, ResourceRecord } from "../core/types.ts";
 import { createHash } from "node:crypto";
+import { localRoute } from "./local-route.ts";
 /** Closed inline-font syntax; no broad data-URL or command interpretation. */
 export function inlineFontDigest(value: string): string | null {
   const match = /^data:(?:font\/(?:ttf|otf|woff|woff2)|application\/(?:x-font-ttf|font-woff));base64,([A-Za-z0-9+/]+={0,2})$/u.exec(value);
@@ -47,7 +48,7 @@ export async function measureCapturedFontIdentity(page: PageLike, original: stri
     const fonts = faces.map(path => {
       const sha256 = inlineFontDigest(path);
       if (sha256 && sourceFiles.some(f => f.role !== "authoring" && f.sha256 === sha256)) return { resolvedUri: `inline-font:${sha256}`, sha256 };
-      return resources.find(r => r.resolvedUri === `artifact:${path}` && r.outcome === "loaded" && r.sha256 && sourceFiles.some(f => f.role !== "authoring" && f.sha256 === r.sha256));
+      return resources.find(r => r.resolvedUri === `artifact:${localRoute(path)}` && r.outcome === "loaded" && r.sha256 && sourceFiles.some(f => f.role !== "authoring" && f.sha256 === r.sha256));
     });
     if (fonts.some(font => !font)) return { ...unavailable, diagnostic };
     diagnostic = "cdp-readback";

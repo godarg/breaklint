@@ -117,7 +117,7 @@ reports it:
 - **Margin-box content.** A widow, an oversized block or an unfilled band inside a running header or
   footer is not judged. Generated margin content (`@top-center { content: "…" }`) never was.
 - **A running element keeps exactly one record**: the in-flow original Paged.js leaves in the page
-  content with an inline `display: none`. Snapshot 8 retains each block's computed `display` and how
+  content with an inline `display: none`. Snapshot 9 retains each block's computed `display` and how
   many margin-box copies of it Paged.js printed (`marginCopies`), so the block rules that could
   select the original — `layout/unbreakable-block-too-tall`, `layout/heading-at-page-bottom`,
   `type/excessive-word-spacing` — record it as `excluded` with the reason
@@ -195,7 +195,14 @@ reports it:
   the paired control run reads that as a changed resource, and the run ends
   `injection-interference` (exit 3). That holds for block and inline footnotes alike, before this
   repair and after it. Before it, a block footnote already stopped the run one step earlier, at
-  the source-id order check.
+  the source-id order check. Lifted in 0.13.0 (`src/paginate/footnotes.ts`): the comparison leaves out
+  the link of a call that Paged.js itself drew and whose note is found whole, and compares every other
+  address at its own element. A note that shows less in the footnote area than it did in the text, lost
+  its number there, or is printed twice ends with exit 3.
+- **The control run compared only the set of addresses, and no ids.** A script that exchanged two links
+  or images between the two runs, or changed an id, could end clean. Closed in 0.13.0 for every document:
+  addresses are compared element by element, ids where the source, a link or the element's own source id
+  gives them a meaning.
 
 **The source-id integrity check reads the order of the flow; copies outside it are checked for
 identity, presence and the signature of the Paged.js step that put them there, not for order.**
@@ -234,7 +241,7 @@ and so ends a run with evidence binding on at `insufficient-coverage` (exit 4):
   multi-column fragmentainer, and on Chromium 141 a mark positioned above or below it printed at
   its DOM position; the vertical bound was kept rather than rely on that for every browser;
 - a page carrying a footnote-area block, for the same reason (the footnote area lies below the
-  content box) — moot today, because footnotes stop the run earlier;
+  content box); since 0.13.0 a Paged.js note has marks of its own in that area;
 - **a page with no source block at all, such as the blank page a `break-before: recto` inserts.**
   A page binds only on marks it carries (`src/render/evidence.ts`), and required evidence is
   complete only when every page binds (`src/core/engine.ts`), so every document with a
@@ -308,7 +315,7 @@ not in this release. None of these readings is a calibration.
 snapshot records a block's lines from every text node beneath it and carries no parent link, so a
 wrapper and the paragraph inside it hold the same line boxes. `layout/widow` and `layout/orphan`
 count a line as a block's own when the collector saw text on it whose nearest block container is
-that block (`TextLine.ownText`, retained in Snapshot 8), and count only the run of the block's own lines next to
+that block (`TextLine.ownText`, retained in Snapshot 9), and count only the run of the block's own lines next to
 the break. The run ends at an in-flow nested block and passes over a float, a positioned box or an
 inline-level box beside the block's text, which the recorded `display`, `float` and `position` tell
 apart; and a run is judged only when the run on the other side of the break, in the block's
@@ -401,7 +408,7 @@ Source-script presence alone does not prevent this bounded measurement, but an u
 table, a missing source row or changed content does. Missing inventory, headerless tables, split
 data rows, `rowSpan > 1` or irregular `colspan` totals, multicolumn/vertical flow and unusable geometry decline. An authored
 `thead` or an initial contiguous all-`th` row run supplies the header; a data row never does.
-Snapshot 8 represents positive integer spans. Valid `rowspan="0"` row-group growth and raw
+Snapshot 9 represents positive integer spans. Valid `rowspan="0"` row-group growth and raw
 attributes outside that representation withhold the optional table inventory; enabled table
 checks decline explicitly while unrelated default checks continue. Browser recovery of malformed
 span attributes is not modeled, and an unsupported zero is never replaced by a unit span.
@@ -423,6 +430,10 @@ event. It stays pending until that event. Other transport
 failures, malformed or unjoined observations, remote requests and failed successful responses
 remain fatal. Local required-resource roles and the independent font/image geometry barriers
 still apply. This does not establish author intent or excuse an incomplete resource body.
+
+Since 0.13.0 this acceptance decides only what the message says. A stylesheet or script that is not
+there ends the run with exit 3 and is named, whether its path is absolute or relative; refused data
+ends it with exit 4.
 
 A failure diagnostic can name the observed logical resource route and status. It strips host
 directories and URL credentials, query strings and fragments; canonical resource provenance
@@ -491,3 +502,78 @@ wrong cell.
 Every run ended with exit 0. The price of the `auto` layout: on a plain table with one text wider than
 its column, 51 px of drift remained (116 px before, 0 with `table-layout: fixed`, where the text
 leaves its cell). That remainder is reported; an overprinted, declined table is not.
+
+## 0.13.0: what counts as missing
+
+Most cases below are rows of `tests/live/false-clean*.test.ts`, which run each document twice, once
+with its cause and once without it. `cursor`, styles for the screen, a damaged background, a canvas in
+a shadow root, right of the page or clipped by its parent were run once by hand on 2027-01-01.
+
+- **Images.** Every local request with the browser's role `image` that did not load, by file: CSS
+  (also `cursor` and styles for the screen, because the page loads before print media apply), SVG,
+  posters, `image-set()`, `<link rel="preload" as="image">`. Left out: an `<img>` of a fixed size that
+  nothing else on the finished pages draws, unless the file exists and breaklint holds it back (a script
+  named it). A file that loads and cannot be decoded is not noticed, except in an `<img>`.
+- **Data.** Every other local request that failed and is not required: `fetch`, `XMLHttpRequest`,
+  `EventSource`, a preload for a script, the page of an `<iframe>`. Left out: icons, manifests and
+  `<link rel="prefetch">`.
+- **Canvas.** Read before pagination, before the measurement and once more after the PDF; each canvas
+  is held against its own copy on the page, by place, size and a digest of the pixels. One that
+  cannot be read (WebGL, a foreign image, more than
+  33 554 432 pixels) counts as lost and is marked so. Left out: a canvas nobody drew on, without a box,
+  hidden, or left of or above the page. Counted although nobody would see it: one right of the page or
+  clipped by its parent. Not seen: one in a shadow root.
+- **Names.** Only files that the HTML or its stylesheets name are served. Paged.js 0.4.3 rewrites the
+  backslash of a CSS escape to a slash, so `url(mein\ bild.svg)` is not on paper although the file
+  exists; quoted without an escape it is. It writes every `url()` back without quotes, so a name with
+  brackets is no valid CSS any more: an image counts as missing (exit 4), a font ends the run (exit 3).
+  This is told from the source, so a rule that no element uses counts too. A custom property does not:
+  Paged.js leaves it alone. It resolves `url()` in a `<style>` from the document's address and
+  ignores `<base href>` there; that ends with exit 4 and the message names the cause.
+- **Scripts.** Paged.js copies the body by its HTML and the text of each `<style>`. Before pagination the
+  form fields and the rules of each `<style>` are compared with what their HTML yields when parsed anew;
+  a difference is `source-layout-unsupported` (exit 3). Elements that a script puts into the original
+  body afterwards are counted until the PDF is written (`document-not-quiescent`, exit 3); an element that
+  only moves or goes again is not. A chart drawn after the PDF is not seen: the run has ended.
+- **The print itself.** The pages are sampled just before the print, by a `beforeprint` listener that runs
+  after those of the document, and by an `afterprint` listener that runs before them: boxes, generated
+  content, images and drawings, and for each element display, visibility, opacity, colours, background
+  image, filter, clip path and mask image. The last sample leaves the coordinates out. A difference, or a
+  sample that could not be taken, is `render-unstable` (exit 3).
+- **Animations** are switched off for the measurement. What one ends with (`fill: forwards` or `both`) is
+  written into the `style` attribute first, in print media (read one second past the end: exactly at it,
+  after a delay of 20 s, `commitStyles()` of Chrome 159 writes the beginning). A paused one is left where it is.
+- **Not seen.** Rules that a script inserts into a linked stylesheet (`document.styleSheets[0]` is often
+  one); a canvas that is hidden while the pages are made and shown and drawn on later; a `::before` or
+  `::after` that fades in, which has no `style` attribute; a `box-shadow` or `text-shadow` that a script
+  changes only for the print.
+- **Requests without a name.** A web worker ends with exit 3: its script is asked for in the page's network
+  session and answered in one of its own, which breaklint does not follow. The message names the worker,
+  and the second reason the file it missed. An SVG `<use>` file and a JSON module that are missing end
+  with exit 3 as before, now by name; the file of an `<object>` ends with exit 4.
+- **`url("\\bild.svg")`, a name that starts with an escaped backslash,** is `/bild.svg` to the browser. In a linked
+  stylesheet and in a `style` attribute it loads. In a `<style>` Paged.js reads the two backslashes as
+  `//bild.svg`, another server: exit 3, and the message names `http://bild.svg/`.
+- **Seen by the document.** Lazy images and frames are asked for by setting `loading` to `eager` and back in
+  one step. No style is drawn with it, but a `MutationObserver` on attributes and a customized `<img>` with
+  `observedAttributes` are told, and one that reacts can change or end the run. The browser offers no way
+  without the attribute except a start switch, which changed how documents behave. `<noscript>` in the body
+  is emptied, which an observer sees too.
+- **Frames.** Paged.js takes a frame out and puts it on the next page while it loads. Requests are told by
+  their frame: what a frame was loading is settled when the frame is gone. `about:srcdoc` has an end and no
+  start in the protocol; its loader id is taken from the navigation. One that is taken out while it is
+  being read has only an end, as a cancelled document; that is settled when a frame that showed nothing
+  yet is taken out.
+
+## 0.13.0: ordinary documents that are still refused
+
+Measured on 2027-01-01 with small documents, each on 0.12.1 and on this version, with the same result.
+
+- **Right-to-left as a whole** (`<html dir="rtl">`). One page: exit 4, because no page binds evidence
+  (`coverage/evidence-incomplete`). Nine paragraphs over several pages: exit 3, `geometry-cross-check-failed`, 1559 px;
+  the positions read in the page and those of the browser's layout tree differ. Right-to-left parts of a
+  document that runs left to right are judged.
+- **Paragraphs over inner columns** (`columns: 2` on an element inside the page): exit 3,
+  `geometry-cross-check-failed`, 399 px and 478 px, when such a paragraph is among the first boxes of the document.
+- **Web workers:** see "Requests without a name" above. A run with one ends with exit 3, even when
+  the worker asks for nothing.

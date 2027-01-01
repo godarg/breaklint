@@ -1,0 +1,10 @@
+{
+  "rule": "artifact/local-uri",
+  "engine": "pagedjs",
+  "advicePart": "embed the asset directly (e.g. a data URI for a small image)",
+  "target": null,
+  "replace": {
+    "from": "file:///srv/example/project/logo.png",
+    "to": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+  }
+}

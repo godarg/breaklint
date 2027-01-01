@@ -44,7 +44,7 @@ function demoReport(): Report {
       platform: "test",
       rendererPath: null,
       rendererPresent: false,
-      pagedjsVersion: "0.4.3",
+      layoutSource: { engine: "pagedjs", version: "0.4.3" },
       rasterizer: null,
       rasterizerVersion: null,
       textPositionExtractor: null,
@@ -206,6 +206,30 @@ describe("output formats", () => {
       assert.deepEqual(missing, [], `${format} drops counters when there are no findings`);
     });
   }
+
+  it("the console does not say that the checks passed when it lists a finding below the gate", () => {
+    const passed: Report = { ...report, runVerdict: "clean", exitCode: 0, summary: { ...report.summary, exitReasons: [], gateTriggeredBy: null } };
+    assert.ok(passed.findings.length > 0, "premise");
+    assert.match(render(passed, "console"), /^all requested checks ran; no finding reached the gate$/mu);
+    assert.doesNotMatch(render(passed, "console"), /ran and passed/u);
+    const blind = passed.documents.flatMap((document) => Object.values(document.coverage)).filter((row) => row.measured === 0 && row.candidates > 0).length;
+    assert.ok(blind > 1, "premise: rules with places and no measurement");
+    assert.match(render({ ...passed, findings: [] }, "console"), new RegExp(`^the checks that could measure passed; ${blind} rules could judge none of their places, see below$`, "mu"));
+    const judged = passed.documents.map((document) => ({ ...document, findings: [], coverage: Object.fromEntries(Object.entries(document.coverage).filter(([, row]) => row.measured > 0 || row.candidates === 0)) }));
+    const all = render({ ...passed, findings: [], documents: judged }, "console");
+    assert.match(all, /^all requested checks ran and passed$/mu);
+    assert.match(all, /^why exit 0: .* reached fail-on \w+$/mu);
+  });
+
+  it("does not say that nothing was checked when one of two documents was measured", () => {
+    const outcome = runDocument({ path: "broken.html", snapshot: null, infrastructure: [{ kind: "pagination-aborted", detail: "stopped", measured: null }] },
+      { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} });
+    const half: Report = { ...report, runVerdict: "infrastructure", exitCode: 3, inputsFound: 2, findings: [], documents: [...report.documents.map((document) => ({ ...document, findings: [] })), outcome.report] };
+    const text = render(half, "console");
+    assert.doesNotMatch(text, /Checked nothing|No findings/u);
+    assert.match(text, /^Checked 5 pages in 1 of 2 documents, without findings there; the run could not finish its checks\. This is not a clean result\.$/mu);
+    assert.match(render({ ...half, inputsFound: 1, pagesAnalysed: 0, documents: [outcome.report] }, "console"), /^Checked nothing: the run stopped before it could measure 1 document\./mu);
+  });
 
   it("html is self-contained: no external request of any kind", () => {
     const html = render(report, "html");

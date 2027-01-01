@@ -1,10 +1,11 @@
 import { defineRule } from "../../core/rule.ts";
 import { pageKey } from "../../core/fingerprint.ts";
-import { declined, isNotRendered, makeFinding, num, renderedBox, targetEvaluation } from "../shared.ts";
+import { declined, holdsOnlyFootnotes, isNotRendered, makeFinding, num, pageFillShare, renderedBox, targetEvaluation } from "../shared.ts";
 
 /**
  * Experimental whitespace review, not a proof of avoidability. Net fill counts glyph/visual
- * bands rather than line boxes. A low ratio alone does not establish unused vertical capacity.
+ * bands rather than line boxes; where the snapshot has it, the occupied height decides, which
+ * includes the space between lines (`pageFillShare`). A low ratio alone does not establish unused vertical capacity.
  * A two-line-height review tolerance removes pages with too little bottom space for two recorded
  * lines; it is not a calibrated proof threshold. A natural document ending needs no additional content. Observed forced endings remain
  * explicit unknowns. No CSS declaration is treated as an author-intent label.
@@ -19,7 +20,7 @@ export const halfEmptyPage = defineRule(
     unit: "fill ratio",
     defaultOptions: { minNetFill: 0.6, maxTopGap: 0.5 },
     summary: "A page has low glyph/visual-band coverage and remaining vertical room, or starts unusually far down.",
-    declines: ["env/parity-blank-page", "env/forced-break"],
+    declines: ["env/parity-blank-page", "env/forced-break", "env/footnote-area"],
     remediation: {
       advice:
         "Inspect the page and its next page. Low glyph/visual-band coverage is not proof of an avoidable gap. Compare the reported bottom space with the actual following image, table or kept block; try a small size, margin or keep change only when that source cause is verified, then rerender both pages. For a late start, inspect leading margins, empty blocks and floats. A forced paginator ending is reported as unmeasured, and a natural document ending is accepted for low coverage; neither establishes author intent.",
@@ -50,17 +51,25 @@ export const halfEmptyPage = defineRule(
         evaluations.push(targetEvaluation({ ruleId: "layout/half-empty-page", keyType: "page", nodeKey: page.nodeKey, sid: null, boxScreen: page.contentBox, status: "not-measured", reason: "env/parity-blank-page" }));
         continue;
       }
+      if (holdsOnlyFootnotes(page)) {
+        notMeasured.push(declined({ scope: "page", ruleId: "layout/half-empty-page", reason: "env/footnote-area" }));
+        evaluations.push(targetEvaluation({ ruleId: "layout/half-empty-page", keyType: "page", nodeKey: page.nodeKey, sid: null, boxScreen: page.contentBox, status: "not-measured", reason: "env/footnote-area" }));
+        continue;
+      }
       const bottomGap = Math.max(0, (1 - page.fill.vertical) * page.contentBox.height);
-      const lineHeights = snapshot.blocks.filter(block => block.page === page.pageNumber
+      const lineHeights = snapshot.blocks.filter(block => block.page === page.pageNumber && block.footnote !== true
         && !isNotRendered(snapshot, block) && renderedBox(snapshot, block) !== null && block.lineHeight > 0)
         .map(block => block.lineHeight);
       const minimumLineHeight = lineHeights.length ? Math.min(...lineHeights) : null;
       const naturalEnd = page.isLast && page.outgoingBreakCause.kind === "document-end";
-      const tooEmpty = page.fill.net < minNetFill && !naturalEnd
-        && (minimumLineHeight === null || bottomGap >= 2 * minimumLineHeight);
+      // At the document's end, or with no room for two more lines, an empty page is no finding: the
+      // fill is then recorded without a comparison, so that the comparisons give the verdict.
+      const fillDecides = !naturalEnd && (minimumLineHeight === null || bottomGap >= 2 * minimumLineHeight);
+      const { share, measurements: fill } = pageFillShare(page.fill, fillDecides ? minNetFill : null);
+      const tooEmpty = fillDecides && share < minNetFill;
       const tooLowOnPage = page.fill.topGap > maxTopGap;
       const measurements = [
-        { name: "net-fill", value: page.fill.net, unit: "fill ratio", operator: "<" as const, threshold: minNetFill },
+        ...fill,
         { name: "top-gap", value: page.fill.topGap, unit: "fill ratio", operator: ">" as const, threshold: maxTopGap },
         { name: "bottom-space", value: bottomGap, unit: "CSS px", operator: null, threshold: null },
         { name: "minimum-recorded-line-height", value: minimumLineHeight, unit: "CSS px", operator: null, threshold: null },
@@ -83,11 +92,12 @@ export const halfEmptyPage = defineRule(
         pageOrdinal: page.pageNumber,
       });
 
-      const value = tooLowOnPage ? page.fill.topGap : page.fill.net;
+      const value = tooLowOnPage ? page.fill.topGap : share;
       const threshold = tooLowOnPage ? maxTopGap : minNetFill;
       const what = tooLowOnPage
         ? `starts ${(page.fill.topGap * 100).toFixed(1)} % down the content box; threshold ${(maxTopGap * 100).toFixed(0)} %`
-        : `has ${(page.fill.net * 100).toFixed(1)} % glyph/visual-band coverage; threshold ${(minNetFill * 100).toFixed(0)} %`;
+        : `has ${page.fill.occupied === undefined ? "" : "content on "}${(share * 100).toFixed(1)} % ` +
+          `${page.fill.occupied === undefined ? "glyph/visual-band coverage" : "of its content height"}; threshold ${(minNetFill * 100).toFixed(0)} %`;
 
       findings.push(
         makeFinding({
@@ -101,7 +111,9 @@ export const halfEmptyPage = defineRule(
             `Page ${page.pageNumber} ${what}. Bottom space: ${bottomGap.toFixed(2)} CSS px` +
             (minimumLineHeight === null ? "; recorded line height unavailable." : `; smallest recorded line height: ${minimumLineHeight.toFixed(2)} CSS px.`) +
             ` Paginator ending: ${page.outgoingBreakCause.kind} (${page.outgoingBreakCause.determinedBy}).` +
-            " The avoidable cause and author intent are unknown. Experimental: glyph/visual-band coverage is not line-box occupancy.",
+            " The avoidable cause and author intent are unknown. Experimental: " +
+            (page.fill.occupied === undefined ? "glyph/visual-band coverage is not line-box occupancy."
+              : "a gap wider than the line spacing does not count as content."),
           page: page.pageNumber,
           keyType: "page",
           key: key.key,

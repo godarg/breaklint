@@ -23,12 +23,13 @@
  * is where a reader looks for what was not judged and why.
  */
 
-import { BLOCK_DECORATIONS, COVERAGE_FLOOR_BY_SEVERITY, EXIT_CODE_BY_VERDICT, IS, READABLE_SNAPSHOT_SCHEMA_VERSIONS, SNAPSHOT_SCHEMA_VERSION, VERDICT_PRECEDENCE } from "./enums.ts";
-import type { FailOn, RunVerdict, Severity } from "./enums.ts";
+import { BLOCK_DECORATIONS, COVERAGE_FLOOR_BY_SEVERITY, DOCUMENT_DECLINE_ENV_IDS, EXIT_CODE_BY_VERDICT, IS, READABLE_SNAPSHOT_SCHEMA_VERSIONS, SNAPSHOT_SCHEMA_VERSION, VERDICT_PRECEDENCE } from "./enums.ts";
+import type { DocumentDeclineEnvId, FailOn, RunVerdict, Severity } from "./enums.ts";
 
 /** Whether this event alone makes the run exit 3. See `NON_FATAL_INFRA_EVENT_KINDS`. */
 const isFatalInfra = (event: InfraEvent): boolean => !IS.nonFatalInfraEventKind.has(event.kind);
 import { fingerprint } from "./fingerprint.ts";
+import { isLayoutSource } from "./layout-source.ts";
 import { LOCALE_AUTO, resolveDocumentLocale } from "./locale.ts";
 import type { Rule, RuleOptions } from "./rule.ts";
 import { aggregateNotMeasured } from "./rule.ts";
@@ -83,6 +84,8 @@ export interface EngineConfig {
   activeRules: readonly Rule[];
   optionsByRule: Readonly<Record<string, RuleOptions>>;
   coverageFloors: Readonly<Record<string, number>>;
+  /** Rules the user asked for by name (`ResolvedConfig.requestedRuleIds`). */
+  requestedRuleIds?: readonly string[];
   /**
    * The effective configuration locale (`auto` or a language tag). When given, each document
    * report carries `locale`, the language its text was checked in. Rule options that still say
@@ -110,6 +113,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   // caller has already recorded the reason as an infrastructure event — an empty document is
   // exit 4, an aborted pagination is exit 3, and the two must not be collapsed.
   if (!input.snapshot) {
+    const declined = documentDeclines(documentNotMeasured)[0];
     return {
       report: {
         path: input.path,
@@ -131,8 +135,9 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
         // Taking `infrastructure[0]` let a run exit 3 while naming a kind this file explicitly
         // classifies as non-fatal: `[mark-raster-diff, checker-crashed]` reported the raster diff
         // as the reason for an exit it cannot cause. `exitReasonFor` below already searched for
-        // the first fatal event; the two paths disagreed and only one of them was covered.
-        exitReason: (infrastructure.find((e) => isFatalInfra(e)) ?? infrastructure[0])?.kind ?? "empty-input",
+        // the first fatal event; the two paths disagreed and only one of them was covered. Without a
+        // fatal event a document decline decides, here as in a document that has a snapshot.
+        exitReason: infrastructure.find((e) => isFatalInfra(e))?.kind ?? declined?.reason ?? infrastructure[0]?.kind ?? "empty-input",
         pages: 0,
         coverage: {},
         findings: [],
@@ -147,8 +152,9 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
 
   const snapshot = input.snapshot;
   // Read before validation: a malformed entry is refused below, never dereferenced here.
-  const svgs = Array.isArray(snapshot.svg) ? snapshot.svg.filter((svg) => !!svg && typeof svg === "object") : [];
-  if (input.sourceIdentity && (!snapshot.source.complete || svgs.some(svg => svg.textTargetsCapped))) {
+  const svgs = Array.isArray(snapshot.svg) ? snapshot.svg.filter((svg) => Array.isArray(svg?.texts)) : [];
+  const source: Partial<Snapshot["source"]> = snapshot.source ?? {};
+  if (input.sourceIdentity && (!source.complete || svgs.some(svg => svg.textTargetsCapped))) {
     input.sourceIdentity = { bySid: {}, inventory: { complete: false, omittedCount: svgs.reduce((n, svg) => n + (svg.textTargetsCapped ? Math.max(1, svg.textTargetCount - svg.texts.length) : 0), 0), reason: "identity/target-enumeration-incomplete" } };
   }
 
@@ -181,7 +187,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   const documentLocale = resolveDocumentLocale({
     setting: config.locale ?? LOCALE_AUTO,
     htmlLang: input.htmlLang,
-    runLanguages: Array.isArray(snapshot.textRuns) ? snapshot.textRuns.map((run) => run?.lang ?? "") : [],
+    runLanguages: Array.isArray(snapshot.textRuns) ? snapshot.textRuns.map((run) => typeof run?.lang === "string" ? run.lang : "") : [],
   });
   const optionsFor = (rule: Rule): RuleOptions => {
     const options = config.optionsByRule[rule.id] ?? rule.defaultOptions;
@@ -245,7 +251,7 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
     const candidates = Math.max(0, result.candidates - outsideCoverage);
     const ratio = candidates === 0 ? null : result.measured / candidates;
 
-    coverage[rule.id] = {
+    const row: RuleCoverage = {
       candidates,
       measured: result.measured,
       notMeasured,
@@ -255,7 +261,11 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
       // A rule with no candidates has nothing to be short of. Treating `null` as a failure
       // would flag every document that simply contains no SVG.
       ok: ratio === null ? true : ratio >= floor,
+      ...(config.requestedRuleIds?.includes(rule.id) ? { requested: true as const } : {}),
     };
+    // No floor covers this case: three rules start at 0, and a ratio of 0 meets it.
+    if (requestedButUnmeasured(row)) row.ok = false;
+    coverage[rule.id] = row;
     documentNotMeasured.push(...notMeasured);
     if (rule.remediation) {
       for (const finding of result.findings) {
@@ -274,10 +284,11 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
   // paragraphs missing from a one-page PDF. It ends the run with exit 4 on its own.
   const lost = placement?.lost ?? [];
   if (lost.length > 0) documentNotMeasured.push(contentNotPrinted(lost));
+  const declines = documentDeclines(documentNotMeasured);
 
   const verdict = documentVerdict({
     infrastructure,
-    contentNotPrinted: lost.length,
+    documentDeclined: declines.length > 0,
     coverage,
     measuredRuleCount: measuredRuleIds.length,
     findings,
@@ -316,7 +327,10 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
     const ownKey = evaluation.targetRef.keyType === "block" || (evaluation.targetRef.keyType === "generated" && !!evaluation.targetRef.nodeKey);
     const svg = ownKey ? undefined : namedSvg ?? snapshot.svg.find(s =>
       placement?.target("svg-text", s.nodeKey)?.placement === "page" && s.texts.some(t => t.sourceAddressKey === sid));
-    const page = namedSvg?.page ?? block?.page ?? svg?.page;
+    // Text of an inline footnote names the block that calls the note, and lies where that part of it is printed.
+    const box = evaluation.targetRef.boxScreen;
+    const note = box === null ? undefined : snapshot.footnotes?.find((part) => part.blockKey === evaluation.targetRef.nodeKey && part.box === box);
+    const page = note?.page ?? namedSvg?.page ?? block?.page ?? svg?.page;
     evaluation.evidenceBound = sid !== null && boundSids.has(sid) && page !== undefined &&
       (input.evidence ?? []).some(e => e.page === page && e.bindsFinding);
   }
@@ -388,21 +402,21 @@ export function runDocument(input: DocumentInput, config: EngineConfig): Documen
       ...(input.sourceIdentity ? { targetInventory: input.sourceIdentity.inventory } : {}),
       ...(input.renderArtifact ? { renderArtifact: input.renderArtifact } : {}),
       ...(evidenceCoverage ? { evidenceCoverage } : {}),
-      inputIdentity: snapshot.meta.inputIdentity,
+      inputIdentity: snapshot.meta?.inputIdentity ?? null,
       ...(config.locale !== undefined ? { locale: documentLocale } : {}),
       sourceBinding: {
-        input: snapshot.source.input ?? {
+        input: source.input ?? {
           identityStatus: "unknown", rawBytesSha256: null, byteLength: null, encoding: null, complete: false,
         },
-        provenance: snapshot.source.provenance ?? {
+        provenance: source.provenance ?? {
           binding: "unavailable", copyIntegrity: "unavailable", sourceRole: "unknown",
           producerId: null, receiptHash: null,
           diagnostics: ["snapshot did not carry source provenance"],
         },
-        files: snapshot.source.files ?? [],
+        files: Array.isArray(source.files) ? source.files.filter((file) => !!file && typeof file === "object") : [],
       },
       verdict,
-      exitReason: lost.length > 0 && verdict === "insufficient-coverage" ? "env/content-not-printed"
+      exitReason: declines.length > 0 && verdict === "insufficient-coverage" ? declines[0]!.reason
         : exitReasonFor(verdict, infrastructure, coverage, measuredRuleIds.length, evidenceCoverage),
       pages: Array.isArray(snapshot.pages) ? snapshot.pages.length : 0,
       coverage,
@@ -438,6 +452,36 @@ function evidenceCoverageFor(input: DocumentInput): DocumentEvidenceCoverage | u
   };
 }
 
+/**
+ * The declines that end a run with exit 4 on their own, one entry per reason in the order of
+ * `DOCUMENT_DECLINE_ENV_IDS`. Only rows about the whole document that no rule wrote: a rule that
+ * could not look answers through its own coverage.
+ */
+export function documentDeclines(rows: readonly NotMeasured[]): { reason: DocumentDeclineEnvId; rows: NotMeasured[] }[] {
+  return DOCUMENT_DECLINE_ENV_IDS
+    .map((reason) => ({ reason, rows: rows.filter((row) => row.scope === "document" && row.ruleId === null && row.reason === reason) }))
+    .filter((decline) => decline.rows.length > 0);
+}
+
+/**
+ * Where a rule's question arises: its candidates, and the places this build cannot measure. They
+ * are outside the coverage base, but a user who asked for the rule by name was told nothing about them.
+ */
+export function applicablePlaces(row: Pick<RuleCoverage, "candidates" | "notMeasured">): number {
+  return row.candidates + row.notMeasured.filter((n) => IS.toolCapabilityEnvId.has(n.reason)).reduce((sum, n) => sum + n.count, 0);
+}
+
+/** The user asked for this rule by name, the document has places for it, and none was measured. */
+export function requestedButUnmeasured(row: RuleCoverage): boolean {
+  return row.requested === true && row.measured === 0 && applicablePlaces(row) > 0;
+}
+
+/** That case in words, for the document's exit reason and for `summary.exitReasons`. */
+export function requestedRuleGap(ruleId: string, row: RuleCoverage): { places: number; detail: string } {
+  const places = applicablePlaces(row);
+  return { places, detail: `${ruleId} was requested, ${places} place${places === 1 ? " applies" : "s apply"}, none could be measured` };
+}
+
 /** The document-level decline for content that printed nowhere, with where it lies and on which pages. */
 function contentNotPrinted(lost: readonly LostContent[]): NotMeasured {
   const pages = [...new Set(lost.map((item) => item.block.page))].sort((a, b) => a - b);
@@ -456,7 +500,7 @@ function contentNotPrinted(lost: readonly LostContent[]): NotMeasured {
 
 function documentVerdict(input: {
   infrastructure: InfraEvent[];
-  contentNotPrinted: number;
+  documentDeclined: boolean;
   coverage: Record<string, RuleCoverage>;
   measuredRuleCount: number;
   findings: Finding[];
@@ -466,7 +510,7 @@ function documentVerdict(input: {
   // Not every infrastructure event means exit 3. `NON_FATAL_INFRA_EVENT_KINDS` names the narrow
   // that do not, each for a reason the contract states; everything else does.
   if (input.infrastructure.some((e) => isFatalInfra(e))) return "infrastructure";
-  if (input.contentNotPrinted > 0) return "insufficient-coverage";
+  if (input.documentDeclined) return "insufficient-coverage";
   if (input.evidenceCoverage?.required && input.evidenceCoverage.status !== "complete") return "insufficient-coverage";
   if (input.measuredRuleCount === 0) return "insufficient-coverage";
   if (Object.values(input.coverage).some((c) => !c.ok)) return "insufficient-coverage";
@@ -486,6 +530,8 @@ function exitReasonFor(
   if (verdict === "insufficient-coverage") {
     if (evidenceCoverage?.reason) return evidenceCoverage.reason;
     if (infrastructure.some((e) => e.kind === "empty-input")) return "empty-input";
+    const requested = Object.entries(coverage).find(([, row]) => requestedButUnmeasured(row));
+    if (requested) return requestedRuleGap(...requested).detail;
     if (measuredRuleCount === 0) return "no rule measured a single candidate";
     const short = Object.entries(coverage).find(([, c]) => !c.ok);
     return short ? `${short[0]} below its coverage floor` : null;
@@ -551,9 +597,10 @@ export function exitCodeFor(verdict: RunVerdict): 0 | 1 | 2 | 3 | 4 {
 }
 
 /**
- * The Snapshot 5 fields a rule reads without which it would misjudge rather than fail, named once
- * each: `BlockRecord.display`, `marginCopies`, `float`, `position`, `boundaryHyphen` and
- * `TextLine.ownText`. The full invariants are `validateSnapshotInvariants` on the live path; this is
+ * The fields without which a rule would misjudge rather than fail, named once each: since Snapshot 5
+ * `BlockRecord.display`, `marginCopies`, `float`, `position`, `boundaryHyphen` and
+ * `TextLine.ownText`, since Snapshot 9 `meta.layoutSource`. Optional fields that are present and
+ * malformed are named too. The full invariants are `validateSnapshotInvariants` on the live path; this is
  * the check every snapshot the engine judges passes, stored ones included.
  */
 export function missingSnapshotFields(snapshot: Snapshot): string[] {
@@ -570,10 +617,47 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
     if (!(snapshot[inventory] as unknown[]).every(entry)) missing.add(`Snapshot.${inventory}[]`);
   }
   if (missing.size > 0) return [...missing];
+  const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+  const box = (value: unknown): boolean => record(value) && ["x", "y", "width", "height"].every(key => typeof value[key] === "number" && Number.isFinite(value[key])) && Number(value.width) >= 0 && Number(value.height) >= 0;
+  // Required since Snapshot 9: without it nobody can say which engine's pages were judged. An
+  // earlier stamp names Paged.js in `pagedjsVersion`, which `layoutSourceOf` reads.
+  const meta = snapshot.meta as unknown;
+  // Every stamp has `meta`; one that lost it is damaged, whatever its stamp demands inside.
+  if (!record(meta)) missing.add("Snapshot.meta");
+  if (!record(snapshot.source)) missing.add("Snapshot.source");
+  const layoutSource = record(meta) ? meta.layoutSource : undefined;
+  if ((snapshot.schemaVersion >= 9 || layoutSource !== undefined) && !isLayoutSource(layoutSource)) missing.add("SnapshotMeta.layoutSource");
+  // A record on a page that is not listed was measured on a page nobody accounts for: the page rules
+  // never see it, and a snapshot that lost its pages passed as clean. Lines and text runs name their
+  // page through their block.
+  if (snapshot.pages.length === 0) missing.add("Snapshot.pages");
+  const blockKeys = new Set<unknown>(snapshot.blocks.map((block) => block.nodeKey));
+  // Read before the rules run, for the document's language.
+  if (!Array.isArray(snapshot.textRuns) || !snapshot.textRuns.every(record)) missing.add("Snapshot.textRuns");
+  else for (const run of snapshot.textRuns) {
+    if (!blockKeys.has(run.blockKey)) missing.add("TextRun.blockKey");
+    if (typeof run.lang !== "string") missing.add("TextRun.lang");
+    // Optional (Snapshot 9): a part that is not listed would put a finding on a page nobody named.
+    if (run.footnote !== undefined && !(Array.isArray(run.footnote) && run.footnote.length > 0
+      && run.footnote.every((item) => record(item) && snapshot.footnotes?.[item.part] !== undefined && Number.isSafeInteger(item.from)))) missing.add("TextRun.footnote");
+  }
+  // Optional: absent, no original file is known.
+  const files = record(snapshot.source) ? snapshot.source.files as unknown : undefined;
+  if (files !== undefined && (!Array.isArray(files) || !files.every(record))) missing.add("Snapshot.source.files");
+  const pageNumbers = new Set<unknown>(snapshot.pages.map((page) => page.pageNumber));
+  if (pageNumbers.size !== snapshot.pages.length || ![...pageNumbers].every((n) => Number.isSafeInteger(n) && Number(n) >= 1)) missing.add("PageRecord.pageNumber");
+  if (snapshot.footnotes !== undefined && !(Array.isArray(snapshot.footnotes) && snapshot.footnotes.every((part) =>
+    record(part) && Number.isSafeInteger(part.note) && blockKeys.has(part.blockKey) && pageNumbers.has(part.page) && box(part.box)))) missing.add("Snapshot.footnotes");
+  // A block names its lines by index. One that lost them was measured, and showed nothing to find.
+  const lineKeys = new Set(snapshot.textLines.map((line) => JSON.stringify([line.blockKey, line.index])));
   for (const block of snapshot.blocks ?? []) {
     const b = block as unknown as Record<string, unknown>;
+    if (!pageNumbers.has(b.page)) missing.add("BlockRecord.page");
+    if (b.lines !== null && (!Array.isArray(b.lines) || !b.lines.every((index) => lineKeys.has(JSON.stringify([b.nodeKey, index]))))) missing.add("BlockRecord.lines");
+    // A side that is missing compares as "not too large", and the target counts as measured.
+    if (!box(b.box)) missing.add("BlockRecord.box");
     if (typeof b.display !== "string" || b.display === "") missing.add("BlockRecord.display");
-    if (!Number.isSafeInteger(b.marginCopies)) missing.add("BlockRecord.marginCopies");
+    if (!Number.isSafeInteger(b.marginCopies) || Number(b.marginCopies) < 0) missing.add("BlockRecord.marginCopies");
     if (typeof b.float !== "string" || b.float === "") missing.add("BlockRecord.float");
     if (typeof b.position !== "string" || b.position === "") missing.add("BlockRecord.position");
     if (typeof b.boundaryHyphen !== "boolean") missing.add("BlockRecord.boundaryHyphen");
@@ -592,32 +676,54 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
     if (b.outOfFlowAncestor !== undefined && typeof b.outOfFlowAncestor !== "boolean") missing.add("BlockRecord.outOfFlowAncestor");
     if (b.inFlowAnchor !== undefined && b.inFlowAnchor !== null && typeof b.inFlowAnchor !== "string") missing.add("BlockRecord.inFlowAnchor");
     if (b.clipped !== undefined && typeof b.clipped !== "boolean") missing.add("BlockRecord.clipped");
+    if (b.clippedAway !== undefined && typeof b.clippedAway !== "boolean") missing.add("BlockRecord.clippedAway");
+    if (b.footnote !== undefined && typeof b.footnote !== "boolean") missing.add("BlockRecord.footnote");
   }
   for (const line of snapshot.textLines ?? []) {
     const l = line as unknown as Record<string, unknown>;
+    if (!blockKeys.has(l.blockKey)) missing.add("TextLine.blockKey");
+    if (!box(l.box)) missing.add("TextLine.box");
     if (typeof l.ownText !== "boolean") missing.add("TextLine.ownText");
     // Optional (Snapshot 8): absent is in flow; present, a boolean.
     if (l.outOfFlow !== undefined && typeof l.outOfFlow !== "boolean") missing.add("TextLine.outOfFlow");
     if (l.clipped !== undefined && typeof l.clipped !== "boolean") missing.add("TextLine.clipped");
   }
-  // Optional (Snapshot 8): absent is none; present, a boolean.
   for (const svg of Array.isArray(snapshot.svg) ? snapshot.svg : []) {
     const v = svg as unknown as Record<string, unknown>;
+    if (!pageNumbers.has(v.page)) missing.add("SvgRecord.page");
+    if (!Array.isArray(v.texts) || !v.texts.every(record)) missing.add("SvgRecord.texts");
+    // Every text of a measurable SVG is listed or counted as one that could not be measured.
+    else if (svg.measurable && svg.textTargetCount > svg.texts.length + svg.unreadableTargets + svg.unsupportedTargets + svg.notRenderedTargets) missing.add("SvgRecord.texts");
+    if (!box(v.viewportScreen)) missing.add("SvgRecord.viewportScreen");
+    // Optional (Snapshot 8): absent is none; present, a boolean.
     if (v.outOfFlowAncestor !== undefined && typeof v.outOfFlowAncestor !== "boolean") missing.add("SvgRecord.outOfFlowAncestor");
     if (v.clipped !== undefined && typeof v.clipped !== "boolean") missing.add("SvgRecord.clipped");
+    // Optional (Snapshot 9): absent is unknown; null says that nothing clips the SVG.
+    if (v.clipScreen !== undefined && v.clipScreen !== null && !box(v.clipScreen)) missing.add("SvgRecord.clipScreen");
+    for (const text of Array.isArray(v.texts) ? v.texts : []) {
+      if (record(text) && !box(text.boxScreen)) missing.add("SvgTextTarget.boxScreen");
+      if (record(text) && text.inkScreen !== undefined && !box(text.inkScreen)) missing.add("SvgTextTarget.inkScreen");
+      if (record(text) && text.clipped !== undefined && typeof text.clipped !== "boolean") missing.add("SvgTextTarget.clipped");
+    }
   }
   // Optional (Snapshot 8): absent is ltr, what every earlier build assumed; present, one of the two.
   for (const page of snapshot.pages ?? []) {
-    const direction = (page as unknown as Record<string, unknown>).direction;
-    if (direction !== undefined && direction !== "ltr" && direction !== "rtl") missing.add("PageRecord.direction");
+    const p = page as unknown as Record<string, unknown>;
+    if (p.direction !== undefined && p.direction !== "ltr" && p.direction !== "rtl") missing.add("PageRecord.direction");
+    if (p.footnoteArea !== undefined && !box(p.footnoteArea)) missing.add("PageRecord.footnoteArea");
+    // Optional (Snapshot 9): absent, `net` decides.
+    // `occupied` is `net` with some gaps closed, so it lies between `net` and the whole page. Shares are
+    // rounded to 0.01, and one such step is allowed; the rest keeps the sum from failing on binary fractions.
+    const fill = record(p.fill) ? p.fill : {};
+    const step = 0.01 + 1e-9;
+    if (fill.occupied !== undefined && !(typeof fill.occupied === "number" && typeof fill.net === "number"
+      && fill.occupied >= 0 && fill.occupied >= fill.net - step && fill.occupied <= 1 + step)) missing.add("PageFill.occupied");
   }
   // Optional in Snapshot 6 so old inventories remain honest. Present data must nevertheless
   // satisfy its numeric/identity contract; malformed ID counts must not look like healthy links.
   if (snapshot.figureIndex !== undefined) {
     const index = snapshot.figureIndex;
-    const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
     const sid = (value: unknown): value is string => typeof value === "string" && value.length > 0;
-    const box = (value: unknown): boolean => record(value) && ["x", "y", "width", "height"].every(key => typeof value[key] === "number" && Number.isFinite(value[key])) && Number(value.width) >= 0 && Number(value.height) >= 0;
     if (!record(index) || typeof index.complete !== "boolean" || !record(index.ids)
       || !Object.values(index.ids).every(count => Number.isSafeInteger(count) && count > 0)
       || (index.namedAnchors !== undefined && (!record(index.namedAnchors)
@@ -645,10 +751,7 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
   }
   if (snapshot.tableIndex !== undefined) {
     const index = snapshot.tableIndex;
-    const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
     const address = (value: unknown): boolean => value === null || (typeof value === "string" && value.length > 0);
-    const box = (value: unknown): boolean => record(value) && ["x", "y", "width", "height"].every(key =>
-      typeof value[key] === "number" && Number.isFinite(value[key])) && Number(value.width) >= 0 && Number(value.height) >= 0;
     const cell = (value: unknown): boolean => record(value) && address(value.sid) && ["th", "td"].includes(String(value.tag))
       && typeof value.text === "string" && Number.isSafeInteger(value.colSpan) && Number(value.colSpan) >= 1
       && Number.isSafeInteger(value.rowSpan) && Number(value.rowSpan) >= 1;
@@ -661,6 +764,9 @@ export function missingSnapshotFields(snapshot: Snapshot): string[] {
         || !Array.isArray(table.rows) || !table.rows.every(value => row(value, false)) || !Array.isArray(table.fragments)) {
         missing.add("TableIndex.table"); continue;
       }
+      // A table marked as unrepresentable carries no rows: rows beside the mark would be judged.
+      if (table.unsupportedSpans !== undefined
+        && (table.unsupportedSpans !== true || table.rows.length > 0 || table.fragments.length > 0)) missing.add("TableIndex.unsupportedSpans");
       for (const fragment of table.fragments) if (!record(fragment) || !Number.isSafeInteger(fragment.page)
         || !snapshot.pages.some(page => page.pageNumber === fragment.page) || !box(fragment.box)
         || ![null, "env/multicolumn", "env/vertical-writing"].includes(fragment.flowReason)

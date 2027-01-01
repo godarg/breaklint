@@ -29,7 +29,7 @@
 
 import type { DocumentReport, InfraEvent, Report } from "../core/types.ts";
 import { IS } from "../core/enums.ts";
-import { residueHint } from "../core/exit-reasons.ts";
+import { exitReasonsOf, residueHint } from "../core/exit-reasons.ts";
 import { residueDetail, type FragmentainerReport } from "../measure/fragmentainer.ts";
 
 export type InfraLineLevel = "error" | "warning" | "note";
@@ -90,8 +90,8 @@ function residueLines(measured: Record<string, unknown> | null): string[] {
   if (!residue || typeof residue.count !== "number" || residue.count <= 0) return [];
   const pages = Array.isArray(residue.pages) ? residue.pages.filter((page) => typeof page === "number") as number[] : [];
   const shownPages = pages.length > 6 ? `${pages.slice(0, 6).join(", ")} and ${pages.length - 6} more` : pages.join(", ");
-  const atomic = typeof residue.atomicCount === "number" && residue.atomicCount > 0 ? `; ${residue.atomicCount} unsplittable table box(es)` : "";
-  const lines = [`${residue.count} element(s) left in an overflow column on page(s) ${shownPages || "unknown"}${atomic}`];
+  const atomic = typeof residue.atomicCount === "number" && residue.atomicCount > 0 ? `; ${residue.atomicCount} unsplittable table box${residue.atomicCount === 1 ? "" : "es"}` : "";
+  const lines = [`${residue.count} element${residue.count === 1 ? "" : "s"} left in an overflow column on page${pages.length === 1 ? "" : "s"} ${shownPages || "unknown"}${atomic}`];
   const sample = Array.isArray(residue.sample) ? residue.sample : [];
   for (const raw of sample.slice(0, MAX_RESIDUE_LINES)) {
     const entry = (raw ?? {}) as Record<string, unknown>;
@@ -100,7 +100,7 @@ function residueLines(measured: Record<string, unknown> | null): string[] {
       `sourceId=${typeof entry.sourceId === "string" ? entry.sourceId : "none"}${text}`), MAX_VALUE_CHARS));
   }
   const rest = residue.count - Math.min(sample.length, MAX_RESIDUE_LINES);
-  if (rest > 0) lines.push(`${rest} more element(s); the JSON report keeps the sample of ${sample.length}`);
+  if (rest > 0) lines.push(`${rest} more element${rest === 1 ? "" : "s"}; the JSON report keeps the sample of ${sample.length}`);
   return lines;
 }
 
@@ -163,8 +163,14 @@ function cap(text: string, limit: number): string {
   return `${text.slice(0, end)}… (${text.length} chars)`;
 }
 
+/** "0 descendant(s)", "1 box(es)" from a producer sentence, as a reader would write them. */
+function countedNouns(text: string): string {
+  return text.replace(/\b(\d+)((?: [\w-]+){0,4}? )([\w-]+)\((e?s)\)/gu,
+    (_match, count: string, between: string, noun: string, ending: string) => `${count}${between}${noun}${count === "1" ? "" : ending}`);
+}
+
 function oneLine(text: string): string {
-  return cap(flatten(text), MAX_DETAIL_CHARS);
+  return cap(countedNouns(flatten(text)), MAX_DETAIL_CHARS);
 }
 
 function renderValue(value: unknown): string {
@@ -221,6 +227,17 @@ export function infraLines(report: Report): InfraLine[] {
 }
 
 /**
+ * What ends a run with exit 4 and belongs to no rule: an image that did not load, a lost canvas drawing,
+ * unbound evidence. It is no infrastructure event and no coverage row, so a format that carries only
+ * those two names no cause for it.
+ */
+export function uncoveredLines(report: Report): { document: string; code: string; detail: string }[] {
+  return exitReasonsOf(report)
+    .filter((item) => item.verdict === "insufficient-coverage" && item.ruleId === null)
+    .map((item) => ({ document: item.document ?? "", code: item.code, detail: oneLine(item.detail) }));
+}
+
+/**
  * The empty-state sentence, or the refusal to use it.
  *
  * "No findings" is only true when the tool looked. Where the verdict is `infrastructure` it did
@@ -228,14 +245,18 @@ export function infraLines(report: Report): InfraLine[] {
  * prevent — one level up. Returned as a sentence so all six reporters phrase it identically.
  */
 export function emptyStateSentence(report: Report): string {
+  const measured = report.documents.filter((document) => document.pages > 0).length;
+  const of = `${report.inputsFound} document${report.inputsFound === 1 ? "" : "s"}`;
+  if (report.runVerdict === "infrastructure" && measured > 0) {
+    return `Checked ${report.pagesAnalysed} page${report.pagesAnalysed === 1 ? "" : "s"} in ${measured} of ${of}, without findings there; ` +
+      "the run could not finish its checks. This is not a clean result.";
+  }
   if (report.runVerdict === "infrastructure") {
     return (
-      `Checked nothing: the run stopped before it could measure ${report.inputsFound} ` +
-      `document${report.inputsFound === 1 ? "" : "s"}. This is not a clean result.`
+      `Checked nothing: the run stopped before it could measure ${of}. This is not a clean result.`
     );
   }
   return (
-    `Checked ${report.pagesAnalysed} page${report.pagesAnalysed === 1 ? "" : "s"} in ` +
-    `${report.inputsFound} document${report.inputsFound === 1 ? "" : "s"}. No findings.`
+    `Checked ${report.pagesAnalysed} page${report.pagesAnalysed === 1 ? "" : "s"} in ${of}. No findings.`
   );
 }

@@ -1,0 +1,10 @@
+{
+  "rule": "layout/heading-at-page-bottom",
+  "engine": "pagedjs",
+  "advicePart": "also keep that box together with 'break-inside: avoid'",
+  "target": "chapter",
+  "replace": {
+    "from": "h2, .record { }",
+    "to": "h2 { break-after: avoid; } .record { break-inside: avoid; }"
+  }
+}

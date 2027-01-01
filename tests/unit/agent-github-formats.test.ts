@@ -2,9 +2,10 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
 import { render } from "../../src/report/index.ts";
-import { AGENT_MAX_BYTES } from "../../src/report/agent.ts";
+import { AGENT_MAX_BYTES, fixHint } from "../../src/report/agent.ts";
 import { escapeGithubData, escapeGithubProperty } from "../../src/report/github.ts";
 import { bookSizedReport, cli } from "../fixtures/exit-reason-reports.ts";
+import { RULES_BY_ID, VALIDATION_RULES_BY_ID } from "../../src/rules/index.ts";
 
 describe("--format agent", () => {
   it("renders a book-sized report under 10 KB, gating findings first and experimental ones as counts", () => {
@@ -63,7 +64,26 @@ describe("--format agent", () => {
     assert.equal(run.code, 1);
     assert.match(run.stdout, /^breaklint \S+ verdict=findings exit=1 pages=5 documents=1 fail-on=error\nwhy exit 1: /u);
     assert.match(run.stdout, /^gating \(2\):\nE p2 layout\/unbreakable-block-too-tall 848>606px src=unknown\nE p5 svg\/text-overflows-viewport 72>0px src=unknown\nother findings \(3\):/mu);
-    assert.match(run.stdout, /^layout\/unbreakable-block-too-tall \(untested\): Make the block shorter/mu);
+    assert.match(run.stdout, /^layout\/unbreakable-block-too-tall: Make the block shorter/mu);
+  });
+
+  it("the hint for straight quotes says what replaces an apostrophe, before it is cut", () => {
+    // Cut before that sentence, it told the agent to put a quotation mark into "wasn't".
+    assert.match(fixHint(RULES_BY_ID.get("type/straight-quotes")!.remediation!.advice), /apostrophe with '&rsquo;'/u);
+  });
+
+  it("the hint for SVG text past the viewport advises the repair without a reservation that belongs to another way", () => {
+    const hint = fixHint(RULES_BY_ID.get("svg/text-overflows-viewport")!.remediation!.advice, 1000);
+    assert.match(hint, /^Enlarge the 'viewBox'.*'text-anchor'\.$/u);
+    assert.doesNotMatch(hint, /only where/u);
+  });
+
+  it("marks a fix hint as untested exactly where the rule says so", () => {
+    const hints = [...render(bookSizedReport(), "agent").matchAll(/^([a-z]+\/[a-z-]+)( \(untested\))?: /gmu)];
+    assert.ok(hints.some((hint) => hint[2] !== undefined), "the sample report has a rule with untested advice");
+    for (const [, ruleId, marker] of hints) {
+      assert.equal(marker === undefined, VALIDATION_RULES_BY_ID.get(ruleId!)?.remediation?.tested, ruleId);
+    }
   });
 });
 

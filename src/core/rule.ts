@@ -80,9 +80,10 @@ export interface RuleMeta {
    * Actionable guidance on what in the source produces this and what concretely to change.
    *
    * `tested` is a claim about EVIDENCE, not about confidence: it is true only where a
-   * trigger/remedied document pair in this repository shows the finding appearing, the advice
-   * being applied verbatim, the finding going away, and no new finding arriving. A rule author
-   * cannot set it from conviction — the previous shape let the engine stamp `tested: true` on
+   * trigger/remedied document pair in this repository (tests/fixtures/advice, one for each
+   * suggestion the advice makes) shows the finding appearing, the advice being applied verbatim,
+   * the finding going away, the target not merely hidden or declined, and no new finding
+   * arriving. A rule author cannot set it from conviction — the previous shape let the engine stamp `tested: true` on
    * every remediation it copied, which is how an untested string reaches an agent as a tested one.
    *
    * `interactions` declares where this advice and another rule's pull on the same CSS lever, and

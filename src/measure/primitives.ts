@@ -72,6 +72,31 @@ export const SPACE_ADVANCE_FACTORY_SOURCE = `(deps) => (font, letterSpacing) => 
   }
 }`;
 
+/**
+ * What the glyphs of a text cover, measured on the same canvas and under the same conditions as the space
+ * above: the advance, the glyphs' extent around the start of the baseline, and the ascent and descent of
+ * the font. Null where the font is not loaded or not accepted, or an answer is not a number.
+ */
+export const TEXT_INK_FACTORY_SOURCE = `(deps) => (font, text) => {
+  try {
+    if (!deps.loaded(font, text)) return null;
+    const context = deps.context();
+    if (!context) return null;
+    deps.setFont(context, deps.sentinel);
+    deps.setFont(context, font);
+    if (deps.getFont(context) === deps.sentinel) return null;
+    if (deps.setLetterSpacing) deps.setLetterSpacing(context, "0px");
+    const ink = deps.measure(context, text);
+    for (const name of ["width", "left", "right", "ascent", "descent", "fontAscent", "fontDescent"]) {
+      const value = ink[name];
+      if (typeof value !== "number" || !(value > -Infinity && value < Infinity)) return null;
+    }
+    return ink;
+  } catch (_) {
+    return null;
+  }
+}`;
+
 const PRIMITIVES_TEMPLATE = `(() => {
   const apparatusCapability = "${APPARATUS_CAPABILITY_MARKER}";
   const call = Function.prototype.call;
@@ -80,6 +105,7 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const styleFn = window.getComputedStyle;
   const qsaFn = Element.prototype.querySelectorAll;
   const docQsaFn = Document.prototype.querySelectorAll;
+  const fragmentQsaFn = DocumentFragment.prototype.querySelectorAll;
   const getByIdFn = Document.prototype.getElementById;
   const sliceFn = Array.prototype.slice;
   const startsWithFn = String.prototype.startsWith;
@@ -132,6 +158,8 @@ const PRIMITIVES_TEMPLATE = `(() => {
   // turned into a data property throws while the primitives are being installed, and then nothing
   // is measured at all.
   const outerHtmlGet = getter(Element.prototype, "outerHTML");
+  const shadowRootGet = getter(Element.prototype, "shadowRoot");
+  const localNameGet = getter(Element.prototype, "localName");
   // Whether an element is actually painted, answered by the browser rather than reassembled from
   // individual properties. checkVisibility covers display:none, visibility, content-visibility AND
   // opacity — including opacity INHERITED from an ancestor, which a computed-style read on the
@@ -166,6 +194,7 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const fontFamilyGet = getter(FontFace.prototype, "family");
   const imageCurrentSrcGet = getter(HTMLImageElement.prototype, "currentSrc");
   const imageSrcGet = getter(HTMLImageElement.prototype, "src");
+  const imageCompleteGet = getter(HTMLImageElement.prototype, "complete");
   const imageNaturalWidthGet = getter(HTMLImageElement.prototype, "naturalWidth");
   const imageNaturalHeightGet = getter(HTMLImageElement.prototype, "naturalHeight");
   const videoCurrentSrcGet = getter(HTMLMediaElement.prototype, "currentSrc");
@@ -174,11 +203,22 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const frameSrcGet = getter(HTMLIFrameElement.prototype, "src");
   const svgBBoxFn = SVGGraphicsElement.prototype.getBBox;
   const svgScreenCtmFn = SVGGraphicsElement.prototype.getScreenCTM;
+  const svgTextStartFn = SVGTextContentElement.prototype.getStartPositionOfChar;
+  const svgPointXGet = getter(SVGPoint.prototype, "x");
+  const svgPointYGet = getter(SVGPoint.prototype, "y");
+  const SVGGraphicsElementCtor = SVGGraphicsElement;
+  const svgXGet = getter(SVGSVGElement.prototype, "x");
+  const svgYGet = getter(SVGSVGElement.prototype, "y");
+  const svgWidthGet = getter(SVGSVGElement.prototype, "width");
+  const svgHeightGet = getter(SVGSVGElement.prototype, "height");
+  const animatedLengthGet = getter(SVGAnimatedLength.prototype, "animVal");
+  const lengthValueGet = getter(SVGLength.prototype, "value");
   const DOMPointCtor = DOMPoint;
   const matrixTransformFn = DOMPoint.prototype.matrixTransform;
   const canvasContextFn = HTMLCanvasElement.prototype.getContext;
   const canvasWidthGet = getter(HTMLCanvasElement.prototype, "width");
   const canvasHeightGet = getter(HTMLCanvasElement.prototype, "height");
+  const drawImageFn = CanvasRenderingContext2D.prototype.drawImage;
   const imageDataFn = CanvasRenderingContext2D.prototype.getImageData;
   const imageDataGet = getter(ImageData.prototype, "data");
   // The natural space of a font, for type/excessive-word-spacing. A space rendered on the page is
@@ -201,12 +241,25 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const fontCheckFn = Object.getPrototypeOf(document.fonts).check;
   const measureTextFn = CanvasRenderingContext2D.prototype.measureText;
   const canvasFontGet = getter(CanvasRenderingContext2D.prototype, "font");
+  const canvasWidthSet = setter(HTMLCanvasElement.prototype, "width");
+  const canvasHeightSet = setter(HTMLCanvasElement.prototype, "height");
   const canvasFontSet = setter(CanvasRenderingContext2D.prototype, "font");
+  const setTransformFn = CanvasRenderingContext2D.prototype.setTransform, fillTextFn = CanvasRenderingContext2D.prototype.fillText;
   const canvasLetterSpacingSet = setter(CanvasRenderingContext2D.prototype, "letterSpacing");
   const canvasLetterSpacingGet = getter(CanvasRenderingContext2D.prototype, "letterSpacing");
   const metricsWidthGet = getter(TextMetrics.prototype, "width");
+  const metricsLeftGet = getter(TextMetrics.prototype, "actualBoundingBoxLeft");
+  const metricsRightGet = getter(TextMetrics.prototype, "actualBoundingBoxRight");
+  const metricsAscentGet = getter(TextMetrics.prototype, "actualBoundingBoxAscent");
+  const metricsDescentGet = getter(TextMetrics.prototype, "actualBoundingBoxDescent");
+  const metricsFontAscentGet = getter(TextMetrics.prototype, "fontBoundingBoxAscent");
+  const metricsFontDescentGet = getter(TextMetrics.prototype, "fontBoundingBoxDescent");
   const SPACE_FONT_SENTINEL = "7px __breaklint_space_sentinel__";
   let spaceContext = null;
+  const canvasText = () => {
+    if (spaceContext === null) spaceContext = call.call(canvasContextFn, call.call(createElementFn, document, "canvas"), "2d");
+    return spaceContext;
+  };
   const styleSheetsGet = getter(Document.prototype, "styleSheets");
   const adoptedStyleSheetsGet = getter(Document.prototype, "adoptedStyleSheets");
   const sheetHrefGet = getter(StyleSheet.prototype, "href");
@@ -215,12 +268,16 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const groupingRulesGet = typeof CSSGroupingRule === "undefined" ? null : getter(CSSGroupingRule.prototype, "cssRules");
   const mutationTypeGet = getter(MutationRecord.prototype, "type");
   const mutationAttributeNameGet = getter(MutationRecord.prototype, "attributeName");
+  const animationsOfFn = Document.prototype.getAnimations, commitStylesFn = Animation.prototype.commitStyles;
+  const animationEffectGet = getter(Animation.prototype, "effect"), animationStateGet = getter(Animation.prototype, "playState");
+  const animationTime = Object.getOwnPropertyDescriptor(Animation.prototype, "currentTime");
+  const computedTimingFn = AnimationEffect.prototype.getComputedTiming;
   const mutationRemovedNodesGet = getter(MutationRecord.prototype, "removedNodes");
   const mutationAddedNodesGet = getter(MutationRecord.prototype, "addedNodes");
   const takeRecordsFn = MutationObserver.prototype.takeRecords;
-  const offsetParentGet = getter(HTMLElement.prototype, "offsetParent");
   let integrity = null;
-  let oofNodes = null;
+  let keptCanvases = [];
+  let footnotes = [];
   let collector = null;
   let pagedCapture = null;
   const capturePaged = (value) => {
@@ -254,7 +311,7 @@ const PRIMITIVES_TEMPLATE = `(() => {
       rects: (el) => rectValues(call.call(rectsFn, el)),
       style: (el, pseudo) => call.call(styleFn, window, el, pseudo),
       all: (root, selector) => {
-        const fn = root === document ? docQsaFn : qsaFn;
+        const fn = root === document ? docQsaFn : call.call(nodeTypeOf, root) === 11 ? fragmentQsaFn : qsaFn;
         return call.call(sliceFn, call.call(fn, root, selector));
       },
       byId: (id) => call.call(getByIdFn, document, id),
@@ -268,6 +325,14 @@ const PRIMITIVES_TEMPLATE = `(() => {
       nodeType: (node) => call.call(nodeTypeOf, node),
       parent: (node) => call.call(parentOf, node),
       next: (node) => call.call(nextOf, node),
+      // Whether an element has a shadow tree: an open one, or most likely a closed one, which answers
+      // null like none — a defined custom element without a child of its own. A closed tree on any
+      // other element cannot be told from outside.
+      shadowHost: (el) => {
+        if (call.call(shadowRootGet, el) !== null) return true;
+        return call.call(closestFn, el, ":defined") === el && call.call(sliceFn, call.call(childrenOf, el)).length === 0
+          && /-/u.test(call.call(localNameGet, el));
+      },
       children: (node) => (node ? call.call(sliceFn, call.call(childrenOf, node)) : []),
       create: (tag) => call.call(createElementFn, document, tag),
       append: (parent, child) => call.call(appendChildFn, parent, child),
@@ -285,6 +350,10 @@ const PRIMITIVES_TEMPLATE = `(() => {
       integrityMarkPaginationStart: (capability) => { requireCapability(capability); return integrity.markPaginationStart ? integrity.markPaginationStart() : false; },
       integrityRecordPreview: (capability, tree) => { requireCapability(capability); return integrity.recordPreview(tree); },
       integrityMarkOwn: (capability, node) => { requireCapability(capability); return integrity.markOwn(node); },
+      integrityLoadLazy: (capability) => { requireCapability(capability); return integrity.loadLazy(); },
+      integritySettleSource: (capability) => { requireCapability(capability); return integrity.settleSource(); },
+      integrityWatchPrint: (capability) => { requireCapability(capability); return integrity.watchPrint(); },
+      integrityPrintChanges: (capability) => { requireCapability(capability); return integrity.printChanges(); },
       integrityPreviewFigureTree: (capability) => { requireCapability(capability); return integrity.previewFigureTree(); },
       integrityStatus: (capability) => { requireCapability(capability); return integrity.status(); },
       installCollector: (capability, nonce, value) => {
@@ -339,15 +408,17 @@ const PRIMITIVES_TEMPLATE = `(() => {
           value, writable: false, configurable: false, enumerable: false,
         });
       },
-      // Node identities of the out-of-flow candidates read before page.pdf(); compared after it.
-      stashOofNodes: (capability, nodes) => { requireCapability(capability); oofNodes = nodes; return true; },
-      stashedOofNodes: (capability) => { requireCapability(capability); return oofNodes; },
+      stashCanvases: (capability, elements) => { requireCapability(capability); keptCanvases = elements; return true; },
+      stashedCanvases: (capability) => { requireCapability(capability); return keptCanvases; },
+      // The notes Paged.js is about to lay out (src/paginate/footnotes.ts). Anyone may read them; only the apparatus writes.
+      recordFootnotes: (capability, notes) => { requireCapability(capability); footnotes = notes; return true; },
+      footnotes: () => { const out = []; for (const note of footnotes) out.push({ ...note }); return out; },
       mutationType: (record) => call.call(mutationTypeGet, record),
       mutationAttributeName: (record) => call.call(mutationAttributeNameGet, record),
       mutationRemovedCount: (record) => { const list = mutationRemovedNodesGet ? call.call(mutationRemovedNodesGet, record) : null; return list ? list.length : 0; },
+      mutationRemovedNodes: (record) => { const list = mutationRemovedNodesGet ? call.call(mutationRemovedNodesGet, record) : null; return list ? call.call(sliceFn, list) : []; },
       mutationAddedNodes: (record) => { const list = mutationAddedNodesGet ? call.call(mutationAddedNodesGet, record) : null; return list ? call.call(sliceFn, list) : []; },
       mutationTakeRecords: (observer) => call.call(takeRecordsFn, observer),
-      offsetParent: (el) => (offsetParentGet && el instanceof HTMLElement ? call.call(offsetParentGet, el) : null),
       randomToken: () => {
         const words = new Uint32Array(4);
         call.call(randomValuesFn, window.crypto, words);
@@ -359,6 +430,20 @@ const PRIMITIVES_TEMPLATE = `(() => {
       },
       decodeImage: (image) => call.call(imageDecodeFn, image),
       imageUri: (image) => call.call(imageCurrentSrcGet, image) || call.call(imageSrcGet, image) || "",
+      holdAnimationEnds: () => {
+        for (const animation of call.call(animationsOfFn, document)) {
+          try {
+            const { fill, endTime } = call.call(computedTimingFn, call.call(animationEffectGet, animation));
+            if ((fill !== "forwards" && fill !== "both") || !(endTime < Infinity) || call.call(animationStateGet, animation) === "paused") continue;
+            const now = call.call(animationTime.get, animation);
+            // Past the end: exactly at it, after a long delay, commitStyles() writes the beginning (Chrome 159).
+            call.call(animationTime.set, animation, endTime + 1000);
+            call.call(commitStylesFn, animation);
+            call.call(animationTime.set, animation, now);
+          } catch (_) { /* of a pseudo-element, or not displayed: there is no style attribute to hold it */ }
+        }
+      },
+      imageComplete: (image) => call.call(imageCompleteGet, image) === true,
       fonts: () => call.call(fontsGet, document),
       fontsReady: (set) => call.call(fontReadyGet, set),
       fontFaces: (set) => {
@@ -400,6 +485,34 @@ const PRIMITIVES_TEMPLATE = `(() => {
           ],
         };
       },
+      // Where the baseline of a character of an SVG text starts, in its own coordinates; null where it has none.
+      svgTextStart: (el, index) => {
+        try {
+          const at = call.call(svgTextStartFn, el, index);
+          return { x: call.call(svgPointXGet, at), y: call.call(svgPointYGet, at) };
+        } catch (_) { return null; }
+      },
+      // The viewport an <svg> clips to, on the screen. The bounding rectangle is that for an outer SVG; for
+      // one inside another SVG it is the box of its contents, which nothing in it can leave. There the
+      // viewport is x, y, width and height in the coordinates of the parent. Null where it cannot be read, or
+      // stands at an angle on the screen.
+      svgViewport: (el) => {
+        const parent = call.call(parentOf, el);
+        if (!(parent instanceof SVGGraphicsElementCtor) || call.call(localNameGet, parent) === "foreignObject") return rectValue(call.call(rectFn, el));
+        try {
+          const matrix = call.call(svgScreenCtmFn, parent);
+          if (!matrix) return null;
+          const length = (get) => call.call(lengthValueGet, call.call(animatedLengthGet, call.call(get, el)));
+          const x = length(svgXGet), y = length(svgYGet);
+          const from = call.call(matrixTransformFn, new DOMPointCtor(x, y), matrix);
+          const to = call.call(matrixTransformFn, new DOMPointCtor(x + length(svgWidthGet), y + length(svgHeightGet)), matrix);
+          const turn = call.call(matrixTransformFn, new DOMPointCtor(x + length(svgWidthGet), y), matrix);
+          const apart = (a, b) => a - b > 0.001 || b - a > 0.001;
+          if (apart(turn.y, from.y) || apart(turn.x, to.x)) return null;
+          const left = from.x < to.x ? from.x : to.x, top = from.y < to.y ? from.y : to.y;
+          return { x: left, y: top, width: from.x + to.x - 2 * left, height: from.y + to.y - 2 * top };
+        } catch (_) { return null; }
+      },
       outerHtml: (el) => call.call(outerHtmlGet, el),
       painted: (el) => {
         if (typeof checkVisibilityFn !== "function") return null;
@@ -407,6 +520,14 @@ const PRIMITIVES_TEMPLATE = `(() => {
           checkOpacity: true, checkVisibilityCSS: true,
           opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true,
         }) === true;
+      },
+      // Whether an ancestor skips the content this element belongs to: content-visibility: hidden, which
+      // also stands on the slot of a closed <details>, where no selector and no parent leads. True as
+      // well for an element without a box, so the caller asks for the box first; null when the browser
+      // cannot answer.
+      skipped: (el) => {
+        if (typeof checkVisibilityFn !== "function") return null;
+        return call.call(checkVisibilityFn, el) !== true;
       },
       replaced: (el) => {
         const tag = el.tagName;
@@ -417,10 +538,20 @@ const PRIMITIVES_TEMPLATE = `(() => {
         if (tag === "OBJECT") return { source: call.call(objectDataGet, el) || "", naturalWidth: 0, naturalHeight: 0 };
         return { source: call.call(frameSrcGet, el) || "", naturalWidth: 0, naturalHeight: 0 };
       },
-      canvas: (el) => {
+      // With \`copy\` the pixels are drawn over onto a canvas of our own: \`getContext("2d")\` on a canvas
+      // without a context would give it one, and a script that wants WebGL later would get none.
+      canvas: (el, maxPixels, copy) => {
         const width = call.call(canvasWidthGet, el), height = call.call(canvasHeightGet, el);
+        if (typeof maxPixels === "number" && width * height > maxPixels) return { width, height, data: null };
         try {
-          const context = call.call(canvasContextFn, el, "2d");
+          let source = el;
+          if (copy === true && width * height > 0) {
+            source = call.call(createElementFn, document, "canvas");
+            call.call(canvasWidthSet, source, width);
+            call.call(canvasHeightSet, source, height);
+          }
+          const context = call.call(canvasContextFn, source, "2d");
+          if (source !== el) call.call(drawImageFn, context, el, 0, 0);
           const image = call.call(imageDataFn, context, 0, 0, width, height);
           return { width, height, data: call.call(imageDataGet, image) };
         } catch (_) {
@@ -431,10 +562,7 @@ const PRIMITIVES_TEMPLATE = `(() => {
       // The advance of one U+0020 in a CSS font shorthand; see SPACE_ADVANCE_FACTORY_SOURCE.
       spaceAdvance: (${SPACE_ADVANCE_FACTORY_SOURCE})({
         loaded: (font) => call.call(fontCheckFn, call.call(fontsGet, document), font, " ") === true,
-        context: () => {
-          if (spaceContext === null) spaceContext = call.call(canvasContextFn, call.call(createElementFn, document, "canvas"), "2d");
-          return spaceContext;
-        },
+        context: canvasText,
         setFont: (context, value) => call.call(canvasFontSet, context, value),
         getFont: (context) => call.call(canvasFontGet, context),
         setLetterSpacing: canvasLetterSpacingSet ? (context, value) => call.call(canvasLetterSpacingSet, context, value) : null,
@@ -442,6 +570,49 @@ const PRIMITIVES_TEMPLATE = `(() => {
         measureSpace: (context) => call.call(metricsWidthGet, call.call(measureTextFn, context, " ")),
         sentinel: SPACE_FONT_SENTINEL,
       }),
+      // The glyphs of a text in a CSS font shorthand; see TEXT_INK_FACTORY_SOURCE.
+      textInk: (${TEXT_INK_FACTORY_SOURCE})({
+        loaded: (font, text) => call.call(fontCheckFn, call.call(fontsGet, document), font, text) === true,
+        context: canvasText,
+        setFont: (context, value) => call.call(canvasFontSet, context, value),
+        getFont: (context) => call.call(canvasFontGet, context),
+        setLetterSpacing: canvasLetterSpacingSet ? (context, value) => call.call(canvasLetterSpacingSet, context, value) : null,
+        measure: (context, text) => {
+          const metrics = call.call(measureTextFn, context, text);
+          return { width: call.call(metricsWidthGet, metrics),
+            left: call.call(metricsLeftGet, metrics), right: call.call(metricsRightGet, metrics),
+            ascent: call.call(metricsAscentGet, metrics), descent: call.call(metricsDescentGet, metrics),
+            fontAscent: call.call(metricsFontAscentGet, metrics), fontDescent: call.call(metricsFontDescentGet, metrics) };
+        },
+        sentinel: SPACE_FONT_SENTINEL,
+      }),
+      // Where a glyph paints: the left and right end of every row of a drawing 128 px to the em, as x and y from
+      // the start of its baseline in pixels of the font's size. Drawn through a transform, so that a font with an
+      // optical size keeps the letters of that size. Null where it cannot be drawn or paints nothing.
+      glyphRows: (font, size, text) => {
+        try {
+          if (call.call(fontCheckFn, call.call(fontsGet, document), font, text) !== true) return null;
+          const canvas = call.call(createElementFn, document, "canvas"), em = 128, side = em * 4, x0 = em, y0 = em * 2.5;
+          call.call(canvasWidthSet, canvas, side); call.call(canvasHeightSet, canvas, side);
+          const context = call.call(canvasContextFn, canvas, "2d"), times = em / size;
+          call.call(setTransformFn, context, times, 0, 0, times, x0, y0);
+          call.call(canvasFontSet, context, SPACE_FONT_SENTINEL); call.call(canvasFontSet, context, font);
+          if (call.call(canvasFontGet, context) === SPACE_FONT_SENTINEL) return null;
+          call.call(fillTextFn, context, text, 0, 0);
+          const data = call.call(imageDataGet, call.call(imageDataFn, context, 0, 0, side, side)), points = [];
+          for (let y = 0; y < side; y += 1) {
+            let left = 0, right = side - 1;
+            while (left < side && data[(y * side + left) * 4 + 3] < 128) left += 1;
+            if (left === side) continue;
+            while (data[(y * side + right) * 4 + 3] < 128) right -= 1;
+            // Ink at the edge of the drawing goes on beyond it.
+            if (left === 0 || right === side - 1 || y === 0 || y === side - 1) return null;
+            const at = (y + 0.5 - y0) / times;
+            points[points.length] = [(left - x0) / times, at]; points[points.length] = [(right + 1 - x0) / times, at];
+          }
+          return points.length > 0 ? points : null;
+        } catch (_) { return null; }
+      },
       styleSheets: () => {
         const regular = call.call(sliceFn, call.call(styleSheetsGet, document));
         const adopted = adoptedStyleSheetsGet ? call.call(sliceFn, call.call(adoptedStyleSheetsGet, document)) : [];
@@ -550,12 +721,12 @@ export const PRIMITIVES_CHECK = `(() => {
   if (!d || d.writable === true || d.configurable === true) {
     return { ok: false, reason: "the primitive references are replaceable, so they prove nothing" };
   }
-  for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds",
-    "outerHtml", "painted", "byId", "replaced", "canvas", "spaceAdvance", "styleSheets", "sheetHref", "sheetRules", "ruleCssText", "nestedRules",
+  for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds", "svgViewport", "svgTextStart", "textInk", "glyphRows",
+    "outerHtml", "painted", "shadowHost", "byId", "replaced", "canvas", "spaceAdvance", "styleSheets", "sheetHref", "sheetRules", "ruleCssText", "nestedRules",
     "rects", "setAttr", "setText", "nodeType", "parent", "next", "create", "append", "remove", "setCssText",
-    "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityPreviewFigureTree",
+    "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityLoadLazy", "integritySettleSource", "integrityWatchPrint", "integrityPrintChanges", "imageComplete", "holdAnimationEnds", "integrityPreviewFigureTree",
     "integrityStatus", "installCollector", "collectorResult", "lockPagination", "lockPreviewer",
-    "publishFreeze", "publishOverlay", "stashOofNodes", "stashedOofNodes", "mutationType", "mutationAttributeName", "mutationRemovedCount", "mutationAddedNodes", "mutationTakeRecords", "offsetParent", "randomToken", "startsWith"]) {
+    "publishFreeze", "publishOverlay", "stashCanvases", "stashedCanvases", "recordFootnotes", "footnotes", "mutationType", "mutationAttributeName", "mutationRemovedCount", "mutationRemovedNodes", "mutationAddedNodes", "mutationTakeRecords", "randomToken", "startsWith"]) {
     if (typeof p[name] !== "function") return { ok: false, reason: "captured primitive missing: " + name };
   }
   return { ok: true, reason: "" };

@@ -40,7 +40,7 @@ function baseAssembleInput(html: string, runtimeVerified?: boolean): AssembleSna
     sourceMap: injected.map,
     sourceMapInjection: true,
     ...(runtimeVerified !== undefined ? { runtimeFigureVerification: { verified: runtimeVerified } } : {}),
-    renderer: "unit", browserVersion: "unit", pagedjsVersion: "0.4.3", platform: "test", locale: "en-US",
+    renderer: "unit", browserVersion: "unit", layoutSource: { engine: "pagedjs", version: "0.4.3" }, platform: "test", locale: "en-US",
     freezeSignature: "unit", freezeRetries: 0,
     inputIdentity: inputIdentity({ html: injected.html, browserVersion: "unit", platform: "test", fontFamilies: [], resources: [] }),
     evidenceOverlayApplied: false, resources: [],
@@ -125,8 +125,10 @@ describe("Paket 1: tables with simple regular colspan rows", () => {
     const block = snapshot.blocks[0]!;
     snapshot.blocks = [1, 2].map(n => ({
       ...block, tag: "table", sid: "s-table", nodeKey: `t${n}`, page: n,
-      authorId: "grid", blockSignature: "Group Name Value Section Alpha 1", fragmentIndex: n - 1, fragmentCount: 2,
+      lines: [], authorId: "grid", blockSignature: "Group Name Value Section Alpha 1", fragmentIndex: n - 1, fragmentCount: 2,
     }));
+    // The lines and text of the block these two replace.
+    snapshot.textLines = []; snapshot.textRuns = [];
     const hGroup = {
       sid: "head-group",
       cells: [{ sid: "hg-0", tag: "th", text: "Group", box: { x: 48, y: 48, width: 360, height: 24 }, visible: true, colSpan: 2, rowSpan: 1 }],
@@ -251,7 +253,7 @@ describe("Paket 1: G-78 parity-blank page evidence verification", () => {
         page: fakePage(marks),
         closePage: async () => {},
         rasterizer: fakeRasterizer(textPages),
-        options: { outDir, documentKey: "ok", binding: true, blankPages: new Set([2]) },
+        options: { outDir, documentKey: "ok", expectedPages: 2, binding: true, blankPages: new Set([2]) },
       });
       assert.equal(ok.evidence[0]!.bindsFinding, true);
       assert.equal(ok.evidence[1]!.bindsFinding, true);
@@ -262,7 +264,7 @@ describe("Paket 1: G-78 parity-blank page evidence verification", () => {
         page: fakePage(marks),
         closePage: async () => {},
         rasterizer: fakeRasterizer(textPages),
-        options: { outDir, documentKey: "nonblank", binding: true, blankPages: new Set() },
+        options: { outDir, documentKey: "nonblank", expectedPages: 2, binding: true, blankPages: new Set() },
       });
       assert.equal(nonBlank.evidence[1]!.bindsFinding, false);
 
@@ -271,7 +273,7 @@ describe("Paket 1: G-78 parity-blank page evidence verification", () => {
         page: fakePage([]),
         closePage: async () => {},
         rasterizer: fakeRasterizer([{ pageNumber: 1, widthPt: 595, heightPt: 842, items: [] }]),
-        options: { outDir, documentKey: "allblank", binding: true, blankPages: new Set([1]) },
+        options: { outDir, documentKey: "allblank", expectedPages: 1, binding: true, blankPages: new Set([1]) },
       });
       assert.equal(allBlank.evidence[0]!.bindsFinding, false);
 
@@ -280,7 +282,7 @@ describe("Paket 1: G-78 parity-blank page evidence verification", () => {
         page: fakePage(marks),
         closePage: async () => {},
         rasterizer: fakeRasterizer([textPages[0]!, { pageNumber: 2, widthPt: 595, heightPt: 842, items: [{ text: "BLSID999A", x: 72, y: 770 }] }]),
-        options: { outDir, documentKey: "stray", binding: true, blankPages: new Set([2]) },
+        options: { outDir, documentKey: "stray", expectedPages: 2, binding: true, blankPages: new Set([2]) },
       });
       assert.equal(strayMark.evidence[1]!.bindsFinding, false);
 
@@ -289,7 +291,7 @@ describe("Paket 1: G-78 parity-blank page evidence verification", () => {
         page: fakePage(marks),
         closePage: async () => {},
         rasterizer: fakeRasterizer([textPages[0]!, { pageNumber: 2, widthPt: 595, heightPt: 842, items: [{ text: "Visible generated text", x: 72, y: 770 }] }]),
-        options: { outDir, documentKey: "visibletext", binding: true, blankPages: new Set([2]) },
+        options: { outDir, documentKey: "visibletext", expectedPages: 2, binding: true, blankPages: new Set([2]) },
       });
       assert.equal(visibleText.evidence[1]!.bindsFinding, false);
 
@@ -302,14 +304,14 @@ describe("Paket 1: G-78 parity-blank page evidence verification", () => {
         page: fakePage(marks),
         closePage: async () => {},
         rasterizer: fakeRasterizer([textPages[0]!, { pageNumber: 2, widthPt: 595, heightPt: 842, items: [{ text: "Running Header", x: 72, y: runningHeaderY }] }]),
-        options: { outDir, documentKey: "marginhdr", binding: true, blankPages: new Set([2]), blankPageContentBoxes: contentBoxes },
+        options: { outDir, documentKey: "marginhdr", expectedPages: 2, binding: true, blankPages: new Set([2]), blankPageContentBoxes: contentBoxes },
       });
       assert.equal(marginHeaderOk.evidence[1]!.bindsFinding, true);
       const inContentText = await produceEvidence({
         page: fakePage(marks),
         closePage: async () => {},
         rasterizer: fakeRasterizer([textPages[0]!, { pageNumber: 2, widthPt: 595, heightPt: 842, items: [{ text: "Unmarked body text", x: 72, y: inContentY }] }]),
-        options: { outDir, documentKey: "incontent", binding: true, blankPages: new Set([2]), blankPageContentBoxes: contentBoxes },
+        options: { outDir, documentKey: "incontent", expectedPages: 2, binding: true, blankPages: new Set([2]), blankPageContentBoxes: contentBoxes },
       });
       assert.equal(inContentText.evidence[1]!.bindsFinding, false);
 
@@ -322,7 +324,7 @@ describe("Paket 1: G-78 parity-blank page evidence verification", () => {
         closePage: async () => {},
         rasterizer: fakeRasterizer([textPages[0]!, { pageNumber: 2, widthPt: 595, heightPt: 842,
           items: [{ text: "Hanging indent running across the body", x: 15 * ptPerMm, y: inContentY, width: 120 * ptPerMm } as { text: string; x: number; y: number }] }]),
-        options: { outDir, documentKey: "crossing", binding: true, blankPages: new Set([2]), blankPageContentBoxes: contentBoxes },
+        options: { outDir, documentKey: "crossing", expectedPages: 2, binding: true, blankPages: new Set([2]), blankPageContentBoxes: contentBoxes },
       });
       assert.equal(crossing.evidence[1]!.bindsFinding, false);
       assert.notEqual(crossing.evidence[1]!.pdfConformance, "verified");
@@ -332,7 +334,7 @@ describe("Paket 1: G-78 parity-blank page evidence verification", () => {
         closePage: async () => {},
         rasterizer: fakeRasterizer([textPages[0]!, { pageNumber: 2, widthPt: 595, heightPt: 842,
           items: [{ text: "§", x: 15 * ptPerMm, y: inContentY, width: 3 * ptPerMm } as { text: string; x: number; y: number }] }]),
-        options: { outDir, documentKey: "marginnote", binding: true, blankPages: new Set([2]), blankPageContentBoxes: contentBoxes },
+        options: { outDir, documentKey: "marginnote", expectedPages: 2, binding: true, blankPages: new Set([2]), blankPageContentBoxes: contentBoxes },
       });
       assert.equal(marginNote.evidence[1]!.bindsFinding, true);
       assert.equal(marginNote.evidence[1]!.pdfConformance, "verified");

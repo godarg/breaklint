@@ -49,6 +49,9 @@ import {
   type ReviewRound,
 } from "../tools/report-surface-contract.mjs";
 
+/** The visible text of a rendered report: rule ids and paths in it are elements of their own. */
+const withoutTags = (html: string): string => html.replace(/<[^>]+>/gu, "");
+
 describe("HTML Report Surface v2", () => {
   it("keeps the independently authored six source-less presentation cases explicit", () => {
     assert.deepEqual(findingsReportState().findings.map(finding => finding.ruleId), [
@@ -102,8 +105,8 @@ describe("HTML Report Surface v2", () => {
       assert.match(html, /Finding gate candidate<\/dt><dd>error/u);
       // Report 6 names the gating severity behind a partial run (until Report 5: "none"); the
       // exit line beside it says that coverage or infrastructure decided.
-      assert.match(html, /gate triggered by<\/dt><dd>error/u);
-      assert.match(html, /class="exit-reason">why exit [34]: [^<]*behind it: [^<]*gating error finding/u);
+      assert.match(html, /gate triggered by<\/dt><dd>error findings; they did not set exit [34]<\/dd>/u);
+      assert.match(withoutTags(html), /^why exit [34]: .*behind it: .*gating error finding/mu);
     }
   });
 
@@ -116,7 +119,7 @@ describe("HTML Report Surface v2", () => {
     assert.match(model.coverageTrust.detail, /Partial measurement only, before the checker failed: 20 of 22 applicable rule-candidate evaluations measured; 2 applicable evaluations not measured/u);
 
     const html = renderHtml(report);
-    const summary = /<dl class="summary-grid">([\s\S]*?)<\/dl>/u.exec(html)?.[1] ?? "";
+    const summary = /<dl class="summary-grid">([\s\S]*?)<\/dl>\n<p class="coverage-explanation">[\s\S]*?<\/p>/u.exec(html)?.[0] ?? "";
     assert.match(summary, /Not trustworthy/u);
     assert.match(summary, /20 of 22 applicable rule-candidate evaluations measured/u);
     assert.doesNotMatch(summary, /Coverage met/u, "the primary trust summary contradicts the exit-3 verdict");
@@ -162,7 +165,7 @@ describe("HTML Report Surface v2", () => {
     const model = buildHtmlReportModel(report);
     assert.equal(model.coverageTrust.label, "Not established");
     assert.match(model.coverageTrust.detail, /no rule measured a candidate/iu);
-    const summary = /<dl class="summary-grid">([\s\S]*?)<\/dl>/u.exec(renderHtml(report))?.[1] ?? "";
+    const summary = /<dl class="summary-grid">([\s\S]*?)<\/dl>\n<p class="coverage-explanation">[\s\S]*?<\/p>/u.exec(renderHtml(report))?.[0] ?? "";
     assert.match(summary, /Not established/u);
     assert.doesNotMatch(summary, /Coverage met/u, "exit 4 must outrank a per-row zero-candidate ok flag");
   });
@@ -226,6 +229,38 @@ describe("HTML Report Surface v2", () => {
     assert.match(html, /<td class="num"><abbr title="Not applicable: no candidates">n\/a<\/abbr><\/td>/u, "a zero-candidate rule shows n/a, not a number");
   });
 
+  it("sends the reader of a partial run only to places this report has", () => {
+    for (const [report, place] of [[infrastructureReportState(), "checker failure"], [insufficientCoverageReportState(), "why-exit line"]] as const) {
+      const html = renderHtml(report);
+      assert.ok(html.includes(`Read the ${place} first, then the coverage details.`), place);
+      assert.doesNotMatch(html, /measurement apparatus/iu, "neither partial report has a section of that name");
+    }
+  });
+
+  it("sets paths, context keys and the proof source so a reader can tell them from prose", () => {
+    const findings = renderHtml(findingsReportState());
+    assert.match(REPORT_HTML_STYLES, /\.path-id \{ font-family: var\(--bl-font-mono\);/u, "every path is mono, in evidence lines and lists too");
+    assert.match(findings, /<dt>Proof source<\/dt><dd>A: a measured geometric fact, not a chosen threshold<\/dd>/u);
+    const clean = renderHtml(cleanReportState());
+    assert.match(clean, /Measured context:<\/strong> <code>checked=8<\/code>; <code>required=8<\/code>/u);
+    assert.match(clean, /<p>The in-page probe matched [^<]* 12 eligible CSS boxes; 0 SVG graphics descendants and 0 inline block-containers used/u);
+  });
+
+  it("puts the rule list under the Findings heading and keeps the short printed lists whole", () => {
+    const html = renderHtml(findingsReportState());
+    const report = findingsReportState();
+    report.findings.push({ ...report.findings[0]!, runFindingId: "again" });
+    const grouped = renderHtml(report);
+    assert.ok(grouped.indexOf('id="findings-heading"') < grouped.indexOf('class="finding-navigation"'), "the rule list introduces itself before its heading");
+    assert.ok(grouped.indexOf('class="finding-navigation"') < grouped.indexOf('<ol class="finding-list">'));
+    assert.match(html, /<section class="declines-section unsplit"/u);
+    const long = findingsReportState();
+    long.documents[0]!.notMeasured.push(...["env/multicolumn", "env/forced-break", "env/vertical-writing"]
+      .map((reason) => ({ scope: "block" as const, ruleId: "layout/widow", reason: reason as "env/multicolumn", target: null, count: 1 })));
+    assert.match(renderHtml(long), /<section class="declines-section" /u, "a long list may break, or it would leave a hole of its own height");
+    assert.match(REPORT_HTML_STYLES, /\.run-facts, \.declines-section\.unsplit \{ break-inside: avoid; \}/u);
+  });
+
   it("renders commands and rule ids as code that cannot break where a break changes what is copied", () => {
     const report = insufficientCoverageReportState();
     const model = buildHtmlReportModel(report);
@@ -272,7 +307,7 @@ describe("HTML Report Surface v2", () => {
       assert.equal((html.match(/<strong>Remediation<\/strong> <span class="untested-marker">untested<\/span>/gu) ?? []).length, untested, `${state}: one marker per untested finding`);
       if (untested > 0) assert.match(html, new RegExp(`this applies to ${untested} of ${model.remediationSummary.withAdvice} findings with advice`, "u"));
     }
-    assert.equal(buildHtmlReportModel(findingsReportState()).remediationSummary.untested, 6, "the six authored canonical cases carry untested advice");
+    assert.equal(buildHtmlReportModel(findingsReportState()).remediationSummary.untested, 1, "of the six authored canonical cases only the half-empty page has untested advice");
     assert.doesNotMatch(REPORT_HTML_STYLES, /\.untested-marker \{[^}]*fg-muted/su, "the marker is not muted small print");
   });
 
@@ -392,7 +427,7 @@ describe("HTML Report Surface v2", () => {
     assert.match(html, /\.coverage-table tr \{ break-inside: avoid; \}/u, "a printed coverage row never splits");
     assert.match(html, /\.coverage-tail \{ break-inside: avoid; \}/u, "the last two coverage rows stay together");
     assert.match(html, /\.coverage-table \.num \{ text-align: end; \}/u, "numeric coverage columns are end-aligned");
-    assert.match(html, /\.finding \{ break-inside: auto; box-decoration-break: clone;/u, "findings fragment between their units and repeat their frame");
+    assert.match(html, /\.finding \{ break-inside: auto; box-decoration-break: slice;/u, "findings fragment between their units, and a split frame stays open at the page end");
     assert.match(html, /\.finding-head, \.finding-facts, \.finding-tail \{ break-inside: avoid; \}/u, "a finding never splits inside a unit, and its facts stay under their rule");
     assert.doesNotMatch(html, /\.finding \{ break-inside: avoid-page; \}/u, "whole findings meant one finding per printed page");
     assert.match(html, /\.coverage-table thead \{ break-after: avoid; \}/u, "the printed column header keeps with the first row");

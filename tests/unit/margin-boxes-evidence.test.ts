@@ -159,7 +159,7 @@ describe("evidence on margin-box content and on fragments that bleed into the ma
     const page = new OverlayPage(document);
     const outcome = await produceEvidence({
       page, closePage: async () => page.close(), rasterizer: faithfulRasterizer(page, pages),
-      options: { outDir, documentKey: "margin", binding: true },
+      options: { outDir, documentKey: "margin", expectedPages: pages, binding: true },
     });
     return { outcome, installation: page.installation! };
   };

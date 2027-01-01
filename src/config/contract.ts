@@ -39,6 +39,8 @@ export interface EffectiveRuleConfig {
   enabled: boolean;
   options: RuleOptions;
   coverageFloor: number;
+  /** The user asked for this rule by name; hashed, because it changes the verdict (Report 7, optional). */
+  requested?: true;
 }
 
 export interface EffectiveConfig {

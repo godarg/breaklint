@@ -1,0 +1,10 @@
+{
+  "rule": "type/short-last-line",
+  "engine": "pagedjs",
+  "advicePart": "Insert a non-breaking space ('&nbsp;') between the last two words",
+  "target": "probe",
+  "replace": {
+    "from": "remarkably it.",
+    "to": "remarkably&nbsp;it."
+  }
+}

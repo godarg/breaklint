@@ -7,12 +7,13 @@
 
 import { randomBytes } from "node:crypto";
 import {
-  accessSync, closeSync, constants, fchmodSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
+  accessSync, closeSync, constants, fchmodSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type Stats,
 } from "node:fs";
-import { basename, dirname, extname, join, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, sep } from "node:path";
 
 import { outputPath, shownPath } from "../api/output-path.ts";
 import { UsageError } from "../config/resolve.ts";
+import { READABLE_REPORT_SCHEMA_VERSIONS } from "../core/enums.ts";
 import { notice, out } from "./out.ts";
 
 export interface NamedInput { label: string; path: string }
@@ -40,8 +41,11 @@ function fileIdentity(path: string): FileIdentity | null {
  * An HTML file that is not a breaklint report: in `--out in.html in2.html` the value of `--out` was
  * forgotten, so the first document becomes the target. It is no input of that run, and the input
  * check cannot see it.
+ *
+ * Any existing file that is not one of the outputs `assertReplacesOnlyAReport()` knows, when the files of an input in `unlisted` are not
+ * all known: the file may be one of them.
  */
-export function assertOutputDestroysNothing(outFile: string, inputs: readonly NamedInput[], format: string): void {
+export function assertOutputDestroysNothing(outFile: string, inputs: readonly NamedInput[], format: string, unlisted: readonly string[] = []): void {
   // The same resolution the writer uses, so the check and the write name one file.
   let destination: string;
   try {
@@ -49,7 +53,9 @@ export function assertOutputDestroysNothing(outFile: string, inputs: readonly Na
   } catch {
     return; // Such a path names no file. The writer resolves it the same way and reports the error.
   }
-  const output = fileIdentity(destination);
+  // macOS gives /dev/stdout and /dev/fd/7 another device number than the file behind them, so the open file is asked.
+  const descriptor = namedDescriptor(outFile);
+  const output = descriptor === null ? fileIdentity(destination) : openFileIdentity(descriptor);
   if (!output) return;
   for (const input of inputs) {
     const identity = fileIdentity(input.path);
@@ -57,11 +63,12 @@ export function assertOutputDestroysNothing(outFile: string, inputs: readonly Na
       throw new UsageError(`--out would overwrite an input (${input.label} ${input.path}): ${outFile}. Write the output to a different file.`);
     }
   }
+  if (unlisted.length > 0) assertReplacesOnlyAReport(outFile, destination, unlisted[0]!);
   // Both names count: a link called `latest` can point at a page, and a link `page.html` at any file.
   if (![outFile, destination].some((path) => [".html", ".htm"].includes(extname(path).toLowerCase()))) return;
-  const existing = statSync(destination);
+  const existing = statSync(destination, { throwIfNoEntry: false });
   // A device cannot be replaced, and an empty file (`mktemp`, a shell redirect) holds nothing to lose.
-  if (!existing.isFile() || existing.size === 0) return;
+  if (!existing?.isFile() || existing.size === 0) return;
   let html: string;
   try {
     html = readFileSync(destination, "utf8");
@@ -84,6 +91,30 @@ export function assertOutputDestroysNothing(outFile: string, inputs: readonly Na
       "Add --format html to update the report, or choose a different file.",
     );
   }
+}
+
+/** How the formats without a field for the tool begin: JUnit, Markdown, agent, GitHub, console. */
+const TEXT_OUTPUT = new RegExp(`^(?:${[
+  String.raw`<\?xml version="1\.0" encoding="UTF-8"\?>\n<testsuites name="breaklint" `, "# breaklint — findings\n",
+  String.raw`breaklint \d+\.\d+\.\d+ verdict=`, "::(?:notice|warning|error) title=breaklint ",
+  String.raw`(?:PASS|FAIL|INCOMPLETE|ERROR) [a-z ]+ · exit \d\nchecked \d`,
+].join("|")})`, "u");
+
+function assertReplacesOnlyAReport(outFile: string, destination: string, input: string): void {
+  const existing = statSync(destination, { throwIfNoEntry: false });
+  if (!existing?.isFile() || existing.size === 0) return;
+  try {
+    const text = readFileSync(destination, "utf8");
+    // The next run of the same command writes to the same file.
+    if (isHtmlReport(text) || TEXT_OUTPUT.test(text)) return;
+    const { schemaVersion, runId, documents, tool, version, runs } = JSON.parse(text) as { [key: string]: unknown; tool?: { name?: unknown }; runs?: { tool?: { driver?: { name?: unknown } } }[] };
+    if (version === "2.1.0" && runs?.[0]?.tool?.driver?.name === "breaklint") return;
+    if (tool?.name === "breaklint" && READABLE_REPORT_SCHEMA_VERSIONS.includes(schemaVersion as number) && typeof runId === "string" && Array.isArray(documents)) return;
+  } catch { /* nothing that can be told for certain to be of breaklint */ }
+  throw new UsageError(
+    `--out names an existing file, and breaklint could not find out which files ${input} uses, so it may be one of them: ${outFile}. ` +
+    "It was not changed. Choose a new file name.",
+  );
 }
 
 const HEAD = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n';
@@ -204,14 +235,89 @@ function writeOver(path: string, bytes: Buffer): void {
   }
 }
 
+const STDOUT = 1, STDERR = 2;
+const STANDARD_DEVICES: ReadonlyMap<string, number> = new Map([["/dev/stdin", 0], ["/dev/stdout", STDOUT], ["/dev/stderr", STDERR]]);
+
+function descriptorOf(path: string): number | null {
+  const number = /^\/(?:dev|proc\/self)\/fd\/(0|[1-9]\d*)$/u.exec(path)?.[1];
+  return STANDARD_DEVICES.get(path) ?? (number === undefined ? null : Number(number));
+}
+
 /**
- * Writes the output to `--out` or stdout. The confirmation names the written file by its absolute
- * path (`shownPath()`), so a CI log says where it is whatever the step's working directory was.
+ * The open file `--out` names by a device name such as `/dev/stdout` or `/dev/fd/7`, as given or at the
+ * end of its links; null when it names none. The links are followed one by one, because macOS gives
+ * `/dev/stdout` a real path that does not exist. Never shortened as text: `/dev/null/../stdout` names
+ * nothing, and the writer says so.
+ */
+function namedDescriptor(outFile: string): number | null {
+  let descriptor = descriptorOf(outFile);
+  if (descriptor !== null) return descriptor;
+  try {
+    statSync(outFile);
+    let path = outFile;
+    for (let links = 0; links < 40; links += 1) {
+      path = join(realpathSync.native(dirname(path)), basename(path));
+      if ((descriptor = descriptorOf(path)) !== null) return descriptor;
+      if (!lstatSync(path).isSymbolicLink()) return null;
+      const next = readlinkSync(path);
+      path = isAbsolute(next) ? next : `${dirname(path)}/${next}`;
+      if ((descriptor = descriptorOf(path)) !== null) return descriptor;
+    }
+  } catch {
+    // A new file, or a path that names none.
+  }
+  return null;
+}
+
+function openFileIdentity(descriptor: number): FileIdentity | null {
+  try {
+    const { dev, ino } = fstatSync(descriptor, { bigint: true });
+    return { real: `/dev/fd/${descriptor}`, dev, ino };
+  } catch {
+    return null; // Nothing is open there.
+  }
+}
+
+/** Whether this file is the one the shell redirected stdout to. */
+function isStdoutFile(outFile: string): boolean {
+  try {
+    const target = statSync(outputPath(outFile), { bigint: true }), own = openFileIdentity(STDOUT);
+    return target.isFile() && own !== null && own.dev === target.dev && own.ino === target.ino;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether `--out` names what this process prints to anyway: by one of its device names, or as the
+ * terminal, pipe or file behind it. Stderr is a target of its own, also where both are one terminal. A
+ * file that already has content is not meant: the shell appends there (`>>`), and the report belongs in
+ * its place, not behind it.
+ */
+function isOwnStdout(outFile: string): boolean {
+  const descriptor = namedDescriptor(outFile);
+  if (descriptor === STDOUT) return true;
+  if (descriptor === STDERR) return false;
+  try {
+    const own = fstatSync(1, { bigint: true });
+    const target = statSync(outputPath(outFile), { bigint: true });
+    return own.dev === target.dev && own.ino === target.ino && !(own.isFile() && own.size > 0n);
+  } catch {
+    return false; // A new file, a path that names none, or no stdout at all.
+  }
+}
+
+/**
+ * Writes the output to `--out` or stdout. On stdout it stands alone, or a program reading it would
+ * find the confirmation behind the JSON; and `out()` waits for a pipe that is full, where writing to
+ * the device failed. The confirmation names the written file by its absolute path (`shownPath()`),
+ * so a CI log says where it is whatever the step's working directory was. It is left out where it would
+ * land in that file, behind the report: the shell appends to it, and no rename could replace it.
  */
 export function emitText(rendered: string, outFile: string | undefined, kind: string): void {
-  if (outFile) {
+  if (outFile && !isOwnStdout(outFile)) {
     writeOutputFile(outFile, rendered);
-    notice(`breaklint: ${kind} written to ${shownPath(outFile)}\n`);
+    if (!isStdoutFile(outFile)) notice(`breaklint: ${kind} written to ${shownPath(outFile)}\n`);
   } else {
     out(rendered);
   }
@@ -220,5 +326,5 @@ export function emitText(rendered: string, outFile: string | undefined, kind: st
 export function isIoError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const code = (error as { code?: unknown }).code;
-  return typeof code === "string" && /^(?:EACCES|EPERM|ENOENT|EISDIR|ENOTDIR|ENOSPC|EROFS|EBUSY|EMFILE|ENFILE|EIO|EEXIST|ENAMETOOLONG|EFBIG|EDQUOT|EXDEV)$/u.test(code);
+  return typeof code === "string" && /^(?:EACCES|EBADF|EPERM|ENOENT|EISDIR|ENOTDIR|ENOSPC|EROFS|EBUSY|EMFILE|ENFILE|EIO|EEXIST|ENAMETOOLONG|EFBIG|EDQUOT|EXDEV)$/u.test(code);
 }

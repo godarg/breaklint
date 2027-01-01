@@ -3,48 +3,46 @@
 | | |
 |---|---|
 | severity | warn (experimental, never gates) |
-| threshold | `netFill < 0.60` with remaining room, or `topGap > 0.50` |
+| threshold | `occupied-height < 0.60` with remaining room, or `topGap > 0.50` |
 | proof source | — |
 | calibrated | **no** |
 
 ## What is checked
 
-This optional check reviews low glyph/visual-band coverage and unusually late starts. It
-records `net-fill`, `top-gap`, `bottom-space`, `minimum-recorded-line-height`,
+Reviews pages with little content and unusually late starts. `occupied-height` is the share of the
+page's content height that print covers, line spacing included; a wider gap does not count (stored snapshots
+without it: net fill). Records `net-fill`, `occupied-height`, `top-gap`, `bottom-space`, `minimum-recorded-line-height`,
 `natural-document-end` and `outgoing-paginator-break` in each measured evaluation.
 
-Low coverage can warn only when the page is not a natural document ending and its bottom space
+Below `minNetFill` a page can warn only when it is not a natural document ending and its bottom space
 can fit at least twice the smallest positive line height recorded for a visible boxed block on that
-page. If no such line height exists, the guard is unavailable; the finding says so. Bottom space
+page; without one the guard is unavailable and the finding says so. Bottom space
 comes from the recorded vertical fill and content-box height, not the net ratio.
 A late start above `maxTopGap` can warn independently, including at document end.
 
 ## Why the rule remains experimental
 
-Net fill sums merged glyph/visual bands rather than occupied line boxes, so leading and margins
-make a page look emptier than it is: full prose pages measured 0.58–0.72 at `line-height: 1.5` and
-0.34–0.36 at 3. That is why the rule is off by default.
+It is off by default. The two-line-height guard does not prove that a following block could fit or that the gap is
+avoidable. The warning never triggers exit 1, even at `--fail-on warn`; coverage requirements can
+still end the run with exit 4.
 
-The two-line-height guard prevents one bounded class of low-ratio warning. It does not
-prove that a following block could fit or that the gap is avoidable. The warning is experimental
-and never triggers exit 1, even when the finding gate is `warn`. Coverage requirements can still
-make the run insufficiently measured.
+<!-- begin generated basis: layout/half-empty-page -->
+**Basis.** Recommendation in CSS to fill pages about equally, without a number. No controlled reader experiment found. **Limit.** Both limits are breaklint's choice; no source found gives one. **Sources.** [CSS Fragmentation 3, §4.5](https://www.w3.org/TR/css-break-3/); [GPO Style Manual, rule 2.7](https://www.govinfo.gov/content/pkg/GPO-STYLEMANUAL-2016/pdf/GPO-STYLEMANUAL-2016.pdf).
+<!-- end generated basis: layout/half-empty-page -->
 
 ## Accepted cases and explicit nonmeasurements
 
 A natural document ending with low coverage is measured without that warning. A parity blank
-page declines with `env/parity-blank-page`. Low coverage at an outgoing forced paginator ending
-without a late start declines with `env/forced-break`. A late start remains measurable even when
-the ending is forced.
+page declines with `env/parity-blank-page`, one of footnotes only with `env/footnote-area`. Low
+coverage at an outgoing forced paginator ending without a late start declines with
+`env/forced-break`. A late start stays measurable.
 
 A chapter ending, title page or deliberate empty page needs design context the rule does not
-infer from CSS. The message names the bottom-space measurement and the paginator ending, and
-leaves avoidability and author intent unknown.
+infer from CSS.
 
 ## Calibration
 
-`calibrated: false`. Off in the default profile; `--profile strict`, `--only` and explicit
-configuration run it.
+`calibrated: false`. Off by default; `--profile strict`, `--only` and configuration run it.
 
 <!-- begin generated model panel: layout/half-empty-page -->
 **Model panel** (0.12.0): not supported; 12 of 39 confirmed, 1 undecided (95 % interval 0.19–0.46), median impact 2 of 3, 1 missed on probe pages. Not a calibration: [method](../model-panel.md).
@@ -67,8 +65,8 @@ alone does not.
 ### Accepted low coverage
 
 The final page ends naturally with a short paragraph and no unusually late start. It receives
-no low-coverage warning. A full prose page with low net fill but less remaining space than
-twice the smallest recorded line height also receives none.
+no low-coverage warning. A page with less remaining space than twice the smallest recorded line
+height also receives none.
 
 Illustrative cases, not a tested repair pair: the advice ships `tested: false`. Measurement record:
-[rule notes](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/rule-notes/layout-half-empty-page.md).
+[rule notes](https://github.com/godarg/breaklint/blob/v0.13.0/maintainers/rule-notes/layout-half-empty-page.md).

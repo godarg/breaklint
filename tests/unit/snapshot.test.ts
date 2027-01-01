@@ -71,7 +71,7 @@ describe("the live snapshot seam", () => {
 
   it("a style-only difference is a §10.5 failure even when every other quantity is equal", () => {
     const base = { pages: 1, geometry: "p:0,0,10,10", text: "same", style: "color:black", resources: "" };
-    const changed = compareControlSignatures({ ...base, style: "color:red" }, base);
+    const changed = compareControlSignatures({ ...base, style: "color:red" }, base, { ids: new Map(), blocks: {} });
     assert.equal(changed.equal, false);
     assert.deepEqual(changed.changed, ["style"]);
   });
@@ -324,6 +324,21 @@ describe("the live snapshot seam", () => {
     }
   });
 
+  it("counts a name that begins or ends with two dots as inside the folder", () => {
+    const root = mkdtempSync(join(tmpdir(), "breaklint-dot-names-"));
+    try {
+      const names = ["..stil.css", "..bilder/a.png", "alt../b.png"];
+      for (const folder of ["..bilder", "alt.."]) mkdirSync(join(root, folder));
+      for (const name of names) writeFileSync(join(root, name), "");
+      const html = '<link rel="stylesheet" href="..stil.css"><img src="..bilder/a.png"><img src="alt../b.png"><img src="../c.png">';
+      assert.deepEqual([...discoverLocalAssets(html, join(root, "doc.html")).keys()].sort(), names.map((name) => `/${name}`).sort());
+      const inside = Object.fromEntries(buildSourceModel(html, join(root, "doc.html")).uriRefs.map((ref) => [ref.rawValue, ref.insideDistributionRoot]));
+      assert.deepEqual(inside, { "..stil.css": true, "..bilder/a.png": true, "alt../b.png": true, "../c.png": false });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("scans root-relative stylesheets through the same canonical resolver that serves them", () => {
     const root = mkdtempSync(join(tmpdir(), "breaklint-root-css-"));
     try {
@@ -396,13 +411,13 @@ describe("the engine honors its explicit snapshot reader contract", () => {
    * rather than fails: an undefined `display` is not "contents", so every box-less block would pass as unrendered. The
    * engine accepts only its explicit reader set and refuses malformed required fields (exit 3).
    */
-  it("refuses an unsupported stamp and judges the four supported stamps", () => {
+  it("refuses an unsupported stamp; stamps without the later inventories keep the existing rules and invent none", () => {
     const config = resolveConfig({ file: {}, cli: {} });
     const engine = { failOn: config.failOn, activeRules: config.activeRules, optionsByRule: config.optionsByRule, coverageFloors: coverageFloorMap(config) };
     const current = structuredClone(loadCorpus().find((item) => item.name === "too-tall-trigger")!.snapshot);
     assert.equal(current.schemaVersion, SNAPSHOT_SCHEMA_VERSION);
-    assert.equal(SNAPSHOT_SCHEMA_VERSION, 8);
-    assert.deepEqual(READABLE_SNAPSHOT_SCHEMA_VERSIONS, [5, 6, 7, 8]);
+    assert.equal(SNAPSHOT_SCHEMA_VERSION, 9);
+    assert.deepEqual(READABLE_SNAPSHOT_SCHEMA_VERSIONS, [5, 6, 7, 8, 9]);
     const judged = runDocument({ path: "doc.html", snapshot: current, infrastructure: [] }, engine).report;
     assert.ok(judged.findings.length > 0, "premise: the current-stamp snapshot is judged");
     for (const stamp of [5, 6]) {
@@ -421,7 +436,7 @@ describe("the engine honors its explicit snapshot reader contract", () => {
       assert.deepEqual(missingInventory.findings, []);
       assert.equal(missingInventory.notMeasured[0]?.reason, "env/table-index-unavailable");
     }
-    for (const stamp of [4, 9]) {
+    for (const stamp of [4, 10]) {
       const old = { ...structuredClone(current), schemaVersion: stamp };
       const report = runDocument({ path: "doc.html", snapshot: old, infrastructure: [] }, engine).report;
       assert.equal(report.verdict, "infrastructure", `a schema ${stamp} snapshot was judged`);
@@ -451,6 +466,66 @@ describe("the engine honors its explicit snapshot reader contract", () => {
       else valid.blocks[0]!.painted = painted;
       const report = runDocument({ path: "doc.html", snapshot: valid, infrastructure: [] }, engine).report;
       assert.notEqual(report.verdict, "infrastructure", `painted ${String(painted)} was refused`);
+    }
+  });
+
+  it("refuses a snapshot whose inventories contradict each other or miss a part the engine walks: exit 3, never clean and never a throw", () => {
+    // Read before the rules run and outside their try/catch, so a gap here threw, or was judged as if nothing were there.
+    const config = resolveConfig({ file: {}, cli: {} });
+    const engine = { failOn: config.failOn, activeRules: config.activeRules, optionsByRule: config.optionsByRule, coverageFloors: coverageFloorMap(config) };
+    const find = (test: (snapshot: Snapshot) => boolean) => loadCorpus().find((item) => test(item.snapshot))!.snapshot;
+    const plain = find((snapshot) => snapshot.pages.length > 1 && snapshot.blocks.length > 0);
+    const drawn = find((snapshot) => snapshot.svg.some((svg) => svg.texts.length > 0));
+    const worded = find((snapshot) => snapshot.textRuns.length > 0);
+    const lined = find((snapshot) => snapshot.textLines.length > 0);
+    const judge = (snapshot: Snapshot, extra: Partial<Parameters<typeof runDocument>[0]> = {}) => runDocument({ path: "doc.html", snapshot, infrastructure: [], ...extra }, engine).report;
+    for (const complete of [plain, drawn, worded, lined]) assert.equal(judge(structuredClone(complete)).infrastructure.length, 0, "premise: the complete snapshot is judged");
+    const damaged: [field: string, from: Snapshot, damage: (snapshot: any) => void][] = [
+      ["BlockRecord.page", plain, (s) => { s.pages = []; }],
+      ["BlockRecord.page", plain, (s) => { s.blocks[0].page = 99; }],
+      ["BlockRecord.page", plain, (s) => { delete s.blocks[0].page; }],
+      ["PageRecord.pageNumber", plain, (s) => { s.pages[1].pageNumber = s.pages[0].pageNumber; }],
+      ["PageRecord.pageNumber", plain, (s) => { delete s.pages[0].pageNumber; }],
+      ["SvgRecord.page", drawn, (s) => { s.svg[0].page = 0; }],
+      ["Snapshot.source", plain, (s) => { delete s.source; }],
+      ["Snapshot.source", plain, (s) => { s.source = null; }],
+      ["Snapshot.source", plain, (s) => { s.source = []; }],
+      ["SvgRecord.texts", drawn, (s) => { s.svg = [{ texts: null }]; }],
+      ["SvgRecord.texts", drawn, (s) => { s.svg[0].texts = null; s.svg[0].textTargetsCapped = true; }],
+      ["SvgRecord.texts", drawn, (s) => { s.svg[0].texts = [null]; }],
+      ["SvgRecord.texts", drawn, (s) => { delete s.svg[0].texts; }],
+      ["BlockRecord.marginCopies", plain, (s) => { s.blocks[0].marginCopies = -1; }],
+      // Text whose block is gone lies on no page either; the type rules judged it, and the run was clean.
+      ["Snapshot.pages", worded, (s) => { s.pages = []; s.blocks = []; s.textLines = []; s.textRuns = []; s.svg = []; }],
+      ["TextRun.blockKey", worded, (s) => { s.pages = []; s.blocks = []; s.svg = []; }],
+      ["TextRun.blockKey", worded, (s) => { s.textRuns[0].blockKey = "bl:gone:0"; }],
+      ["TextLine.blockKey", lined, (s) => { s.textLines[0].blockKey = "bl:gone:0"; }],
+      ["TextLine.blockKey", lined, (s) => { delete s.textLines[0].blockKey; }],
+      // The other way round: a block or an SVG whose measurement is gone was judged as one without a fault.
+      ["BlockRecord.lines", lined, (s) => { s.textLines = []; }],
+      ["BlockRecord.lines", lined, (s) => { s.textLines.pop(); }],
+      ["BlockRecord.lines", lined, (s) => { delete s.blocks[0].lines; }],
+      ["BlockRecord.box", plain, (s) => { delete s.blocks[0].box.height; }],
+      ["TextLine.box", lined, (s) => { s.textLines[0].box = null; }],
+      ["SvgRecord.viewportScreen", drawn, (s) => { s.svg[0].viewportScreen.x = null; }],
+      ["SvgTextTarget.boxScreen", drawn, (s) => { delete s.svg.find((svg: any) => svg.texts.length > 0).texts[0].boxScreen.width; }],
+      ["SvgRecord.texts", drawn, (s) => { s.svg.find((svg: any) => svg.measurable && svg.texts.length > 0).texts = []; }],
+      ["Snapshot.textRuns", worded, (s) => { s.textRuns = [null]; }],
+      ["Snapshot.textRuns", worded, (s) => { s.textRuns = {}; }],
+      ["TextRun.lang", worded, (s) => { s.textRuns[0].lang = 4; }],
+      ["Snapshot.source.files", plain, (s) => { s.source.files = [null]; }],
+      ["Snapshot.source.files", plain, (s) => { s.source.files = {}; }],
+      ["BlockRecord.clippedAway", plain, (s) => { s.blocks[0].clippedAway = "yes"; }],
+      ["SvgTextTarget.clipped", drawn, (s) => { s.svg.find((svg: any) => svg.texts.length > 0).texts[0].clipped = 1; }],
+    ];
+    for (const [index, [field, from, damage]] of damaged.entries()) {
+      for (const extra of [{}, { sourceIdentity: { bySid: {}, inventory: { complete: true, omittedCount: 0, reason: null } } }]) {
+        const snapshot = structuredClone(from);
+        damage(snapshot);
+        const report = judge(snapshot, extra);
+        assert.deepEqual([report.verdict, report.findings], ["infrastructure", []], `case ${index}: ${field}`);
+        assert.ok(report.infrastructure.some((event) => event.kind === "checker-crashed" && event.detail.includes(field)), `case ${index}: ${field}: ${JSON.stringify(report.infrastructure)}`);
+      }
     }
   });
 });

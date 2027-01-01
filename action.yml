@@ -42,6 +42,10 @@ inputs:
     description: Path to a breaklint JSON config file (`--config`). Empty uses the nearest breaklint.config.json, searched upward from the workspace to the repository root.
     required: false
     default: ""
+  root:
+    description: The folder of the website (`--root`), relative to the workspace, such as `_site`. Absolute paths in the documents, such as /assets/app.css, are looked up there, and every document must lie below it. Empty uses each document's own folder. Needs breaklint 0.13.0 or newer.
+    required: false
+    default: ""
   allow-network:
     description: Origins allowed by page-request interception, one per line (`--allow-network`). Empty permits only the tool's loopback origin and data/blob/about requests through that interceptor; it is not a network-isolation boundary.
     required: false

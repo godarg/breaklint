@@ -135,15 +135,14 @@ const ROUNDING_FIXTURE = `<!doctype html><html lang="en"><head><meta charset="ut
   </div></div></div></div>
 </body></html>`;
 
-describe("evidence overlay page membership, live", () => {
+describe("evidence overlay page membership, live", { skip: optional && missingBrowser && "missing browser" }, () => {
   let server: Server | null = null;
   let origin = "";
   let browser: BrowserLike | null = null;
   let profile: string | null = null;
 
-  before(async (t) => {
+  before(async () => {
     if (missingBrowser) {
-      if (optional) return (t as { skip(message: string): void }).skip("missing browser");
       assert.fail("the page-membership regression requires a browser");
     }
     server = createServer((request, response) => {

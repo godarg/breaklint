@@ -184,6 +184,17 @@ describe("target evaluation contract", () => {
     assert.deepEqual(twoFragments.findings, [], "two fragments are not proof: repeated decoration can inflate their sum");
     assert.equal(twoFragments.evaluations!.find((row) => row.status === "measured")!.measurements[0]!.value, 400);
 
+    // Each recorded height is off by up to 0.005 px: with three fragments and the page, four numbers,
+    // 0.02 px of the sum can be rounding and 0.03 px cannot. The recorded comparison says the same.
+    for (const [last, reported] of [[202.02, 0], [202.03, 1]] as const) {
+      const edge = run(fragmented(heights(202, 202, last)));
+      assert.equal(edge.findings.length, reported, `a sum of ${404 + last} px on a 606 px page`);
+      const row = edge.evaluations!.find((item) => item.status === "measured")!;
+      const [height] = row.measurements;
+      assert.equal((height!.value as number) > (height!.threshold as number), row.predicate.violated);
+      assert.equal(row.predicate.violated, reported === 1);
+    }
+
     const short = run(fragmented(heights(200, 160)));
     assert.deepEqual(short.findings, [], "a block shorter than the page must stay silent when it is split");
     assert.equal(short.evaluations!.find((row) => row.status === "measured")!.measurements[0]!.value, 200);

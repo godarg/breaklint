@@ -93,8 +93,10 @@ describe("public CDP network lifecycle", () => {
       { type: "Fetch", route: "/fonts/original.woff2", declared: false },
       { type: "Stylesheet", route: "/styles.css", declared: true },
       { type: "Script", route: "/assets/nav.js", declared: true },
+      // Declared by its name; the browser asks for it percent-encoded.
+      { type: "Stylesheet", route: "/übersicht neu.css", declared: true },
     ]) {
-      const uri = "http://127.0.0.1:1234" + control.route;
+      const uri = new URL(control.route, "http://127.0.0.1:1234").href;
       const { page, tracker } = await setup(new Page(), new Set(control.declared ? [control.route] : []));
       try {
         start(page, "denied", uri, { type: control.type });
@@ -106,6 +108,110 @@ describe("public CDP network lifecycle", () => {
         assert.equal(await awaitNetworkQuiet(tracker, 350), true);
       } finally { await close(tracker); }
     }
+  });
+  it("settles the refused stream of an EventSource, which the run then names as blocked data, and a page to fetch in advance", async () => {
+    for (const [type, headers] of [["EventSource", {}], ["Other", { "Sec-Purpose": "prefetch" }]] as const) {
+      const { page, tracker } = await setup();
+      try {
+        page.emit("request", { ...request(), resourceType: () => type.toLowerCase(), headers: () => headers });
+        assert.deepEqual([...tracker.localRequestRoles.values()].map((roles) => [...roles]), [[type === "Other" ? "prefetch" : "eventsource"]]);
+        start(page, "refused", url, { type, request: { url, headers } });
+        page.session.emit("Network.responseReceived", { requestId: "refused", response: { status: 403, url } });
+        page.session.emit("Network.loadingFailed", { requestId: "refused", errorText: "net::ERR_ABORTED", canceled: true });
+        assert.deepEqual(tracker.errors, [], type);
+        assert.equal(await awaitNetworkQuiet(tracker, 350), true, type);
+      } finally { await close(tracker); }
+    }
+  });
+  it("settles the cancelled body of data preloaded for a script, whose type is only \"Other\"", async () => {
+    for (const preload of [true, false]) {
+      const { page, tracker } = await setup();
+      try {
+        start(page, "preload", url, { type: "Other", request: { url, isLinkPreload: preload } });
+        page.session.emit("Network.responseReceived", { requestId: "preload", response: { status: 403, url } });
+        page.session.emit("Network.loadingFailed", { requestId: "preload", errorText: "net::ERR_ABORTED", canceled: true });
+        assert.equal(tracker.errors.length, preload ? 0 : 1);
+        assert.equal(await awaitNetworkQuiet(tracker, 350), preload);
+      } finally { await close(tracker); }
+    }
+  });
+  it("settles what a frame was loading when Paged.js moved it to the next page, by the frame and not by the address", async () => {
+    const abort = { errorText: "net::ERR_ABORTED", canceled: true };
+    const attach = (page: Page, frameId: string) => page.session.emit("Page.frameAttached", { frameId, parentFrameId: "main" });
+    const detach = (page: Page, frameId: string, reason = "remove") => page.session.emit("Page.frameDetached", { frameId, reason });
+    const cases: [string, boolean, (page: Page) => void][] = [
+      ["taken out after the cancellation", true, (page) => { page.session.emit("Network.loadingFailed", { requestId: "f1", ...abort }); detach(page, "one"); }],
+      ["taken out before it", true, (page) => { detach(page, "one"); page.session.emit("Network.loadingFailed", { requestId: "f1", ...abort }); }],
+      // Chrome reports no end of a request that was not let through before its frame was gone.
+      ["taken out, and no end is reported", true, (page) => detach(page, "one")],
+      ["still there and loaded anew", true, (page) => { page.session.emit("Network.loadingFailed", { requestId: "f1", ...abort }); start(page, "f2", url, { type: "Document", frameId: "one" }); finish(page, "f2"); }],
+      ["still there, and nothing came", false, (page) => page.session.emit("Network.loadingFailed", { requestId: "f1", ...abort })],
+      // The address alone says nothing: another frame with the same file is another frame.
+      ["still there, while another frame got the same file", false, (page) => { page.session.emit("Network.loadingFailed", { requestId: "f1", ...abort }); attach(page, "two"); start(page, "f2", url, { type: "Document", frameId: "two" }); finish(page, "f2"); }],
+      ["another frame was taken out", false, (page) => { attach(page, "two"); page.session.emit("Network.loadingFailed", { requestId: "f1", ...abort }); detach(page, "two"); }],
+      ["the frame goes on in another process", false, (page) => detach(page, "one", "swap")],
+    ];
+    for (const [why, expected, happens] of cases) {
+      const { page, tracker } = await setup();
+      try {
+        attach(page, "one");
+        start(page, "f1", url, { type: "Document", frameId: "one" });
+        happens(page);
+        assert.deepEqual(tracker.errors, [], why);
+        assert.equal(await awaitNetworkQuiet(tracker, 350), expected, why);
+      } finally { await close(tracker); }
+    }
+    // What a frame loads goes with it. In the document itself, from another server, or for another reason it is a failure.
+    for (const [errors, extra, change] of [[0, { type: "Image", frameId: "one" }, {}], [1, { type: "Image", frameId: "main" }, {}], [1, { type: "Image" }, {}],
+      [1, { type: "Document", frameId: "one", request: { url: "https://assets.example/x.html" } }, {}],
+      [1, { type: "Document", frameId: "one" }, { errorText: "net::ERR_FAILED" }], [1, { type: "Document", frameId: "one" }, { canceled: false }]] as const) {
+      const { page, tracker } = await setup();
+      try {
+        attach(page, "one");
+        start(page, "f1", url, extra);
+        page.session.emit("Network.loadingFailed", { requestId: "f1", ...abort, ...change });
+        assert.equal(tracker.errors.length, errors, JSON.stringify([extra, change]));
+      } finally { await close(tracker); }
+    }
+  });
+  it("knows the end of an about:srcdoc, whose start the browser does not report, and of nothing else", async () => {
+    for (const [address, errors] of [["about:srcdoc", 0], ["about:blank", 1], [url, 1]] as const) {
+      const { page, tracker } = await setup();
+      try {
+        page.session.emit("Page.frameNavigated", { frame: { id: "one", loaderId: "L1", url: address } });
+        finish(page, "L1");
+        assert.equal(tracker.errors.length, errors, address);
+      } finally { await close(tracker); }
+    }
+  });
+  it("holds an about:srcdoc that was cancelled while it was read until a frame that showed nothing yet is gone", async () => {
+    const cancelled = (page: Page, type = "Document") => page.session.emit("Network.loadingFailed", { requestId: "L1", type, errorText: "net::ERR_ABORTED", canceled: true });
+    const attach = (page: Page, frameId: string) => page.session.emit("Page.frameAttached", { frameId, parentFrameId: "main" });
+    const cases: [string, boolean, number, (page: Page) => void][] = [
+      ["taken out", true, 0, (page) => { attach(page, "one"); cancelled(page); page.session.emit("Page.frameDetached", { frameId: "one", reason: "remove" }); }],
+      ["still there", false, 0, (page) => { attach(page, "one"); cancelled(page); }],
+      ["another frame is gone, which showed its document", false, 0, (page) => {
+        attach(page, "one"); page.session.emit("Page.frameNavigated", { frame: { id: "one", loaderId: "L0", url: "about:srcdoc" } });
+        cancelled(page); page.session.emit("Page.frameDetached", { frameId: "one", reason: "remove" });
+      }],
+      ["two cancelled, one gone", false, 0, (page) => { attach(page, "one"); cancelled(page); page.session.emit("Network.loadingFailed", { requestId: "L2", type: "Document", errorText: "net::ERR_ABORTED", canceled: true }); page.session.emit("Page.frameDetached", { frameId: "one", reason: "remove" }); }],
+      ["no document", false, 2, (page) => cancelled(page, "Image")],
+    ];
+    for (const [why, expected, errors, happens] of cases) {
+      const { page, tracker } = await setup();
+      try {
+        happens(page);
+        assert.equal(tracker.errors.length, errors, why);
+        assert.equal(await awaitNetworkQuiet(tracker, 350), expected, why);
+      } finally { await close(tracker); }
+    }
+  });
+  it("records the role of a request under the name the server looks up", async () => {
+    const { page, tracker } = await setup();
+    try {
+      for (const name of ["mein%20stil.css", "50%.css", "/50%.css", "50%%20neu.css"]) page.emit("request", { ...request(`http://127.0.0.1:1234/${name}`), resourceType: () => "stylesheet" });
+      assert.deepEqual([...tracker.localRequestRoles.keys()], ["/mein stil.css", "/50%.css", "/50% neu.css"]);
+    } finally { await close(tracker); }
   });
   it("keeps other cancellation and resource failure cases fatal", async () => {
     for (const control of [
@@ -185,6 +291,9 @@ describe("failed resource diagnostic identity", () => {
     const local = { resolvedUri: "file:///fixture-host/private-root/absent.css", status: 404 };
     assert.equal(resourceFailureDetail(local, "/build/absent.css"), "/build/absent.css (404)");
     assert.equal(resourceFailureDetail(local), "absent.css (404)");
+    // Decoded and without the query: these characters are part of the name.
+    assert.equal(resourceFailureDetail(local, "/img/chart#1.svg"), "/img/chart#1.svg (404)");
+    assert.equal(resourceFailureDetail(local, "/was ist das?.css"), "/was ist das?.css (404)");
     assert.equal(resourceFailureDetail({ resolvedUri: "artifact:/favicon.ico", status: 403 }), "artifact:/favicon.ico (403)");
   });
   it("withholds URL credentials, query, fragment and inline resource payload", () => {

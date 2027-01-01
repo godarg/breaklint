@@ -1,0 +1,10 @@
+{
+  "rule": "figure/caption-separated",
+  "engine": "pagedjs",
+  "advicePart": "remove an unintended forced break on its caption",
+  "target": "caption",
+  "replace": {
+    "from": " break-before: page;",
+    "to": ""
+  }
+}

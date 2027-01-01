@@ -7,7 +7,7 @@
  * notes, so the errors appeared on no surface a person reads first.
  */
 
-import { isGatingFinding } from "../core/engine.ts";
+import { applicablePlaces, isGatingFinding } from "../core/engine.ts";
 import { exitReasonsOf } from "../core/exit-reasons.ts";
 import type { ExitReason, Finding, Report } from "../core/types.ts";
 
@@ -56,14 +56,17 @@ export function firstIssue(report: Report): Finding | null {
 }
 
 /**
- * `first issue: <severity> <rule> on page N (<document>)[ · reaches fail-on X]`, or null without
- * findings. One wording for console, Markdown, HTML and agent, so the line cannot drift between them.
+ * `first gating finding: <severity> <rule> on page N of <document> · reaches fail-on X`, or
+ * `most severe finding: …` when nothing gates, or null without findings. "First issue" read as
+ * finding 01, which is the first in checker order. One wording for console, Markdown, HTML and
+ * agent, so the line cannot drift between them.
  */
 export function firstIssueLine(report: Report): string | null {
   const first = firstIssue(report);
   if (!first) return null;
-  return (`first issue: ${first.severity}${first.experimental ? " (experimental)" : ""} ${first.ruleId} on page ${first.page} (${first.document})` +
-    (isGatingFinding(first, report.config.failOn) ? ` · reaches fail-on ${report.config.failOn}` : ""))
+  const gating = isGatingFinding(first, report.config.failOn);
+  return (`${gating ? "first gating" : "most severe"} finding: ${first.severity}${first.experimental ? " (experimental)" : ""} ${first.ruleId} on page ${first.page} of ${first.document}` +
+    (gating ? ` · reaches fail-on ${report.config.failOn}` : ""))
     .replace(/[\u0000-\u001F\u007F]+/gu, " ");
 }
 
@@ -79,6 +82,9 @@ function phrase(reason: ExitReason): string {
     case "coverage/evidence-incomplete": return `evidence unbound on ${plural(reason.count, "page")}${where}`;
     case "coverage/empty-input": return `empty document${where}`;
     case "coverage/content-not-printed": return `${plural(reason.count, "block")} printed on no page${where}`;
+    case "coverage/image-not-loaded": return `${plural(reason.count, "image")} did not load${where}`;
+    case "coverage/canvas-content-lost": return `${plural(reason.count, "canvas drawing")} not in the PDF${where}`;
+    case "coverage/local-data-blocked": return `${plural(reason.count, "local file")} not served to the document${where}`;
     case "coverage/no-input": return "no input document";
     default:
       if (reason.code.startsWith("gate/")) return `${plural(reason.count, `${reason.code.slice(5)} finding`)} of ${reason.ruleId}${where}`;
@@ -89,18 +95,29 @@ function phrase(reason: ExitReason): string {
   }
 }
 
+/**
+ * "2 rules could judge none of their places", or null: a floor of 0 lets such a rule end clean, and a
+ * line that says every check ran and passed would hide it.
+ */
+export function blindRulesText(report: Report): string | null {
+  const blind = new Set(report.documents.flatMap((document) => Object.entries(document.coverage)
+    .filter(([, row]) => row.measured === 0 && applicablePlaces(row) > 0).map(([ruleId]) => ruleId)));
+  return blind.size === 0 ? null : `${plural(blind.size, "rule")} could judge none of ${blind.size === 1 ? "its" : "their"} places${report.documents.length > 1 ? " in a document" : ""}`;
+}
+
 /** `why exit N: ...`, derived from `summary.exitReasons` (or, for Reports 4 and 5, from the documents). */
 export function whyExitLine(report: Report): string {
   const reasons = exitReasonsOf(report);
   if (reasons.length === 0) {
+    const blind = blindRulesText(report);
     return report.runVerdict === "clean"
-      ? `why exit ${report.exitCode}: every requested check ran, coverage met its floors and no finding reached fail-on ${report.config.failOn}`
+      ? `why exit ${report.exitCode}: every requested check ran, coverage met its floors and no finding reached fail-on ${report.config.failOn}${blind === null ? "" : `; ${blind}`}`
       : `why exit ${report.exitCode}: verdict ${report.runVerdict}; the report states no cause`;
   }
   const deciding = reasons.filter((reason) => reason.verdict === report.runVerdict);
   const decidingText = deciding.length === 0
     ? `verdict ${report.runVerdict}`
-    : deciding.slice(0, 2).map(phrase).join("; ") + (deciding.length > 2 ? `; +${deciding.length - 2} more` : "");
+    : deciding.slice(0, 2).map((reason) => phrase(reason)).join("; ") + (deciding.length > 2 ? `; +${deciding.length - 2} more` : "");
   const behind = reasons.filter((reason) => reason.verdict !== report.runVerdict);
   const parts: string[] = [];
   for (const verdict of ["infrastructure", "insufficient-coverage", "findings"] as const) {

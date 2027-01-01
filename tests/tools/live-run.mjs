@@ -16,6 +16,7 @@ import { finished } from "node:stream/promises";
 import { run } from "node:test";
 import { tap } from "node:test/reporters";
 import { fileURLToPath } from "node:url";
+import { liveJobs, runPool } from "./live-pool.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
 const CHILD_FLAG = "--structured-child";
@@ -25,13 +26,13 @@ const JUDGED_EXIT_GRACE_MS = 750;
 const TERMINATION_GRACE_MS = 2_000;
 
 const DEFAULT_SPECS = [
-  { file: "tests/live/table-continuation.test.ts", suite: "source-bound table checks, live", leaves: 5 },
-  { file: "tests/live/network-lifecycle.test.ts", suite: "CDP lifecycle at the real HTTP boundary", leaves: 1 },
+  { file: "tests/live/table-continuation.test.ts", suite: "source-bound table checks, live", leaves: 6 },
+  { file: "tests/live/network-lifecycle.test.ts", suite: "CDP lifecycle at the real HTTP boundary", leaves: 1, alone: true },
   { file: "tests/live/figure-checks.test.ts", suite: "source-bound figure checks, live", leaves: 10 },
-  { file: "tests/live/evidence.test.ts", suite: "evidence path, live", leaves: 19 },
-  { file: "tests/live/check-page.test.ts", suite: "screen checkPage host-page adapter, live", leaves: 24 },
+  { file: "tests/live/evidence.test.ts", suite: "evidence path, live", leaves: 19, alone: true },
+  { file: "tests/live/check-page.test.ts", suite: "screen checkPage host-page adapter, live", leaves: 44 },
   { file: "tests/live/overlay-page-membership.test.ts", suite: "evidence overlay page membership, live", leaves: 3 },
-  { file: "tests/live/measure.test.ts", suite: "the measurement probe, live", leaves: 8 },
+  { file: "tests/live/measure.test.ts", suite: "the measurement probe, live", leaves: 9 },
   { file: "tests/live/breaks.test.ts", suite: "the collector, live", leaves: 22 },
   { file: "tests/live/named-page-regions.test.ts", suite: "named-page regions through the production chain, live", leaves: 1 },
   { file: "tests/live/fragmentation-levers.test.ts", suite: "fragmentation levers under Paged.js, live", leaves: 6 },
@@ -39,9 +40,20 @@ const DEFAULT_SPECS = [
   { file: "tests/live/overflow-residue.test.ts", suite: "targets outside their page, live", leaves: 29 },
   { file: "tests/live/printed-lines.test.ts", suite: "printed text and empty fragments, live", leaves: 10 },
   { file: "tests/live/render-run.test.ts", suite: "the M2d live production chain", leaves: 38 },
+  { file: "tests/live/document-root.test.ts", suite: "the file and the folder of an input path, live", leaves: 7 },
+  { file: "tests/live/false-clean.test.ts", suite: "what a document names and does not get is no clean run, live", leaves: 13 },
+  { file: "tests/live/false-clean-images.test.ts", suite: "an image that did not load is no clean run, live", leaves: 25 },
+  { file: "tests/live/false-clean-data.test.ts", suite: "local data that was refused is no clean run, live", leaves: 14 },
+  { file: "tests/live/false-clean-print.test.ts", suite: "what is missing in the PDF is no clean run, live", leaves: 28 },
+  { file: "tests/live/unneeded-refusals.test.ts", suite: "ordinary documents are not refused for a fault of the tools, live", leaves: 8 },
   { file: "tests/live/cli-out-dir.test.ts", suite: "the CLI evidence directory, live", leaves: 3 },
   { file: "tests/live/locale-auto.test.ts", suite: "locale auto on rendered documents, live", leaves: 4 },
   { file: "tests/live/cli-compare-repository.test.ts", suite: "compare --repository and --fail-on-new on producer-bound reports, live", leaves: 2 },
+  { file: "tests/live/footnotes.test.ts", suite: "footnotes of Paged.js, live", leaves: 17 },
+  { file: "tests/live/rule-refinements.test.ts", suite: "refined rules on rendered documents, live", leaves: 14 },
+  { file: "tests/live/advice-pairs.test.ts", suite: "advice pairs, live", leaves: 37 },
+  { file: "tests/live/p2-silent-loss.test.ts", suite: "silent content loss boundaries", leaves: 1 },
+  { file: "tests/live/svg-validation-lab.test.ts", suite: "M3-0 SVG Validation Lab process contract", leaves: 1 },
 ];
 
 function structuredChildResult(file, terminal, state) {
@@ -149,7 +161,7 @@ function passValidation(marker, expected) {
   return null;
 }
 
-async function runOneFile(expected) {
+async function runOneFile(expected, whole) {
   const childEnv = { ...process.env };
   delete childEnv.NODE_TEST_CONTEXT;
   const child = spawn(process.execPath, [SELF, CHILD_FLAG, expected.file], {
@@ -158,7 +170,10 @@ async function runOneFile(expected) {
     env: childEnv,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  child.stdout.pipe(process.stdout, { end: false });
+  // Beside another file the output is kept and printed in one piece, so that two reports do not mix.
+  const output = [];
+  if (whole) child.stdout.on("data", (chunk) => output.push(chunk));
+  else child.stdout.pipe(process.stdout, { end: false });
   child.stderr.setEncoding("utf8");
 
   let stderrBuffer = "";
@@ -226,6 +241,7 @@ async function runOneFile(expected) {
     child.once("close", (code, signal) => resolve({ code, signal, error: null }));
   });
   clearTimeout(hardTimer);
+  if (whole) process.stdout.write(Buffer.concat(output));
   if (judgedTimer) clearTimeout(judgedTimer);
   if (escalationTimer) clearTimeout(escalationTimer);
   if (stderrBuffer) consumeLine(stderrBuffer.replace(/\r$/u, ""));
@@ -271,11 +287,11 @@ async function runParent() {
   let passedLeaves = 0;
   let passedSuites = 0;
   let failure = null;
-  for (const spec of specs) {
-    const outcome = await runOneFile(spec);
+  const jobs = liveJobs(process.env);
+  for (const { spec, outcome } of await runPool(specs, jobs, (one) => runOneFile(one, jobs > 1))) {
     if (outcome.validationError !== null) {
-      failure = `${spec.file}: ${outcome.validationError}`;
-      break;
+      failure ??= `${spec.file}: ${outcome.validationError}`;
+      continue;
     }
     passedLeaves += spec.leaves;
     passedSuites += 1;

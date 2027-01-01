@@ -1,16 +1,16 @@
 # Configuration Contract v1
 
-Configuration is a public input contract, not a bag of values. Under Configuration Contract v1,
-introduced in 0.2.0, every accepted field has four obligations: it is validated, affects the run,
-appears in the canonical JSON report, and carries the source that won during resolution. Anything
-unknown is rejected with exit 2 before an input document is opened.
+Configuration is a public input contract. Under Configuration Contract v1, introduced in 0.2.0, every
+accepted field is validated, affects the run, and appears in the canonical JSON report with the
+source that won during resolution. Anything unknown is rejected with exit 2 before an input document
+is opened.
 
 Without `--config <file>`, breaklint uses the nearest `breaklint.config.json`, searching from the
 working directory upward and stopping at the first directory that contains `.git`, or at the
 filesystem root. The report's `config.file` names the file used (`origin` `cli` or `discovered`,
 path relative to the working directory; a path naming a directory outside it is reduced to the
-file name with `redacted: true`), or is `null`. JavaScript configuration is intentionally
-unsupported because loading it would execute repository code inside the checking process.
+file name with `redacted: true`), or is `null`. JavaScript configuration is unsupported:
+loading it would execute repository code.
 
 ## Checking the environment
 
@@ -18,8 +18,8 @@ unsupported because loading it would execute repository code inside the checking
 three renderer peers against the versions `package.json` supports, the browser the checker would
 use, inherited variables its launcher refuses, this configuration file (or `--config <file>`),
 and whether the evidence directory can be written. Each failed check prints one fix command.
-`--launch` also starts and closes the browser once; `--json` prints the checklist as JSON. It
-ends with exit 0 when every check passed and exit 2 otherwise.
+`--launch` also starts and closes the browser once; `--json` prints the checklist as JSON. Exit
+0 when every check passed, 2 otherwise.
 
 ## Screen checks
 
@@ -62,7 +62,7 @@ Every value resolves in this order, from weakest to strongest:
 built-in defaults < selected profile < config file < command line
 ```
 
-There are exactly two profiles:
+Two profiles exist:
 
 | profile | finding gate | coverage floors | rules enabled |
 |---|---|---|---|
@@ -73,9 +73,14 @@ A config-file `failOn` can replace a profile's gate, and `--fail-on` can replace
 Coverage is different: `coverageFloors` can equal or raise the active profile floor, never lower
 it, so a file asking `strict` for 0.9 ends with exit 2.
 
-CLI rule selection is also explicit. `--only` replaces config-file enablement for the selected
+`--only` replaces config-file enablement for the selected
 set, then `--disable` can remove rules from that set. Empty lists and unknown rule ids are usage
 errors.
+
+A rule you ask for by name must measure something: one in `--only`, one set to `true`, or one your
+options turn on although the profile leaves it off. If the document has places for it and none can
+be measured, the run ends with exit 4, whatever the coverage floor. A rule without a place in the
+document does not count, and options for a rule that runs anyway only tune it.
 
 ## Document time budget
 
@@ -95,20 +100,15 @@ says so. Without a usable root `lang`, `auto` falls back to `de-DE`, the default
 the report says so. A language tag such as `en-US`, in the file or as `--locale`, applies to every
 document instead, in any language. Either way, text whose nearest `lang` names another language is
 skipped, not checked in that language. `auto` is case-sensitive; anything that
-is neither `auto` nor a language tag is exit 2. Adding `auto` and making it the default keeps
-Configuration Contract v1: every v1 file stays valid, and the new default shows in
-`config.effective.locale` and therefore in the fingerprint.
+is neither `auto` nor a language tag is exit 2.
 
 ## Rules and options
 
 A rule value is either `true`, `false`, or an options object. `false` disables the rule; any other
-value enables it — `true`, and equally an options object, including an empty one. For the rules that
-run by default this is invisible; for any of the three off-by-default rules it means that
-configuring an option also turns the rule on, and a
-`{"rules": {"layout/half-empty-page": false}}` still turns it off under `strict`. The complete rule
-and option surface, including types and defaults, is in the generated
-[JSON Schema](../breaklint.schema.json). Runtime validation and that file derive from the same rule
-registry; an option cannot be added to one without appearing in the other.
+value enables it, also an empty options object. So an option also turns on a rule that is off by
+default, and `false` turns it off under `strict`. The complete rule and option surface, including
+types and defaults, is in the generated [JSON Schema](../breaklint.schema.json). Runtime validation
+and that file derive from the same rule registry.
 
 The two proof-source-A rules are deliberately limited to enablement:
 
@@ -120,29 +120,20 @@ for either rule is rejected. Profiles cannot change them either.
 
 For `type/spaced-hyphen` and `type/straight-quotes`, `excludeTags` is a list of HTML tag names such
 as `samp` or `span`. It is not a CSS selector list. Values are lower-cased, deduplicated and sorted
-before use and fingerprinting. The older misleading name `excludeSelectors` is not accepted.
+before use and fingerprinting.
 
 The table checks are `layout/table-header-not-repeated` (enablement only) and
 `layout/table-column-drift` (`maxColumnDriftPx`, default 2 CSS px). The latter accepts a finite
 non-negative number as a chosen warning tolerance. It does not relax the source-membership or
-geometry requirements. For example:
-
-```json
-{
-  "rules": {
-    "layout/table-header-not-repeated": true,
-    "layout/table-column-drift": { "maxColumnDriftPx": 2 }
-  }
-}
-```
+geometry requirements.
 
 ## What the JSON report proves
 
-The canonical document JSON report uses report schema 6 and records:
+The canonical document JSON report uses report schema 7 and records:
 
 - `config.contractVersion`, currently 1;
 - the selected profile and its `profileSource`, plus the finding gate and rule enablement;
-- every effective rule option and coverage floor;
+- every effective rule option and coverage floor, and `requested: true` for a rule asked for by name;
 - a source for every effective leaf: `default`, `profile`, `config`, or `cli`;
 - a 64-character SHA-256 `config.fingerprint`;
 - `config.file`: the file read, or `null` (not fingerprinted);
@@ -157,8 +148,8 @@ already appear as `failOn` and per-rule floors. The fingerprint covers canonical
 semantics only (domain prefix `breaklint-effective-config-v1`): reordering keys or set-like values
 does not change it; changing an effective option does.
 
-Report and snapshot schemas evolve independently. The document report is schema 6 (readers accept
-4, 5 and 6), snapshots are Snapshot 8 (readers accept Snapshot 5, 6, 7 and 8), and the Configuration
+Report and snapshot schemas evolve independently. The document report is schema 7 (readers accept
+4, 5, 6 and 7), snapshots are Snapshot 9 (readers accept Snapshot 5, 6, 7, 8 and 9), and the Configuration
 Contract is v1. Unknown stamps and malformed data are refused; a stored snapshot without a figure
 or table inventory declines the corresponding enabled checks, and one without paint facts declines
 `layout/empty-box-fragment` outside the coverage base.
@@ -167,10 +158,16 @@ or table inventory declines the corresponding enabled checks, and one without pa
 Their allowances `maxPageDistance` and `maxMissingTargets` default to 0 and accept safe integers
 from 0 upward.
 
-## Command-line output options
+## Command-line only options
 
-`--format`, `--out` and `--out-dir` are command-line options only, outside `config.effective` and
-the fingerprint: they decide where and how a result is written, not what is measured.
+`--root`, `--format`, `--out` and `--out-dir` stand outside `config.effective` and the fingerprint.
+
+`--root <dir>` is the folder of the website. Absolute paths such as `/assets/app.css` are looked up
+there, and every input must lie below it (exit 2 otherwise). By default it is each document's own
+folder. Only files that the HTML or its stylesheets name are served. The report's
+`config.documentRoot` says `site-root` or `document-folder`, never the path.
+
+The other three decide where and how a result is written, not what is measured.
 
 `--out-dir <dir>` is where a live run writes its evidence: one PNG per page and the checked PDF
 (default `./breaklint-report`, created on first write; `--demo` writes nothing). A blank value is
@@ -188,8 +185,7 @@ The following are exit 2 and do not produce a report:
 - a proof-source-A threshold override;
 - a CSS selector supplied where `excludeTags` requires a tag name.
 
-This fail-closed boundary is intentional. Ignoring a misspelled option would let CI report a clean
-run under a configuration the caller did not actually receive.
+A misspelled option that was ignored could pass as a clean run.
 
 ## Schema maintenance
 
@@ -200,4 +196,4 @@ npm run schema:write   # deliberately update it after a contract change
 npm run schema:check   # fail if the checked-in artifact has drifted
 ```
 
-Do not edit the schema by hand. `prepack` runs the drift check before building the package.
+Do not edit the schema by hand.

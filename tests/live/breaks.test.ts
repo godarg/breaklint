@@ -751,9 +751,7 @@ describe("the collector, live", () => {
    * snapshot and in the collector's page edges. Paged.js places it after the page content, out
    * of source order, and the source-id check reads the order of the page content only. This is
    * the real-paginator observation of what `tests/unit/margin-boxes.test.ts` checks on a
-   * hand-built tree. (The production chain does not get this far with a footnote: Paged.js gives
-   * the footnote call a per-run random `href`, which the paired control reads as a changed
-   * resource and refuses — see docs/known-limits.md.)
+   * hand-built tree. The production chain is checked in tests/live/footnotes.test.ts.
    */
   it("keeps a block footnote in the flow and accepts its out-of-source-order position", async (t) => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);

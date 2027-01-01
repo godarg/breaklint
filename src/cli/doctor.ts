@@ -17,12 +17,13 @@
  * maintainer tools for this repository's own gates, not runtime requirements, and are not checked.
  */
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, resolve as resolvePath } from "node:path";
+import { dirname, isAbsolute, resolve as resolvePath, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { DEFAULT_OUT_DIR, resolveConfig, UsageError } from "../config/resolve.ts";
 import { DEFAULT_CONFIG_FILE, loadConfigFile } from "./config-file.ts";
 import { configFileRecord, discoverConfigFile } from "../config/discover.ts";
+import { outputPath } from "../api/output-path.ts";
 import { out } from "./out.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -247,14 +248,20 @@ export async function runDoctorChecks(options: DoctorOptions): Promise<DoctorRes
     });
   }
 
-  const absoluteOut = resolvePath(cwd, outDir);
+  // The folder a run writes to: `link/../proof` lies beside the folder that `link` points to. Joined as
+  // text, because `resolve` would shorten it first.
+  const spelledOut = isAbsolute(outDir) ? outDir : `${cwd}${sep}${outDir}`;
+  let absoluteOut = spelledOut, impossible: string | null = null;
+  try { absoluteOut = outputPath(spelledOut); } catch (error) { impossible = (error as Error).message; }
   const nearest = nearestExistingDirectory(absoluteOut);
-  const outOk = nearest.blockedBy === null && writable(nearest.dir);
+  const outOk = impossible === null && nearest.blockedBy === null && writable(nearest.dir);
   checks.push({
     id: "out-dir",
     status: outOk ? "ok" : "fail",
     detail: nearest.blockedBy !== null
       ? `${absoluteOut} cannot be created: ${nearest.blockedBy} is not a directory`
+      : impossible !== null
+      ? `${absoluteOut} cannot be created: ${impossible}`
       : outOk
         ? `${absoluteOut} is writable${nearest.dir === absoluteOut ? "" : ` (would be created in ${nearest.dir})`}`
         : `${absoluteOut} is not writable (${nearest.dir} denies write access)`,

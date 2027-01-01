@@ -1,6 +1,6 @@
 {
   "contractVersion": "robustness-corpus-v1",
-  "purpose": "Acquisition robustness over rights-reviewed third-party HTML; never calibration or external trust evidence.",
+  "purpose": "Acquisition robustness over rights-reviewed third-party HTML and over first-party pages, one incomplete and one with all its files; never calibration or external trust evidence.",
   "documents": [
     {
       "id": "project-gutenberg-gettysburg-address",
@@ -37,24 +37,55 @@
       "sourceClass": "public-first-party",
       "rightsBasis": "first-party-founder-authorized",
       "expected": {
-        "exitCode": 0,
-        "pagesAnalysed": 6,
+        "exitCode": 3,
+        "pagesAnalysed": 0,
         "rulesRun": 15,
-        "measuredRules": 10,
+        "measuredRules": 0,
         "infrastructureKinds": [
-          "image-content-unavailable",
-          "geometry-cross-check-passed"
+          "source-acquisition-failed"
         ],
-        "geometryCrossCheck": {
-          "checked": 8,
-          "required": 8,
-          "candidates": 172,
-          "eligible": 168,
-          "excludedSvgDescendants": 1,
-          "excludedInlineBlockContainers": 0,
-          "maxDeltaPx": 0,
-          "tolerancePx": 0.05
+        "exitReasons": [
+          {
+            "code": "infrastructure/source-acquisition-failed",
+            "detail": "required document resource request failed: /assets/nav.js (403), /assets/produkte/rechner-p19.js (403), /styles.css (403). The document's own folder is the server root; for absolute paths or files above that folder pass --root <folder of the website>"
+          }
+        ]
+      }
+    },
+    {
+      "id": "first-party-complete",
+      "artifact": "documents/first-party-complete/leitfaden/index.html",
+      "root": "documents/first-party-complete",
+      "sourceEvidence": "source-evidence/source-first-party-complete.json",
+      "sha256": "c20c211b40b9d1293ce75fe863d255151e40a8ea7f2092a0c8086730101d131d",
+      "files": [
+        {
+          "path": "assets/blatt.svg",
+          "sha256": "444e3a2a718786a15d97afcbd05106e0fcbb689eca2573859f2261a466ac6234"
+        },
+        {
+          "path": "assets/site.css",
+          "sha256": "c5de5b2651915978f78d3da87a73a94ab393b9264c81a7c7cc1bb38a491e60a4"
+        },
+        {
+          "path": "assets/site.js",
+          "sha256": "6a4b3f7ec6b9d0fecb8e14b2cb9bf9e17252835d18d90cfea5a8a8f06e632880"
+        },
+        {
+          "path": "assets/topf.svg",
+          "sha256": "4be762187cac3227fdc2def058909c90548a6e1d8e91796bad5b886525068558"
         }
+      ],
+      "sourceClass": "first-party-written-for-this-gate",
+      "rightsBasis": "written-for-this-repository-pending-maintainer-confirmation",
+      "expected": {
+        "exitCode": 0,
+        "pagesAnalysed": 5,
+        "rulesRun": 15,
+        "measuredRules": 13,
+        "infrastructureKinds": [
+          "geometry-cross-check-passed"
+        ]
       }
     }
   ],
@@ -101,6 +132,40 @@
           "rulesRun": 12
         }
       }
+    },
+    {
+      "recordedOn": "2026-12-31",
+      "release": "0.13.0",
+      "what": "exitCode 0 -> 3 for dargel-kleingewerbe, with 0 pages, 0 measured rules and no geometry evidence",
+      "why": "document bytes unchanged. The page was saved without its website: /styles.css and two scripts are missing. Until 0.12.1 a stylesheet or script missing under an absolute path was recorded and ignored, so the unstyled page was judged and ended clean; it is now refused with exit 3 and the names of the files. The document stays admitted as the case of an incomplete document. It named three missing images of a fixed size; the event for such an image is now held by tests/live/false-clean-images.test.ts, with one image. Re-measured on the admitted bytes, not adjusted to make a gate pass.",
+      "previous": {
+        "dargel-kleingewerbe": {
+          "exitCode": 0,
+          "pagesAnalysed": 6,
+          "measuredRules": 10,
+          "infrastructureKinds": [
+            "image-content-unavailable",
+            "geometry-cross-check-passed"
+          ],
+          "geometryCrossCheck": {
+            "checked": 8,
+            "required": 8,
+            "candidates": 172,
+            "eligible": 168,
+            "excludedSvgDescendants": 1,
+            "excludedInlineBlockContainers": 0,
+            "maxDeltaPx": 0,
+            "tolerancePx": 0.05
+          }
+        }
+      }
+    },
+    {
+      "recordedOn": "2026-12-31",
+      "release": "0.13.0",
+      "what": "new document first-party-complete, a page with all its files, run with --root",
+      "why": "dargel-kleingewerbe is refused since 0.13.0, so no admitted document was left whose stylesheet, script and images load from a website root. This one was written for the gate and takes that place. The gate binds the digests of its files and requires that the run loaded each of them. No geometry numbers are expected of it: they count boxes and would move with a font the machine lacks. Its rights and publication are not confirmed by the maintainer yet; see its source evidence.",
+      "previous": {}
     }
   ]
 }

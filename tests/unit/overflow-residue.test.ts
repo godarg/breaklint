@@ -26,7 +26,7 @@ import { RULES_BY_ID } from "../../src/rules/index.ts";
 import { judgePrint, judgeTableFragment, pagePlacement, printedFigureBodyFragments, printedTableFragments, settlePlacement } from "../../src/rules/placement.ts";
 import { declined, targetEvaluation } from "../../src/rules/shared.ts";
 import { defineRule } from "../../src/core/rule.ts";
-import { loadCorpus } from "../fixtures/corpus.ts";
+import { listingItsLines, loadCorpus } from "../fixtures/corpus.ts";
 
 const PAGE_W = 793.69;
 const PAGE_H = 1122.52;
@@ -98,10 +98,10 @@ function chart(nodeKey: string, pageNumber: number, x: number, sid: string): Svg
 }
 
 function snapshot(pages: PageRecord[], blocks: BlockRecord[], textLines: TextLine[] = blocks.filter((b) => b.tag === "td").map(line), svg: SvgRecord[] = []): Snapshot {
-  return {
+  return listingItsLines({
     schemaVersion: SNAPSHOT_SCHEMA_VERSION,
     meta: {
-      renderer: null, browserVersion: "", pagedjsVersion: "0.4.3", platform: "", locale: "en-US", inputIdentity: null,
+      renderer: null, browserVersion: "", layoutSource: { engine: "pagedjs", version: "0.4.3" }, platform: "", locale: "en-US", inputIdentity: null,
       freezeSignature: "fixture", freezeRetries: 0, epochCount: 1, interventions: [],
     },
     source: {
@@ -113,7 +113,7 @@ function snapshot(pages: PageRecord[], blocks: BlockRecord[], textLines: TextLin
       },
     },
     pages, blocks, textLines, textRuns: [], svg, uriRefs: [], resources: [], notMeasured: [],
-  };
+  });
 }
 
 const AVOID = { breakInside: "avoid" } as const;
@@ -537,6 +537,88 @@ describe("rules read the printed records, not the copies beside the page", () =>
       findings: [], candidates: 2, measured: 0, notMeasured: [decline(blocks[0]!), decline(blocks[1]!)], evaluations: [row(blocks[0]!), row(blocks[1]!)],
     }, snap);
     assert.deepEqual(settled.notMeasured.map((n) => [n.target?.nodeKey, n.count]), [["bl:s-a:0", 1]]);
+  });
+
+  it("says of a target that is not visible on its page that it is not, and of no other", () => {
+    const at = (n: number) => box(44.84, top(1) + 52.91 + n * 70, 704, 60);
+    const style = (visibility: string) => ({ ...block("s", 0, 1, 1, at(0)).effectiveStyle, visibility });
+    const make = (sid: string, n: number, over: Partial<BlockRecord> = {}) => prose(block(sid, 0, 1, 1, at(n), over));
+    const shown = make("s-shown", 0);
+    // The collector's words for opacity: 0 on it or around it, visibility: hidden, and an author's clip.
+    const faded = make("s-faded", 1, { painted: false }), hidden = make("s-hidden", 2, { effectiveStyle: style("hidden") }), clipped = make("s-clipped", 3, { clipped: true });
+    // Hidden wrapper, visible line: it prints. A stored record that says nothing about paint: unknown.
+    const wrapper = make("s-wrapper", 4, { effectiveStyle: style("hidden") }), unknown = make("s-unknown", 5);
+    delete unknown.painted;
+    // A running element is hidden where it stands and prints in the margin boxes.
+    const running = make("s-running", 7, { painted: false, marginCopies: 2 });
+    const away = make("s-away", 6, { box: box(-9000, top(1) + 400, 704, 60) });
+    const charts = [chart("svg:shown", 1, 100, "bt1"), { ...chart("svg:clipped", 1, 100, "bt2"), clipped: true }, chart("svg:away", 1, -9000, "bt3")];
+    const snap = snapshot([page(1, { isLast: true })], [shown, faded, hidden, clipped, wrapper, unknown, running, away], [line(shown), line(wrapper), line(away)], charts);
+    const report = run(snap);
+    const marked = (id: string) => report.evaluations.filter((e) => e.ruleId === id).map((e) => [e.targetRef.nodeKey, e.targetPainted]);
+    assert.deepEqual(marked("layout/unbreakable-block-too-tall"), [["bl:s-shown:0", undefined], ["bl:s-faded:0", false], ["bl:s-hidden:0", false], ["bl:s-clipped:0", false],
+      ["bl:s-wrapper:0", undefined], ["bl:s-unknown:0", undefined], ["bl:s-running:0", undefined], ["bl:s-away:0", false]]);
+    assert.deepEqual(marked("svg/text-overflows-viewport"), [["svg:shown", undefined], ["svg:clipped", false], ["svg:away", false]]);
+    // Without the target off the page nothing is declined, and the marks still stand.
+    const onPage = run(snapshot([page(1, { isLast: true })], [shown, faded], [line(shown)]));
+    assert.deepEqual(onPage.evaluations.filter((e) => e.targetPainted === false).map((e) => e.targetRef.nodeKey).filter((key) => key !== "bl:s-faded:0"), []);
+    assert.ok(onPage.evaluations.some((e) => e.targetPainted === false));
+  });
+
+  it("says it of a block that its own clip hides, that is one pixel in size, or that shows nothing", () => {
+    const at = (n: number) => box(44.84, top(1) + 52.91 + n * 70, 704, 60);
+    const NOTHING = { decoration: [], inkElements: 0 };
+    const make = (sid: string, n: number, over: Partial<BlockRecord> = {}) => prose(block(sid, 0, 1, 1, at(n), { paint: NOTHING, ...over }));
+    const PIXEL = { box: box(44.84, top(1) + 600, 1, 1) };
+    const records: [BlockRecord, line: Partial<TextLine> | null, painted: false | undefined][] = [
+      [make("s-text", 0), {}, undefined],
+      [make("s-own-clip", 1, { clippedAway: true, paint: { decoration: ["background-color"], inkElements: 1 } }), {}, false],
+      [make("s-pixel", 2, PIXEL), { box: box(44.84, top(1) + 600, 40, 20) }, false],
+      // Every line lies outside what its author shows: text-indent: -9999px under overflow: hidden.
+      [make("s-indented", 3), { clipped: true }, false],
+      [make("s-empty", 4), null, false],
+      // A picture or a frame is there to see, also beside a label meant for screen readers.
+      [make("s-picture", 5, { paint: { decoration: [], inkElements: 1 } }), { clipped: true }, undefined],
+      [make("s-frame", 6, { paint: { decoration: ["border-top"], inkElements: 0 } }), { clipped: true }, undefined],
+      // Without paint facts (Snapshot 5 to 7) nothing is known.
+      [make("s-older", 7, { paint: undefined as never }), { clipped: true }, undefined],
+    ];
+    delete records.at(-1)![0].paint;
+    const report = run(snapshot([page(1, { isLast: true })], records.map(([record]) => record), records.flatMap(([record, over]) => over ? [{ ...line(record), ...over }] : [])));
+    assert.deepEqual(report.evaluations.filter((e) => e.ruleId === "layout/unbreakable-block-too-tall").map((e) => [e.targetRef.nodeKey, e.targetPainted]),
+      records.map(([record, , painted]) => [record.nodeKey, painted]));
+  });
+
+  it("judges an SVG text on its own box: cut by the paper or by an element around the SVG, it is not shown", () => {
+    const paper = page(1, { isLast: true }).pageBox!;
+    const shown = (key: string, textBox: Box, over: Partial<SvgRecord["texts"][number]> = {}, overflow = "visible") => {
+      const svg = chart(key, 1, 100, `bt-${key}`);
+      return { ...svg, overflow, texts: [{ ...svg.texts[0]!, boxScreen: textBox, ...over }] };
+    };
+    const y = top(1) + 120;
+    const cases: [SvgRecord, painted: false | undefined][] = [
+      [shown("svg:in", box(120, y, 80, 12)), undefined],
+      [shown("svg:beyond-its-viewport", box(500, y, 80, 12)), undefined],
+      [shown("svg:left-edge", box(paper.x - 22.22, y, 80, 12)), false],
+      [shown("svg:far-left", box(paper.x - 362, y, 80, 12)), false],
+      [shown("svg:far-right", box(9037, y, 80, 12)), false],
+      [shown("svg:above", box(120, paper.y - 6, 80, 12)), false],
+      [shown("svg:below", box(120, paper.y + paper.height - 6, 80, 12)), false],
+      // Two rounded coordinates can differ by 0.01 where the text ends on the edge.
+      [shown("svg:on-the-edge", box(paper.x - 0.01, y, 80, 12)), undefined],
+      [shown("svg:cut-by-its-wrapper", box(120, y, 80, 12), { clipped: true }), false],
+      [shown("svg:measured-and-cut", box(120, y, 80, 12), { clipped: true }, "hidden"), false],
+      [shown("svg:measured", box(120, y, 80, 12), {}, "hidden"), undefined],
+    ];
+    const report = run(snapshot([page(1, { isLast: true })], [], [], cases.map(([svg]) => svg)));
+    const rows = report.evaluations.filter((e) => e.ruleId === "svg/text-overflows-viewport");
+    assert.deepEqual(rows.map((e) => [e.targetRef.nodeKey, e.targetPainted]), cases.map(([svg, painted]) => [svg.nodeKey, painted]));
+    // Two texts of one SVG: the one that is cut does not speak for the other.
+    const pair = shown("svg:pair", box(120, y, 80, 12));
+    pair.texts.push({ ...pair.texts[0]!, sourceAddressKey: "bt-second", boxScreen: box(9037, y, 80, 12) });
+    pair.textTargetCount = 2;
+    assert.deepEqual(run(snapshot([page(1, { isLast: true })], [], [], [pair])).evaluations
+      .filter((e) => e.ruleId === "svg/text-overflows-viewport").map((e) => [e.targetRef.sid, e.targetPainted]), [["bt-svg:pair", undefined], ["bt-second", false]]);
   });
 });
 
@@ -2188,8 +2270,9 @@ describe("re-audit six (2026-12-21)", () => {
   });
 
   it("G6: reports a placement that fails as one checker-crashed event and runs no rule unsettled", () => {
-    const broken = { ...paragraph(), box: null as unknown as Box };
-    const report = run(snapshot([page(1, { isLast: true })], [broken], []));
+    // A snapshot that lacks a part is refused before; here the placement itself fails.
+    const broken = Object.defineProperty(page(1, { isLast: true }), "pageBox", { get() { throw new Error("no page box"); } });
+    const report = run(snapshot([broken], [paragraph()], []));
     assert.equal(report.verdict, "infrastructure");
     assert.deepEqual(report.infrastructure.filter((event) => event.kind === "checker-crashed").map((event) => event.measured), [{ stage: "placement" }]);
   });

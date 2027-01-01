@@ -15,8 +15,10 @@ import type { Server } from "node:http";
 import { createRequire } from "node:module";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { isInside } from "./input-path.ts";
 
 /** Only the members this project actually calls. Anything else is the driver's business. */
 export interface PageLike {
@@ -101,9 +103,7 @@ export function resolveDocumentUri(raw: string, file: string, distributionRoot: 
   let candidate = fileURLToPath(url);
   if (existsSync(candidate)) candidate = realpathSync(candidate);
   else candidate = resolve(candidate);
-  const rel = relative(root, candidate);
-  const inside = rel === "" || (!rel.startsWith("..") && !rel.includes(`..${sep}`));
-  return { url: pathToFileURL(candidate), filePath: candidate, insideDistributionRoot: inside };
+  return { url: pathToFileURL(candidate), filePath: candidate, insideDistributionRoot: isInside(root, candidate) };
 }
 
 export interface ProcessTreeTermination {

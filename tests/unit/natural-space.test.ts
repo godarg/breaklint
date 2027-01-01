@@ -121,6 +121,24 @@ describe("the natural space the collector records", () => {
     assert.deepEqual(words(raw, "s1"), [["aaa", "xx yy", "ccc"]]);
   });
 
+  it("keeps a note set beside a line out of that line's word boxes, and in those of a line of its own", () => {
+    const lines = (style: string, noteBox: string) => words(evaluatePayload<RawSnapshot>(SNAPSHOT_SOURCE, pagedDocument([pagedPage({
+      pageBox: [0, 0, 500, 700], contentBox: [20, 20, 460, 660], content:
+        `<p data-bl-sid="s1" data-test-box="80 20 200 20" style="text-align: justify">Amen<span data-test-box="${noteBox}" style="${style}">1 2</span></p>`,
+    })])), "s1");
+    for (const style of ["position: absolute", "position: fixed", "float: left", "float: right"]) {
+      assert.deepEqual(lines(style, "20 20 40 20"), [["Amen"]], `${style}: the way to the note is no word gap`);
+      // A line that holds nothing but the note has gaps of its own.
+      assert.deepEqual(lines(style, "20 50 40 20"), [["Amen"], ["1", "2"]], style);
+    }
+    assert.deepEqual(lines("position: relative", "20 20 40 20"), [["Amen", "1", "2"]]);
+    const badge = `<span style="float: left"><span data-test-box="20 20 40 20" style="display: inline-block">1 2</span></span>`;
+    assert.deepEqual(words(evaluatePayload<RawSnapshot>(SNAPSHOT_SOURCE, pagedDocument([pagedPage({
+      pageBox: [0, 0, 500, 700], contentBox: [20, 20, 460, 660], content:
+        `<p data-bl-sid="s1" data-test-box="80 20 200 20" style="text-align: justify">Amen${badge}</p>`,
+    })])), "s1"), [["Amen"]], "a badge in a float");
+  });
+
   it("is read through the captured primitive, which is the factory the unit suite runs", () => {
     assert.match(SNAPSHOT_SOURCE, /P\.spaceAdvance\(facts\.font, facts\.letterSpacing\)/u);
     assert.doesNotMatch(SNAPSHOT_SOURCE, /fontSize \* 0\.33/u, "the guessed fallback is back");

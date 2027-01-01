@@ -15,7 +15,7 @@
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
+  chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, closeSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,7 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { renderReport } from "../../src/api/bundle.ts";
+import { assertOutputDestroysNothing } from "../../src/cli/output-file.ts";
 
 const CLI = fileURLToPath(new URL("../../src/cli/index.ts", import.meta.url));
 const REPORT = fileURLToPath(new URL("../fixtures/reports/report5-v0.10.0-demo.json", import.meta.url));
@@ -90,6 +91,18 @@ describe("--out never replaces what the run reads", () => {
     assertRefused(join(dir, "docs"), ["--format", "json", "--out", "../breaklint.config.json", "in.html"], message, discovered, config);
     assertRefused(dir, ["--config", "print.json", "--format", "json", "--out", "./print.json", "docs/in.html"], message, named, config);
     assertRefused(dir, ["--demo", "--format", "json", "--out", "breaklint.config.json"], message, discovered, config);
+  });
+
+  it("refuses the stored snapshot that --demo reads", () => {
+    // In a copy of the package: without the protection, this run replaces the file.
+    const dir = caseDir(), from = fileURLToPath(new URL("../../", import.meta.url));
+    for (const part of ["src", "examples", "package.json"]) cpSync(join(from, part), join(dir, part), { recursive: true });
+    symlinkSync(join(from, "node_modules"), join(dir, "node_modules"));
+    const target = join(dir, "examples/demo-snapshot.json"), bytes = readFileSync(target, "utf8");
+    const run = spawnSync(process.execPath, ["--experimental-strip-types", join(dir, "src/cli/index.ts"), "--demo", "--format", "json", "--out", "examples/demo-snapshot.json"], { cwd: dir, encoding: "utf8", timeout: 60_000 });
+    assert.equal(readFileSync(target, "utf8"), bytes, "the snapshot was replaced");
+    assert.equal(run.status, 2, run.stderr);
+    assert.match(run.stderr, /--out would overwrite an input \(demo snapshot /u);
   });
 });
 
@@ -282,7 +295,125 @@ describe("--out keeps writing where it always wrote", () => {
     } finally {
       closeSync(fd);
     }
-    assert.match(readFileSync(join(dir, "redirected.html"), "utf8"), /End of report/u);
+    assert.match(readFileSync(join(dir, "redirected.html"), "utf8"), /End of report[\s\S]*<\/html>\n$/u, "something follows the report");
+  });
+
+  // Through a real shell: what the reader of the pipe or the redirected file gets must be one JSON
+  // document. A confirmation line stood behind it, and past the pipe's buffer the write failed (EAGAIN).
+  const shell = (dir: string, command: string, args: readonly string[]) =>
+    spawnSync("/bin/sh", ["-c", command, process.execPath, "--experimental-strip-types", CLI, ...args], { cwd: dir, encoding: "utf8", timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+  const EXEC = '"$0" "$@"';
+  const demo = ["--demo", "--format", "json"];
+
+  it("the program's own stdout gets the report and nothing else, through a pipe and into a file", { skip: !existsSync("/dev/stdout") }, () => {
+    const dir = caseDir();
+    for (const args of [demo, ["compare", REPORT, REPORT], ["context", REPORT], ["render", REPORT, "--format", "json"]]) {
+      const expected = JSON.parse(shell(dir, EXEC, args).stdout) as Record<string, unknown>;
+      // The third name is Linux's; elsewhere it is matched as a name only. A link to one of them is one of them.
+      symlinkSync("/dev/stdout", join(dir, `link-${args[0]}`));
+      for (const target of ["/dev/stdout", "/dev/fd/1", "/proc/self/fd/1", `link-${args[0]}`]) {
+        const label = `${args[0]} ${target}`;
+        const piped = shell(dir, `${EXEC} | cat`, [...args, "--out", target]);
+        assert.equal(piped.stderr.includes("Error"), false, `${label}: ${piped.stderr}`);
+        assert.deepEqual(Object.keys(JSON.parse(piped.stdout) as object), Object.keys(expected), label);
+        const redirected = shell(dir, `${EXEC} > got.json`, [...args, "--out", target]);
+        assert.equal(redirected.status, shell(dir, EXEC, args).status, `${label}: ${redirected.stderr}`);
+        assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(dir, "got.json"), "utf8")) as object), Object.keys(expected), label);
+      }
+    }
+    assert.ok(shell(dir, `${EXEC} | cat`, [...demo, "--out", "/dev/stdout"]).stdout.length > 65_536, "premise: longer than a pipe holds");
+  });
+
+  it("a file that is also the redirected stdout holds one report; one appended to keeps its confirmation beside it", { skip: !existsSync("/bin/sh") }, () => {
+    const dir = caseDir();
+    assert.equal(shell(dir, `${EXEC} > report.json`, [...demo, "--out", "report.json"]).status, DEMO_EXIT);
+    JSON.parse(readFileSync(join(dir, "report.json"), "utf8"));
+    // A pipe is written directly, so the confirmation would follow the report into it.
+    assert.equal(shell(dir, `mkfifo pipe; cat pipe > piped.json & ${EXEC} > pipe; code=$?; wait; exit $code`, [...demo, "--out", "pipe"]).status, DEMO_EXIT);
+    JSON.parse(readFileSync(join(dir, "piped.json"), "utf8"));
+    // Appending to an earlier report would join two documents, so this one is replaced as before.
+    assert.equal(shell(dir, `${EXEC} >> report.json`, [...demo, "--out", "report.json"]).status, DEMO_EXIT);
+    JSON.parse(readFileSync(join(dir, "report.json"), "utf8"));
+    // Also where the directory takes no new file and the report is written into the file itself.
+    if (process.getuid?.() !== 0) {
+      mkdirSync(join(dir, "locked"));
+      writeFileSync(join(dir, "locked/report.json"), "{}\n");
+      chmodSync(join(dir, "locked"), 0o555);
+      try {
+        assert.equal(shell(dir, `${EXEC} >> locked/report.json`, [...demo, "--out", "locked/report.json"]).status, DEMO_EXIT);
+        JSON.parse(readFileSync(join(dir, "locked/report.json"), "utf8"));
+      } finally {
+        chmodSync(join(dir, "locked"), 0o755);
+      }
+    }
+    const other = shell(dir, EXEC, [...demo, "--out", "other.json"]);
+    assert.match(other.stdout, /^breaklint: json report written to .*other\.json\n$/u, "every other target keeps its confirmation");
+  });
+
+  it("the name of any open file is refused when the shell appends that file to an input", { skip: !existsSync("/dev/stdout") }, () => {
+    const dir = caseDir();
+    const report = readFileSync(REPORT, "utf8");
+    symlinkSync("/dev/stdout", join(dir, "link"));
+    symlinkSync("/dev/stderr", join(dir, "error-link"));
+    for (const args of [["context", "r.json"], ["compare", "r.json", REPORT], ["render", "r.json", "--format", "json"]]) {
+      for (const [target, redirect] of [["/dev/stdout", ">>"], ["/dev/fd/1", ">>"], ["link", ">>"], ["/dev/stderr", "2>>"], ["/dev/fd/2", "2>>"], ["error-link", "2>>"], ["/dev/fd/7", "7>>"]]) {
+        writeFileSync(join(dir, "r.json"), report);
+        const run = shell(dir, `${EXEC} ${redirect} r.json`, [...args, "--out", target!]);
+        const now = readFileSync(join(dir, "r.json"), "utf8");
+        // Where stderr is the input itself, only the refusal can land in it, never a report.
+        const said = redirect === "2>>" ? now.slice(report.length) : run.stderr;
+        assert.ok(now === (redirect === "2>>" ? report + said : report), `${args[0]} ${target}: the input was changed`);
+        assert.equal(run.status, 2, `${args[0]} ${target}: ${said.slice(0, 300)}`);
+        assert.match(said, /^breaklint: --out would overwrite an input/u);
+      }
+    }
+  });
+
+  it("a spelling the file system refuses is not taken for /dev/stdout", { skip: !existsSync("/dev/stdout") }, () => {
+    const dir = caseDir();
+    for (const target of ["/dev/null/../stdout", "/dev/stdout/", "/dev/fd/1/."]) {
+      const run = shell(dir, `${EXEC} | cat`, [...demo, "--out", target]);
+      assert.equal(run.stdout, "", `${target}: a report was written`);
+      assert.match(run.stderr, /^breaklint: the report could not be written: /u, target);
+    }
+    // One that it accepts is.
+    JSON.parse(shell(dir, `${EXEC} | cat`, [...demo, "--out", "/dev/../dev/stdout"]).stdout);
+  });
+
+  it("a descriptor with nothing open behind it is said in one line", { skip: !existsSync("/dev/fd") }, () => {
+    for (const args of [["--demo"], ["render", REPORT, "--format", "json"]]) {
+      const run = cli(caseDir(), [...args, "--out", "/dev/fd/99"]);
+      assert.equal(run.code, 3, `${args[0]}: ${run.stderr}`);
+      assert.match(run.stderr, /^breaklint: [^\n]*(?:EBADF|ENOENT)[^\n]*\n$/u, args[0]);
+      assert.equal(run.stdout, "", args[0]);
+    }
+  });
+
+  it("/dev/stderr keeps its confirmation on a terminal, where it is the same device as stdout", { skip: !existsSync("/usr/bin/script") }, () => {
+    const dir = caseDir();
+    writeFileSync(join(dir, "run.sh"), 'exec "$NODE" --experimental-strip-types "$CLI" --demo --format junit --out "$TARGET"\n');
+    // `script` runs a command on a terminal of its own; its arguments differ between the two systems.
+    const terminal = process.platform === "darwin" ? "script -q /dev/null sh run.sh" : 'script -qec "sh run.sh" /dev/null';
+    for (const target of ["/dev/stderr", "/dev/fd/2"]) {
+      const run = spawnSync("/bin/sh", ["-c", `${terminal} > both.txt < /dev/null`], { cwd: dir, encoding: "utf8", timeout: 60_000, env: { ...process.env, NODE: process.execPath, CLI, TARGET: target } });
+      assert.equal(run.status, DEMO_EXIT, `${target}: ${run.stderr}`);
+      assert.match(readFileSync(join(dir, "both.txt"), "utf8"), /breaklint: junit report written to /u, target);
+    }
+  });
+
+  it("a file gets no colours on a terminal, and the next run knows it as an earlier output", { skip: !existsSync("/usr/bin/script") }, () => {
+    const dir = caseDir();
+    writeFileSync(join(dir, "run.sh"), 'exec "$NODE" --experimental-strip-types "$CLI" --demo --out report.txt\n');
+    const terminal = process.platform === "darwin" ? "script -q /dev/null sh run.sh" : 'script -qec "sh run.sh" /dev/null';
+    const run = spawnSync("/bin/sh", ["-c", `${terminal} > both.txt < /dev/null`], { cwd: dir, encoding: "utf8", timeout: 60_000, env: { ...process.env, NODE: process.execPath, CLI } });
+    assert.equal(run.status, DEMO_EXIT, run.stderr);
+    assert.match(readFileSync(join(dir, "report.txt"), "utf8"), /^FAIL findings block this run/u);
+    assertOutputDestroysNothing(join(dir, "report.txt"), [], "console", ["kapitel.html"]);
+  });
+
+  it("a reader of /dev/stdout that is gone ends the run with exit 3", { skip: !existsSync("/dev/stdout") }, () => {
+    const run = shell(caseDir(), `{ ${EXEC}; echo "code $?" >&2; } | true`, [...demo, "--out", "/dev/stdout"]);
+    assert.match(run.stderr, /could not write to stdout \(EPIPE\).*\ncode 3\n$/u);
   });
 
   // root may write anywhere, so the permission cases prove nothing there.
@@ -391,5 +522,34 @@ describe("--out keeps writing where it always wrote", () => {
       assert.match(run.stderr, /^breaklint: .*EACCES/u);
       assert.equal(readFileSync(target, "utf8"), "kept\n");
     }
+  });
+});
+
+describe("--out when the files of an input are not all known", () => {
+  it("replaces a breaklint report and an empty file, and no file the input may use", () => {
+    const dir = caseDir();
+    // Asked directly: an input that vanishes during the run cannot be staged through the CLI.
+    const refused = (name: string, unlisted: string[]) => () => assertOutputDestroysNothing(join(dir, name), [], "json", unlisted);
+    writeFileSync(join(dir, "late.css"), "p { color: red }");
+    writeFileSync(join(dir, "daten.json"), '{"schemaVersion":7,"rows":[]}');
+    writeFileSync(join(dir, "index.json"), '{"schemaVersion":7,"runId":"library-index","documents":[{"title":"invoice"}]}');
+    writeFileSync(join(dir, "later.json"), '{"schemaVersion":999,"runId":"x","tool":{"name":"breaklint"},"documents":[]}');
+    writeFileSync(join(dir, "empty.txt"), "");
+    cpSync(REPORT, join(dir, "report.json"));
+    for (const name of ["late.css", "daten.json", "index.json", "later.json"]) {
+      assert.throws(refused(name, ["kapitel.html"]), /--out names an existing file, and breaklint could not find out which files kapitel\.html uses/u);
+      refused(name, [])();
+    }
+    for (const name of ["report.json", "empty.txt", "new.json"]) refused(name, ["kapitel.html"])();
+    // The outputs of an earlier run; and files of others in the same formats.
+    for (const format of ["sarif", "junit", "markdown", "agent", "github", "console", "html"]) {
+      const run = cli(dir, ["render", "report.json", "--format", format, "--out", `own.${format}`]);
+      assert.equal(run.code, 0, run.stderr);
+      assert.doesNotThrow(() => assertOutputDestroysNothing(join(dir, `own.${format}`), [], format, ["kapitel.html"]), format);
+    }
+    writeFileSync(join(dir, "other.sarif"), '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"eslint"}}}]}');
+    writeFileSync(join(dir, "other.xml"), '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="jest" tests="1"></testsuites>');
+    writeFileSync(join(dir, "other.md"), "# breaklint\n\nNotes on breaklint.\n");
+    for (const name of ["other.sarif", "other.xml", "other.md"]) assert.throws(refused(name, ["kapitel.html"]), /may be one of them/u);
   });
 });

@@ -53,6 +53,29 @@ remain `ambiguous`; partial target enumeration withdraws unique identities. Neit
 source offset, document order, run-local SID nor a measured rectangle substitutes for an anchor.
 Healthy evaluations receive the same identity as findings through the actual engine path.
 
+### What `resolved` and `new` need
+
+A finding is `resolved` only if its target was measured again and is shown. A target does not count
+as shown when it is hidden by `display`, `visibility` or `opacity: 0`, lies off the page, is cut
+away by a `clip` or `clip-path`, lies in a closed `<details>` or in anything with
+`content-visibility: hidden`, is a one-pixel box, or has no visible line, image or frame. An SVG
+text must lie wholly on the paper and must not be cut by an element around its SVG. Neither document
+may have lost content (a document-level decline such as `env/content-not-printed`), and the rule
+must have met its coverage floor in both reports. [Known limits](known-limits.md) names the ways of
+hiding that are not seen. Reports before schema 7 cannot say that a target was hidden, so no finding
+is `resolved` in one of them, also when both reports come from the same earlier version; they stay
+readable, and make a new baseline worthwhile.
+
+A finding is `new` only if the earlier run could have shown it: its rule met its coverage floor there,
+had not declined that target or, for a table rule, its table, and neither declined nor reported a
+target whose ambiguous identity may be the same.
+Otherwise the result is `not-sufficiently-measured`.
+
+`breaklint compare --fail-on-new` pairs what has no unique identity on both sides, such as a finding
+about a whole page, one for one by document, rule and fingerprint. A finding left over after that
+cannot be classified, and the command ends with exit 4; it ends with 1 when every new finding is
+known to be new. As without the option, it ends with 4 when no finding can be matched at all.
+
 `canonical-node-v1` hashes the parsed original tag, namespace, exact text, complete child
 structure, comments and attributes. It ignores only `class`, `style`, `x`, `y`, `dx`, `dy`,
 `width`, `height`, `transform`, `textLength` and `lengthAdjust`, including those attributes on

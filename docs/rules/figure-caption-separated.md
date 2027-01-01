@@ -20,6 +20,10 @@ printed fragments (`rowSpan === 1`; rows of different lengths are measured), and
 box is the union of its visible cells. The authored caption order decides which body page counts:
 the last for a caption after the table, the first for a caption before it.
 
+<!-- begin generated basis: figure/caption-separated -->
+**Basis.** Typographic convention. Learning studies, with mixed results, support text close to its picture; none found tested a page break. **Limit.** Zero pages apart is breaklint's choice. **Sources.** [ISO/IEC Directives 2 (2004), 6.6.5.4](https://open-std.org/Jtc1/sc34old/repository/0649.pdf); [Schroeder & Cenkci 2018 (abstract)](https://doi.org/10.1007/s10648-018-9435-9); [Beege et al. 2019](https://www.frontiersin.org/articles/10.3389/feduc.2019.00086/full).
+<!-- end generated basis: figure/caption-separated -->
+
 ## Declined, not judged
 
 Several rendered bodies or captions, split or repeated images, hidden, clipped, masked or
@@ -43,5 +47,5 @@ check rows, columns and caption context after any change.
 ## Remediation
 
 <!-- begin generated remediation: figure/caption-separated -->
-Inspect the measured body boundary and caption on the named pages. For a short image or table with a short caption, try 'break-inside: avoid' on the figure or remove an unintended forced break on its caption. For a multi-page table, keep only the caption with the nearest body rows rather than keeping the entire table. These are untested suggestions: deliberate separation can be acceptable, and the rule does not prove the pagination cause or that a keep will fit.
+Inspect the measured body boundary and caption on the named pages. Where both fit on one page, set 'break-inside: avoid' on the figure, or remove an unintended forced break on its caption. For a caption above a table that is longer than a page, set 'break-after: avoid' on the caption. Do not set 'break-before: avoid' on a caption below such a table: in a test Paged.js 0.4.3 then printed rows twice and left a page empty. Deliberate separation can be acceptable, and the rule does not prove the cause of the break.
 <!-- end generated remediation: figure/caption-separated -->

@@ -1,0 +1,10 @@
+{
+  "rule": "type/straight-quotes",
+  "engine": "pagedjs",
+  "advicePart": "Replace an apostrophe with '&rsquo;'",
+  "target": "remark",
+  "replace": {
+    "from": "wasn't",
+    "to": "wasn&rsquo;t"
+  }
+}

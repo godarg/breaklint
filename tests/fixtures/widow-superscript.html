@@ -1,0 +1,20 @@
+<!doctype html>
+<!--
+  Two paragraphs of five lines that split 4+1. The last line of the first holds a superscript.
+
+  THE COMPLICATION: the raised text has a box of its own, higher than the line it belongs to. Read as
+  a line of its own, the single line on the next page counts as two and no widow is left.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>a one-line widow with a superscript</title><style>
+@page { size: 400px 300px; margin: 40px; }
+body { margin: 0; font-family: serif; font-size: 12px; line-height: 20px; }
+p, h2 { margin: 0; }
+.case { break-before: page; }
+.case.first { break-before: auto; }
+.probe { widows: 2; orphans: 4; }
+</style></head><body>
+<p class="case first">case superscript</p><div style="height: 110px"></div>
+<p class="probe" id="superscript">line 1<br>line 2<br>line 3<br>line 4<br>an area of 20 m<sup>2</sup> alone</p>
+<p class="case">case plain</p><div style="height: 110px"></div>
+<p class="probe" id="plain">line 1<br>line 2<br>line 3<br>line 4<br>an area of 20 m2 alone</p>
+</body></html>

@@ -1,0 +1,10 @@
+{
+  "rule": "type/spaced-hyphen",
+  "engine": "pagedjs",
+  "advicePart": "an en-dash (' &ndash; ' or ' – ')",
+  "target": "remark",
+  "replace": {
+    "from": "late - nobody",
+    "to": "late &ndash; nobody"
+  }
+}

@@ -167,6 +167,8 @@ export interface EvidenceOptions {
   outDir: string;
   /** File-name stem for this document's artefacts. */
   documentKey: string;
+  /** Pages of the measured layout. A PDF with another number of pages is not the document that was judged. */
+  expectedPages: number;
   dpi?: number;
   /** `--no-evidence-binding`. Off means: no overlay at all, and every binding is false. */
   binding: boolean;
@@ -814,6 +816,18 @@ async function finish(input: FinishInput): Promise<EvidenceOutcome> {
         kind: "checker-crashed",
         detail: `the delivered PDF could not be rasterised for evidence: ${String(error).slice(0, 300)}`,
         measured: null,
+      });
+      return outcome(input, [], new Set<string>());
+    }
+    // Compared with and without evidence marks: a height of 100% with `overflow: hidden` on `html`
+    // measured five pages and printed one.
+    if (pages.length !== options.expectedPages) {
+      if (!input.held) await release(rasterizer, key);
+      const measured = options.expectedPages;
+      infrastructure.push({
+        kind: "render-unstable",
+        detail: `the PDF has ${pages.length} page${pages.length === 1 ? "" : "s"}, but ${measured} ${measured === 1 ? "was" : "were"} measured`,
+        measured: { stage: "pdf-page-count", measuredPages: measured, pdfPages: pages.length },
       });
       return outcome(input, [], new Set<string>());
     }

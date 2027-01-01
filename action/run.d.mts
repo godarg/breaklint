@@ -20,6 +20,7 @@ export interface ActionInputs {
   failOn: string;
   profile: string;
   config: string;
+  root: string;
   allowNetwork: string[];
   outputDir: string;
   chromePath: string;

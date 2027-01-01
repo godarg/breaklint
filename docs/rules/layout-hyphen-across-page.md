@@ -13,11 +13,14 @@ A word is split by a hyphen across a page boundary.
 
 ## Why
 
-Detected by the paginator's own class, never by comparing characters. The hyphen glyph is configurable, so a character comparison would miss a document that changed it — and would fire on a compound word that legitimately ends a line with a hyphen.
+Detected by the paginator's own class. Comparing characters would miss a document with another hyphen glyph and fire on a compound word that ends a line with its own hyphen.
+
+<!-- begin generated basis: layout/hyphen-across-page -->
+**Basis.** Typographic convention. The CSS Text 4 draft lets authors forbid it and allows it by default. No controlled reader experiment found. **Limit.** Zero is breaklint's choice; CSS and TeX permit the case. **Sources.** [CSS Text 4, §6.3.5](https://www.w3.org/TR/css-text-4/); [LaTeX kernel, ltplain](https://raw.githubusercontent.com/latex3/latex2e/develop/base/ltplain.dtx); [Chernoff 2022](https://www.tug.org/TUGboat/tb43-1/tb133chernoff-widows.pdf).
+<!-- end generated basis: layout/hyphen-across-page -->
 
 ## Limits and known false alarms
 
-- A compound word at a page boundary without the paginator's class is not reported.
 - Paged.js 0.4.3 sets the class only when both sides of its split are ASCII word characters or
   soft hyphens, so a word split next to `ü` or `ß` is not reported.
 - A split inside an inline element (`<em>`, `<a>`, `<span>`) is reported on the block that holds
@@ -46,7 +49,6 @@ The last text line on a page ends in a hyphen that breaks a word across the page
 ### Firing case (trigger)
 
 ```html
-<!-- Paragraph with automatic hyphenation fragments across pages at a hyphenated word -->
 <p style="hyphens: auto;">
   ...text ending page 1 with a hyphenated word...
 </p>
@@ -55,7 +57,6 @@ The last text line on a page ends in a hyphen that breaks a word across the page
 ### Non-firing case (remedied), a block that is not justified
 
 ```html
-<!-- Not justified: disabling hyphenation on the paragraph prevents the boundary hyphen -->
 <p style="hyphens: none;">
   ...text wraps whole words cleanly before the page break...
 </p>

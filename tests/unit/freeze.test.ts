@@ -37,7 +37,7 @@ function parts(overrides: Partial<Record<FreezeComponent, string>> = {}): Freeze
 
 describe("the freeze signature", () => {
   it("routes hostile-script-sensitive freeze APIs through captured primitives", () => {
-    for (const seam of ["P.svgBounds(el)", "P.replaced(el)", "P.canvas(el)", "P.text(el)"]) {
+    for (const seam of ["P.svgBounds(el)", "P.replaced(el)", "P.canvas(el, ", "P.text(el)"]) {
       assert.ok(FREEZE_SOURCE.includes(seam), `${seam} left the captured primitive boundary`);
     }
     for (const direct of ["el.getBBox(", "el.getScreenCTM(", "el.getContext(", "el.textContent"]) {
@@ -46,7 +46,7 @@ describe("the freeze signature", () => {
   });
 
   it("keeps captured canvas dimensions when bitmap access is sabotaged", () => {
-    const canvasStart = PRIMITIVES_SOURCE.indexOf("canvas: (el) =>");
+    const canvasStart = PRIMITIVES_SOURCE.indexOf("canvas: (el, maxPixels, copy) =>");
     const canvasEnd = PRIMITIVES_SOURCE.indexOf("styleSheets: () =>", canvasStart);
     const payload = PRIMITIVES_SOURCE.slice(canvasStart, canvasEnd);
     assert.ok(canvasStart >= 0 && canvasEnd > canvasStart);

@@ -50,11 +50,16 @@ intended, and each says what it does not cover:
   keeps data on the machine.
 - **Known Paged.js text-loss styles are refused.** The computed print style is read from the
   source tree before pagination. A multi-column `body` (including `column-count: 1` and
-  `columns: 1`) or a nonempty `display: contents` heading produces a fatal diagnostic and exit 3.
+  `columns: 1`) or a nonempty `display: contents` heading produces a fatal diagnostic and exit 3. So
+  does what a script leaves only in the browser's memory and Paged.js therefore does not print: values
+  of form fields and rules inserted into a `<style>` element.
   This is conservative: a short heading that happens to print in full is refused too. It does not
   establish a general PDF/source text-completeness guarantee: hyphenated text, long code blocks,
   other multicolumn and footnote cases can still lose text ([known limits](docs/known-limits.md)).
-- **No browser-wide file-access switch.** The document is served from a loopback origin instead. A
+- **No browser-wide file-access switch.** The document is served from a loopback origin instead, and
+  of the local files only those that the document or its stylesheets name, below the document's own
+  folder or below `--root`. `--root` widens the folder, not the rule; symlinks below it stay
+  refused. A
   test measures that a document loaded this way cannot read a neighbouring file, because removing
   the reason for a switch and leaving the switch in place is a mistake that was actually made here
   once.

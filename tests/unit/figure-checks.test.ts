@@ -77,7 +77,7 @@ function inventoryInput(mapped: boolean): AssembleSnapshotInput {
     raw: { pages: base.pages, blocks: rawBlocks, textLines: [], svg: [], figureBodies: [], requestedUrls: [], fontFamilies: [], control: { pages: 1, geometry: "", text: "", style: "", resources: "" } },
     collector: { pages: [{ index: 0, reconciled: true, hasBreakToken: false, decisionAtLayout: null, decisionAfterRender: null, firstSid: null, lastSid: null, startSid: null, blank: false, epoch: 0 }], hooks: {}, discardedRecords: 0, unreconciledPages: 0, attributeDrift: [], epochCount: 1 },
     sourceModel: model, sourceMap: mapped ? injected.map : {}, sourceMapInjection: mapped,
-    renderer: "unit", browserVersion: "unit", pagedjsVersion: "0.4.3", platform: "test", locale: "de-DE", freezeSignature: "unit", freezeRetries: 0,
+    renderer: "unit", browserVersion: "unit", layoutSource: { engine: "pagedjs", version: "0.4.3" }, platform: "test", locale: "de-DE", freezeSignature: "unit", freezeRetries: 0,
     inputIdentity: inputIdentity({ html, browserVersion: "unit", platform: "test", fontFamilies: [], resources: [] }), evidenceOverlayApplied: false, resources: [],
   };
 }

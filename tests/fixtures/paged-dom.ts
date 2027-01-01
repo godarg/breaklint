@@ -16,7 +16,7 @@
  * single line box is its parent's box, and anything under `display: none` has no box at all —
  * which is what Blink reports for such elements. Styles are the inline `style` declarations over a
  * fixed default. The selector engine covers exactly the selector forms the payloads use (compound
- * selectors of type, `*`, `.class`, `[attr]`, `[attr="v"]`, `[attr*="v"]`, joined by descendant
+ * selectors of type, `*`, `.class`, `[attr]`, `[attr="v"]`, `[attr*="v"]`, `[attr^="v"]`, joined by descendant
  * or `>` combinators, in comma lists) and throws on anything else, so a payload that starts using
  * a form this file cannot answer fails loudly here instead of matching nothing.
  *
@@ -94,10 +94,10 @@ export function fakeDocument(html: string, lang = "en"): FakeNode {
 
 // ---- selectors -----------------------------------------------------------------------------
 
-interface Compound { tag: string | null; classes: string[]; attrs: { name: string; op: "" | "=" | "*="; value: string }[] }
+interface Compound { tag: string | null; classes: string[]; attrs: { name: string; op: "" | "=" | "*=" | "^="; value: string }[] }
 interface Complex { compounds: Compound[]; combinators: (" " | ">")[] }
 
-const COMPOUND = /^([a-zA-Z][a-zA-Z0-9-]*|\*)?((?:\.[\w-]+|\[[\w-]+(?:\*?="[^"]*")?\])*)$/u;
+const COMPOUND = /^([a-zA-Z][a-zA-Z0-9-]*|\*)?((?:\.[\w-]+|\[[\w-]+(?:[*^]?="[^"]*")?\])*)$/u;
 
 function parseCompound(text: string): Compound {
   const match = COMPOUND.exec(text);
@@ -105,9 +105,9 @@ function parseCompound(text: string): Compound {
   const tag = match[1] && match[1] !== "*" ? match[1].toUpperCase() : null;
   const classes: string[] = [];
   const attrs: Compound["attrs"] = [];
-  for (const part of (match[2] ?? "").matchAll(/\.([\w-]+)|\[([\w-]+)(?:(\*?=)"([^"]*)")?\]/gu)) {
+  for (const part of (match[2] ?? "").matchAll(/\.([\w-]+)|\[([\w-]+)(?:([*^]?=)"([^"]*)")?\]/gu)) {
     if (part[1]) classes.push(part[1]);
-    else attrs.push({ name: part[2]!, op: (part[3] ?? "") as "" | "=" | "*=", value: part[4] ?? "" });
+    else attrs.push({ name: part[2]!, op: (part[3] ?? "") as "" | "=" | "*=" | "^=", value: part[4] ?? "" });
   }
   return { tag, classes, attrs };
 }
@@ -146,6 +146,7 @@ function matchesCompound(node: FakeNode, compound: Compound): boolean {
     if (actual === undefined) return false;
     if (op === "=") return actual === value;
     if (op === "*=") return actual.includes(value);
+    if (op === "^=") return actual.startsWith(value);
     return true;
   });
 }
@@ -191,10 +192,12 @@ const DEFAULT_STYLE: Record<string, string> = {
 
 /**
  * The part of Paged.js' own stylesheet (`polisher/base.js`) that a payload reads back: the page
- * content, the page box and the sheet are positioned, and the sheet clips.
+ * content, the footnote area, the page box and the sheet are positioned, and the sheet and the
+ * footnote area clip.
  */
 const CLASS_STYLE: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   pagedjs_page_content: { position: "relative" },
+  pagedjs_footnote_area: { position: "relative", overflow: "hidden", display: "flex" },
   pagedjs_pagebox: { position: "relative", display: "grid" },
   pagedjs_sheet: { position: "relative", overflow: "hidden", display: "grid" },
 };
@@ -242,6 +245,8 @@ export function fakePrimitives(document: FakeNode, hooks: {
   installCollector?: (result: () => unknown) => void;
   installIntegrity?: (value: unknown) => void;
   publishOverlay?: (control: unknown) => void;
+  /** What the apparatus recorded about the footnotes before the layout (src/paginate/footnotes.ts). */
+  footnotes?: readonly unknown[];
 } = {}): Record<string, unknown> {
   return {
     installed: true,
@@ -256,6 +261,8 @@ export function fakePrimitives(document: FakeNode, hooks: {
     children: (node: FakeNode | null) => (node ? [...node.childNodes] : []),
     nodeType: (node: FakeNode) => node.nodeType,
     parent: (node: FakeNode) => node.parentNode,
+    // Authored, like the boxes: `data-test-shadow` on an element that has a shadow tree.
+    shadowHost: (node: FakeNode) => node.attributes.has("data-test-shadow"),
     startsWith: (value: unknown, prefix: string) => String(value).startsWith(prefix),
     byId: (id: string) => descendants(document).find((node) => node.attributes.get("id") === id) ?? null,
     rect: (node: FakeNode) => boxOf(node),
@@ -263,7 +270,10 @@ export function fakePrimitives(document: FakeNode, hooks: {
       const box = boxOf(node);
       return box.width > 0 || box.height > 0 ? [box] : [];
     },
-    style: (node: FakeNode) => ({ ...DEFAULT_STYLE, ...classStyle(node), ...inlineStyle(node) }),
+    // `data-test-before` and `data-test-after` are the computed content of the two pseudo-elements.
+    style: (node: FakeNode, pseudo?: string | null) => pseudo
+      ? { ...DEFAULT_STYLE, content: node.attributes.get(`data-test-${pseudo.slice(2)}`) ?? "none" }
+      : { ...DEFAULT_STYLE, ...classStyle(node), ...inlineStyle(node) },
     // A text node's line box is its parent's box: one line per text node. A hidden text node has
     // none, which is what Range.getClientRects() answers under display: none.
     range: (node: FakeNode, start?: number, end?: number) => {
@@ -288,6 +298,52 @@ export function fakePrimitives(document: FakeNode, hooks: {
       return [box];
     },
     painted: () => true,
+    // The browser's checkVisibility: an ancestor with content-visibility: hidden, or a closed details
+    // around anything but its first summary.
+    skipped: (node: FakeNode) => {
+      for (let child = node, at = node.parentNode; at; child = at, at = at.parentNode) {
+        if (at.nodeType !== 1) continue;
+        if (inlineStyle(at).contentVisibility === "hidden") return true;
+        if (at.tagName === "DETAILS" && !at.attributes.has("open") && child !== at.childNodes.find((item) => item.tagName === "SUMMARY")) return true;
+      }
+      return false;
+    },
+    // Authored, as the boxes are: a text's font box is its `data-test-box`, with `data-test-bbox` in user units
+    // where those are not pixels, and the viewport of an SVG is its `data-test-viewport` where that differs
+    // from its box, as it does for an SVG inside another one.
+    svgBounds: (node: FakeNode) => {
+      const b = boxOf(node);
+      const corners = [[b.left, b.top], [b.right, b.top], [b.right, b.bottom], [b.left, b.bottom]].map(([x, y]) => ({ x: x!, y: y! }));
+      const [x, y, width, height] = (node.attributes.get("data-test-bbox") ?? `${b.x} ${b.y} ${b.width} ${b.height}`).split(" ").map(Number);
+      return { bb: { x, y, width, height }, first: corners[0], last: corners[2], corners };
+    },
+    svgViewport: (node: FakeNode) => {
+      const authored = node.attributes.get("data-test-viewport");
+      if (authored === undefined) return boxOf(node);
+      if (authored === "unreadable") return null;
+      const [x, y, width, height] = authored.split(" ").map(Number);
+      return rect(x!, y!, width!, height!);
+    },
+    // The baseline starts at the left of the font box, or at `data-test-start`, a fifth of its height above the lower edge.
+    svgTextStart: (node: FakeNode) => {
+      const b = boxOf(node);
+      const [x, y, , height] = (node.attributes.get("data-test-bbox") ?? `${b.x} ${b.y} ${b.width} ${b.height}`).split(" ").map(Number);
+      return { x: Number(node.attributes.get("data-test-start") ?? x), y: y! + 0.8 * height! };
+    },
+    // A font with round numbers: every glyph is half the size wide, with a tenth of it empty on either side; in
+    // italics the first one reaches a fiftieth to the left;
+    // ascent 0.8 and descent 0.2; letters of 0.4 or 0.7 of the size above the baseline, descenders 0.2 below.
+    // The glyph box of `whole-pixels` is widened to whole pixels, as Chrome does on Linux; `optical-size` does
+    // so too and is narrower at 250 px.
+    textInk: (font: string, text: string) => {
+      const match = /^(normal|italic|oblique(?: \S+)?) (normal|small-caps) (\d+) ([a-z-]+) ([\d.]+)px (.+)$/u.exec(font);
+      if (!match || match[6] === "unloaded-face") return null;
+      const size = Number(match[5]), width = [...text].length * size * (match[6] === "optical-size" && size === 250 ? 0.45 : 0.5);
+      const edge = (value: number) => (match[6] === "whole-pixels" || match[6] === "optical-size" ? Math.ceil(Number(value.toFixed(6))) : value);
+      return { width, left: edge((match[1] === "italic" ? 0.02 : -0.1) * size), right: edge(width - 0.1 * size), fontAscent: 0.8 * size, fontDescent: 0.2 * size,
+        ascent: edge((/[A-Zbdfhklt0-9]/u.test(text) ? 0.7 : 0.4) * size), descent: edge((/[gjpqy]/u.test(text) ? 0.2 : 0) * size) };
+    },
+    outerHtml: (node: FakeNode) => `<${node.tagName}>${textContent(node)}`,
     // The font's own space advance, as the canvas answers it in production: here a quarter of the
     // shorthand's pixel size plus the letter-spacing, so a test can tell it from any rendered range
     // (4 px per character above). Only a well-formed shorthand is answered — style, caps, weight,
@@ -310,7 +366,9 @@ export function fakePrimitives(document: FakeNode, hooks: {
     installIntegrity: (_capability: string, value: unknown) => hooks.installIntegrity?.(value),
     publishOverlay: (_capability: string, control: unknown) => hooks.publishOverlay?.(control),
     randomToken: () => "fake-overlay-capability",
+    footnotes: () => [...(hooks.footnotes ?? [])],
     mutationType: () => "childList",
+    mutationTakeRecords: () => [],
     mutationAttributeName: () => null,
     // The overlay builds its layer from these. New nodes live in the same fake tree, so a later
     // query sees them exactly as it would see the real layer.
@@ -344,8 +402,8 @@ export function fakePrimitives(document: FakeNode, hooks: {
 // ---- running the real payloads -------------------------------------------------------------
 
 /** Evaluate `SNAPSHOT_SOURCE` (or any payload of that shape) over the fake tree. */
-export function evaluatePayload<T>(source: string, document: FakeNode): T {
-  const window = { __blPrimitives: fakePrimitives(document) };
+export function evaluatePayload<T>(source: string, document: FakeNode, footnotes: readonly unknown[] = []): T {
+  const window = { __blPrimitives: fakePrimitives(document, { footnotes }) };
   const performance = { getEntriesByType: () => [] };
   const location = { origin: "http://127.0.0.1:0" };
   // The payload is a string by design — it is evaluated inside the document in production — so
@@ -470,6 +528,8 @@ export function pagedPage(input: {
   margins?: Readonly<Record<string, string>>;
   /** Footnote-area content, inside `.pagedjs_footnote_inner_content`. */
   footnotes?: string;
+  /** Box of the footnote area. Without one it has none, as a page without notes. */
+  footnoteBox?: readonly [number, number, number, number];
   /** Clones Paged.js inserts as the first children of the page box (`position: fixed`). */
   fixed?: string;
   /**
@@ -502,7 +562,7 @@ export function pagedPage(input: {
   return `<div class="pagedjs_page${input.pageClasses ? ` ${input.pageClasses}` : ""}" ${input.pageAttributes ?? ""} ${box(input.pageBox)}><div class="pagedjs_sheet"><div class="pagedjs_pagebox">` +
     (input.fixed ?? "") + margins +
     `<div class="pagedjs_area"><div class="pagedjs_page_content" ${box(input.contentBox)}><div>${input.content}</div></div>` +
-    `<div class="pagedjs_footnote_area"><div class="pagedjs_footnote_content"><div class="pagedjs_footnote_inner_content">` +
+    `<div class="pagedjs_footnote_area"${input.footnoteBox ? ` ${box(input.footnoteBox)}` : ""}><div class="pagedjs_footnote_content"><div class="pagedjs_footnote_inner_content">` +
     `${input.footnotes ?? ""}</div></div></div></div>${input.afterArea ?? ""}</div></div></div>`;
 }
 

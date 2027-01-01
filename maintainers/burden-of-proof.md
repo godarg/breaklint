@@ -87,8 +87,17 @@ profile sets every floor to 1. The two proof-source-A thresholds are not configu
 turning a structural boundary into a caller preference would invalidate the reason those rules may
 gate by default. The effective floors and their origins appear in the report (schema 3 from 0.2.3,
 schema 4 from 0.5.0, schema 5 from 0.6.0 when the optional `remediation` was added to a finding,
-schema 6 when stated exit reasons replaced the root evaluations copy); stored snapshot fixtures
+schema 6 when stated exit reasons replaced the root evaluations copy, schema 7 after 0.12.1 when
+`layoutSource` replaced `pagedjsVersion`); stored snapshot fixtures
 moved to schema 3 in 0.2.3, when `inkCollected` was added, and to schema 4 in 0.5.0.
+
+**A floor does not answer for a rule the user asked for by name.** Three warning rules run at floor 0,
+so that a table they cannot follow never fails a build, and a ratio of 0 meets that floor. Someone who
+writes `--only layout/table-column-drift` asked a question, though, and exit 0 would answer it with
+"nothing found" where nothing was looked at. Such a rule must measure at least one of its places, or
+the run ends with exit 4 (`coverage/requested-rule-not-measured`). Places that this build cannot
+measure at all count here although they stand outside the coverage base: the user learned nothing
+about them either. A rule without a place in the document is not affected.
 
 ### What coverage is a ratio OF, and the two things it is not
 
@@ -182,12 +191,22 @@ a finding. A painted stroke on a `<tspan>` or other descendant declines even if 
 has `stroke="none"` or no paint of its own; descendant paint remains a candidate, never a silent
 clean result. The dated corpus counts above are not a claim about current coverage.
 
+**The letters, where the font's box leaves the viewport (0.13.0).** The glyph box is measured on a canvas in
+the label's font at 250 px and scaled to its size. It is believed only if the canvas gives the text the
+width the SVG gave it. `SVG_INK_RESOLUTION_PX` (0.5) is a resolution, not a preference: the largest
+deviation from the pixels over ten labels was 0.03 px on macOS and 0.16 px on Linux, rounded up to half a
+pixel, and a live test fails if it is exceeded. For text no canvas run reproduces, the limits are quantities
+of the font: its descent and the height of an x. Text of a nested `<svg>` is compared with what its own
+viewport and those of all SVGs around it leave, as far as they clip. A label in one font at an angle is drawn
+once on a canvas, and its outermost pixels decide.
+
 **Nontrivial viewport boxes are detected but not reconstructed.** `getBoundingClientRect` is the
 border box and becomes only an axis-aligned envelope under rotation or skew. An SVG root with
 border, padding, rounded clipping or a nonzero overflow clip margin therefore declines, as does an
 SVG whose own or ancestor CSS transform geometry is nontrivial (`transform`, the individual
 `rotate`/`scale`/`translate` properties, perspective or motion path). The reason is
-`env/svg-viewport-geometry-unsupported`. Ordinary axis-aligned SVG roots remain measured. A later
+`env/svg-viewport-geometry-unsupported`. A group between two SVGs is read through its transform; only one that
+turns or skews a viewport that clips declines (0.13.0). Ordinary axis-aligned SVG roots remain measured. A later
 content-quad implementation needs its own transform-aware live proof.
 
 **Every threshold is uncalibrated.** A [human evaluation of ten selected real pages](evaluation-0.10.md)

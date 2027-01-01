@@ -9,6 +9,7 @@ export interface ParsedArgs {
   format?: string;
   outFile?: string;
   outDir?: string;
+  root?: string;
   failOn?: string;
   profile?: string;
   only?: string[];
@@ -73,6 +74,15 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
           const value = argv[++i];
           if (!value) throw new UsageError("--out-dir needs a value.");
           out.outDir = value;
+        }
+        break;
+      case "--root":
+        {
+          const value = argv[++i];
+          if (!value) throw new UsageError("--root needs a value.");
+          // The last of two would win without a word, and documents would be judged with the other's files.
+          if (out.root !== undefined) throw new UsageError("--root can be given only once.");
+          out.root = value;
         }
         break;
       case "--fail-on":
@@ -145,6 +155,9 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   }
   if (out.demo && out.paths.length > 0) {
     throw new UsageError("--demo runs a stored snapshot; it takes no input files.");
+  }
+  if (out.demo && out.root !== undefined) {
+    throw new UsageError("--demo runs a stored snapshot; it takes no --root.");
   }
   return out;
 }

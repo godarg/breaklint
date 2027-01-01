@@ -19,6 +19,7 @@ import type {
   FailOn,
   InfraEventKind,
   KeyType,
+  LayoutEngine,
   NetworkMode,
   NotMeasuredScope,
   ProofSource,
@@ -132,6 +133,24 @@ export interface TextRun {
   lang: string;
   excluded: boolean;
   excludeReason?: string;
+  /**
+   * For text of an inline footnote: which entries of `Snapshot.footnotes` hold it, and from which of its
+   * characters on, blanks not counted (Snapshot 9, optional). `blockKey` is the block that calls the note.
+   */
+  footnote?: { part: number; from: number }[];
+}
+
+/**
+ * A Paged.js footnote that is no source block, such as a `<span>`: one entry per part, in the order of the
+ * calls. Its lines are in no record, so the line rules do not judge them.
+ */
+export interface InlineFootnotePart {
+  /** Counts the notes; the parts of one note share it. */
+  note: number;
+  /** The block that calls it. */
+  blockKey: string;
+  page: number;
+  box: Box;
 }
 
 export interface BlockRecord {
@@ -204,6 +223,18 @@ export interface BlockRecord {
    */
   clipped?: boolean;
   /**
+   * True when the element's own `clip` or `clip-path` leaves nothing of its box or cannot be computed,
+   * or its content is skipped: by `content-visibility: hidden` on it or around it, or by a closed
+   * `<details>` (Snapshot 9, optional; absent means neither, or not recorded). Read only for
+   * `TargetEvaluation.targetPainted`; `clipped` speaks of what the elements around it cut away.
+   */
+  clippedAway?: boolean;
+  /**
+   * True for a block in the footnote area: a Paged.js footnote or a block inside one (Snapshot 9,
+   * optional; absent means in the page's own flow, or not recorded).
+   */
+  footnote?: boolean;
+  /**
    * Whether Paged.js marked a hyphen at a page split in this block's own inline content (Snapshot
    * 5): the block, or an inline element inside it that is not inside a nested source block,
    * carries `pagedjs_hyphen`. Paged.js marks the parent of the text node it cut, so the class alone
@@ -258,6 +289,11 @@ export interface PageFill {
   topGap: number;
   /** Sum of semantic band heights over content height. The threshold quantity. */
   net: number;
+  /**
+   * Like `net`, with the gaps that ordinary line spacing leaves between bands closed (Snapshot 9,
+   * optional). Never below `net`. Absent: `net` decides.
+   */
+  occupied?: number;
   /** Diagnostic only: the naive area union reads 1.000 on every single page, even a bare one. */
   area: number;
 }
@@ -277,7 +313,10 @@ export interface PageRecord {
   epoch: number;
   blank: boolean;
   isLast: boolean;
+  /** The room of the page's own flow. Paged.js takes the room of the footnotes away from it. */
   contentBox: Box;
+  /** Where the page's footnotes lie, below `contentBox` (Snapshot 9, optional; absent means none, or not recorded). */
+  footnoteArea?: Box;
   marginBoxes: Box[];
   incomingBreakCause: BreakCause;
   outgoingBreakCause: BreakCause;
@@ -301,7 +340,20 @@ export interface SvgTextTarget {
   /** Run-local injected address into source.map; never a fingerprint identity. */
   sourceAddressKey?: string | null;
   boxScreen: Box;
+  /**
+   * What the glyphs cover, in the coordinates of `boxScreen` (Snapshot 9, optional): their own box, or,
+   * where one canvas run does not reproduce the text, the font's box without the empty space before its
+   * first and after its last glyph. Recorded only where `boxScreen`, the font's box, leaves the clip
+   * box. Absent there: not determined.
+   */
+  inkScreen?: Box;
   clipState: "none" | "clip-path" | "mask" | "both";
+  /**
+   * True when an element around the SVG cuts part of this text off (Snapshot 9, optional; absent means
+   * none does or it was not recorded): the text leaves an `overflow: visible` SVG and meets the edge of
+   * a wrapper that clips.
+   */
+  clipped?: boolean;
   /**
    * How many targets in this SVG share this exact `svgTextKey`.
    *
@@ -359,6 +411,11 @@ export interface SvgRecord {
   viewportScreen: Box;
   /** Overflow on the SVG element itself; `visible` means the text is shown after all. */
   overflow: string;
+  /**
+   * What is left of this SVG after it and its SVG ancestors have clipped (Snapshot 9, optional);
+   * null: none of them clips. Absent: `viewportScreen` and `overflow` decide.
+   */
+  clipScreen?: Box | null;
   /**
    * True when the SVG root or an element around it inside its page's content area is absolutely or
    * fixed positioned (Snapshot 8, optional; absent means none or not recorded): a screen-only chart
@@ -460,10 +517,17 @@ export interface InputIdentity {
   redirects: { from: string; to: string; status: number }[];
 }
 
+/** What laid the document out, and its version. Read it with `layoutSourceOf` (src/core/layout-source.ts). */
+export interface LayoutSource {
+  engine: LayoutEngine;
+  version: string;
+}
+
 export interface SnapshotMeta {
   renderer: string | null;
   browserVersion: string;
-  pagedjsVersion: string;
+  /** Snapshot 9. Older snapshots carry `pagedjsVersion` instead. */
+  layoutSource: LayoutSource;
   platform: string;
   locale: string;
   inputIdentity: InputIdentity | null;
@@ -529,7 +593,17 @@ export interface TableFragment {
 }
 export interface TableIndex {
   complete: boolean;
-  tables: { sid: string; headerRowSids: string[]; rows: TableRow[]; fragments: TableFragment[] }[];
+  tables: {
+    sid: string;
+    headerRowSids: string[];
+    rows: TableRow[];
+    fragments: TableFragment[];
+    /**
+     * A cell has a span this inventory cannot represent (`rowspan="0"`); `rows` and `fragments` are
+     * then empty and the table is declined, not the document's other tables (Snapshot 9, optional).
+     */
+    unsupportedSpans?: true;
+  }[];
 }
 
 export interface Snapshot {
@@ -584,6 +658,8 @@ export interface Snapshot {
   blocks: BlockRecord[];
   textLines: TextLine[];
   textRuns: TextRun[];
+  /** The inline footnotes of the document (Snapshot 9, optional; absent means none, or not recorded). */
+  footnotes?: InlineFootnotePart[];
   svg: SvgRecord[];
   uriRefs: UriRef[];
   resources: ResourceRecord[];
@@ -705,6 +781,8 @@ export interface TargetEvaluation {
   status: "measured" | "not-measured" | "excluded" | "not-applicable";
   /** False for a real target inventory row outside this rule's historic coverage candidates. */
   countsTowardCoverage?: boolean;
+  /** Written only when the target is not visible on its page, an SVG text when part of it is not (Report 7, optional). */
+  targetPainted?: false;
   reason: string | null;
   measurements: EvaluationMeasurement[];
   predicate: { connective: "all" | "any" | "single"; violated: boolean | null };
@@ -818,6 +896,8 @@ export interface RuleCoverage {
   coverage: number | null;
   floor: number;
   ok: boolean;
+  /** The user asked for this rule by name (Report 7, optional). */
+  requested?: true;
 }
 
 export interface DocumentSourceBinding {
@@ -865,7 +945,8 @@ export interface ReportEnvironment {
   platform: string;
   rendererPath: string | null;
   rendererPresent: boolean;
-  pagedjsVersion: string;
+  /** Report 7. Older reports carry `pagedjsVersion` instead. */
+  layoutSource: LayoutSource;
   rasterizer: Rasterizer | null;
   /** Mandatory once `rasterizer` is set. Read from what the loaded rasteriser reports. */
   rasterizerVersion: string | null;
@@ -884,6 +965,11 @@ export interface ReportConfig {
    * before 0.12.0. Not part of `effective` or `fingerprint`.
    */
   file?: { path: string; origin: "cli" | "discovered"; redacted?: true } | null;
+  /**
+   * What absolute paths in the documents were resolved against: each document's own folder, or one
+   * site folder (Report 7, optional). Like `file`, not part of `effective` or `fingerprint`.
+   */
+  documentRoot?: "document-folder" | "site-root";
   fingerprint: string;
   profile: ProfileName;
   profileSource: ConfigSource;
@@ -900,7 +986,7 @@ export interface ReportConfig {
 }
 
 /**
- * One stated cause of the run's exit code (Report 6). `summary.exitReasons` lists every cause that
+ * One stated cause of the run's exit code (since Report 6). `summary.exitReasons` lists every cause that
  * contributes, strongest verdict first: the entries whose `verdict` equals `runVerdict` decided the
  * exit code; later entries are causes that stand behind it (for example error findings under an
  * exit-4 coverage shortfall) and decide the exit once the stronger cause is gone. Empty exactly
@@ -938,7 +1024,7 @@ export interface ReportSummary {
   gateTriggeredBy: "error" | "warn" | null;
   /** What the finding gate *would* have said under `failOn: warn`. */
   gateCandidate: "error" | "warn" | null;
-  /** Report 6: every cause of the exit code, in verdict precedence. Absent on Reports 4 and 5. */
+  /** Since Report 6: every cause of the exit code, in verdict precedence. Absent on Reports 4 and 5. */
   exitReasons?: ExitReason[];
 }
 
@@ -966,7 +1052,7 @@ export interface Report {
   findings: Finding[];
   /**
    * Legacy Reports 4 and 5 only: a byte-identical flattened copy of `documents[].evaluations`.
-   * Report 6 no longer writes it; read `documents[].evaluations` (see `reportEvaluations`).
+   * Since Report 6 it is not written; read `documents[].evaluations` (see `reportEvaluations`).
    */
   evaluations?: TargetEvaluation[];
   summary: ReportSummary;

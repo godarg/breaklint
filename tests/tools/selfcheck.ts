@@ -47,7 +47,7 @@ const report = buildReport({
     platform: "selfcheck",
     rendererPath: null,
     rendererPresent: false,
-    pagedjsVersion: "0.4.3",
+    layoutSource: { engine: "pagedjs", version: "0.4.3" },
     rasterizer: null,
     rasterizerVersion: null,
     textPositionExtractor: null,

@@ -86,6 +86,7 @@ export const INPUT_DEFAULTS = Object.freeze({
   "fail-on": "",
   "profile": "",
   "config": "",
+  "root": "",
   "allow-network": "",
   "output-dir": "",
   "chrome-path": "",
@@ -253,6 +254,7 @@ function validateInputs(inputs) {
     failOn: oneOf("fail-on", inputs["fail-on"], ["error", "warn", "never"]),
     profile: oneOf("profile", inputs["profile"], ["default", "strict"]),
     config: inputs["config"],
+    root: inputs["root"],
     allowNetwork: splitLines(inputs["allow-network"]),
     outputDir: inputs["output-dir"],
     chromePath: chrome,
@@ -330,8 +332,9 @@ function absolutePath(path, cwd) {
  *
  * The directory is resolved by the file system, the file name is kept: a symlinked document stays
  * an entry of its own, because breaklint refuses it (exit 3) and dropping it as a duplicate would
- * hide that. breaklint folds `..` lexically when it renders, so `link/../x.html` would check
- * `x.html` instead; only such a path is handed over by its real location.
+ * hide that. The breaklint this step runs may be older than 0.13.0. Those versions fold `..`
+ * lexically when they render and would check `x.html` for `link/../x.html`; only such a path is
+ * handed over by its real location.
  */
 function locateDocument(entry, cwd) {
   const named = absolutePath(entry, cwd);
@@ -368,6 +371,7 @@ export function breaklintArguments({ cli, jsonPath, evidenceDir, inputs, paths }
     ...(inputs.failOn ? ["--fail-on", inputs.failOn] : []),
     ...(inputs.profile ? ["--profile", inputs.profile] : []),
     ...(inputs.config ? ["--config", inputs.config] : []),
+    ...(inputs.root ? ["--root", inputs.root] : []),
     ...inputs.allowNetwork.flatMap((origin) => ["--allow-network", origin]),
     ...paths.map(guardPath),
   ];
@@ -886,13 +890,14 @@ function refuseInputsInOutput(outputDir, workspace, inputs, paths) {
       if (hit && entryAt(location)) {
         throw usage(
           `${what} '${path}' is in the way: this Action replaces ${hit} on every run. ` +
-            "Move the file, or set 'output-dir' to another directory.",
+            "Move it, or set 'output-dir' to another directory.",
         );
       }
     }
   };
   for (const path of paths) check("the document", path);
   if (inputs.config) check("the config", inputs.config);
+  if (inputs.root) check("the root", inputs.root);
 }
 
 /** Exit 2 over a file this run may not remove. */

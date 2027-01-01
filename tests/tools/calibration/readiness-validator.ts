@@ -526,7 +526,7 @@ function metricValue(report: AcceptanceReport, metric: AcceptanceReport["gates"]
 export const PRODUCT_RULE_EXECUTABLE_CONTRACTS: Readonly<Record<RuleId, { moduleRelativePath: string; sourceSha256: string; executableContractVersion: "m3-0-real-rule-run-v1" }>> = Object.freeze({
   "svg/text-clipped": { moduleRelativePath: "src/rules/svg/text-clipped.ts", sourceSha256: "6e55541c82526ec89ee0d5b95574647399111e4a90c43ada849b0385a3c13307", executableContractVersion: "m3-0-real-rule-run-v1" },
   "svg/text-ink-collision": { moduleRelativePath: "src/rules/svg/text-ink-collision.ts", sourceSha256: "e6f3389c7df1ee5d3dd9cfc8dc8f8a218c63ce436c2e5e481e3640a3e560fe61", executableContractVersion: "m3-0-real-rule-run-v1" },
-  "svg/text-overflows-viewport": { moduleRelativePath: "src/rules/svg/text-overflows-viewport.ts", sourceSha256: "fcb38517c58ee7b2b757fdc89e5d2bd8e4779f4dd155ab6c352b4366cde2cfc9", executableContractVersion: "m3-0-real-rule-run-v1" },
+  "svg/text-overflows-viewport": { moduleRelativePath: "src/rules/svg/text-overflows-viewport.ts", sourceSha256: "625eeb5ef240524c450e2e9750588bfbe462292674ac86bbbd68430122d7a6b7", executableContractVersion: "m3-0-real-rule-run-v1" },
 });
 
 export function producerSourceIdentitySha256(sourceIdentity: unknown): string { return sha256(canonicalJson(sourceIdentity)); }
@@ -537,7 +537,7 @@ function snapshotFromProjection(projection: SnapshotProjection): Snapshot {
   if (svg.reason === null) delete svg.reason;
   return {
     schemaVersion: projection.schemaVersion,
-    meta: { renderer: "m3-0-measurement-receipt", browserVersion: "receipt-bound", pagedjsVersion: "0.4.3", platform: "receipt-bound", locale: "en", inputIdentity: null, freezeSignature: "receipt-bound", freezeRetries: 0, epochCount: 1, interventions: [] },
+    meta: { renderer: "m3-0-measurement-receipt", browserVersion: "receipt-bound", layoutSource: { engine: "pagedjs", version: "0.4.3" }, platform: "receipt-bound", locale: "en", inputIdentity: null, freezeSignature: "receipt-bound", freezeRetries: 0, epochCount: 1, interventions: [] },
     source: { map: {}, parser: "receipt-projection-v1", complete: true, injectedAttribute: "data-bl-sid", collisionChecked: true },
     pages: [],
     blocks: [{ nodeKey: svg.nodeKey, sid: null, authorId: null, blockSignature: "receipt-svg", fragmentIndex: 0, fragmentCount: 1, page: projection.pageNumber, box: svg.viewportScreen, tag: "svg", classList: [], lineHeight: 20, spaceWidth: 4, effectiveStyle: style, display: "inline", marginCopies: 0, float: "none", position: "static", boundaryHyphen: false, lines: [], inertBreak: null }],

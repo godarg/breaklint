@@ -251,7 +251,7 @@ describe("independent source boundary regressions", { concurrency: false }, () =
       assert.doesNotThrow(() => discoverLocalAssets('<link rel="stylesheet" href="/styles.css"><script src="/assets/nav.js"></script>', document));
 
       // A document-relative stylesheet is a source-tree input and remains fail-closed when absent.
-      assert.throws(() => discoverLocalAssets('<link rel="stylesheet" href="styles.css">', document), /required local resource|ENOENT/u);
+      assert.throws(() => discoverLocalAssets('<link rel="stylesheet" href="styles.css">', document), /^Error: required document resource is missing: styles\.css$/u);
 
       // Once a root stylesheet is actually present below the selected source root it is captured,
       // with the current immutable bytes rather than being treated as deployment-external.

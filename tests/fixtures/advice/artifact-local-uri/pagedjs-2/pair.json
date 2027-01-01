@@ -1,0 +1,10 @@
+{
+  "rule": "artifact/local-uri",
+  "engine": "pagedjs",
+  "advicePart": "an absolute URL on the host the document is published from",
+  "target": null,
+  "replace": {
+    "from": "file:///srv/example/project/notes.txt",
+    "to": "https://example.org/notes.txt"
+  }
+}

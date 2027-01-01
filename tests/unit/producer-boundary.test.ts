@@ -31,6 +31,24 @@ describe("host-controlled producer FD3 boundary", () => {
       ],
     );
     assert.deepEqual([...nested.keys()].sort(), ["/build/styles.css", "/build/theme.css"]);
+    // The server looks routes up decoded, so the closure holds them decoded.
+    const encoded = capturedResourceClosure(
+      '<link rel="stylesheet" href="mein%20stil.css">', "größe #1/print.html",
+      [
+        { logicalPath: "größe #1/mein stil.css", bytes: Buffer.from('p{background:url("bild größe.png")}'), role: "dependency" },
+        { logicalPath: "größe #1/bild größe.png", bytes: Buffer.from(""), role: "dependency" },
+      ],
+    );
+    assert.deepEqual([...encoded.keys()].sort(), ["/größe #1/bild größe.png", "/größe #1/mein stil.css"]);
+    // Names in the document start from its `<base href>`, those in a stylesheet from the stylesheet.
+    const captured = (...names: string[]) => names.map((logicalPath) => ({ logicalPath, bytes: Buffer.from(logicalPath.endsWith(".css") ? "p{background:url(grund.png)}" : ""), role: "dependency" as const }));
+    for (const base of ["assets/", "/build/assets/", "assets/x.html"]) {
+      const based = capturedResourceClosure(`<base href="${base}"><link rel="stylesheet" href="s.css"><img src="../bild.png">`, "build/print.html",
+        captured("build/assets/s.css", "build/assets/grund.png", "build/bild.png"));
+      assert.deepEqual([...based.keys()].sort(), ["/build/assets/grund.png", "/build/assets/s.css", "/build/bild.png"], base);
+    }
+    assert.throws(() => capturedResourceClosure('<base href="assets/"><img src="bild.png">', "build/print.html", captured("build/bild.png")), /build\/assets\/bild\.png/u);
+    assert.deepEqual([...capturedResourceClosure('<base href="https://example.org/"><img src="bild.png">', "build/print.html", []).keys()], []);
   });
 
   it("accepts exactly one current complete record only after exit 0, EOF, code binding and copy bytes agree", async () => {

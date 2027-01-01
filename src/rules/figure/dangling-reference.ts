@@ -9,7 +9,8 @@ export const danglingReference = defineRule({
   optionBounds: { maxMissingTargets: { integer: true, maximum: Number.MAX_SAFE_INTEGER } },
   summary: "A source block contains a local figure or table link whose missing authored fragment targets exceed the configured allowance.",
   declines: ["env/figure-index-unavailable", "env/figure-reference-ambiguous", "env/target-outside-page"],
-  remediation: { advice: "Check the missing fragment targets named in the finding. Correct the local href or add the intended unique authored ID or legacy a[name] anchor. IDs take precedence over named anchors. The location identifies the containing source block, not the exact inline link. This check does not validate printed numbers, external references, or the target's visibility.", tested: false },
+  // One pair per suggestion: tests/fixtures/advice, judged by tests/live/advice-pairs.test.ts.
+  remediation: { advice: "Check the missing fragment targets named in the finding. Correct the local href or add the intended unique authored ID or legacy a[name] anchor. IDs take precedence over named anchors. The location identifies the containing source block, not the exact inline link. This check does not validate printed numbers, external references, or the target's visibility.", tested: true },
 }, (snapshot, ctx) => {
   const index = snapshot.figureIndex;
   if (!index?.complete) return unavailable(ID, snapshot.figureIndexDecline);

@@ -13,7 +13,7 @@ import { asStoredReport4, asStoredReport5 } from "../fixtures/legacy-reports.ts"
 import type { Report } from "../../src/core/types.ts";
 import type { PublicScreenReportV1 } from "../../src/web/types.ts";
 import type { ReportComparison } from "../../src/api/compare.ts";
-import { findingsReportState } from "../fixtures/report-states.ts";
+import { findingsReportState, restate } from "../fixtures/report-states.ts";
 
 function clone(): Report { return JSON.parse(JSON.stringify(findingsReportState())) as Report; }
 function digest(bytes: Buffer): string { return createHash("sha256").update(bytes).digest("hex"); }
@@ -142,13 +142,14 @@ describe("bounded public report views", () => {
   it("keeps typed infrastructure and nonmeasurement reasons visible without leaking host paths", () => {
     const report = clone();
     report.findings = [];
-    report.runVerdict = "infrastructure";
+    report.runVerdict = report.documents[0]!.verdict = "infrastructure";
     report.exitCode = 3;
     report.documents[0]!.infrastructure.push({
       kind: "checker-crashed",
       detail: "paint unavailable at /private/render-host",
       measured: { backend: "paint", input: "/private/render-host/input.html" },
     });
+    restate(report);
     report.documents[0]!.notMeasured.push({ scope: "document", ruleId: "layout/widow", reason: "env/pixel-oracle-unavailable", target: null, count: 2 });
     const context = createContextPack(report);
     const html = renderReport(report);
@@ -170,13 +171,14 @@ describe("bounded public report views", () => {
   it("withholds a host path that follows an opening bracket", () => {
     const report = clone();
     report.findings = [];
-    report.runVerdict = "infrastructure";
+    report.runVerdict = report.documents[0]!.verdict = "infrastructure";
     report.exitCode = 3;
     report.documents[0]!.infrastructure.push({
       kind: "checker-crashed",
       detail: "render failed (/private/host/doc.html) near [C:\\Users\\owner\\x.pdf] and </private/tag>",
       measured: null,
     });
+    restate(report);
     const context = createContextPack(report);
     const crashed = context.diagnostics.items.find((item) => item.kind === "checker-crashed");
     assert.ok(crashed);
@@ -316,6 +318,9 @@ describe("bounded public report views", () => {
       notMeasuredCount: 4,
       notMeasured: [{ ruleId: "layout/widow", scope: "document", reason: "env/pixel-oracle-unavailable", count: 4, target: null }],
     };
+    report.documents[0]!.verdict = report.runVerdict = "insufficient-coverage";
+    report.exitCode = 4;
+    restate(report);
     const context = createContextPack(report);
     assert.ok(context.whatWasNotMeasured, "a document report must be able to state what it did not measure");
     assert.ok(context.whatWasNotMeasured!.length > 0);
@@ -324,6 +329,48 @@ describe("bounded public report views", () => {
     assert.equal(unmeasured.declinedCount, 4);
     assert.equal(unmeasured.candidateCount, 5);
     assert.equal(unmeasured.reason, "env/pixel-oracle-unavailable");
+    assert.equal(context.run.notMeasuredCount, context.whatWasNotMeasured!.reduce((sum, item) => sum + item.declinedCount, 0));
+    assert.deepEqual([context.selection.complete, context.selection.reason], [false, "measurement-coverage-incomplete"]);
+  });
+
+  it("a report that lost one copy of its declines is as incomplete as the whole one", () => {
+    const whole = createContextPack(clone());
+    assert.ok(whole.run.notMeasuredCount > 0, "premise");
+    const lost: [string, (document: ReturnType<typeof clone>["documents"][number]) => void][] = [
+      ["the document's list", (document) => { document.notMeasured = []; }],
+      ["the lists of the rules", (document) => { for (const row of Object.values(document.coverage)) row.notMeasured = []; }],
+      ["both lists", (document) => { document.notMeasured = []; for (const row of Object.values(document.coverage)) row.notMeasured = []; }],
+      ["the coverage rows", (document) => { document.coverage = {}; }],
+    ];
+    for (const [what, damage] of lost) {
+      const report = clone();
+      report.documents.forEach(damage);
+      const context = createContextPack(report);
+      assert.equal(context.run.notMeasuredCount, whole.run.notMeasuredCount, what);
+      assert.deepEqual([context.selection.complete, context.selection.reason], [false, whole.selection.reason], what);
+      if (what !== "both lists") assert.deepEqual(context.whatWasNotMeasured!.map(({ ruleId, reason, declinedCount }) => JSON.stringify([ruleId, reason, declinedCount])).sort(),
+        whole.whatWasNotMeasured!.map(({ ruleId, reason, declinedCount }) => JSON.stringify([ruleId, reason, declinedCount])).sort(), what);
+    }
+  });
+
+  it("counts and lists what the whole document was declined for, which no rule's row carries", () => {
+    const report = clone();
+    const document = report.documents[0]!;
+    for (const row of Object.values(document.coverage)) Object.assign(row, { notMeasured: [], notMeasuredCount: 0, measured: row.candidates });
+    document.notMeasured = [{ scope: "document", ruleId: null, reason: "env/image-not-loaded", target: null, count: 2 }];
+    Object.assign(report, { runVerdict: "insufficient-coverage", exitCode: 4 });
+    document.verdict = "insufficient-coverage";
+    report.summary.exitReasons = [{ code: "coverage/image-not-loaded", verdict: "insufficient-coverage", exitCode: 4, ruleId: null, document: document.path, count: 2, detail: "2 images did not load", hint: "correct the path" }];
+    const context = createContextPack(report);
+    assert.equal(context.run.notMeasuredCount, 2);
+    assert.deepEqual(context.whatWasNotMeasured, [{ ruleId: null, reason: "env/image-not-loaded", declinedCount: 2, candidateCount: null, floor: null }]);
+    assert.deepEqual([context.selection.complete, context.selection.reason], [false, "measurement-coverage-incomplete"]);
+    assert.match(renderReport(report), /<dt>Not measured<\/dt><dd>2<\/dd>/u);
+    // A rule's own decline stands in its coverage row and in the document's list, and counts once.
+    const own = clone();
+    const declined = own.documents.flatMap((item: typeof document) => item.notMeasured).reduce((sum: number, row: { count: number }) => sum + row.count, 0);
+    assert.ok(declined > 0, "premise");
+    assert.equal(createContextPack(own).run.notMeasuredCount, declined);
   });
 
   /*
@@ -358,7 +405,9 @@ describe("bounded public report views", () => {
 
   it("states the schema stamp it actually emits", () => {
     assert.equal(createContextPack(clone()).schemaVersion, CONTEXT_SCHEMA_VERSION);
-    assert.equal(CONTEXT_SCHEMA_VERSION, 2, "the pack gained required keys; a consumer needs a stamp to tell the shapes apart");
+    // 2 added whatWasNotMeasured and three card keys. 3 lets whatWasNotMeasured[].ruleId be null: a reader
+    // of 2 may use it as a string, so the stamp tells it that it may not.
+    assert.equal(CONTEXT_SCHEMA_VERSION, 3, "the pack's structure changed; a consumer needs a stamp to tell the shapes apart");
   });
 
   it("distinguishes 'nothing was left unmeasured' from 'this input cannot say'", () => {
@@ -387,9 +436,10 @@ describe("bounded public report views", () => {
   });
 
   it("emits the schema stamp that matches its own structure", () => {
-    // 5 added Finding.remediation; 6 added summary.exitReasons and dropped the root evaluations copy.
-    assert.equal(REPORT_SCHEMA_VERSION, 6, "summary.exitReasons and the dropped root evaluations changed the canonical report's structure; the stamp moves with it");
-    assert.deepEqual([...READABLE_REPORT_SCHEMA_VERSIONS], [4, 5, 6]);
+    // 5 added Finding.remediation; 6 added summary.exitReasons and dropped the root evaluations
+    // copy; 7 replaced environment.pagedjsVersion by environment.layoutSource.
+    assert.equal(REPORT_SCHEMA_VERSION, 7, "environment.layoutSource changed the canonical report's structure; the stamp moves with it");
+    assert.deepEqual([...READABLE_REPORT_SCHEMA_VERSIONS], [4, 5, 6, 7]);
     assert.equal(createContextPack(clone()).canonicalReport.schemaVersion, REPORT_SCHEMA_VERSION);
   });
 
@@ -398,15 +448,15 @@ describe("bounded public report views", () => {
    * reader that still required the root copy would show every Report 6 as the legacy stub, and one
    * that stopped reading it would lose the target decisions of a stored Report 5. Both directions.
    */
-  it("projects a Report 6 without root evaluations and a stored Report 5 with them identically", () => {
+  it("projects a current report without root evaluations and a stored Report 5 with them identically", () => {
     const six = clone();
-    assert.equal("evaluations" in six, false, "Report 6 writes no root evaluations");
+    assert.equal("evaluations" in six, false, "a report since 6 writes no root evaluations");
     const five = asStoredReport5(six);
     assert.ok(Array.isArray(five.evaluations) && five.evaluations.length > 0, "the Report 5 control carries the root copy");
     const fromSix = createContextPack(six), fromFive = createContextPack(five);
     assert.notEqual(fromSix.selection.reason, "legacy-or-invalid-report-cannot-establish-source-or-repair-claims");
     assert.deepEqual({ ...fromFive, canonicalReport: null }, { ...fromSix, canonicalReport: null });
-    // A Report 6 that still carries a root copy is not a Report 6.
+    // A report that still carries a root copy is not a report of a schema since 6.
     const forged = { ...six, evaluations: five.evaluations };
     assert.equal(createContextPack(forged).selection.reason, "legacy-or-invalid-report-cannot-establish-source-or-repair-claims");
   });

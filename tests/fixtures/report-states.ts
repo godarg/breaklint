@@ -54,7 +54,7 @@ function findingsBase(): Report {
       platform: "test",
       rendererPath: null,
       rendererPresent: false,
-      pagedjsVersion: "0.4.3",
+      layoutSource: { engine: "pagedjs", version: "0.4.3" },
       rasterizer: null,
       rasterizerVersion: null,
       textPositionExtractor: null,
@@ -143,7 +143,7 @@ export function cleanReportState(): Report {
 }
 
 /** A handwritten state edits verdict and documents, so its stated exit causes are recomputed. */
-function restate(report: Report): Report {
+export function restate(report: Report): Report {
   report.summary.exitReasons = computeExitReasons({ inputsFound: report.inputsFound, documents: report.documents, failOn: report.config.failOn });
   return report;
 }

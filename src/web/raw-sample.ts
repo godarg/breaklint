@@ -25,6 +25,10 @@ export type RawTarget = {
   allowedScroll: boolean;
   /** The clipping recorded in `clipped` is caused by a named allowed scroll container (the target or an ancestor). */
   clipByAllowed: boolean;
+  /** The clipping recorded in `clipped` only shortens text that text-overflow or a line clamp declares as shortened. */
+  clipByTruncation: boolean;
+  /** `horizontalOverflow` is only text that the element's own text-overflow shortens. */
+  overflowByTruncation: boolean;
   /** Non-text SVG target cut by an enclosing SVG viewport: web/content-clipped does not apply. */
   svgViewportCut: boolean;
   overlay: boolean; sourceContainer: number | null; scroll: { x: number; y: number };
@@ -39,6 +43,8 @@ export type RawSampleSignature = {
 };
 export type RawSample = {
   signature: RawSampleSignature; fontsReady: boolean; deviceScaleFactor: number; candidates: number; omittedCount: number;
+  /** Drawn content the sample does not enter: hosts with an open shadow root, frames, and custom elements that show nothing readable. */
+  unsampled: { shadowRoots: number; frames: number; opaque: number; names: string[] };
   signatureTextComplete: boolean; ancestorSignatureComplete: boolean;
   exceptions: { allowed: number[]; overlay: number[]; allowedRoot: boolean[]; overlayRoot: boolean[] }; targets: RawTarget[];
   /** Test-only: the in-page color parser applied to SampleInput.colorProbe. */
@@ -46,6 +52,8 @@ export type RawSample = {
 };
 export type BrowserRawTarget = Omit<RawTarget, "directTextSha256"> & { directText: string | null };
 export type BrowserRawSample = Omit<RawSample, "targets"> & { targets: BrowserRawTarget[] };
+
+export const unsampledCount = ({ shadowRoots, frames, opaque }: RawSample["unsampled"]): number => shadowRoots + frames + opaque;
 
 /**
  * Turns the browser's private sample into the Node-side sample. Direct text crosses this private
@@ -56,12 +64,12 @@ export function digestBrowserSample(sampled: BrowserRawSample, siblingOverlap: b
   const targets = sampled.targets.map(({ directText, ...target }) => ({ ...target, directTextSha256: directText === null ? null : sha(directText) }));
   // Fields of a rule that is not enabled never decide stability: without the sibling-overlap
   // opt-in, its two fields are absent from the digest.
-  const targetDigest = JSON.stringify(targets.map((target) => [
+  const targetDigest = JSON.stringify([sampled.unsampled, ...targets.map((target) => [
     target.selector, target.domPath, target.tag, target.id, target.className, target.textLength, target.directTextSha256,
     target.paintSignature, target.ancestorSignatureComplete, target.box?.x ?? null, target.box?.y ?? null, target.box?.width ?? null, target.box?.height ?? null,
     target.state, target.reason, target.paint, target.transform, target.horizontalOverflow, target.clipped,
     ...(siblingOverlap ? [target.siblingOverlapPx] : []), target.svgTextOverflowPx, target.svgClipped, target.svgInterior, target.fontSizePx, target.hasDirectText, target.isInteractiveControl,
-    ...(siblingOverlap ? [target.siblingEligible] : []), target.allowedScroll, target.clipByAllowed, target.svgViewportCut, target.overlay, target.sourceContainer,
-  ]));
+    ...(siblingOverlap ? [target.siblingEligible] : []), target.allowedScroll, target.clipByAllowed, target.clipByTruncation, target.overflowByTruncation, target.svgViewportCut, target.overlay, target.sourceContainer,
+  ])]);
   return { ...sampled, signature: { ...sampled.signature, targetDigest }, targets };
 }

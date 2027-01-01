@@ -20,6 +20,10 @@ containing block, not the exact inline link. The check does not validate printed
 printed page references or target visibility. Warning, default-off, uncalibrated; strict and
 explicit enablement run it. Cause, intent and the proposed repair remain unverified.
 
+<!-- begin generated basis: figure/dangling-reference -->
+**Basis.** Follows from the HTML specification: a link to a name that no element carries has no target. **Limit.** Zero follows from that definition. **Sources.** [HTML Living Standard, §7.4.6.4](https://html.spec.whatwg.org/multipage/browsing-the-web.html).
+<!-- end generated basis: figure/dangling-reference -->
+
 ## Model panel
 
 <!-- begin generated model panel: figure/dangling-reference -->

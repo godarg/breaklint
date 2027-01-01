@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import { computeScreenDriftDetails, parseCssColorAlpha, verifyOutputReceipt } from "../../src/api/check-page.ts";
 import { createContextPack } from "../../src/api/context.ts";
 import { renderReport, writeReportBundle } from "../../src/api/bundle.ts";
+import { digestBrowserSample, type BrowserRawSample, type BrowserRawTarget } from "../../src/web/raw-sample.ts";
 import { SCREEN_REPORT_SCHEMA_VERSION, type HostBuildContainerBinding, type PublicScreenReport } from "../../src/web/types.ts";
 
 const sha = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
@@ -132,7 +133,7 @@ describe("Paket 2: screen capture drift diff & schemaVersion 2 context/bundle co
       fontSizePx: 16, siblingOverlapPx: 0, svgTextOverflowPx: 0, svgClipped: false, svgInterior: false, paintSignature: "p1", ancestorSignatureComplete: true,
       box: { x: 0, y: 0, width: 100, height: 40 }, coordinateSystem: "css-viewport-pixels" as const,
       state: "candidate" as const, reason: null, paint: null, transform: null, clipped: "none" as const,
-      horizontalOverflow: 0, allowedScroll: false, clipByAllowed: false, svgViewportCut: false, overlay: false, sourceContainer: null, scroll: { x: 0, y: 0 },
+      horizontalOverflow: 0, allowedScroll: false, clipByAllowed: false, clipByTruncation: false, overflowByTruncation: false, svgViewportCut: false, overlay: false, sourceContainer: null, scroll: { x: 0, y: 0 },
     };
     const first = {
       signature: { url: "http://127.0.0.1/", viewport: [640, 400, 1] as [number, number, number], scroll: [0, 0] as [number, number], document: [640, 400, 640, 400, 2] as [number, number, number, number, number], fonts: "loaded" },
@@ -154,7 +155,7 @@ describe("Paket 2: screen capture drift diff & schemaVersion 2 context/bundle co
       fontSizePx: 16, siblingOverlapPx: 0, svgTextOverflowPx: 0, svgClipped: false, svgInterior: false, paintSignature: "p1", ancestorSignatureComplete: true,
       box: { x: 0, y: 0, width: 100, height: 20 }, coordinateSystem: "css-viewport-pixels" as const,
       state: "candidate" as const, reason: null, paint: null, transform: null, clipped: "none" as const,
-      horizontalOverflow: 0, allowedScroll: false, clipByAllowed: false, svgViewportCut: false, overlay: false, sourceContainer: null, scroll: { x: 0, y: 0 },
+      horizontalOverflow: 0, allowedScroll: false, clipByAllowed: false, clipByTruncation: false, overflowByTruncation: false, svgViewportCut: false, overlay: false, sourceContainer: null, scroll: { x: 0, y: 0 },
     };
     const signature = { url: "http://127.0.0.1/", viewport: [640, 400, 1] as [number, number, number], scroll: [0, 0] as [number, number], document: [640, 400, 640, 400, 3] as [number, number, number, number, number], fonts: "loaded" };
     const diff = computeScreenDriftDetails(
@@ -261,5 +262,24 @@ describe("Paket 2: screen capture drift diff & schemaVersion 2 context/bundle co
     const driftedPack = createContextPack(driftedReport);
     assert.equal(driftedPack.selection.complete, false);
     assert.equal(driftedPack.selection.reason, "run-verdict-insufficient-coverage");
+  });
+});
+
+describe("stability digest of a screen sample", () => {
+  it("changes with every field that decides what a finding excuses", () => {
+    const target: BrowserRawTarget = {
+      selector: "#line", domPath: "html:nth-child(1)", tag: "div", id: "line", className: "", textLength: 4, directText: "text",
+      hasDirectText: true, isSvg: false, isSvgText: false, isInteractiveControl: false, siblingEligible: false, fontSizePx: 16, siblingOverlapPx: 0,
+      svgTextOverflowPx: 0, svgClipped: false, svgInterior: false, paintSignature: "", ancestorSignatureComplete: true, box: { x: 0, y: 0, width: 80, height: 20 },
+      coordinateSystem: "css-viewport-pixels", state: "candidate", reason: null, paint: null, transform: null, clipped: "partial", horizontalOverflow: 5,
+      allowedScroll: false, clipByAllowed: false, clipByTruncation: false, overflowByTruncation: false, svgViewportCut: false, overlay: false, sourceContainer: null, scroll: { x: 0, y: 0 },
+    };
+    const digest = (change: Partial<BrowserRawTarget>) => digestBrowserSample({
+      signature: { url: "", viewport: [1, 1, 1], scroll: [0, 0], document: [1, 1, 1, 1, 1], fonts: "loaded" }, fontsReady: true, deviceScaleFactor: 1, candidates: 1, omittedCount: 0,
+      unsampled: { shadowRoots: 0, frames: 0, opaque: 0, names: [] }, signatureTextComplete: true, ancestorSignatureComplete: true, exceptions: { allowed: [], overlay: [], allowedRoot: [], overlayRoot: [] },
+      targets: [{ ...target, ...change }],
+    } satisfies BrowserRawSample, false).signature.targetDigest;
+    assert.equal(digest({}), digest({}));
+    for (const field of ["allowedScroll", "clipByAllowed", "clipByTruncation", "overflowByTruncation", "svgViewportCut", "overlay"] as const) assert.notEqual(digest({ [field]: true }), digest({}), field);
   });
 });

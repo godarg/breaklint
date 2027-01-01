@@ -106,6 +106,109 @@ describe("the collector joins positioned text near a line to that line", () => {
   });
 });
 
+describe("a raised or smaller inline joins the line it overlaps", () => {
+  // Boxes as Blink gives them: the block's own text is 14 px high, and raised or smaller text has a top edge
+  // of its own. Read by top edges alone, one printed line was two and a one-line widow was none. The fake
+  // tree inherits no style, so text without a font here has the block's.
+  const inline = (box: string, text: string, style = "") => `<span style="display: inline; ${style}" data-test-box="${box}">${text}</span>`;
+  const collect = (content: string) => {
+    const raw = evaluatePayload<RawSnapshot>(SNAPSHOT_SOURCE, pagedDocument([pagedPage({
+      pageBox: [0, 0, 500, 700], contentBox: [20, 20, 460, 660],
+      content: `<p data-bl-sid="p" style="text-align: justify" data-test-box="20 20 300 100">${content}</p>`,
+    })]));
+    return raw.textLines.map((line) => ({ y: line.box.y, height: line.box.height, right: line.box.x + line.box.width, words: line.wordBoxes!.map((word) => word.text) }));
+  };
+  const before = inline("20 20 60 14", "20 m");
+  const after = inline("86 20 60 14", "alone");
+  const joined = (word: string) => [{ y: 20, height: 14, right: 146, words: ["20", "m", word, "alone"] }];
+
+  it("as the browser sets sup, as normalize.css does, and for sub, code and another font", () => {
+    for (const [name, box, style] of [
+      ["sup", "80 16 5 11", "vertical-align: super; font-size: 10px"],
+      ["normalize.css sup", "80 17 5 10", "font-size: 9px; position: relative; top: -4.5px; vertical-align: baseline"],
+      ["raised in the same size", "80 15 5 14", "position: relative; top: -5px"],
+      ["sub", "80 25 5 11", "vertical-align: sub; font-size: 10px"],
+      ["small code", "80 22.5 5 11", "font-size: 10px; font-family: monospace"],
+      ["code in the same size", "80 21 5 13", "font-family: monospace"],
+    ]) assert.deepEqual(collect(before + inline(box!, "2", style) + after), joined("2"), name);
+  });
+
+  it("with the element between the two marked, not the text's own parent", () => {
+    assert.deepEqual(collect(`${before}<sup style="display: inline; vertical-align: super">${inline("80 16 5 14", "2")}</sup>${after}`), joined("2"));
+  });
+
+  it("and a line of its own stays one: small text on the next line, a paragraph set in small text, a block in it", () => {
+    const small = "font-size: 10px";
+    assert.deepEqual(collect(before + inline("20 31 60 11", "small", small)).map((line) => line.y), [20, 31], "3 px over the line above, of 11");
+    assert.deepEqual(collect(inline("20 20 60 11", "one", small) + inline("20 32 60 11", "two", small)).map((line) => [line.y, line.height]), [[20, 11], [32, 11]]);
+    // A block has lines of its own, whatever its font: the case before this one, and not shifted.
+    assert.deepEqual(collect(before + `<span style="display: block; ${small}" data-test-box="20 22 60 11">label</span>`).map((line) => line.y), [20, 22]);
+  });
+
+  it("and text in small type forms the line that a smaller note in it joins, in whichever order", () => {
+    const text = inline("20 20 60 12", "small", "font-size: 10px"), note = inline("80 17 4 8", "1", "font-size: 7px; vertical-align: super");
+    for (const content of [text + note, note + text]) assert.deepEqual(collect(content).map((line) => [line.y, line.height, line.right]), [[20, 12, 84]]);
+  });
+
+  it("and large text over two lines joins the one it stands on", () => {
+    // Under a fixed line height a 40 px word covers the line above as well.
+    const lines = collect(inline("20 20 300 14", "the line above") + inline("20 40 60 14", "see") + inline("84 12 80 46", "BIG", "font-size: 40px"));
+    assert.deepEqual(lines.map((line) => [line.y, line.words.at(-1)]), [[20, "above"], [40, "BIG"]]);
+  });
+
+  it("and a badge finds its line among lines opened by shifted text", () => {
+    const badge = `<span style="display: inline-block" data-test-box="80 16 30 20">${inline("84 19 20 14", "new")}</span>`;
+    assert.deepEqual(collect(inline("20 20 60 11", "small", "font-size: 10px") + badge).map((line) => line.y), [20]);
+  });
+});
+
+describe("lines of two author columns never join", () => {
+  const inline = (box: string, text: string, style = "") => `<span style="display: inline; ${style}" data-test-box="${box}">${text}</span>`;
+  /** The lines of a justified paragraph (id p) inside `around`, as [x, y, words], in the order they are recorded. */
+  const collect = (around: string, lines: string, pageColumns = "", block = "") => {
+    const page = pagedPage({
+      pageBox: [0, 0, 500, 700], contentBox: [20, 20, 460, 660],
+      content: `<div style="${around}" data-test-box="20 20 460 200"><p data-bl-sid="p" style="text-align: justify; ${block}" data-test-box="20 20 460 200">${lines}</p></div>`,
+    }).replace('class="pagedjs_page_content"', `class="pagedjs_page_content" style="${pageColumns}"`);
+    return evaluatePayload<RawSnapshot>(SNAPSHOT_SOURCE, pagedDocument([page])).textLines
+      .map((line) => [line.box.x, line.box.y, line.wordBoxes!.map((word) => word.text).join(" ")]);
+  };
+  // Two columns of 220 px, 20 px apart, with two lines each; the right column begins level with the left one.
+  const four = inline("20 20 220 14", "one") + inline("20 40 220 14", "two") + inline("260 20 220 14", "three") + inline("260 40 60 14", "four");
+  const apart = [[20, 20, "one"], [20, 40, "two"], [260, 20, "three"], [260, 40, "four"]];
+  const joined = [[20, 20, "one three"], [20, 40, "two four"]];
+
+  it("however the columns are declared, and read one column after the other", () => {
+    for (const columns of ["column-count: 2; column-gap: 20px", "column-width: 200px; column-gap: 20px", "column-count: 4; column-width: 220px; column-gap: 20px",
+      "column-count: 2; font-size: 20px", "column-count: 2; column-gap: 4.35%"]) assert.deepEqual(collect(columns, four), apart, columns);
+  });
+
+  it("and text that is not in columns joins as before", () => {
+    for (const columns of ["", "column-count: 1", "column-width: 300px; column-gap: 20px", "column-width: 225px; font-size: 20px", "display: flex; column-count: 2; column-gap: 20px"]) assert.deepEqual(collect(columns, four), joined, columns);
+    assert.deepEqual(collect("column-count: 2; column-gap: 20px", four, "", "column-span: all"), joined, "a block across all columns");
+  });
+
+  it("the paginator's own columns are no author columns", () => {
+    assert.deepEqual(collect("", four, "column-width: 200px; column-gap: 20px"), joined);
+  });
+
+  it("from right to left the first column is the right one", () => {
+    assert.deepEqual(collect("column-count: 2; column-gap: 20px; direction: rtl", four), [apart[2], apart[3], apart[0], apart[1]]);
+  });
+
+  it("raised text and a badge join the line of their own column", () => {
+    const sup = inline("480 16 5 11", "2", "vertical-align: super; font-size: 10px");
+    const badge = `<span style="display: inline-block" data-test-box="330 18 30 20">${inline("332 21 20 14", "new")}</span>`;
+    assert.deepEqual(collect("column-count: 2; column-gap: 20px", inline("20 20 220 14", "one") + inline("260 20 60 14", "three") + sup + badge),
+      [[20, 20, "one"], [260, 20, "three new 2"]]);
+  });
+
+  it("a line of code too long for its column stays in the column it begins in", () => {
+    assert.deepEqual(collect("column-count: 2; column-gap: 20px", inline("20 20 600 14", "long") + inline("20 40 60 14", "next") + inline("260 40 60 14", "right")),
+      [[20, 20, "long"], [20, 40, "next"], [260, 40, "right"]]);
+  });
+});
+
 const LINE = 15.4;
 const y = (page: number, slot: number) => (page - 1) * 800 + 48 + slot * LINE;
 

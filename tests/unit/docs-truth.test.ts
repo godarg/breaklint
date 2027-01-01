@@ -263,6 +263,10 @@ it("reads actual snapshot compatibility and refuses an unsupported readable stam
     const report = JSON.parse(newRule.stdout);
     assert.equal(report.documents[0].coverage["figure/caption-separated"].measured, 0);
     assert.equal(report.documents[0].notMeasured[0].reason, "env/figure-index-unavailable");
+    // The report names the paginator the stored snapshot names, not the one this build supports.
+    legacy.snapshot.meta.pagedjsVersion = "0.4.2"; writeFileSync(path, JSON.stringify(legacy));
+    const relaid = spawnSync(process.execPath, [join(stage, "dist/cli/index.js"), "--demo", "--format", "json"], { cwd: stage, encoding: "utf8" });
+    assert.deepEqual(JSON.parse(relaid.stdout).environment.layoutSource, { engine: "pagedjs", version: "0.4.2" }, relaid.stderr);
   } finally { writeFileSync(path, original); }
 });
 

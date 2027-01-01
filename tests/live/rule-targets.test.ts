@@ -102,7 +102,7 @@ describe("rule targets on wrapped and justified blocks, live", () => {
   it("renders the three fixtures through the production chain on Paged.js 0.4.3", (t) => {
     if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
     assert.equal(result?.fatal, null, `render failed: ${JSON.stringify(result?.fatal)}`);
-    assert.equal(result?.environment?.pagedjsVersion, "0.4.3");
+    assert.deepEqual(result?.environment?.layoutSource, { engine: "pagedjs", version: "0.4.3" });
     for (const document of [wrapped, spaced, nested]) {
       assert.ok(document?.snapshot,
         `${document?.path}: no snapshot — ${JSON.stringify(document?.infrastructure.map((event) => event.kind))}`);

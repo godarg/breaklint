@@ -8,28 +8,35 @@
 
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createConnection } from "node:net";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { describe, it } from "node:test";
 
 import { buildReport } from "../../src/core/build-report.ts";
 import { runDocument, type DocumentInput } from "../../src/core/engine.ts";
 import { resolveConfig, toReportConfig } from "../../src/config/resolve.ts";
 import { NON_FATAL_INFRA_EVENT_KINDS } from "../../src/core/enums.ts";
+import { computeExitReasons } from "../../src/core/exit-reasons.ts";
 import {
+  canvasAgainSource,
+  canvasDeclines,
+  canvasStateSource,
   closeBrowserBounded,
   collisionSources,
   discoverLocalAssets,
   documentArtifactKey,
   finalizeEvidenceAcquisition,
+  nameLocalFiles,
+  explicitlyReferencedLocalRoutes,
   withdrawFatalCleanupDocuments,
   operationalLimitEvents,
   orderedSourceSids,
   paginationApparatusSource,
+  paginationStop,
   renderDocuments,
   resolvePagedjs,
   validateRuntimeSidState,
@@ -38,6 +45,7 @@ import {
   BROWSER_CLOSE_TIMEOUT_MS,
 } from "../../src/acquire/render-run.ts";
 import { captureProcessTreeOwnership, ownServerLifecycle, terminateProcessTree, type PageLike, type CdpSessionLike } from "../../src/acquire/browser.ts";
+import type { InfraEvent, NotMeasured } from "../../src/core/types.ts";
 import type { EvidenceOutcome } from "../../src/render/evidence.ts";
 import { writeEvidencePng, type Rasterizer } from "../../src/render/rasterizer.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
@@ -138,7 +146,7 @@ function exitCodeFor(documents: Awaited<ReturnType<typeof renderDocuments>>["doc
       platform: "test",
       rendererPath: null,
       rendererPresent: false,
-      pagedjsVersion: "0.4.3",
+      layoutSource: { engine: "pagedjs", version: "0.4.3" },
       rasterizer: null,
       rasterizerVersion: null,
       textPositionExtractor: null,
@@ -231,6 +239,19 @@ describe("the live path fails closed at its process boundary", () => {
     }), [], "a later fragment of an already-owned source block is not a reordered first occurrence");
   });
 
+  it("tells pages that end before the document from source ids that are wrong", () => {
+    const status = (sids: string[], over: object = {}) => ({ sidMutations: 0, mutationRecordsAfterRendered: 0, paginationPreviewCalls: 1, sids, ...over });
+    const expected = ["a", "b", "c", "d", "e"];
+    assert.deepEqual(paginationStop(expected, status(["a", "b", "a", "c"])), { missing: 2, first: "d" });
+    // A fixed element at the end of the source stands on the earlier pages, and is missing on the last.
+    assert.deepEqual(paginationStop(expected, status(["a", "b"], { pageCount: 3, pageBoxSids: [{ sid: "e", page: 1, beforeArea: true }] })), { missing: 2, first: "c" });
+    for (const [why, sids, over] of [
+      ["complete", expected], ["nothing on a page", []], ["a hole in the middle", ["a", "b", "d", "e"]], ["another order", ["b", "a", "c"]],
+      ["changed ids", ["a", "b"], { sidMutations: 1 }], ["a displaced element", ["a", "b"], { displacedSids: ["c"] }], ["an unknown id", ["a", "x", "b"]],
+      ["an unknown id in the margin", ["a", "b"], { marginSids: ["zz"] }], ["an unknown id in a page box", ["a", "b"], { pageBoxSids: [{ sid: "zz", page: 1, beforeArea: true }] }],
+    ] as [string, string[], object?][]) assert.equal(paginationStop(expected, status(sids, over)), null, why);
+  });
+
   it("orders more than ten thousand source IDs by source offset, not lexical suffix", () => {
     const map = Object.fromEntries(Array.from({ length: 10_001 }, (_, index) => [
       `s${String(index).padStart(4, "0")}`,
@@ -311,8 +332,8 @@ describe("the live path fails closed at its process boundary", () => {
       for (const name of ["tight.css", "loose.css", "cat,dog.png"]) writeFileSync(join(root, name), "");
       mkdirSync(join(root, "images"));
       writeFileSync(join(root, "images/photo.png"), "");
-      // What is loaded decides what is measured, so this set is the one of 0.12.0.
-      assert.deepEqual([...discoverLocalAssets(html, join(root, "doc.html")).keys()].sort(), ["/loose.css", "/style.css"]);
+      // Served is what the browser asks for: names in the document start from its first `<base href>`.
+      assert.deepEqual([...discoverLocalAssets(html, join(root, "doc.html")).keys()].sort(), ["/images/photo.png", "/loose.css", "/style.css", "/tight.css"]);
 
       const page = {
         async goto(url: string) {
@@ -343,6 +364,124 @@ describe("the live path fails closed at its process boundary", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it("looks a percent-encoded name up as the browser asks for it, and lets no escape leave the folder", () => {
+    const root = mkdtempSync(join(tmpdir(), "breaklint-encoded-names-"));
+    try {
+      mkdirSync(join(root, "site/größe"), { recursive: true });
+      for (const name of ["mein stil.css", "50%.css", "50% größer.css", "%FC x.css", "..thema.css", "100%25.png", "größe/bild #1.png"]) writeFileSync(join(root, "site", name), "");
+      writeFileSync(join(root, "secret.css"), "");
+      const served = (html: string): string[] => [...discoverLocalAssets(html, join(root, "site/doc.html")).keys()].sort();
+      assert.deepEqual(served('<link rel="stylesheet" href="mein%20stil.css"><img src="gr%C3%B6%C3%9Fe/bild%20%231.png">'), ["/größe/bild #1.png", "/mein stil.css"]);
+      // Decoded once: `%2525` is `%25`. A malformed escape is part of the name, for the browser too.
+      assert.deepEqual(served('<link rel="stylesheet" href="50%.css"><img src="100%2525.png">'), ["/100%25.png", "/50%.css"]);
+      // One malformed escape says nothing about the others: the browser asks for `/50%%20gr%C3%B6%C3%9Fer.css` and `/%FC%20x.css`.
+      assert.deepEqual(served('<link rel="stylesheet" href="50% größer.css"><link rel="stylesheet" href="%FC x.css">'), ["/%FC x.css", "/50% größer.css"]);
+      assert.deepEqual(served('<link rel="stylesheet" href="50%%20gr%C3%B6%C3%9Fer.css"><link rel="stylesheet" href="%FC%20x.css">'), ["/%FC x.css", "/50% größer.css"]);
+      // A name that begins with two dots lies in the folder.
+      assert.deepEqual(served('<link rel="stylesheet" href="..thema.css"><link rel="stylesheet" href="./..thema.css">'), ["/..thema.css"]);
+      for (const escape of ["../secret.css", "50%/../../secret.css", "50%/%2e%2e/../secret.css", "..%2Fsecret.css", "%2e%2e/secret.css", "%2E%2E%2Fsecret.css", "a%00.css", "a%5Cb.css"]) {
+        assert.throws(() => served(`<link rel="stylesheet" href="${escape}">`), /absent or outside the document root/u, escape);
+        assert.deepEqual(served(`<img src="${escape}">`), [], escape);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("finds the files a stylesheet names in every spelling, and none that only looks like one", () => {
+    const root = mkdtempSync(join(tmpdir(), "breaklint-css-spelling-"));
+    try {
+      for (const folder of ["img", "assets"]) mkdirSync(join(root, folder));
+      for (const name of ["blatt(2).svg", "mein bild.svg", "a.svg", "b.svg", "c;d.svg", "\ufffdz.svg", "e.css", "x,y.svg", "img/ok.svg", "assets/site.css", "assets/grund.svg"]) writeFileSync(join(root, name), "");
+      const served = (html: string): string[] => [...discoverLocalAssets(html, join(root, "doc.html")).keys()].sort();
+      const css = (value: string): string[] => served(`<style>.b { background-image: ${value} }</style>`);
+      assert.deepEqual(css('image-set("blatt(2).svg" 1x, url(a.svg) 2x type("b.svg"))'), ["/a.svg", "/blatt(2).svg"]);
+      assert.deepEqual(css("-webkit-image-set('a.svg' 1x)"), ["/a.svg"]);
+      for (const name of ["url(mein\\ bild.svg)", "url(mein\\20 bild.svg)", 'url("mein\\000020bild.svg")', "url( 'mein bild.svg' )", 'URL("mein bild.svg")']) assert.deepEqual(css(name), ["/mein bild.svg"], name);
+      assert.deepEqual(css("url(c;d.svg)"), ["/c;d.svg"]);
+      // No character of Unicode: the browser takes U+FFFD. And an escaped backslash is one, which it reads as a slash.
+      assert.deepEqual(css('url("\\110000 z.svg")'), ["/\ufffdz.svg"]);
+      assert.deepEqual(css('url("\\\\a.svg")'), ["/a.svg"]);
+      assert.deepEqual(css('url("img\\\\ok.svg")'), ["/img/ok.svg"]);
+      assert.deepEqual(served('<img src="img\\ok.svg"><img src="\\\\server\\a.svg"><img src="..\\..\\x.svg">'), ["/img/ok.svg"]);
+      assert.deepEqual(css('url("/img//ok.svg")'), ["/img/ok.svg"]);
+      assert.deepEqual(css('none; content: "url(a.svg)"; /* url(b.svg) */ color: red'), []);
+      // A string without its end stops at the line, and what follows is read again.
+      assert.deepEqual(css('none; content: "offen\n } .c { background: url(a.svg)'), ["/a.svg"]);
+      assert.deepEqual(served('<style>@import"e.css";</style>'), ["/e.css"]);
+      assert.deepEqual(served('<style>@import url("e.css") screen; .b { content: "a.svg" }</style>'), ["/e.css"]);
+      assert.deepEqual(served('<table background="a.svg"><tr><td background="b.svg">x</td></tr></table><p background="c;d.svg">x</p>'), ["/a.svg", "/b.svg"]);
+      assert.deepEqual(served('<link rel="preload" as="image" imagesrcset="a.svg 1x, b.svg 2x"><img srcset="x,y.svg 1x">'), ["/a.svg", "/b.svg", "/x,y.svg"]);
+      // `<base href>` counts for the document and not for its stylesheets.
+      writeFileSync(join(root, "assets/site.css"), ".b { background: url(grund.svg) }");
+      assert.deepEqual(served('<base href="/assets/"><link rel="stylesheet" href="site.css">'), ["/assets/grund.svg", "/assets/site.css"]);
+      assert.deepEqual(served('<base href="assets/x.html?y"><base href="/img/"><link rel="stylesheet" href="site.css">'), ["/assets/grund.svg", "/assets/site.css"]);
+      // The browser takes neither of these for a base.
+      for (const base of ["data:text/html,x", "javascript:1"]) assert.deepEqual(served(`<base href="${base}"><img src="a.svg">`), ["/a.svg"], base);
+      // The one icon a browser asks for unnamed is `/favicon.ico`; whether the document names it depends on its base too.
+      const named = (html: string): boolean => explicitlyReferencedLocalRoutes(html, "/docs/x.html", new Map()).has("/favicon.ico");
+      assert.deepEqual(['<base href="/">', "", '<base href="../">', '<base href="https://example.org/">'].map((base) => named(`${base}<link rel="icon" href="favicon.ico">`)), [true, false, true, false]);
+      assert.deepEqual(served('<base href="https://example.org/"><link rel="stylesheet" href="site.css"><img src="a.svg">'), []);
+      // Named as the author wrote it, never by its place on this machine.
+      const missing = (html: string): string => { try { served(html); return ""; } catch (error) { return (error as Error).message; } };
+      assert.equal(missing('<link rel="stylesheet" href="css/site.css?v=2">'), "required document resource is missing: css/site.css");
+      assert.equal(missing('<link rel="stylesheet" href="a.svg/site.css">'), "required document resource is missing: a.svg/site.css");
+      assert.match(missing('<base href="/web/"><link rel="stylesheet" href="site.css">'), /^required document resource is missing: \/web\/site\.css\. .* pass --root <folder of the website>$/u);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reads long words and many comments in a stylesheet in a time that grows with them only", () => {
+    // Each took seconds to minutes with a pattern that tries again at every letter or splits comments in every way.
+    for (const css of [`.${"abcdefgh".repeat(12_500)}{}`, `@import ${"/* k */ ".repeat(60)}x`]) {
+      const began = performance.now();
+      assert.equal(discoverLocalAssets(`<style>${css}</style>`, join(tmpdir(), "x.html")).size, 0);
+      assert.ok(performance.now() - began < 2_000, css.slice(0, 20));
+    }
+    const folder = mkdtempSync(join(tmpdir(), "breaklint-comments-"));
+    try {
+      writeFileSync(join(folder, "x.html"), `<style>@import ${"/* k */ ".repeat(60)}"x.css"; /* url(alt.svg) */</style>`);
+      const names: string[] = [];
+      assert.equal(nameLocalFiles(join(folder, "x.html"), (path) => names.push(basename(path)), { bytes: 10_000 }), true);
+      assert.ok(names.includes("x.css") && names.includes("alt.svg"), names.join());
+    } finally { rmSync(folder, { recursive: true, force: true }); }
+  });
+
+  it("lists the files of a document in its own encoding, and says when there may be more", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "breaklint-names-")));
+    try {
+      mkdirSync(join(root, "site/docs"), { recursive: true });
+      const list = (html: string | Buffer, siteRoot?: string): { complete: boolean; names: string[] } => {
+        const file = join(root, "site/docs/x.html");
+        writeFileSync(file, html);
+        const names: string[] = [];
+        return { complete: nameLocalFiles(file, (path) => names.push(path.replace(`${root}/site`, "")), { bytes: 10_000 }, siteRoot), names };
+      };
+      // "стиль" in windows-1251; the stylesheet says its own encoding, or follows the document.
+      const style = Buffer.from([0xf1, 0xf2, 0xe8, 0xeb, 0xfc]).toString("latin1");
+      for (const meta of ['<meta charset="windows-1251">', "<meta http-equiv='Content-Type' content='text/html; charset=windows-1251'>"]) {
+        writeFileSync(join(root, "site/docs/стиль.css"), Buffer.from(`p { background: url(${style}.png) }`, "latin1"));
+        const found = list(Buffer.from(`${meta}<link rel="stylesheet" href="${style}.css">`, "latin1"));
+        assert.ok(found.names.includes("/docs/стиль.css") && found.names.includes("/docs/стиль.png"), found.names.join());
+        assert.equal(found.complete, true);
+      }
+      writeFileSync(join(root, "site/docs/a.css"), Buffer.from(`@charset "windows-1251"; p { background: url(${style}.png) }`, "latin1"));
+      assert.deepEqual([list('<link rel="stylesheet" href="a.css">').names.includes("/docs/стиль.png"), list('<link rel="stylesheet" href="a.css">').complete], [true, true]);
+      // Nothing says how to read it, or what it says cannot be: the names are a guess.
+      for (const meta of ["", '<meta charset="utf-8">', '<meta charset="unbekannt">']) assert.equal(list(Buffer.from(`${meta}<img src="${style}.png">`, "latin1")).complete, false, meta);
+      // A stylesheet that cannot be read may name more, and so may what nobody ran.
+      writeFileSync(join(root, "site/docs/b.css"), Buffer.from("p { background: url(a.png) }", "utf16le"));
+      for (const html of ['<link rel="stylesheet" href="b.css">', '<script>fetch("data.json")</script>', '<p onclick="lade()">x</p>', '<iframe src="teil.html"></iframe>', "\u001b$B<p>x</p>"]) {
+        assert.equal(list(html).complete, false, html);
+      }
+      assert.equal(list("<p>x</p>").complete, true);
+      // The browser stops `..` at the root.
+      assert.ok(list('<base href="../../../assets/"><img src="x.png">', join(root, "site")).names.includes("/assets/x.png"));
+      assert.ok(list('<img src="../../x.png">', join(root, "site")).names.includes("/x.png"));
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it("caps a referenced local resource before read and keeps duplicate evidence keys disjoint", () => {
@@ -761,7 +900,7 @@ describe("the live path fails closed at its process boundary", () => {
       },
       async openRasterizer() { return { rasterizer: null, detail: "not installed in unit" }; },
     });
-    assert.equal(result.documents.length, 1);
+    assert.deepEqual(result.documents.map((document) => document.infrastructure[0]!.kind), ["checker-crashed", "document-not-attempted"]);
     assert.equal(pagesOpened, 1);
     assert.equal(contextsClosed, 1, "renderDocuments returned before the timed-out acquisition joined its owned context cleanup");
     assert.ok(result.documents[0]!.infrastructure.some(
@@ -770,6 +909,76 @@ describe("the live path fails closed at its process boundary", () => {
     ));
     assert.throws(() => process.kill(pid, 0), /ESRCH/u);
     assert.equal(existsSync(profile), false);
+  });
+
+  it("states every input after a stop, and lists the files of those it did not get to", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "breaklint-not-attempted-")));
+    let opened = 0;
+    const page = {
+      goto() {
+        opened += 1;
+        return opened === 2 ? new Promise(() => undefined) : Promise.reject(new Error("this page ends at once"));
+      },
+      async setContent() {}, async waitForFunction() {}, async emulateMediaType() {}, async setViewport() {},
+      async pdf() { return new Uint8Array(); }, on() {}, async evaluateOnNewDocument() {}, async setRequestInterception() {},
+      createCDPSession: emptyNetworkSession, async evaluate() { throw new Error("not reached"); }, async close() {},
+    } as unknown as PageLike;
+    const dependencies: RenderDependencies = {
+      async launchBrowser() {
+        return { executablePath: "/fake", detail: "", browser: {
+          async newPage() { throw new Error("default context forbidden"); },
+          async createBrowserContext() { return { async newPage() { return page; }, async close() {} }; },
+          async version() { return "Fake/1"; }, async close() {},
+        } };
+      },
+      async openRasterizer() { return { rasterizer: null, detail: "unit" }; },
+      documentTimeoutMs: 300,
+    };
+    try {
+      for (const name of ["a", "b"]) writeFileSync(join(root, `${name}.html`), "<!doctype html><p>x</p>");
+      // Not UTF-8, so the run would refuse it; it names its files all the same.
+      writeFileSync(join(root, "c.html"), Buffer.from('<!doctype html><meta charset="iso-8859-1"><link rel="stylesheet" href="spät.css"><img src="bild.png"><p>x</p>', "latin1"));
+      writeFileSync(join(root, "spät.css"), '@import "tiefer.css"; p { background: url(grund.png) }');
+      const inputs = ["a.html", "b.html", "c.html", "c.html"].map((name) => join(root, name));
+      const result = await renderDocuments(inputs, { ...OPTIONS, sourceMapInjection: false }, dependencies);
+      assert.deepEqual(result.documents.map((document) => document.path), inputs);
+      assert.equal(opened, 2, "a document after the stop was started");
+      assert.deepEqual(result.documents.slice(2).map((document) => document.infrastructure), Array.from({ length: 2 }, () => [{
+        kind: "document-not-attempted", detail: `not checked: the run stopped at ${inputs[1]}, which exceeded its time limit`,
+        measured: { stage: "not-attempted", stoppedAt: 1, cause: "document-timeout" },
+      }]));
+      assert.equal(exitCodeFor(result.documents), 3);
+      assert.deepEqual(["spät.css", "tiefer.css", "grund.png", "bild.png"].filter((name) => !result.localResources.includes(join(root, name))), []);
+      assert.deepEqual(result.unlistedInputs, []);
+      // Refused before its files are discovered, so they are listed the same way.
+      const refused = await renderDocuments([inputs[2]!], OPTIONS, dependencies);
+      assert.equal(refused.documents[0]!.infrastructure[0]!.kind, "source-input-invalid");
+      assert.ok(refused.localResources.includes(join(root, "tiefer.css")));
+      const gone = join(root, "gone.html");
+      assert.deepEqual((await renderDocuments([inputs[1]!, gone], OPTIONS, dependencies)).unlistedInputs, [gone]);
+      // Stopped before its script asked for its file: the script's file is unknown, whatever the HTML names.
+      const early = join(root, "early.html"), plain = join(root, "plain.html");
+      writeFileSync(early, '<!doctype html><p data-bl-id="x">x</p><script>fetch("zahlen.json")</script>');
+      writeFileSync(plain, '<!doctype html><p data-bl-id="x">x</p><img src="bild.png">');
+      const collided = await renderDocuments([early, plain], OPTIONS, dependencies);
+      assert.deepEqual(collided.documents.map((document) => document.infrastructure[0]!.kind), ["source-id-namespace-collision", "source-id-namespace-collision"]);
+      assert.deepEqual(collided.unlistedInputs, [early]);
+      // UTF-16 with its mark is read; without one, no name could be found, and that is said.
+      const wide = (name: string, mark: string): string => { const path = join(root, name); writeFileSync(path, Buffer.from(`${mark}<link rel="stylesheet" href="weit.css">`, "utf16le")); return path; };
+      const marked = wide("bom.html", "\ufeff"), swapped = join(root, "be.html"), bare = wide("ohne.html", "");
+      writeFileSync(swapped, readFileSync(marked).swap16());
+      for (const input of [marked, swapped]) {
+        const { localResources, unlistedInputs } = await renderDocuments([input], OPTIONS, dependencies);
+        assert.deepEqual([localResources.includes(join(root, "weit.css")), unlistedInputs], [true, []], input);
+      }
+      assert.deepEqual((await renderDocuments([bare], OPTIONS, dependencies)).unlistedInputs, [bare]);
+      // One limit for all of them together, and nothing is read when nobody asks.
+      const budget = { bytes: 2 * statSync(inputs[0]!).size + 5 };
+      assert.deepEqual([0, 1, 2].map(() => nameLocalFiles(inputs[0]!, () => {}, budget)), [true, true, false]);
+      assert.equal(budget.bytes, 5);
+      const silent = await renderDocuments([marked, bare], { ...OPTIONS, nameLinkedFiles: false }, dependencies);
+      assert.deepEqual([silent.localResources, silent.unlistedInputs], [[], []]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it("joins and detaches a network session whose enable resolves after document timeout", async () => {
@@ -941,7 +1150,10 @@ describe("the live path fails closed at its process boundary", () => {
     });
     assert.equal(contextsCreated, 1);
     assert.equal(contextsClosed, 1, "the context established before newPage rejection leaked");
-    assert.equal(result.documents.length, 1, "ownership failure allowed the later document to start");
+    assert.equal(result.documents.length, 2);
+    assert.deepEqual(result.documents[1]!.infrastructure, [{ kind: "document-not-attempted",
+      detail: "not checked: the run stopped at README.md, whose browser page could not be opened or closed",
+      measured: { stage: "not-attempted", stoppedAt: 0, cause: "document-cleanup" } }]);
     assert.ok(result.documents[0]!.infrastructure.some((event) =>
       event.kind === "checker-crashed" && /target creation rejected/u.test(event.detail)));
   });
@@ -1012,6 +1224,7 @@ describe("the live path fails closed at its process boundary", () => {
           };
         }
         if (source.includes("failedFonts")) return { failedFonts: [], failedImages: [] };
+        if (source.includes("P.canvas(el")) return [];
         if (source.includes("breakBefore")) return {};
         if (source.includes("body-column-container")) return [];
         if (source.includes("new Paged.Previewer")) return { paginationError: null };
@@ -1033,7 +1246,7 @@ describe("the live path fails closed at its process boundary", () => {
         async openRasterizer() { return { rasterizer: null, detail: "unit" }; },
       });
       assert.equal(contexts, 1);
-      assert.equal(result.documents.length, 1);
+      assert.deepEqual(result.documents.slice(1).map((document) => document.infrastructure.map(({ kind }) => kind)), [["document-not-attempted"]]);
       assert.match(result.documents[0]!.infrastructure[0]!.detail, /page close rejected/u);
       assert.equal(result.documents[0]!.infrastructure[0]!.measured?.stage, "document-cleanup");
       assert.ok(loopbackPort !== null && loopbackPort > 0, "the positive-control loopback never listened");
@@ -1141,6 +1354,86 @@ describe("the live path fails closed at its process boundary", () => {
     assert.equal(engine.report.findings.length, 0, "withdrawn evidence must leave no snapshot for rules to inspect");
     assert.deepEqual(engine.report.renderArtifact, result.renderArtifact, "the diagnostic PDF survives without claiming valid measurement");
     assert.equal(exitCodeFor([result]), 3);
+  });
+
+  it("names the canvas drawings that are not on the page", () => {
+    const map = Object.fromEntries([14, 31].map((line, index) => [`s000${index}`, { file: "x.html", line, column: 1, offset: 0,
+      endLine: line, endColumn: 2, endOffset: 1, coordinateSystem: "utf8-bytes-unicode-codepoints-v1" as const }]));
+    const ink = (position: number, sid: string | null = null, nth = sid === null ? position - 1 : 0) => ({ position, nth, state: "ink" as const, sid, tag: sid && "div" });
+    assert.deepEqual(canvasDeclines([], [], map), []);
+    assert.deepEqual(canvasDeclines([ink(1), ink(2)], [ink(1), ink(2)], map), [], "a paginator that keeps the drawing loses none");
+    const [row] = canvasDeclines([ink(1, "s0000"), { ...ink(2, "s0001"), state: "unreadable" }], [], map);
+    assert.deepEqual(row, { scope: "document", ruleId: null, reason: "env/canvas-content-lost", target: null, count: 2,
+      detail: "2 canvas drawings are not in the PDF: canvas 1 (in the <div> of line 14), canvas 2 (in the <div> of line 31, cannot be read)" });
+    // A drawing that cannot be read after the pagination either is not shown to be there.
+    assert.equal(canvasDeclines([ink(1)], [{ ...ink(1), state: "unreadable" }], {})[0]!.detail, "1 canvas drawing is not in the PDF: canvas 1");
+    assert.match(canvasDeclines([1, 2, 3, 4, 5, 6].map((n) => ink(n)), [], {})[0]!.detail!, /canvas 4 and 2 more$/u);
+    // One that arrives hides no other, also where the pages hold a canvas less.
+    assert.equal(canvasDeclines([ink(1), ink(2)], [ink(2)], {})[0]!.detail, "1 canvas drawing is not in the PDF: canvas 1");
+    assert.equal(canvasDeclines([ink(1), ink(2)], [ink(1)], {})[0]!.detail, "1 canvas drawing is not in the PDF: canvas 2");
+    assert.equal(canvasDeclines([ink(1, "s0000"), ink(2, "s0001", 0), ink(3, "s0001", 1)], [ink(1, "s0001", 1)], map)[0]!.detail,
+      "2 canvas drawings are not in the PDF: canvas 1 (in the <div> of line 14), canvas 2 (in the <div> of line 31)");
+    assert.deepEqual(canvasDeclines([{ ...ink(1), state: "blank" }], [], {}), [], "nobody drew on it");
+    // The place alone is not enough: a script can draw something else there, or take the clone before it away.
+    const drawing = (pixels: string) => ({ ...ink(1), pixels });
+    assert.deepEqual(canvasDeclines([drawing("2x1:7")], [drawing("2x1:7")], {}), []);
+    assert.equal(canvasDeclines([drawing("2x1:7")], [drawing("2x1:8")], {}).length, 1, "another drawing");
+    assert.deepEqual(canvasDeclines([{ ...drawing("2x1:7"), latest: "2x1:8" }], [drawing("2x1:8")], {}), [], "drawn further since");
+  });
+
+  it("reads a canvas only where a drawing could be seen, and none that is empty or too large", () => {
+    const box = (left: number, width = 10) => ({ left, top: 0, right: left + width, bottom: 10, width, height: 10 });
+    const reads: unknown[][] = [];
+    const canvas = (over: object) => ({ box: box(0), painted: true, width: 2, height: 1, data: [0, 0, 0, 0, 0, 0, 0, 255], ...over });
+    const all = [canvas({}), canvas({ data: [0, 0, 0, 0] }), canvas({ data: null }), canvas({ width: 0, data: null }), canvas({ box: box(-9999) }),
+      canvas({ painted: false }), canvas({ box: box(0, 0) }), canvas({ painted: null }), canvas({ box: box(5000) })];
+    const P = { rect: (el: { box?: object }) => el.box ?? box(0, 800), all: () => all, painted: (el: { painted: boolean | null }) => el.painted,
+      canvas: (...args: unknown[]) => { reads.push(args); return args[0]; }, closest: () => null };
+    const found = new Function("window", "document", `return ${canvasStateSource("canvas")}`)({ __blPrimitives: P }, { documentElement: {} }) as { position: number; state: string }[];
+    // An unknown visibility and a place beyond the right edge count: a refusal is the safe side.
+    assert.deepEqual(found.map(({ position, state }) => [position, state]), [[1, "ink"], [2, "blank"], [3, "unreadable"], [4, "blank"], [8, "ink"], [9, "ink"]]);
+    assert.deepEqual([...new Set(reads.map(([, limit]) => limit))], [33_554_432]);
+    assert.match(FREEZE_SOURCE, /P\.canvas\(el, 33554432\)/u, "the stability check has the same limit");
+    assert.ok(reads.every(([, , copy]) => copy === false));
+    // Before the pagination: the same ones, copied and kept, and read again until something shows.
+    reads.length = 0;
+    let kept: { data: number[] | null; context?: string }[] = [];
+    const early = Object.assign(P, { stashCanvases: (_: string, elements: typeof kept) => { kept = elements; }, stashedCanvases: () => kept });
+    const evaluate = (source: string): unknown => new Function("window", "document", `return ${source}`)({ __blPrimitives: early }, { documentElement: {} });
+    evaluate(canvasStateSource("canvas", "cap"));
+    assert.ok(reads.every(([, , copy]) => copy === true), "a canvas without a context was given one before the scripts were done");
+    assert.equal(kept.length, 6);
+    kept[1]!.data = [0, 0, 0, 1];
+    const states = (last: boolean): string[] => (evaluate(canvasAgainSource("cap", last)) as { state: string }[]).map(({ state }) => state);
+    assert.deepEqual(states(false), ["ink", "ink", "unreadable", "blank", "ink", "ink"]);
+    // A WebGL canvas copies as blank; asked for a 2D context, which only the last reading does, it has none.
+    kept[1]!.data = [0, 0, 0, 0];
+    P.canvas = (el: unknown, _limit: unknown, copy: unknown) => (el === kept[1] && copy === false ? { ...kept[1], data: null } : el);
+    assert.equal(states(false)[1], "blank");
+    assert.equal(states(true)[1], "unreadable");
+    assert.match(PRIMITIVES_SOURCE, /if \(typeof maxPixels === "number" && width \* height > maxPixels\) return \{ width, height, data: null \};/u);
+  });
+
+  it("carries the acquisition's own declines into the verdict, first, on the fatal path too", () => {
+    const snapshot = loadCorpus().find((entry) => entry.name === "spaced-hyphen-clean-formula")!.snapshot;
+    const own: NotMeasured = { scope: "document", ruleId: null, reason: "env/image-not-loaded", target: null, count: 1, detail: "/logo.png (403)" };
+    const later: NotMeasured = { scope: "page", ruleId: null, reason: "env/evidence-overlay-removed", target: null, count: 1 };
+    const evidence = (infrastructure: InfraEvent[]): EvidenceOutcome => ({
+      evidence: [], infrastructure, notMeasured: [later], boundSids: new Set(), marks: [], ambiguousMarks: 0,
+      deliveredPdf: new Uint8Array(), deliveredWithOverlay: false, overlayInstalled: false, candidates: { marked: null, baseline: new Uint8Array() },
+    });
+    for (const [infrastructure, verdict] of [[[], "insufficient-coverage"], [[{ kind: "checker-crashed", detail: "boom", measured: null }], "infrastructure"]] as [InfraEvent[], string][]) {
+      const result = finalizeEvidenceAcquisition("doc.html", snapshot, [], evidence(infrastructure), undefined, [own]);
+      assert.deepEqual(result.notMeasured, [own, later]);
+      const report = runDocument(result, { failOn: "error", activeRules: [spacedHyphen], optionsByRule: {}, coverageFloors: {} }).report;
+      assert.equal(report.verdict, verdict);
+      assert.ok(report.notMeasured.some((entry) => entry.reason === "env/image-not-loaded"));
+      if (verdict === "insufficient-coverage") assert.equal(report.exitReason, "env/image-not-loaded");
+      // The image is missing whatever else failed: named behind the crash, not dropped with the snapshot.
+      const codes = computeExitReasons({ inputsFound: 1, failOn: "error", documents: [report] }).map((reason) => reason.code);
+      assert.deepEqual(codes.filter((code) => code !== "coverage/no-rule-measured"),
+        [...(verdict === "infrastructure" ? ["infrastructure/checker-crashed"] : []), "coverage/image-not-loaded"]);
+    }
   });
 
   it("withdraws completed findings and bindings if browser cleanup later becomes fatal", () => {

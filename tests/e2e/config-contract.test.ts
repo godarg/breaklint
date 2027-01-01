@@ -221,7 +221,7 @@ describe("Configuration Contract v1 at the CLI and engine boundary", () => {
         platform: "test",
         rendererPath: null,
         rendererPresent: false,
-        pagedjsVersion: "0.4.3",
+        layoutSource: { engine: "pagedjs", version: "0.4.3" },
         rasterizer: null,
         rasterizerVersion: null,
         textPositionExtractor: null,

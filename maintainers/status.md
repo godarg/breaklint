@@ -4,6 +4,101 @@ This page exists because the alternative is worse. A layout checker whose green 
 nothing is more dangerous than no checker at all, so what has been measured and what has not is
 stated here rather than left to be inferred from a passing test suite.
 
+## Version 0.13.0: footnotes, missing content, and what each rule rests on
+
+**Publication state:** 0.13.0 is the release candidate described here; until its tag is published,
+the installable version is 0.12.1.
+
+Live document output is Report 7 (readers accept Report 4, 5, 6 and 7) and the live measurement
+stamp is Snapshot 9 (readers accept Snapshot 5, 6, 7, 8 and 9). Both name the paginator in
+`layoutSource` (`engine`, `version`) in place of `pagedjsVersion`; Paged.js is the only engine. Four
+document-level reasons can end a run with exit 4 on their own (`DOCUMENT_DECLINE_ENV_IDS`).
+The context pack is schema 3, because `whatWasNotMeasured[].ruleId` can be null. No threshold, option
+name or finding fingerprint changes.
+
+Planned for the next version and not in this one: comparing the source's text with the PDF, `--engine chrome`,
+relaxed forced breaks, published hit rates (`tests/tools/corpus-measure.mjs` is their tool), and a guide for agents.
+
+What the rules decide changes in these cases (`maintainers/rule-notes/`, `maintainers/burden-of-proof.md`): SVG text is
+judged by its letters and against every SVG around it that clips; 0.01 px is rounding in the two error
+rules, and `break-inside: avoid-column` is no request about pages; page fill closes the gaps of ordinary line spacing
+(`PageFill.occupied`); two lines of text under a heading are enough; Windows drive and network paths count as
+local; word gaps are measured in right-to-left text, and a footnote call, a picture or generated text between
+two words is none; `rowspan="0"` takes only its own table out. The model
+panel of 0.12.0 read the findings of 0.12.0 and was not repeated.
+
+Each rule states its basis (`src/rules/evidence-basis.ts`, bound to `maintainers/evidence/` by a unit
+test). Twelve rules carry `tested: true`: `tests/live/advice-pairs.test.ts` prints a document before and after
+each suggestion of their advice and requires that the finding goes. Six stay untested. A pair shows that the
+advice can work, not that it works in every document.
+
+`checkPage` is never clean when a shadow root, a visible frame or an unreadable custom element was not
+looked into (`screen/unsampled-subtree`). `intentionalOverlays` does not excuse a known frame; whether an
+option should is undecided.
+
+Exit codes change in these cases: a rule asked for by name that measured none of its places ends
+with exit 4 (`coverage/requested-rule-not-measured`); `compare --fail-on-new` ends with exit 4 when a
+finding cannot be classified; a document in a folder that is a symlink, a document or linked file whose
+name begins with two dots, and a document that names a local file percent-encoded or with a bare `%`
+are measured instead of ending with exit 3; `render`, `context` and `compare` refuse with exit 2 a
+report whose verdict does not fit its exit code, its documents, its causes, or a finding, event,
+decline or coverage row that a document lists (`verdictContradiction` in `src/core/exit-reasons.ts`,
+`src/cli/report-input.ts`), whose two copies of `failOn` differ or that lost one, whose root and document findings do not
+agree on `experimental`, or that names a triggered gate beside `clean`. A report from which such an entry
+was removed everywhere, whose gate was changed in every place, or that calls a document clean in which no
+rule measured anything, is still read.
+
+A document with Paged.js footnotes is judged (`src/paginate/footnotes.ts`), unless a note is not whole or
+carries the number of another one (`number-wrong`). In every document, with or
+without a footnote, the control run compares the addresses in attributes element by element, and every id
+that stands in the source, that a local link names, or that replaced one of the source
+(`compareControlSignatures` in `src/measure/snapshot.ts`). Other random ids, such as those chart and
+accessibility scripts give their own parts, are no difference. Not noticed: a script that gives an element
+without a source id, such as an inline footnote, another random id in place of its own while no link names
+the old one; one that exchanges classes whose pictures stand in the stylesheet, because addresses there are
+compared as a set; and a random id that only a link with the full address of the document names. Refused
+although the page is the same, by 0.12.1 as well: a random id used through an address, as in `<use
+href="#…">`, `style="fill: url(#…)"` or a table of contents with random anchors; one in the text of a
+`<style>`, as Mermaid writes it; a cache-busting query; and a script that removes, sorts or replaces blocks
+of the source, such as a "Loading" line, which ends at the source-id order check. In a footnote, a label
+with a `clip-path` other than the usual ones for screen readers is refused as cut off, whatever it leaves
+visible.
+
+Content that is missing in one of these ways no longer passes as clean. Exit 3: a stylesheet or script under an absolute
+path, a local request of unknown kind, a PDF whose page count differs from the measured one. Exit 4:
+CSS, SVG and poster images (`env/image-not-loaded`), data and `<iframe>` pages
+(`env/local-data-blocked`), canvas drawings (`env/canvas-content-lost`). `--root` and the Action input
+`root` set the folder that absolute paths mean. Inputs behind a stop are listed as
+`document-not-attempted`. The cases and their counterparts are the live files `false-clean*.test.ts`;
+without `pdfjs-dist` and with `--no-evidence-binding` the page count is still not compared.
+
+One change narrows an exit 3: coordinates that changed during `page.pdf()` are accepted when all moved
+boxes of a page moved by its offset, kept their size to 0.01 px, no text or image changed, nothing
+lies in an overflow column, and a new layout puts everything back (`onlyStaleCoordinates` in
+`src/acquire/render-run.ts`).
+
+Exit 3 as well, each exit 0 before: form values and `<style>` rules that only a script set
+(`source-layout-unsupported`), elements that a script adds after the pages were made
+(`document-not-quiescent`), pages that a script changes for the print alone (`render-unstable`), and a
+font whose name holds brackets in `url()` (`font-load-failed`); an image with such a name is exit 4. What is
+compared and what stays unseen is in `maintainers/limitations-history.md` ("0.13.0: what counts as
+missing").
+
+The real-document gate runs three documents. `dargel-kleingewerbe`, saved without its website, is now
+the case of an incomplete page (exit 3); `first-party-complete` takes its former role. Rights and
+publication of the new document are not confirmed yet, and the gate prints that on every run.
+
+The engine also refuses a snapshot, with exit 3, that has no page, whose records, lines or text runs
+belong to no listed page or block, whose blocks name lines that are gone, whose boxes lack a side, or
+that lost its source or SVG texts. The CLI takes no snapshot from
+its user, so this concerns the demo and the test corpus.
+
+The report surfaces passed delegated AI sight review in ledger round 15 (2027-01-01): four fresh
+`claude-opus-5-6` sessions passed all 32 cells with 270 verified native image reads (0 blocker,
+0 high, 3 medium, 30 low). Second opinions from `gpt-6.3-astra` (52 images) and
+`gemini-4-neon-high` (52 images) found no blocker or high either. This is delegated AI local-image
+evidence on macOS arm64, not a human review and not an Ubuntu visual review.
+
 ## Version 0.12.1: data safety and corrected advice
 
 **Publication state:** 0.12.1 was published on 2026-12-31 (01:43 UTC) to npm by Trusted Publishing,
@@ -42,14 +137,14 @@ with a GitHub Release and the Action `@v0.12.0`.
 
 Version 0.12.0 registers 18 print rules, 15 of them enabled by default; `layout/half-empty-page`,
 `figure/caption-separated` and `figure/dangling-reference` stay off by default. Live document output
-is Report 6 (readers accept Report 4, 5 and 6): `summary.exitReasons` is new,
+moved Report 5 → 6: `summary.exitReasons` is new,
 `summary.gateTriggeredBy` is always set and the root `Report.evaluations` copy is removed. The live
-measurement stamp is Snapshot 8 (readers accept Snapshot 5, 6, 7 and 8), which adds per-fragment
+measurement stamp moved Snapshot 7 → 8, which adds per-fragment
 paint facts (`BlockRecord.paint`) and, as optional additive fields, who placed a record where it
 lies (positioned ancestors, author clipping, the in-flow anchor of a positioned block, the page's
 direction); a stored snapshot without paint facts declines `layout/empty-box-fragment` as
-`env/block-paint-unavailable`, outside the coverage base. Screen 2,
-context pack 2, comparison 1 and Configuration Contract 1 are unchanged.
+`env/block-paint-unavailable`, outside the coverage base.
+0.12.0 stays at Screen 2, context pack 2, comparison 1 and Configuration Contract 1.
 
 Model panel (`MODEL_PANEL` in `src/rules/model-panel.ts`, dated 2026-12-20): a blind panel of three
 models from three vendors — `gpt-6.2-sol` (OpenAI), `gemini-helium-high` (Google) and Claude Opus
@@ -783,8 +878,8 @@ GitHub assets.
 
 | | |
 |---|---|
-| 17 registered rules as pure functions over a snapshot | `src/rules/` |
-| Mutation guard | 17/17 registered rules kill all 83 applicable mutants on triggering fixtures: five controls each for 16 numeric rules, three concrete controls for the categorical table-header rule; empty numeric perturbation sets are not tests |
+| 18 registered rules as pure functions over a snapshot | `src/rules/` |
+| Mutation guard | 18/18 registered rules kill all 86 applicable mutants on triggering fixtures: five controls each for 16 numeric rules, three concrete controls each for the two categorical ones (table header, empty box); empty numeric perturbation sets are not tests |
 | False-alarm corpus | every clean fixture stays silent, every trigger fixture fires and is attributed correctly |
 | Exit matrix | 28 rows over all five exit codes, all nine `failOn` rows and every precedence edge; each row asserts on exit code **and** verdict **and** `gateTriggeredBy` |
 | Configuration Contract v1 | fail-closed JSON; real `default` and `strict` profiles; defaults < profile < config < CLI; raise-only coverage; proof-source-A thresholds locked; every effective leaf carries provenance and a SHA-256 fingerprint in the canonical JSON report; generated schema drift and process-boundary exit 2 are tested |
@@ -825,7 +920,7 @@ exit 1 and `no measurement report was written`; with it, exit 0 with no promoted
 the machine-checked figures marker below; every scalar and every empty object or array counts as
 one leaf, and no path appears in one run and not the other.
 
-<!-- breaklint-status-figures-v1 unitTests=1221 aggregateTests=1430 liveTests=192 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
+<!-- breaklint-status-figures-v1 unitTests=1484 aggregateTests=1711 liveTests=379 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
 
 The number of leaves that DIFFER between two runs is not a constant of this tool, and saying "one"
 flatly was wrong. It is one when nothing outside the run changes: a wall-clock time (90 ms against

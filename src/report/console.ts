@@ -1,9 +1,11 @@
+import { requestedButUnmeasured } from "../core/engine.ts";
+import { layoutSourceLabel, layoutSourceOf } from "../core/layout-source.ts";
 import type { Finding, Report } from "../core/types.ts";
 import { summaryLine } from "./mandatory.ts";
 import { emptyStateSentence, infraLines } from "./infra.ts";
 import { VALIDATION_RULES_BY_ID } from "../rules/index.ts";
-import { COVERAGE_COUNT_NOTICE, coverageAccounting, coverageAccountingText, projectDecisions } from "./decisions.ts";
-import { firstIssueLine, whyExitLine } from "./exit.ts";
+import { COVERAGE_COUNT_NOTICE, coverageAccounting, coverageAccountingText, coverageRequirement, projectDecisions, unmeasurablePlaces } from "./decisions.ts";
+import { blindRulesText, firstIssueLine, whyExitLine } from "./exit.ts";
 
 const ESC = "\u001b[";
 const RESET = `${ESC}0m`;
@@ -75,11 +77,13 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
     `gate: fail-on ${report.config.effective.failOn} · triggered by: ${report.summary.gateTriggeredBy ?? "none"}`,
   );
 
-  // The first issue is the first finding that GATES, else the most severe one. Reading order
+  // Names the first finding that GATES, else the most severe one. Reading order
   // alone named a warning on page 1 while an error on page 2 decided the exit.
   const firstLine = firstIssueLine(report);
   if (report.runVerdict === "clean") {
-    out.push("all requested checks ran and passed");
+    const blind = blindRulesText(report);
+    out.push(report.findings.length > 0 ? "all requested checks ran; no finding reached the gate"
+      : blind === null ? "all requested checks ran and passed" : `the checks that could measure passed; ${blind}, see below`);
   } else if (report.runVerdict === "findings") {
     out.push(firstLine ?? "findings triggered the gate (see below)");
   } else if (report.runVerdict === "insufficient-coverage") {
@@ -137,7 +141,7 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
     return remediation ? [{ ruleId, remediation }] : [];
   });
   if (hints.length > 0) {
-    out.push("", "Fix hints (one per rule; advice, not a tested repair)");
+    out.push("", "Fix hints (one per rule; rerun after a change)");
     for (const { ruleId, remediation } of hints) {
       out.push(`  ${ruleId}${remediation.tested ? "" : " (untested)"}`, `     ${remediation.advice}`);
     }
@@ -192,10 +196,11 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
             ),
           ];
           const reasonStr = reasons.length > 0 ? reasons.join(", ") : "no reason declared";
-          const ratioPct = cov.coverage === null ? "not applicable" : `${(cov.coverage * 100).toFixed(0)}%`;
+          const ratio = cov.coverage !== null ? `coverage ${(cov.coverage * 100).toFixed(0)}%`
+            : requestedButUnmeasured(cov) ? `coverage: ${unmeasurablePlaces(cov)}` : "coverage not applicable";
           const floorPct = `${(cov.floor * 100).toFixed(0)}%`;
           out.push(`  rule       ${ruleId} in ${doc.path}`);
-          out.push(`  measured   ${coverageAccountingText(coverageAccounting([cov]))}; coverage ${ratioPct}; required floor ${floorPct}`);
+          out.push(`  measured   ${coverageAccountingText(coverageAccounting([cov]))}; ${ratio}; ${coverageRequirement(cov, floorPct)}`);
           out.push(`  reason     ${reasonStr}`);
           out.push(`  options    - Inspect the document for unsupported constructs or environment limits`);
           out.push(`             - If this document intentionally uses unsupported elements, disable the check with:`);
@@ -220,9 +225,10 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
 
   out.push("");
   out.push(summaryLine(report));
+  const layout = layoutSourceOf(report.environment);
   out.push(
     `breaklint ${report.tool.version} · ${report.environment.browserVersion || "no browser"} · ` +
-      `paged.js ${report.environment.pagedjsVersion || "not resolved"}`,
+      `layout: ${layout ? layoutSourceLabel(layout) : "not resolved"}`,
   );
   const s = report.summary;
   out.push(

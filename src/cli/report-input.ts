@@ -12,7 +12,11 @@
  * is required is exactly what the three subcommands read, so a field that no projection consumes
  * is not checked. This is not the full report schema (that remains a registered follow-up).
  */
-import { FAIL_ON_VALUES, READABLE_REPORT_SCHEMA_VERSIONS, REPORT_MODES, RUN_VERDICTS, SEVERITIES } from "../core/enums.ts";
+import { isDeepStrictEqual } from "node:util";
+
+import { FAIL_ON_VALUES, LAYOUT_ENGINES, READABLE_REPORT_SCHEMA_VERSIONS, REPORT_MODES, RUN_VERDICTS, SEVERITIES } from "../core/enums.ts";
+import { verdictContradiction } from "../core/exit-reasons.ts";
+import { isLayoutSource } from "../core/layout-source.ts";
 import type { Report } from "../core/types.ts";
 import { READABLE_SCREEN_REPORT_SCHEMA_VERSIONS, type ReadableScreenReport } from "../web/types.ts";
 
@@ -117,11 +121,14 @@ function documentFinding(value: unknown, path: string): void {
   }
 }
 
-/** A decline as the context pack reads it, in `documents[].notMeasured` and in each coverage row. */
+/** A decline as the context pack and `compare` read it, in `documents[].notMeasured` and in each coverage row. */
 function notMeasuredEntry(value: unknown, path: string): void {
   const entry = record(value, path);
   text(entry.reason, `${path}.reason`);
   finite(entry.count, `${path}.count`);
+  text(entry.scope, `${path}.scope`);
+  if (entry.ruleId === undefined) fail(`${path}.ruleId`, "is missing");
+  nullableText(entry.ruleId, `${path}.ruleId`);
 }
 
 function documentEvaluation(value: unknown, path: string): void {
@@ -131,6 +138,12 @@ function documentEvaluation(value: unknown, path: string): void {
   const target = record(evaluation.targetRef, `${path}.targetRef`);
   text(target.nodeKey, `${path}.targetRef.nodeKey`);
   finite(target.fragmentIndex, `${path}.targetRef.fragmentIndex`);
+  // `compare` confirms a repair from these two: a target that has a size and is not marked as hidden.
+  if ((target.boxScreen ?? null) !== null) {
+    const box = record(target.boxScreen, `${path}.targetRef.boxScreen`);
+    for (const key of ["x", "y", "width", "height"]) finite(box[key], `${path}.targetRef.boxScreen.${key}`);
+  }
+  if (evaluation.targetPainted !== undefined && evaluation.targetPainted !== false) fail(`${path}.targetPainted`, "is neither absent nor false");
   record(evaluation.predicate, `${path}.predicate`);
   array(evaluation.measurements, `${path}.measurements`).forEach((item, index) => {
     const measurement = record(item, `${path}.measurements[${index}]`);
@@ -148,15 +161,20 @@ function documentReport(report: Rec): void {
   const config = record(report.config, "config");
   text(config.fingerprint, "config.fingerprint");
   array(config.activeRules, "config.activeRules").forEach((rule, index) => text(rule, `config.activeRules[${index}]`));
-  record(report.environment, "environment");
+  const environment = record(report.environment, "environment");
+  // Reports 4 to 6 name Paged.js in `environment.pagedjsVersion`; since Report 7 the engine is named too.
+  if (Number(report.schemaVersion) >= 7 && !isLayoutSource(environment.layoutSource)) {
+    fail("environment.layoutSource", `does not name an engine (${LAYOUT_ENGINES.join(", ")}) and its version`);
+  }
   array(report.findings, "findings").forEach((finding, index) => documentFinding(finding, `findings[${index}]`));
-  // Reports 4 and 5 carry a root copy of `documents[].evaluations`; Report 6 dropped it and states
-  // its exit causes in `summary.exitReasons` instead.
+  // Reports 4 and 5 carry a root copy of `documents[].evaluations`; since Report 6 it is gone and
+  // the exit causes are stated in `summary.exitReasons`.
   if (report.schemaVersion === 4 || report.schemaVersion === 5) {
     array(report.evaluations, "evaluations").forEach((evaluation, index) => documentEvaluation(evaluation, `evaluations[${index}]`));
   } else {
-    if (report.evaluations !== undefined) throw new ShapeError("evaluations: Report 6 carries evaluations only in documents[].evaluations");
-    array(record(report.summary, "summary").exitReasons, "summary.exitReasons").forEach((item, index) => {
+    if (report.evaluations !== undefined) throw new ShapeError("evaluations: since Report 6 evaluations stand only in documents[].evaluations");
+    const reasons = array(record(report.summary, "summary").exitReasons, "summary.exitReasons");
+    reasons.forEach((item, index) => {
       const path = `summary.exitReasons[${index}]`;
       const reason = record(item, path);
       for (const key of ["code", "detail", "hint"]) text(reason[key], `${path}.${key}`);
@@ -171,6 +189,7 @@ function documentReport(report: Rec): void {
     const path = `documents[${index}]`;
     const document = record(item, path);
     text(document.path, `${path}.path`);
+    oneOf(document.verdict, RUN_VERDICTS, `${path}.verdict`);
     array(document.findings, `${path}.findings`).forEach((finding, inner) => documentFinding(finding, `${path}.findings[${inner}]`));
     array(document.evaluations, `${path}.evaluations`).forEach((evaluation, inner) => documentEvaluation(evaluation, `${path}.evaluations[${inner}]`));
     array(document.infrastructure, `${path}.infrastructure`).forEach((event, inner) => {
@@ -182,11 +201,20 @@ function documentReport(report: Rec): void {
     for (const [ruleId, value] of Object.entries(record(document.coverage, `${path}.coverage`))) {
       const coverage = record(value, `${path}.coverage[${JSON.stringify(ruleId)}]`);
       for (const key of ["candidates", "measured", "notMeasuredCount"]) finite(coverage[key], `${path}.coverage[${JSON.stringify(ruleId)}].${key}`);
+      bool(coverage.ok, `${path}.coverage[${JSON.stringify(ruleId)}].ok`);
       nullableFinite(coverage.floor ?? null, `${path}.coverage[${JSON.stringify(ruleId)}].floor`);
       const declines = `${path}.coverage[${JSON.stringify(ruleId)}].notMeasured`;
       array(coverage.notMeasured, declines).forEach((event, inner) => notMeasuredEntry(event, `${declines}[${inner}]`));
     }
   });
+  const contradiction = verdictContradiction(report as unknown as Report);
+  if (contradiction !== null) throw new ShapeError(contradiction);
+  // The root list is the documents' lists, one after another. `compare` reads those and every other
+  // projection the root, so a finding that only one of them holds would be shown here and missed there.
+  // `experimental` counts as well: it decides whether a finding can fail the run.
+  const names = (findings: Report["findings"]) => findings.map(({ runFindingId, ruleId, severity, fingerprint, experimental }) => JSON.stringify([runFindingId, ruleId, severity, fingerprint, experimental === true])).sort();
+  const { findings, documents } = report as unknown as Report;
+  if (!isDeepStrictEqual(names(findings), names(documents.flatMap((document) => document.findings)))) fail("findings", "and documents[].findings do not hold the same findings");
 }
 
 function screenTarget(value: unknown, path: string): void {
