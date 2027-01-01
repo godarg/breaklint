@@ -1026,6 +1026,63 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
     }
   });
 
+  const ellipsis = `${cutLine}text-overflow:ellipsis;`;
+  it("excuses an ellipsis beside a hidden or positioned part, and only where it shortens text and leaves some", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const forReaders = '<span style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap">(opens in a new tab)</span>';
+    await cleanPages({
+      "shortened-for-readers": `<a style="display:block;${ellipsis}">long text that goes on ${forReaders}</a>`,
+      "shortened-for-readers-relative": `<a style="position:relative;display:block;${ellipsis}">long text that goes on ${forReaders}</a>`,
+      "shortened-stretched-link": `<div style="position:relative;width:300px;height:60px"><h3 style="${ellipsis}"><a><span style="position:absolute;inset:0"></span>long text that goes on</a></h3></div>`,
+      "shortened-hidden": `<div dir="rtl" style="margin-left:200px;${ellipsis}">long text that goes on <span hidden>hidden</span></div>`,
+      "shortened-script": `<div dir="rtl" style="margin-left:200px;${ellipsis}">long text<script>1</script> that goes on</div>`,
+      "shortened-scrolling": `<div style="${ellipsis}overflow:auto hidden">long text that goes on</div>`,
+      "shortened-icon": `<div style="${ellipsis}"><span style="display:inline-block;width:16px;height:16px"></span> long text that goes on</div>`,
+    });
+    const narrow = (width: number) => `<div style="display:flex;width:120px"><b style="flex:none;width:${120 - width}px">Name</b><span id="line" style="min-width:0;${cutLine}width:auto;text-overflow:ellipsis">Important value</span></div>`;
+    await defects({
+      // A word moved over the edge after its line was made gets no ellipsis: it is cut.
+      "shortened-moved": [`<div id="line" style="width:100px;${ellipsis}width:100px"><span id="part" style="position:relative;left:75px">Account</span></div>`, "web/content-clipped #part"],
+      "shortened-moved-overflow": [`<div id="line" style="${ellipsis}width:100px"><span id="part" style="position:relative;left:75px">Account</span></div>`, "web/unexpected-horizontal-overflow #line"],
+      "shortened-moved-vertical": [`<div style="writing-mode:vertical-rl;height:100px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><span id="part" style="position:relative;top:75px">Account</span></div>`, "web/content-clipped #part"],
+      "shortened-badge": [`<div id="line" style="position:relative;${ellipsis}">text <b id="part" style="position:absolute;left:60px;width:60px">12345</b></div>`, "web/content-clipped #part"],
+      "shortened-badge-overflow": [`<div id="line" style="position:relative;${ellipsis}">text <b id="part" style="position:absolute;left:60px;width:60px">12345</b></div>`, "web/unexpected-horizontal-overflow #line"],
+      // In five pixels stands the letter I, without a sign that there is more; in two not even that.
+      "shortened-to-letter": [narrow(5), "web/content-clipped #line"],
+      "shortened-to-letter-overflow": [narrow(5), "web/unexpected-horizontal-overflow #line"],
+      "shortened-to-nothing": [narrow(2), "web/content-clipped #line"],
+    });
+    await cleanPages({ "shortened-to-dots": narrow(20), "shortened-to-dots-scaled": `<div style="transform:scale(.5)">${narrow(20)}</div>` });
+  });
+
+  it("asks what a declaration shortens once for all lines of a text", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    // Counted, not timed: how often the text of the element is read must not grow with its lines.
+    const page = await open(`<div id="lines" style="${ellipsis}white-space:pre"></div><script>
+      const lines = document.getElementById("lines"); for (let i = 0; i < 400; i++) lines.append("a line that is cut\\n");
+      const own = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); window.reads = 0;
+      Object.defineProperty(Node.prototype, "textContent", { ...own, get() { if (this === lines) window.reads++; return own.get.call(this); } });</script>`);
+    try {
+      const sample = await samplePage(hostPage(page, 640), { maxTargets: 100, allowed: [], overlays: [], containers: [], fullPage: false, siblingOverlap: false });
+      const line = sample.targets.find((target) => target.id === "lines");
+      assert.deepEqual([line?.clipped, line?.clipByTruncation, line?.overflowByTruncation], ["partial", true, true]);
+      const reads = await page.evaluate(() => (window as unknown as { reads: number }).reads);
+      assert.ok(reads < 20, `${reads} reads of the text of one element`);
+    } finally { await page.close(); }
+  });
+
+  it("notices when a declaration goes while the page is captured", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    // The line is cut below as well, so its box, its clipping and its findings stay as they were.
+    const page = await open(`<div id="line" style="${ellipsis}height:10px;line-height:20px">long text that goes on</div>`);
+    try {
+      const { report } = await checkPage(hostPage(page, 640, async (p) => { await p.evaluate(() => { document.getElementById("line")!.style.textOverflow = "clip"; }); }), {
+        trust: "host-controlled-page", networkPolicy: "host-owned", scenario: "truncation-drift", output: { dir: output, screenshot: "viewport" },
+      });
+      assert.deepEqual([report.exitCode, report.capture.drifted], [4, true], JSON.stringify(report.infrastructure));
+    } finally { await page.close(); }
+  });
+
   it("lets an ellipsis on an ancestor excuse neither a block child nor an image", async (t) => {
     if (missingBrowser && optional) return t.skip("missing browser");
     const block = await inspect(`<div id="line" style="${cutLine}text-overflow:ellipsis"><div id="block">long text that goes on</div></div>`, "ellipsis-block-child");
@@ -1051,12 +1108,37 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
       ["clamp-padding", `<div id="box" style="${clamp}padding-bottom:12px">${words}</div>`, "#box"],
       ["clamp-max-height", `<div id="box" style="${clamp}max-height:20px">${words}</div>`, "#box"],
       ["clamp-wide", `<div style="${clamp}"><span id="box">incomprehensibilities ${words}</span></div>`, "#box"],
+      // Seven pixels show the upper part of the next line's letters.
+      ["clamp-padding-letters", `<div id="box" style="${clamp}padding-bottom:7px">${words}</div>`, "#box"],
+      // A clamp counts neither a float nor a box with its own layout, so it shortens no line of theirs.
+      ["clamp-float", `<div style="${clamp}height:40px"><p id="box" style="float:left;margin:0;width:50px">one two three four five</p>${words}</div>`, "#box"],
+      ["clamp-own-layout", `<div style="${clamp}height:40px"><p id="box" style="overflow:hidden;margin:0">one<br>two<br>three<br>four</p></div>`, "#box"],
+      // A word of a kept line that is moved below the edge is cut, not clamped.
+      ["clamp-moved", `<div style="${clamp}">one <b id="box" style="position:relative;top:30px">two</b> ${words}</div>`, "#box"],
       ["clamp-image", `<div style="${clamp}">${words}<img id="image" alt="" width="60" height="60" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E"></div>`, "#image"],
     ] as const) {
       const { report } = await inspect(html, name);
       assert.notEqual(report.exitCode, 0, name);
       assert.ok(report.evaluations.some((e) => e.ruleId === "web/content-clipped" && e.target.selector === target && (e.predicate.violated === true || e.reason === "evidence/target-clipped-outside")), `${name}: ${JSON.stringify(outcome(report))}`);
     }
+  });
+
+  it("takes a working line clamp for one in tight, padded, scaled and mixed lines", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const words = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen";
+    const clamp = "width:120px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;";
+    const image = 'alt="" width="110" height="16" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E"';
+    await cleanPages({
+      "clamped-1.1": `<p style="${clamp}line-height:1.1">${words}</p>`,
+      "clamped-1.2": `<p style="${clamp}line-height:1.2">${words}</p>`,
+      "clamped-normal": `<p style="${clamp}">${words}</p>`,
+      "clamped-padded": `<p style="${clamp}line-height:1.5;padding:2px 0">${words}</p>`,
+      "clamped-image-line": `<p style="${clamp}line-height:20px"><img ${image}> ${words}</p>`,
+      "clamped-box-line": `<p style="${clamp}line-height:20px"><span style="display:inline-block;width:110px">one</span> ${words}</p>`,
+      "clamped-empty-line": `<p style="${clamp}line-height:20px">one<br><br>two three<br>four</p>`,
+      "clamped-scaled": `<div style="transform:scale(.4)"><p style="${clamp}line-height:20px">${words}</p></div>`,
+      "clamped-raised": `<p style="${clamp}line-height:20px">${words} <sup style="position:relative;top:-.5em;font-size:75%;line-height:0;vertical-align:baseline">1</sup></p>`,
+    });
   });
 
   it("does not measure text turned by an individual transform property", async (t) => {

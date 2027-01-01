@@ -534,10 +534,16 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       return [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
     };
     // Whether an element is part of the lines around it (`blocks`: or a plain block among them, whose
-    // lines a clamp counts). A picture, a control or a box with its own layout is not.
+    // lines a clamp counts). A picture, a control or a box with its own layout is not. Nor is one that
+    // position: relative moves out of its place, since lines are shortened before it is moved; within
+    // half a letter (a raised number) it still stands in its own line.
     const inLines = (el: Element, blocks: boolean): boolean => {
       if (REPLACED_TAGS.has(el.localName)) return false;
       const s = getComputedStyle(el);
+      if (s.position === "relative") {
+        const sides = blocks !== (s.writingMode === "horizontal-tb") ? [s.left, s.right] : [s.top, s.bottom];
+        if (sides.some((value) => Math.abs(Number.parseFloat(value) || 0) > (blocks ? Number.parseFloat(s.fontSize) / 2 : 0))) return false;
+      }
       if (s.display === "inline" || s.display === "contents") return true;
       return blocks && (s.display === "block" || s.display === "list-item") && s.overflowX === "visible" && s.overflowY === "visible" && s.float === "none" && (s.position === "static" || s.position === "relative");
     };
@@ -549,40 +555,74 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
     const ELLIPSIS_BOXES = new Set(["block", "inline-block", "list-item", "flow-root", "table-cell", "table-caption"]);
     const ellipsisEdge = (style: CSSStyleDeclaration): keyof Edges | null => {
       if (style.textOverflow === "clip" || !ELLIPSIS_BOXES.has(style.display)) return null;
-      const rtl = style.direction === "rtl";
-      return style.writingMode === "horizontal-tb" ? (rtl ? "left" : "right") : rtl !== (style.writingMode === "sideways-lr") ? "top" : "bottom";
+      const far = startsAtFarEdge(style);
+      return style.writingMode === "horizontal-tb" ? (far.x ? "left" : "right") : far.y ? "top" : "bottom";
     };
-    const past = (edges: Edges, rect: Edges, side: keyof Edges): boolean => side === "left" || side === "top" ? rect[side] < edges[side] : rect[side] > edges[side];
+    const beyond = (edges: Edges, rect: Edges, side: keyof Edges): number => side === "left" || side === "top" ? edges[side] - rect[side] : rect[side] - edges[side];
+    // What has no box, and what is positioned (a text for screen readers), takes no part in the lines.
+    const partsInFlow = (root: Element): TreeWalker => document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (part) =>
+      part instanceof Element && (getComputedStyle(part).display === "none" || loosePosition(part)) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+    // Whether an ellipsis leaves anything to read. In a box too narrow for both, Chrome keeps the first
+    // character and cuts the dots. Without room for that character and half of the dots, which are
+    // up to one font size wide, nothing says that there is more text: it is gone, not shortened.
+    const readableByBox = new Map<Element, boolean>();
+    const leavesText = (box: Element, edges: Edges, end: keyof Edges): boolean => {
+      const known = readableByBox.get(box);
+      if (known !== undefined) return known;
+      const s = getComputedStyle(box), scale = drawnScale(box, end === "left" || end === "right" ? "x" : "y");
+      let readable = false;
+      const walker = partsInFlow(box);
+      for (let part = walker.nextNode(); part && !readable; part = walker.nextNode()) {
+        if (!(part instanceof Text) || visibleRects(part).length === 0) continue;
+        // A line starts with the first character of a text or, where text runs against its box, with a last one.
+        const { data } = part, first = data.search(/\S/u), last = data.trimEnd().length;
+        readable = [[first, first + ((data.codePointAt(first) ?? 0) > 0xffff ? 2 : 1)], [last - 1, last]].some(([from, to]) => {
+          const range = document.createRange(); range.setStart(part!, from!); range.setEnd(part!, to!);
+          return -beyond(edges, range.getBoundingClientRect(), end) >= Number.parseFloat(s.fontSize) / 2 * scale;
+        });
+      }
+      readableByBox.set(box, readable);
+      return readable;
+    };
     // A line clamp needs display: -webkit-box and -webkit-box-orient: vertical. Where it works, Chrome
     // computes the display as flow-root (inline-block for -webkit-inline-box); without the
     // orientation it does nothing. The lines after the last one kept are laid out below it and still
-    // painted, so the clamp accounts for a cut only where the edge lies between these two: padding or
-    // a height that shows part of the next line, or that cuts a kept one, is a defect.
-    const CLAMP_DISPLAYS = new Set(["flow-root", "inline-block", "-webkit-box", "-webkit-inline-box"]);
+    // painted, so the clamp accounts for a cut only where the edge lies between the letters of these
+    // two: a height that shows part of the next line, or that cuts a kept one, is a defect.
     const LINE_EDGE_TOLERANCE_PX = 0.5;
-    type Line = { top: number; bottom: number };
+    const CLAMP_DISPLAYS = new Set(["flow-root", "inline-block", "-webkit-box", "-webkit-inline-box"]);
+    type Line = { top: number; bottom: number; firstInk: number; lastInk: number };
     const clampByBox = new Map<Element, { last: Line; next: Line } | null>();
     const readClamp = (box: Element): { last: Line; next: Line } | null => {
       const s = getComputedStyle(box);
       const kept = Number(s.getPropertyValue("-webkit-line-clamp"));
       if (!(kept > 0) || s.getPropertyValue("-webkit-box-orient") !== "vertical" || !CLAMP_DISPLAYS.has(s.display) || s.writingMode !== "horizontal-tb") return null;
-      const scale = box instanceof HTMLElement && box.offsetHeight > 0 ? box.getBoundingClientRect().height / box.offsetHeight : 1;
+      const scale = drawnScale(box, "y");
       const parts: Line[] = [];
-      const walker = document.createTreeWalker(box, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (part) => part instanceof Element && !inLines(part, true) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
-      for (let part = walker.nextNode(); part; part = walker.nextNode()) {
-        const rects = part instanceof HTMLBRElement ? [...part.getClientRects()] : part instanceof Text ? visibleRects(part) : [];
-        for (const rect of rects) {
-          // The rectangle is the font's box; the line is as high as line-height says, around it.
-          const half = (Number.parseFloat(getComputedStyle(part.parentElement!).lineHeight) * scale || rect.height) / 2;
-          const middle = (rect.top + rect.bottom) / 2;
-          parts.push({ top: middle - half, bottom: middle + half });
+      const read = (parent: Element): void => {
+        const ps = getComputedStyle(parent);
+        // The rectangle is the font's box; the line is as high as line-height says, around it, and the letters as high as the font.
+        const add = (rect: DOMRect): void => {
+          const middle = (rect.top + rect.bottom) / 2, half = (Number.parseFloat(ps.lineHeight) * scale || rect.height) / 2, letters = insideLine(rect, ps, parent, 1);
+          parts.push({ top: middle - half, bottom: middle + half, firstInk: letters.top, lastInk: letters.bottom });
+        };
+        for (const part of parent.childNodes) {
+          if (part instanceof Text) visibleRects(part).forEach(add);
+          else if (part instanceof HTMLBRElement) [...part.getClientRects()].forEach(add);
+          else if (!(part instanceof Element)) continue;
+          else if (inLines(part, true)) read(part);
+          // A picture or a box in a line is part of that line, whatever it holds.
+          else if (getComputedStyle(part).display.startsWith("inline") && getComputedStyle(part).float === "none" && !loosePosition(part)) {
+            for (const { top, bottom } of part.getClientRects()) if (bottom > top) parts.push({ top, bottom, firstInk: top, lastInk: bottom });
+          }
         }
-      }
+      };
+      read(box);
       parts.sort((a, b) => a.top + a.bottom - b.top - b.bottom);
       const lines: Line[] = [];
       for (const part of parts) {
         const line = lines.at(-1);
-        if (line && (part.top + part.bottom) / 2 < line.bottom) { line.top = Math.min(line.top, part.top); line.bottom = Math.max(line.bottom, part.bottom); }
+        if (line && (part.top + part.bottom) / 2 < line.bottom) { line.top = Math.min(line.top, part.top); line.bottom = Math.max(line.bottom, part.bottom); line.firstInk = Math.min(line.firstInk, part.firstInk); line.lastInk = Math.max(line.lastInk, part.lastInk); }
         else lines.push({ ...part });
       }
       const last = lines[kept - 1], next = lines[kept];
@@ -591,20 +631,18 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
     const clampedAt = (box: Element, bottom: number): boolean => {
       const clamp = clampByBox.has(box) ? clampByBox.get(box)! : readClamp(box);
       clampByBox.set(box, clamp);
-      return clamp !== null && bottom >= clamp.last.bottom - LINE_EDGE_TOLERANCE_PX && bottom <= clamp.next.top + LINE_EDGE_TOLERANCE_PX;
+      return clamp !== null && bottom >= clamp.last.lastInk - LINE_EDGE_TOLERANCE_PX && bottom <= clamp.next.firstInk + LINE_EDGE_TOLERANCE_PX;
     };
-    /** Whether all that the edges of `cutter` take from `part`, a piece of `target`, is text a declaration shortens. */
-    const declaredTruncation = (target: Element, cutter: Element, edges: Edges, part: Edges): boolean => {
-      if ((target.textContent ?? "").trim().length === 0) return false;
+    /** The edges of `cutter` without those at which a declaration shortens the text of `target`. Asked once for all its lines. */
+    const undeclaredEdges = (target: Element, cutter: Element, edges: Edges): Edges => {
       const rest = { ...edges };
+      if ((target.textContent ?? "").trim().length === 0) return rest;
       const end = ellipsisEdge(getComputedStyle(cutter));
-      if (end && past(edges, part, end) && flowsInto(target, cutter, false)) rest[end] = end === "left" || end === "top" ? -OPEN_EDGE_PX : OPEN_EDGE_PX;
-      if (past(edges, part, "bottom")) {
-        let box: Element | null = target;
-        while (box && box !== cutter && !clampedAt(box, edges.bottom)) box = box.parentElement;
-        if (box && flowsInto(target, box, true) && clampedAt(box, edges.bottom)) rest.bottom = OPEN_EDGE_PX;
-      }
-      return contained(rest, part) === "none";
+      if (end && flowsInto(target, cutter, false) && leavesText(cutter, edges, end)) rest[end] = end === "left" || end === "top" ? -OPEN_EDGE_PX : OPEN_EDGE_PX;
+      let box: Element | null = target;
+      while (box && box !== cutter && !clampedAt(box, edges.bottom)) box = box.parentElement;
+      if (box && clampedAt(box, edges.bottom) && flowsInto(target, box, true)) rest.bottom = OPEN_EDGE_PX;
+      return rest;
     };
     /** Whether only text that the element's own text-overflow shortens makes it wider than its box. */
     const ellipsisOverflow = (node: Element, style: CSSStyleDeclaration): boolean => {
@@ -612,11 +650,12 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       const own = clipEdges(node, style);
       if (!own || (end !== "left" && end !== "right")) return false;
       const edges = { ...own.cuts, left: Math.max(own.cuts.left, own.scrolls.left), right: Math.min(own.cuts.right, own.scrolls.right) };
+      if (!leavesText(node, edges, end)) return false;
       let shortened = false;
-      const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      const walker = partsInFlow(node);
       for (let part = walker.nextNode(); part; part = walker.nextNode()) {
         const isText = part instanceof Text;
-        if (!(isText ? visibleRects(part) : [(part as Element).getBoundingClientRect()]).some((rect) => past(edges, rect, end))) continue;
+        if (!(isText ? visibleRects(part) : [(part as Element).getBoundingClientRect()]).some((rect) => beyond(edges, rect, end) > 0)) continue;
         if (!flowsInto(isText ? part.parentElement : part as Element, node, false)) return false;
         shortened ||= isText;
       }
@@ -692,7 +731,8 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       const cutText = ownClip ? directTextNodes.flatMap(visibleRects).map((textRect) => insideLine(textRect, style, node)).filter((line) => contained(ownClip.cuts, line) !== "none") : [];
       if (ownClip && cutText.length > 0) {
         clipped = "partial"; clipByAllowed = isSelf(node, options.allowed);
-        clipByTruncation = !clipByAllowed && cutText.every((textRect) => declaredTruncation(node, node, ownClip.cuts, textRect));
+        const rest = clipByAllowed ? ownClip.cuts : undeclaredEdges(node, node, ownClip.cuts);
+        clipByTruncation = !clipByAllowed && cutText.every((line) => contained(rest, line) === "none");
       }
       const unpaintedShape = SVG_SHAPES.has(node.localName) && svgPaintAlpha(style.fill, style.getPropertyValue("fill-opacity") || "1") === 0 && svgPaintAlpha(style.stroke, style.getPropertyValue("stroke-opacity") || "1") === 0;
       // SVG text is measured against the SVG viewports that clip it (content box of the outer
@@ -743,7 +783,7 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
           const outcome = contained(clip.cuts, visiblePart);
           if (outcome !== "none") {
             const allowed = isSelf(ancestor, options.allowed);
-            const truncation = !allowed && declaredTruncation(node, ancestor, clip.cuts, visiblePart);
+            const truncation = !allowed && contained(undeclaredEdges(node, ancestor, clip.cuts), visiblePart) === "none";
             if (!allowed && !truncation) {
               clipped = outcome; clipByAllowed = false; clipByTruncation = false;
               if (outcome === "outside") { state = "not-measured"; reason = "evidence/target-clipped-outside"; }
