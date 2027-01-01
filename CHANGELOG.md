@@ -26,11 +26,12 @@ break is still not noticed.
   only by empty elements, and word gaps in right-to-left paragraphs.
 - **1 → 0:** SVG text that crosses the edge of its viewport only with the empty space of its font, a
   difference of 0.01 px, and `break-inside: avoid-column`. With `--fail-on warn` also: a heading with
-  two lines of text under it, and pages that looked empty because of their line spacing.
+  two lines of text under it, pages that looked empty because of their line spacing, and word gaps
+  that were a picture or generated text.
 - **1 → 4:** an SVG label at the edge whose letters cannot be measured exactly, when the cut may have
   met only empty space.
 - **3 → the document's own result:** documents with Paged.js footnotes, as long as every note is
-  printed whole; a document in a folder that is a symlink, a document or linked file whose name begins
+  printed whole with its own number; a document in a folder that is a symlink, a document or linked file whose name begins
   with two dots, and a document that names a local file in percent-encoded form or with a bare `%`;
   lazy images, frames that move to the next page or hold their page in `srcdoc`, positioned footers,
   `<base href>` and `<link rel="prefetch">`, each as described below.
@@ -49,8 +50,9 @@ The entries below give the details.
 
 - **Documents with footnotes are checked** (`float: footnote`). Rules about page breaks skip the
   notes, and rules about lines skip a note that stands inside a paragraph; the other text rules read
-  them. A note that is cut off, hidden or printed twice, or whose number is cut off, ends the run with
-  exit 3 and a hint. What is not checked inside a note is in known limits. A block that fits its page
+  them. A note that is cut off, hidden or printed twice, or whose number is cut off or wrong, ends the run
+  with exit 3 and a hint. Wrong numbers come from `counter(footnote)` in `::footnote-marker`; Paged.js
+  needs `counter(footnote-marker)` there. The table rules do not judge a table with a note in a cell. What is not checked inside a note is in known limits. A block that fits its page
   only without the footnotes of that page is not judged (`env/footnote-area`, which counts against
   coverage).
 - **`--root <dir>` and the Action input `root`** name the folder of a website, so that absolute paths
@@ -70,8 +72,8 @@ The entries below give the details.
   `coverage/image-not-loaded` for CSS backgrounds, masks, `content`, SVG images and video posters,
   `coverage/local-data-blocked` for data that a script reads or preloads and for `<iframe>` pages. Such
   a run could end with exit 0. Images used only on screen, a `cursor` image and a preloaded image count
-  too. A missing `<img>` with a fixed size stays a note in the report, unless something else draws the
-  same file. breaklint still serves only files that the HTML or its stylesheets name, so a file that
+  too. A missing `<img>` with a fixed size and no `alt` text stays a note in the report, unless something
+  else draws the same file; with `alt` text the run ends with exit 3, because that text changes the box. breaklint still serves only files that the HTML or its stylesheets name, so a file that
   only a script names counts as missing, even when it exists; the message then says so. That holds for
   an `<img>` of a fixed size too.
 - **A name with brackets in `url()`** ends with exit 4, for example `url("photo (1).png")` in a
@@ -97,7 +99,8 @@ The entries below give the details.
   the run; before, they were missing. `--out` protects the files they use as well.
 - **When breaklint cannot tell which files a document uses,** `--out` replaces an existing file only if
   it is empty or an earlier breaklint output. Otherwise the run ends with exit 2. That is so when
-  the document declares no encoding it can be read in, or holds a script or frame and was not run.
+  the document declares no encoding it can be read in, or holds a script or frame and its run stopped
+  before it was measured.
 - **A rule you ask for by name must measure something.** That is a rule in `--only`, one set to
   `true` in the configuration, or one that your options turn on although the profile leaves it off.
   If the document has places for it and none can be measured, the run ends with exit 4 and the
@@ -231,7 +234,19 @@ The entries below give the details.
   with the same fingerprint in every checkout folder.
 - **`type/excessive-word-spacing` measures right-to-left text** and lines that mix directions. The
   space between two columns, or from a line to a float or note beside it, is no longer read as a word
-  gap.
+  gap, nor is a footnote number, a picture or generated text between two words.
+- **JUnit and SARIF name every cause of exit 4.** An image that did not load, a lost canvas drawing,
+  refused data, content printed nowhere and unbound evidence are now a failure in JUnit and an error
+  notification in SARIF; the JUnit file of such a run showed none.
+- **Modules named `.mjs` run, and frames may show a `.htm` page.** Chrome refused the module because of
+  its type, and the document was judged without it, with exit 0.
+- **A missing image is no longer called a crash of breaklint.** The run still ends with exit 3, now
+  with the cause `source-acquisition-failed` instead of `checker-crashed`, the name of the file and,
+  where it applies, `--root`.
+- **The closing lines say what was checked.** When a rule could judge none of its places, the console
+  says so instead of "all requested checks ran and passed", and a run that stopped after some of its
+  documents no longer says that it checked nothing.
+- **`--out` writes no colour codes into a file** when breaklint is started in a terminal.
 - **`layout/heading-at-page-bottom` finds a heading followed only by empty or hidden elements,** and
   no longer reports a heading that is itself hidden with `visibility: hidden`.
 - **`layout/widow` finds a one-line widow** whose line holds raised text, a footnote mark or another

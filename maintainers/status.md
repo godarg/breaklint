@@ -23,7 +23,8 @@ What the rules decide changes in these cases (`maintainers/rule-notes/`, `mainta
 judged by its letters and against every SVG around it that clips; 0.01 px is rounding in the two error
 rules, and `break-inside: avoid-column` is no request about pages; page fill closes the gaps of ordinary line spacing
 (`PageFill.occupied`); two lines of text under a heading are enough; Windows drive and network paths count as
-local; word gaps are measured in right-to-left text; `rowspan="0"` takes only its own table out. The model
+local; word gaps are measured in right-to-left text, and a footnote call, a picture or generated text between
+two words is none; `rowspan="0"` takes only its own table out. The model
 panel of 0.12.0 read the findings of 0.12.0 and was not repeated.
 
 Each rule states its basis (`src/rules/evidence-basis.ts`, bound to `maintainers/evidence/` by a unit
@@ -47,7 +48,8 @@ agree on `experimental`, or that names a triggered gate beside `clean`. A report
 was removed everywhere, whose gate was changed in every place, or that calls a document clean in which no
 rule measured anything, is still read.
 
-A document with Paged.js footnotes is judged (`src/paginate/footnotes.ts`). In every document, with or
+A document with Paged.js footnotes is judged (`src/paginate/footnotes.ts`), unless a note is not whole or
+carries the number of another one (`number-wrong`). In every document, with or
 without a footnote, the control run compares the addresses in attributes element by element, and every id
 that stands in the source, that a local link names, or that replaced one of the source
 (`compareControlSignatures` in `src/measure/snapshot.ts`). Other random ids, such as those chart and
@@ -912,7 +914,7 @@ exit 1 and `no measurement report was written`; with it, exit 0 with no promoted
 the machine-checked figures marker below; every scalar and every empty object or array counts as
 one leaf, and no path appears in one run and not the other.
 
-<!-- breaklint-status-figures-v1 unitTests=1478 aggregateTests=1704 liveTests=376 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
+<!-- breaklint-status-figures-v1 unitTests=1481 aggregateTests=1708 liveTests=379 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
 
 The number of leaves that DIFFER between two runs is not a constant of this tool, and saying "one"
 flatly was wrong. It is one when nothing outside the run changes: a wall-clock time (90 ms against

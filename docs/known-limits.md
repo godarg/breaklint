@@ -8,9 +8,12 @@ The PDF's text is not compared with the source. Still exit 0:
 
 - **Text at a page break.** Paged.js can drop text where a page ends in a hyphenated word
   (`hyphens: auto` or `&shy;`) or a long `<pre>`.
-- **Cut text:** a line past the paper edge, or text cut or covered by a box (fixed height with
-  `overflow: hidden`).
-- **Damaged background images,** and a `<canvas>` in a shadow root.
+- **Cut text:** a line past the paper edge, or text cut or covered by a box (`overflow: hidden`).
+- **Content shown on scrolling** (`opacity: 0` until an `IntersectionObserver` adds a class) stays
+  invisible; set `opacity: 1` in `@media print`.
+- **Nested counters** (`counters()`, as for 1.2.1): Paged.js can misnumber.
+- **The space between two inline elements directly in a `<div>`** can go missing; use a `<p>`.
+- **Damaged background images,** and text or a `<canvas>` in a shadow root.
 
 ## Results
 
@@ -21,32 +24,32 @@ The PDF's text is not compared with the source. Still exit 0:
 
 ## Environment
 
-- **Input.** Only `.html` and `.htm` paths (exit 2 otherwise); Markdown named `.html`: exit 3.
+- **Input.** Only `.html` and `.htm` paths (else exit 2); Markdown named `.html`: exit 3.
 - **Paged.js exactly 0.4.3.** Any other version: exit 3.
 - **macOS and Linux.** On Windows only `--demo`, rules and reporters work.
 - **Declared fonts must load,** or the run stops.
 - **`<img>`.** A failed decode stops the run unless the rendered box matches a positive `width` and
-  `height` in the HTML.
+  `height` in the HTML; with `alt` text it rarely does.
 - **Missing files.** Absolute paths start at the document's folder, or at `--root <folder>`. Files
-  that only a script names, such as an imported module, count as missing. Exit 3: a stylesheet or script. Exit 4: a CSS or SVG image
-  (also screen-only, `cursor` or preloaded), an `<iframe>` page, local data a script
-  reads, or a `<canvas>` drawing, which Paged.js drops.
+  that only a script or a frame's page names count as missing. Exit 3: a stylesheet or script. Exit
+  4: a CSS or SVG image (also screen-only, `cursor` or preloaded), an `<iframe>` page, local data a
+  script reads, or a `<canvas>` drawing, which Paged.js drops.
 - **Image names in `url()`.** A CSS escape or a bracket ends with exit 4; write
   `my%20image%281%29.svg`.
-- **Time and memory.** One document may take 600000 ms by default (`--document-timeout-ms`,
+- **Time and memory.** 600000 ms per document by default (`--document-timeout-ms`,
   30000–1800000), then exit 3. Roughly 16 MiB per page.
 
 ## Untrusted HTML
 
-Scripts run in Chrome; blocking page requests, the default, is no egress control. Use a container
+Scripts run in Chrome; blocked page requests, the default, are no egress control. Use a container
 without egress ([security](../SECURITY.md)).
 
 ## Print documents
 
 - **Footnotes.** Page-break rules skip them, line rules inline ones (`rule/target-in-footnote`).
-  Links to a note's `id` break. Notes cut off, hidden or printed twice, cut numbers, or
-  `--no-source-map`: exit 3. Missed: numbers removed by `display: block`, in the paper's colour, or
-  made with `::before` and cut off. Unchecked: backgrounds, borders, form fields, SVG text, masks,
+  Links to a note's `id` break. The table rules decline a table with a note in a cell. Notes cut
+  off, hidden or printed twice, cut or wrong numbers, or `--no-source-map`: exit 3. Missed: numbers
+  removed by `display: block`, in the paper's colour, or made with `::before` and cut off. Unchecked: backgrounds, borders, form fields, SVG text, masks,
   filters, covers, faint or tiny text, other generated blocks.
 - **What scripts do.** Exit 3: a web worker, form values they set, rules they insert into a `<style>`,
   elements they add after pagination, pages they change only for the print; an address, a block's own
@@ -54,8 +57,8 @@ without egress ([security](../SECURITY.md)).
   used by a `href`, `style` or `<style>` (Mermaid) count as well. Missed: rules inserted into a
   linked stylesheet, a hidden canvas shown late, a pseudo-element that fades in.
 - **Page margin boxes and `position: fixed` elements** are not measured by block, line and page rules.
-- **Multi-column `body` or `display: contents` headings with text** end with exit 3: Paged.js can
-  lose content. Paragraphs over inner columns can end so too.
+- **Multi-column `body` or `display: contents` headings with text:** exit 3, as Paged.js can
+  lose content; paragraphs over inner columns can too.
 - **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
   excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older stored
   snapshot's textless copy too); an in-flow block or ink beyond the page edge: exit 4. A legacy
@@ -66,15 +69,14 @@ without egress ([security](../SECURITY.md)).
   `clip-path` other than `inset()` or a rectangle clips everything under it.
 - **A document set right-to-left as a whole** binds no evidence (exit 4) and, when longer than one
   page, ends with exit 3.
-- **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums three or more pieces,
-  or two after Paged.js left a copy beside an earlier page; else only a first piece above
-  page height is reported.
+- **Oversized blocks split in two** are not always reported
+  ([when](rules/layout-unbreakable-block-too-tall.md)).
 - **A fixed `height` or `min-height` near or above the page height** can end with exit 3
   (`geometry-cross-check-failed`), and one on `html` or `body` that hides pages does
   (`render-unstable`): remove it.
 - **Nested tables.** Paged.js can stop at a third-level table: exit 3.
-- **SVG text** with complex paint (`<use>` references, filters, masks, a stroke "halo" touching the
-  viewport edge) and SVG roots with borders, padding, rounded clipping or rotating transforms are
+- **SVG text** with complex paint (`<use>`, filters, masks, a stroke "halo" at the
+  viewport edge) and SVG roots with borders, padding, rounded clipping or rotation are
   declined. One such label: exit 4.
 - **Figures and tables** the checks cannot match between source and pages (several bodies, captions,
   split images, missing source addresses, irregular `colspan`, `rowspan` in a table header, scripts
@@ -88,10 +90,7 @@ element with `page:` still forces one.
 
 ## Screen checks (Playwright)
 
-- **Not rendered means not measured:** hidden and off-viewport elements, closed `<details>` bodies,
-  content under `content-visibility: hidden`, effective opacity 0.
-- **No clean claim** with non-axis-aligned transforms, masks, clip paths, shadow roots, frames, most
-  animations, capture drift, a font timeout or a truncated inventory.
+- **Not measured, or never clean:** see [screen checks](screen-checks.md#what-is-not-measured).
 - **Overflow** is measured on HTML boxes, SVG text against its viewport; clipping by an HTML
   ancestor is still reported.
 - **Small text and touch targets** are measured in CSS pixels, ignoring scaling.
@@ -99,8 +98,8 @@ element with `page:` still forces one.
 
 ## Repair comparison
 
-Only findings with a stable identity, which producer-bound runs record, can be confirmed as
-repaired; with system or fallback fonts none can.
+Only findings with a stable identity, from producer-bound runs, can be confirmed as
+repaired; with system or fallback fonts none.
 
 `compare` counts as shown: transparent or background-coloured text, an opacity just above 0,
 `filter: opacity(0)`, a transparent mask, covered content and text cut off in a visible frame. As hidden, so no repair: a `clip-path` it cannot compute and an empty frameless box.
