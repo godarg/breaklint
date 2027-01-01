@@ -108,15 +108,16 @@ describe("Paket 3: Round-8 report surface follow-ups (G-148..G-151)", () => {
     // which cause decided. Until Report 5 the gate read "none (finding gate)" here and the errors
     // were named on no human surface; that wording now remains for a partial run without them.
     const infraHtml = renderHtml(infrastructureReportState());
-    assert.match(infraHtml, /<dt>gate triggered by<\/dt><dd>error<\/dd>/u);
-    assert.match(infraHtml, /class="exit-reason">why exit 3: checker-crashed in examples\/demo\.html; behind it: [^<]*gating error finding/u);
+    assert.match(infraHtml, /<dt>gate triggered by<\/dt><dd>error findings; they did not set exit 3<\/dd>/u);
+    assert.match(infraHtml.replace(/<[^>]+>/gu, ""), /^why exit 3: checker-crashed in examples\/demo\.html; behind it: .*gating error finding/mu);
     assert.match(infraHtml, /Document verdict: infrastructure \(partial run\)/u);
     const ungated = infrastructureReportState();
     ungated.summary.gateTriggeredBy = null;
     assert.match(renderHtml(ungated), /none \(finding gate\)/u);
 
     const covHtml = renderHtml(insufficientCoverageReportState());
-    assert.match(covHtml, /<dt>gate triggered by<\/dt><dd>error<\/dd>/u);
-    assert.match(covHtml, /class="exit-reason">why exit 4: layout\/widow below its coverage floor/u);
+    assert.match(covHtml, /<dt>gate triggered by<\/dt><dd>error findings; they did not set exit 4<\/dd>/u);
+    assert.match(findingsHtml, /<dt>gate triggered by<\/dt><dd>error<\/dd>/u);
+    assert.match(covHtml.replace(/<[^>]+>/gu, ""), /^why exit 4: layout\/widow below its coverage floor/mu);
   });
 });

@@ -45,7 +45,7 @@ describe("stated exit reasons (since Report 6)", () => {
     assert.equal(five.summary.exitReasons, undefined);
     assert.equal(five.summary.gateTriggeredBy, null, "a Report 5 wrote null under exit 4");
     assert.deepEqual(exitReasonsOf(five), report.summary.exitReasons);
-    assert.match(render(five, "html"), /class="exit-reason">why exit 4: layout\/orphaned-continuation-page below its coverage floor/u);
+    assert.match(render(five, "html").replace(/<[^>]+>/gu, ""), /^why exit 4: layout\/orphaned-continuation-page below its coverage floor/mu);
     const clean = computeExitReasons({ inputsFound: 1, failOn: "error", documents: [{ ...report.documents[0]!, verdict: "clean", findings: [],
       coverage: { "layout/widow": { ...report.documents[0]!.coverage["layout/widow"]!, ok: true } } }] });
     assert.deepEqual(clean, []);
@@ -235,7 +235,7 @@ describe("Report 5 to 6: the root evaluations copy", () => {
     assert.deepEqual([a.schemaVersion, b.schemaVersion], [5, REPORT_SCHEMA_VERSION]);
     assert.deepEqual(fromFive, fromSix);
     assert.equal(renderReport(five), renderReport(six), "the public HTML view reads both shapes alike");
-    assert.match(render(five, "html"), /class="exit-reason">why exit 4: layout\/orphaned-continuation-page below its coverage floor/u);
+    assert.match(render(five, "html").replace(/<[^>]+>/gu, ""), /^why exit 4: layout\/orphaned-continuation-page below its coverage floor/mu);
   });
 
   it("the CLI subcommands accept a Report 5 and a current report and refuse a current one with a root copy", () => {

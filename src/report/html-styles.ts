@@ -48,7 +48,7 @@ export const REPORT_HTML_STYLES = String.raw`
      its line: each segment is an atomic inline box, capped at the line, that wraps inside itself
      only when its own text cannot fit (real evidence names run to 52+ characters with no slash;
      as no-wrap spans they scrolled a phone sideways by 34-150 px). */
-  .path-id { overflow-wrap: normal; word-break: normal; hyphens: manual; }
+  .path-id { font-family: var(--bl-font-mono); overflow-wrap: normal; word-break: normal; hyphens: manual; }
   .path-id > span { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; vertical-align: baseline; }
   a { color: var(--bl-color-accent-info); text-underline-offset: .2em; text-decoration-thickness: var(--bl-border-thin); }
   a:hover { text-decoration-thickness: var(--bl-border-strong); }
@@ -63,17 +63,19 @@ export const REPORT_HTML_STYLES = String.raw`
   .status-sentence { max-width: var(--bl-text-width); margin-block-end: var(--bl-space-6); font-size: var(--bl-font-size-lg); }
   .exit-explanation { max-width: var(--bl-text-width); margin-block-start: var(--bl-space-5); font-family: var(--bl-font-mono); font-size: var(--bl-font-size-sm); overflow-wrap: anywhere; }
   .exit-explanation p { margin: 0; }
+  .exit-explanation code { font-size: inherit; }
   .exit-explanation p + p { margin-block-start: var(--bl-space-2); }
   .gate-effect { display: inline-grid; gap: var(--bl-space-1); padding-block-start: var(--bl-space-3); border-block-start: var(--bl-border-strong) solid var(--bl-color-fg-primary); }
   .gate-effect span { color: var(--bl-color-fg-muted); font-size: var(--bl-font-size-xs); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
   section { margin-block-start: var(--bl-space-7); }
   section > h2 { break-after: avoid; }
   .summary-grid { display: grid; grid-template-columns: minmax(12rem, 1.5fr) repeat(3, minmax(7rem, 1fr)); gap: var(--bl-space-3); }
-  .summary-grid > div { min-height: 7rem; padding: var(--bl-space-4); border-block-start: var(--bl-border-strong) solid var(--bl-color-divider); background: var(--bl-color-soft); }
+  .summary-grid > div { padding: var(--bl-space-4); border-block-start: var(--bl-border-strong) solid var(--bl-color-divider); background: var(--bl-color-soft); }
   .summary-grid > div:first-child { border-block-start-color: var(--bl-color-fg-primary); background: var(--bl-color-paper); }
   .summary-grid dt, .run-facts dt, .finding-facts dt { color: var(--bl-color-fg-muted); font-size: var(--bl-font-size-xs); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
   .summary-grid dd { margin: var(--bl-space-2) 0 0; font: 700 var(--bl-font-size-xl)/1.2 var(--bl-font-mono); }
-  .summary-grid small { display: block; margin-block-start: var(--bl-space-2); color: var(--bl-color-fg-muted); font-size: var(--bl-font-size-sm); font-weight: 400; }
+  .coverage-explanation { max-width: var(--bl-text-width); margin-block: var(--bl-space-4) 0; color: var(--bl-color-fg-muted); font-size: var(--bl-font-size-sm); }
+  .coverage-explanation strong { color: var(--bl-color-fg-primary); }
   .run-facts { display: grid; grid-template-columns: repeat(4, minmax(9rem, 1fr)); gap: var(--bl-space-4); margin-block: var(--bl-space-5) 0; padding-block: var(--bl-space-4); border-block: var(--bl-border-thin) solid var(--bl-color-divider); }
   .run-facts dd, .finding-facts dd { margin: var(--bl-space-1) 0 0; }
   /* Boxed blocks share the column's edges; the 72ch measure applies to the text inside them. An
@@ -93,7 +95,7 @@ export const REPORT_HTML_STYLES = String.raw`
   .next-check-list p { max-width: var(--bl-text-width); margin-block-end: var(--bl-space-2); }
   .decline-list > li { margin-block-end: var(--bl-space-2); break-inside: avoid; }
   .decline-count { white-space: nowrap; }
-  .finding-navigation { margin-block-start: var(--bl-space-5); }
+  .finding-navigation { margin-block: 0 var(--bl-space-5); }
   .finding-navigation summary { cursor: pointer; font-weight: 700; }
   .finding-navigation p { max-width: var(--bl-text-width); margin-block-start: var(--bl-space-3); }
   .section-heading { break-inside: avoid; break-after: avoid; }
@@ -184,7 +186,6 @@ export const REPORT_HTML_STYLES = String.raw`
     .coverage-table .rule { grid-column: 1 / 4; grid-row: 1; }
     .coverage-table .result { grid-column: 4 / 6; grid-row: 1; text-align: end; }
     .coverage-table .num { grid-row: 2; }
-    .summary-grid > div { min-height: 0; }
     .finding { padding: var(--bl-space-4); }
     .finding::before { inset-block-start: var(--bl-space-3); inset-inline-end: var(--bl-space-3); }
   }
@@ -205,13 +206,12 @@ export const REPORT_HTML_STYLES = String.raw`
     .tool-line { margin-block-end: var(--bl-space-5); }
     section { margin-block-start: var(--bl-space-6); }
     .summary-grid { grid-template-columns: minmax(0, 1.7fr) repeat(3, minmax(0, 1fr)); }
-    .summary-grid > div { min-height: 0; padding: var(--bl-space-3); }
+    .summary-grid > div { padding: var(--bl-space-3); }
     .summary-grid > div:first-child dd { overflow-wrap: normal; font-size: var(--bl-font-size-base); white-space: nowrap; word-break: normal; }
-    .summary-grid > div:first-child small { white-space: normal; }
     .run-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    /* Each fact is one label/value unit. A grid fragment otherwise left SOURCE and CONFIGURATION
-       labels at the end of one page and their values alone at the top of the next. */
-    .run-facts > div { break-inside: avoid; }
+    /* The facts are one block of three rows. Split, the last row printed alone on the next page,
+       and a grid fragment left SOURCE and CONFIGURATION labels apart from their values. */
+    .run-facts, .declines-section.unsplit { break-inside: avoid; }
     .finding-list { gap: var(--bl-space-4); }
     /* Block flow, not a grid: a grid item that fragments is stretched to its unfragmented grid
        area, and Blink handed the surplus a repeated table header creates to the continuation
@@ -254,15 +254,16 @@ export const REPORT_HTML_STYLES = String.raw`
     /* A finding is 60-73 % of an A4 content box, so whole findings meant one finding per page and
        pages filled to 29-45 % (measured on 0.6.0). A finding now fragments BETWEEN its units and
        never inside one: its head (severity, rule, message), its facts, and its tail (remediation,
-       note, evidence) — the tail is one unit, because an evidence line alone in a cloned frame at
-       the top of a page reads as a stray. A split card repeats its frame on both pages. */
+       note, evidence) — the tail is one unit, because an evidence line alone at
+       the top of a page reads as a stray. A split card's frame stays open at the page end and
+       has no top edge on the next page: closed on both, the first part looked complete. */
     .finding-list { display: block; }
     .finding-list > li + li { margin-block-start: var(--bl-space-4); }
-    .finding { break-inside: auto; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+    .finding { break-inside: auto; box-decoration-break: slice; -webkit-box-decoration-break: slice; }
     .finding-head, .finding-facts, .finding-tail { break-inside: avoid; }
     .finding-head { break-after: avoid; }
     /* A split finding continues at its tail, and the tail says whose it is: a fragment that began
-       with a bare fact or remediation box in a cloned frame could not be told apart from the
+       with a bare fact or remediation box could not be told apart from the
        finding before it. The facts are one unit so their top rule never prints without them
        (measured on 0.6.0+: finding 02's rule alone at the foot of page 2, its facts on page 3). */
     .finding-continued { display: block; margin: var(--bl-space-4) 0 0; color: var(--bl-color-fg-muted); font-size: var(--bl-font-size-xs); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }

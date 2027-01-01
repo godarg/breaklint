@@ -123,7 +123,7 @@ const SURFACE_CONTROLS = {
   // Every fact keeps with the next unit: no element grows, but head, facts and tail become one
   // keep-with-next chain as tall as the whole finding. Only a chain-aware unit bound sees it.
   // The long remediation again, with the tail's label hidden: page 3 opens on a bare remediation
-  // box in a cloned frame (the verifier's round-2 finding L1).
+  // box (the verifier's round-2 finding L1).
   "broken-continued-label": { print: `@media print { .finding-continued { display: none !important; } .finding-list > li:first-child .finding-remediation p::after { content: "${" Check the block in its own context and compare the measured value with the threshold before changing layout rules.".repeat(12)}"; } }` },
   "broken-keep-chain": { print: `@media print { .finding-facts > div { break-after: avoid !important; } }` },
   "broken-alert-width": {
@@ -840,7 +840,7 @@ const CONTENT_HEIGHT_CSS_PX = (297 - 2 * PRINT_MARGIN_MM) / 25.4 * 96;
  * Fill is measured to the last line of TEXT inside the content box, read from the PDF's own text
  * layer (pdftotext -bbox-layout, in PDF points): the bottom of the lowest text line whose box lies
  * between the 12 mm top and bottom margins, as a share of the content-box height. A split finding
- * repeats its frame (box-decoration-break: clone) and Blink stretches a fragment that breaks to the
+ * keeps its frame on both pages and Blink stretches a fragment that breaks to the
  * end of its page, so frame borders and backgrounds reach the page bottom however little text sits
  * inside them; measuring ink counted that empty frame as content (a 44 % hole measured 99.9 %
  * full). The running head and folio live in the margins and are outside the measured band.
