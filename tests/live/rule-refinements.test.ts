@@ -171,30 +171,4 @@ describe("refined rules on rendered documents, live", { skip: optional && missin
     const wide = check("svg/text-overflows-viewport", html.replace('x="60" y="30" width="40"', 'x="60" y="30" width="130"'));
     assert.deepEqual([wide.code, wide.document.coverage["svg/text-overflows-viewport"]?.measured], [0, 2]);
   });
-
-  it("an SVG text at the edge of its viewport is an error when letters are cut, not when only the font's space is", () => {
-    const rule = "svg/text-overflows-viewport";
-    const html = fixture("svg-ink-edge.html");
-    const edge = check(rule, html);
-    const ids = edge.document.findings.map((finding) => /<svg id="([^"]+)"/u.exec(html.split("\n")[(finding.source?.line ?? 0) - 1] ?? "")?.[1]);
-    assert.deepEqual([edge.code, ids, edge.document.coverage[rule]], [1, ["gypsy", "tspan", "spaced"], { ...edge.document.coverage[rule], candidates: 5, measured: 5 }]);
-    const [gypsy] = edge.document.findings;
-    assert.ok(gypsy!.measurement.value > 0.5 && gypsy!.measurement.value < 3, `the descenders end ${gypsy!.measurement.value} px below the edge`);
-    const decided = edge.document.evaluations.find((row) => row.predicate.violated);
-    assert.deepEqual(decided!.measurements.map((item) => item.name), ["viewport-overshoot", "ink-overshoot"]);
-    // Without the three, nothing is left: every letter prints, and the exit says so.
-    const whole = check(rule, html.split("\n").filter((line) => !/id="(?:gypsy|tspan|spaced)"/u.test(line)).join("\n"));
-    assert.deepEqual([whole.code, whole.document.coverage[rule]?.measured], [0, 2]);
-  });
-
-  it("a label in a tspan or at an angle that is cut at its own end is an error", () => {
-    const svg = (id: string, width: number, height: number, text: string) => `<svg id="${id}" width="${width}" height="${height}" style="display: block; overflow: hidden">${text}</svg>`;
-    const cut = check("svg/text-overflows-viewport", `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Cut labels</title><style>@page { size: 400px 400px; margin: 40px; } body { margin: 0; font-family: serif; }</style></head><body>
-${svg("end", 100, 30, '<text x="30" y="20" font-size="14"><tspan>Revenue 2026</tspan></text>')}
-${svg("angle", 60, 60, '<text transform="translate(20 20) rotate(45)" font-size="20">Revenue 2026</text>')}
-${svg("upright", 30, 60, '<text transform="translate(20 50) rotate(-90)" font-size="14"><tspan>Revenue 2026</tspan></text>')}
-${svg("fits", 30, 90, '<text transform="translate(20 85) rotate(-90)" font-size="14"><tspan>Revenue 2026</tspan></text>')}
-</body></html>`);
-    assert.deepEqual([cut.code, cut.document.findings.length, cut.document.coverage["svg/text-overflows-viewport"]?.measured], [1, 3, 4]);
-  });
 });

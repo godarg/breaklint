@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 
 import { runDocument } from "../../src/core/engine.ts";
 import type { Snapshot } from "../../src/core/types.ts";
-import { PRIMITIVES_SOURCE, TEXT_INK_FACTORY_SOURCE } from "../../src/measure/primitives.ts";
 import { SNAPSHOT_SOURCE, type RawSnapshot } from "../../src/measure/snapshot.ts";
 import { textOverflowsViewport } from "../../src/rules/svg/text-overflows-viewport.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
@@ -66,7 +65,7 @@ describe("text of a nested SVG is cut by every SVG around it that clips", () => 
   // label, as Chrome reports it. The label begins at 210.
   const chart = (inner: string, outer: string, width: number, extra = "") =>
     `<svg style="overflow: ${outer}; ${extra}" data-test-box="20 20 230 100"><svg style="overflow: ${inner}" data-test-viewport="200 40 100 40" data-test-box="210 50 ${width} 14">` +
-    `<text style="font-family: unloaded-face; fill: black; stroke: none" data-test-box="210 50 ${width} 14">label</text></svg></svg>`;
+    `<text style="fill: black; stroke: none" data-test-box="210 50 ${width} 14">label</text></svg></svg>`;
   const inner = (...args: Parameters<typeof chart>) => collected(chart(...args))[1]!;
 
   it("whichever of them it is, and by none when none clips", () => {
@@ -79,7 +78,7 @@ describe("text of a nested SVG is cut by every SVG around it that clips", () => 
   });
 
   it("and by an inner viewport that lies outside the outer one, completely", () => {
-    const away = collected('<svg style="overflow: hidden" data-test-box="20 20 100 100"><svg style="overflow: hidden" data-test-viewport="200 40 100 40" data-test-box="210 50 20 14"><text style="font-family: unloaded-face; fill: black; stroke: none" data-test-box="210 50 20 14">label</text></svg></svg>')[1]!;
+    const away = collected('<svg style="overflow: hidden" data-test-box="20 20 100 100"><svg style="overflow: hidden" data-test-viewport="200 40 100 40" data-test-box="210 50 20 14"><text style="fill: black; stroke: none" data-test-box="210 50 20 14">label</text></svg></svg>')[1]!;
     assert.deepEqual([away.raw.clipScreen, away.values], [{ x: 200, y: 40, width: 0, height: 40 }, [30]]);
   });
 
@@ -92,7 +91,7 @@ describe("text of a nested SVG is cut by every SVG around it that clips", () => 
   });
 
   it("an outlined label is measured against the box that cuts it", () => {
-    const outlined = (width: number) => collected(chart("visible", "hidden", width).replace('fill: black; stroke: none"', 'fill: none; stroke: black; stroke-width: 1px; stroke-miterlimit: 1; stroke-linejoin: round; stroke-linecap: butt"'))[1]!;
+    const outlined = (width: number) => collected(chart("visible", "hidden", width).replace('style="fill: black; stroke: none"', 'style="fill: none; stroke: black; stroke-width: 1px; stroke-miterlimit: 1; stroke-linejoin: round; stroke-linecap: butt"'))[1]!;
     assert.deepEqual([outlined(30).declined, outlined(30).exit], [[], "clean"]);
     assert.deepEqual(outlined(90).declined, ["env/svg-painted-bounds-unsupported"], "past the outer edge");
   });
@@ -106,85 +105,4 @@ describe("text of a nested SVG is cut by every SVG around it that clips", () => 
     };
     assert.deepEqual([before("hidden").findings.length, before("visible").findings.length, before("visible").notMeasured[0]!.reason], [1, 0, "env/svg-overflow-visible"]);
   });
-});
-
-describe("the font box of an SVG text leaves the viewport, and its letters may not", () => {
-  // An SVG at 20,20, `width` by `height`. In the fixture's font a glyph is half the size wide, with a tenth of the
-  // size empty on either side; "TOTAL" ends on the baseline, 0.2 of the size above the lower edge of the font box.
-  const label = (text: string, box: string, svg: string, { style = "", attrs = "" } = {}) =>
-    collected(`<svg style="overflow: hidden" data-test-box="20 20 ${svg}"><text style="fill: black; stroke: none; font-size: 20px; ${style}" ${attrs} data-test-box="${box}">${text}</text></svg>`)[0]!;
-  const said = (item: ReturnType<typeof label>) => [item.values, item.declined];
-  const DECLINED = [[], ["env/svg-painted-bounds-unsupported"]];
-
-  it("letters that print whole are no finding, cut ones are, by what is lost", () => {
-    // The font box ends at 48, the viewport at 44: on the baseline.
-    const whole = label("TOTAL", "22 28 50 20", "200 24");
-    assert.deepEqual([said(whole), whole.exit, whole.raw.texts[0]!.inkScreen], [[[], []], "clean", { x: 24, y: 30, width: 46, height: 14 }]);
-    assert.deepEqual(said(label("gypsy", "22 28 50 20", "200 24")), [[4], []], "descenders");
-    assert.deepEqual(said(label("TOTAL", "22 28 50 20", "200 20")), [[4], []], "4 px of the letters, not the 8 px of the font box");
-    assert.deepEqual(said(label("TOTAL", "22 28 50 20", "48 30")), [[2], []], "2 px of the last letter, not 4 px");
-    assert.deepEqual([said(label("TOTAL", "22 28 50 20", "200 23.5")), said(label("TOTAL", "22 28 50 20", "200 23.49"))], [[[], []], [[0.51], []]], "the resolution of the canvas");
-    assert.equal(label("TOTAL", "22 22 50 20", "200 24").raw.texts[0]!.inkScreen, undefined, "a font box inside the viewport asks no canvas");
-  });
-
-  it("text that one canvas run does not reproduce is an error where letters must be lost, and declined where they need not be", () => {
-    const tspan = (text: string) => `<tspan style="fill: black; stroke: none; font-size: 20px">${text}</tspan>`;
-    assert.deepEqual(said(label(tspan("TOTAL"), "22 28 50 20", "44 30")), [[6], []], "at the side, less the 2 px beside the last letter");
-    assert.deepEqual(said(label(tspan("TOTAL"), "22 28 50 20", "50.5 30")), [[], []], "only the space beside the last letter");
-    assert.deepEqual(said(label(tspan("TOTAL"), "22 28 50 20", "200 24")), DECLINED, "the whole descent");
-    assert.deepEqual(said(label(tspan("TOTAL"), "22 28 50 20", "200 23")), [[5], []], "further than the descent");
-    assert.deepEqual([said(label(tspan("TOTAL"), "22 12 50 20", "200 30")), said(label(tspan("TOTAL"), "22 11 50 20", "200 30"))], [DECLINED, [[9], []]], "above the height of an x, and into it");
-    assert.deepEqual(said(label(tspan("i"), "22 28 10 20", "200 25")), DECLINED, "a narrow letter");
-    assert.deepEqual([said(label(tspan("…"), "22 28 10 20", "200 14")), said(label(tspan("…"), "22 28 10 20", "5 30"))], [DECLINED, [[5], []]], "no letter: only the side is certain");
-  });
-
-  it("with letter-spacing, the space after the last letter is none of it", () => {
-    // Five letters of 10 px, each followed by 6 px.
-    const spaced = (width: number) => said(label("TOTAL", "22 28 80 20", `${width} 30`, { style: "letter-spacing: 6px" }));
-    assert.deepEqual([spaced(75), spaced(70)], [[[], []], [[4], []]]);
-  });
-
-  it("nothing is taken from a font that cannot be measured", () => {
-    const font = { style: "font-family: unloaded-face" };
-    assert.deepEqual([said(label("TOTAL", "22 28 50 20", "48 30", font)), said(label("TOTAL", "22 28 50 20", "200 12", font))], [[[4], []], DECLINED]);
-    assert.deepEqual(said(label("TOTAL", "22 28 50 20", "200 20", { style: "writing-mode: vertical-rl" })), [[8], []], "upright lines have other axes");
-  });
-
-  it("a glyph box widened to whole pixels is read at ten times the size, if the font keeps its proportions", () => {
-    // The descenders are 3.6 px deep, the viewport ends on the baseline.
-    const cut = (family: string) => said(label("gypsy", "22 28 45 18", "200 22.4", { style: `font-size: 18px; font-family: ${family}` }));
-    assert.deepEqual([cut("serif"), cut("whole-pixels"), cut("optical-size")], [[[3.6], []], [[3.6], []], [[4], []]]);
-  });
-
-  it("the canvas is believed only if it drew the same text", () => {
-    for (const [name, over] of Object.entries({
-      "text-transform": { style: "text-transform: uppercase" }, "old-style figures": { style: "font-variant-numeric: oldstyle-nums" }, "word-spacing": { style: "word-spacing: 3px" },
-      "another baseline": { style: "dominant-baseline: middle" }, "a shifted baseline": { style: "baseline-shift: super" }, "right to left": { style: "direction: rtl" },
-      textLength: { attrs: 'textLength="50"' }, rotate: { attrs: 'rotate="10"' }, "glyph positions": { attrs: 'x="2 14 26"' },
-    })) assert.deepEqual(said(label("TOTAL", "22 28 50 20", "200 24", over)), DECLINED, name);
-    assert.deepEqual(said(label("TOTAL", "22 28 53 20", "200 24")), DECLINED, "another width");
-    // A viewBox of 20 units over 200 px: a tenth of a unit is a pixel.
-    const scaled = (width: number) => said(label("TOTAL", `22 28 ${width * 10} 20`, "200 24", { style: "font-size: 2px", attrs: `data-test-bbox="0.2 0.8 ${width} 2"` }));
-    assert.deepEqual([scaled(5), scaled(5.2)], [[[], []], DECLINED], "0.2 units are 2 px");
-  });
-});
-
-it("the glyph measurement answers null, never a guess, when the canvas cannot be believed", () => {
-  const SENTINEL = "7px __breaklint_space_sentinel__";
-  const metrics = { width: 50, left: -1, right: 49, ascent: 14, descent: 0, fontAscent: 16, fontDescent: 4 };
-  const factory = new Function(`return ${TEXT_INK_FACTORY_SOURCE};`)() as (deps: object) => (font: string, text: string) => object | null;
-  const measured = (over: object) => {
-    let font = "";
-    const spacing: string[] = [];
-    const ink = factory({ loaded: () => true, context: () => ({}), setFont: (_c: unknown, value: string) => { font = value; }, getFont: () => font,
-      setLetterSpacing: (_c: unknown, value: string) => { spacing.push(value); }, measure: () => metrics, sentinel: SENTINEL, ...over })("normal normal 400 normal 20px serif", "TOTAL");
-    return [ink, spacing];
-  };
-  assert.deepEqual(measured({}), [metrics, ["0px"]], "the canvas is shared with the space measurement, which sets a letter-spacing");
-  assert.deepEqual(measured({ loaded: () => false }), [null, []]);
-  assert.deepEqual(measured({ context: () => null }), [null, []]);
-  assert.deepEqual(measured({ getFont: () => SENTINEL }), [null, []], "a rejected shorthand");
-  for (const value of [undefined, Number.NaN, Number.POSITIVE_INFINITY]) assert.equal(measured({ measure: () => ({ ...metrics, descent: value }) })[0], null, String(value));
-  assert.equal(measured({ measure: () => { throw new Error("tainted"); } })[0], null);
-  assert.ok(PRIMITIVES_SOURCE.includes(`textInk: (${TEXT_INK_FACTORY_SOURCE})(`), "the primitive is not the factory under test");
 });

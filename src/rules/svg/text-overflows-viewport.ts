@@ -1,7 +1,6 @@
 import { defineRule } from "../../core/rule.ts";
 import { declined, exceedsRounding, makeFinding, num, targetEvaluation } from "../shared.ts";
-import { SNAPSHOT_ROUNDING_PX, SVG_INK_RESOLUTION_PX } from "../../core/enums.ts";
-import type { Box } from "../../core/types.ts";
+import { SNAPSHOT_ROUNDING_PX } from "../../core/enums.ts";
 
 /**
  * svg/text-overflows-viewport — a `<text>` sits outside the SVG's viewport and is clipped away.
@@ -14,9 +13,6 @@ import type { Box } from "../../core/types.ts";
  * coordinates; measured on a transformed group, local (60, 0) is absolute (284.57, 70.78) — an
  * error of 235.46 px. Comparing a local box against an absolute viewport is not an approximation,
  * it is a different measurement.
- *
- * `getBBox()` is the box of the font, with room below the baseline that "TOTAL" leaves empty. Where
- * that box leaves the viewport and the collector knows what the glyphs cover, the glyphs decide.
  *
  * The exemption matters as much as the rule: with `overflow: visible` on the SVG, the text *is*
  * drawn, and the rule declines rather than reports.
@@ -192,21 +188,14 @@ export const textOverflowsViewport = defineRule(
       for (const [textIndex, text] of svg.texts.entries()) {
         const b = text.boxScreen;
         // In the two decimals the snapshot holds: the sums of doubles below carry further digits.
-        const beyond = (box: Box) => Number(Math.max(
-          vp.x - box.x,
-          vp.y - box.y,
-          box.x + box.width - (vp.x + vp.width),
-          box.y + box.height - (vp.y + vp.height),
+        const overshoot = Number(Math.max(
+          vp.x - b.x,
+          vp.y - b.y,
+          b.x + b.width - (vp.x + vp.width),
+          b.y + b.height - (vp.y + vp.height),
         ).toFixed(2));
-        const fontOvershoot = beyond(b);
-        const fontLeaves = exceedsRounding(fontOvershoot, permitted, 2);
-        const inkOvershoot = fontLeaves && text.inkScreen !== undefined ? beyond(text.inkScreen) : null;
-        const overshoot = inkOvershoot ?? fontOvershoot;
-        const violated = fontLeaves && (inkOvershoot === null || inkOvershoot > permitted + SVG_INK_RESOLUTION_PX);
-        evaluations.push(targetEvaluation({ ruleId: "svg/text-overflows-viewport", keyType: "svg-text", nodeKey: svg.nodeKey, sid: text.sourceAddressKey ?? null, occurrenceKey: `${svg.nodeKey}:${textIndex}`, boxScreen: b, status: "measured", measurements: [
-          { name: "viewport-overshoot", value: fontOvershoot, unit: "px", operator: ">", threshold: permitted + SNAPSHOT_ROUNDING_PX },
-          ...(inkOvershoot === null ? [] : [{ name: "ink-overshoot", value: inkOvershoot, unit: "px" as const, operator: ">" as const, threshold: permitted + SVG_INK_RESOLUTION_PX }]),
-        ], ...(inkOvershoot === null ? {} : { connective: "all" as const }), violated }));
+        const violated = exceedsRounding(overshoot, permitted, 2);
+        evaluations.push(targetEvaluation({ ruleId: "svg/text-overflows-viewport", keyType: "svg-text", nodeKey: svg.nodeKey, sid: text.sourceAddressKey ?? null, occurrenceKey: `${svg.nodeKey}:${textIndex}`, boxScreen: b, status: "measured", measurements: [{ name: "viewport-overshoot", value: overshoot, unit: "px", operator: ">", threshold: permitted + SNAPSHOT_ROUNDING_PX }], violated }));
         // The two boxes come from different APIs — the viewport from getBoundingClientRect, the
         // target from CTM-transformed getBBox corners — and the collector stores both rounded to
         // two decimals. Each value therefore carries up to 0.005 px of rounding, and a difference

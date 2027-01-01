@@ -18,7 +18,6 @@ import {
   BREAK_CAUSE_KINDS,
   NON_RENDERED_TEXT_TAGS,
   SNAPSHOT_SCHEMA_VERSION,
-  SVG_INK_RESOLUTION_PX,
 } from "../core/enums.ts";
 import type {
   BlockRecord,
@@ -692,13 +691,13 @@ export const SNAPSHOT_SOURCE = `(() => {
       return match !== null && Number(match[1]) === number(weight, NaN);
     });
   };
-  const spaceFacts = (s, el, size) => {
+  const spaceFacts = (s, el) => {
     const stretch = STRETCH_KEYWORDS[s.fontStretch || "100%"] || null;
     const caps = s.fontVariantCaps || "normal";
     const letterSpacing = !s.letterSpacing || s.letterSpacing === "normal" ? "0px" : s.letterSpacing;
     const zoom = effectiveZoom(el);
     const font = [s.fontStyle || "normal", caps === "small-caps" ? "small-caps" : "normal",
-      s.fontWeight || "400", stretch || (s.fontStretch || ""), size || s.fontSize, s.fontFamily].join(" ");
+      s.fontWeight || "400", stretch || (s.fontStretch || ""), s.fontSize, s.fontFamily].join(" ");
     // Every value that decides a rendered space, for pooling layout samples: two blocks share a
     // natural space only if all of it agrees.
     const layoutKey = [font, caps, letterSpacing, s.wordSpacing || "normal", s.fontVariationSettings || "normal",
@@ -1673,114 +1672,6 @@ export const SNAPSHOT_SOURCE = `(() => {
     }
     return false;
   };
-  // INK. getBBox() answers with the ascent and descent of the font, not with the letters: "TOTAL" has nothing
-  // in the space below its baseline, and a viewport that ends there cuts nothing off. Where the font box of a
-  // text leaves the clip box, this says what the glyphs cover.
-  //
-  // KNOWN. One canvas run of the same font at the drawn size, if the text is one plain run and the canvas
-  // advance is the width the SVG gave it: then the canvas drew the same glyphs, and their box is the ink's.
-  // Chrome widens getBBox() by glyphs that overhang their advance (an italic f), so that width counts too.
-  // NOT KNOWN otherwise, and then only what the font guarantees counts. Look at the text as a strip between
-  // its first and last glyph that can stand at any height of the font box. Where the strip leaves the clip
-  // box at every height, letters are cut at the side. Where it leaves it only in the descent, or above the
-  // height of an x, the cut may have met no ink: nobody can tell, and the target is declined. A cut further
-  // in takes ink from every letter and digit. Text without either (an ellipsis, a dash) has no such height.
-  // Each limit is read from the font. Returns the box, null when nothing better than the font box is known,
-  // or false when the target has to be declined.
-  const PLAIN_VARIANTS = ["fontFeatureSettings", "fontVariantLigatures", "fontVariantNumeric", "fontVariantEastAsian",
-    "fontVariantAlternates", "fontVariantPosition", "fontVariantEmoji"];
-  const inkCache = new Map();
-  // The glyphs of a text in an element's font, in its own units; null where a canvas cannot reproduce the font,
-  // or, unless only the font is asked about, the style of the text in it.
-  const glyphsOf = (el, text, scale, fontOnly) => {
-    const style = P.style(el, null);
-    const size = number(style.fontSize, 0) * scale;
-    const facts = spaceFacts(style, el, String(size) + "px");
-    if (!facts.canvas || (!fontOnly && ((style.textTransform || "none") !== "none" || PLAIN_VARIANTS.some((name) => (style[name] || "normal") !== "normal")))) return null;
-    const key = facts.font + "|" + text;
-    if (!inkCache.has(key)) {
-      // Chrome on Linux widens the box to whole pixels. Ten times as large, that is a tenth of a pixel, if the
-      // font keeps its proportions; one with an optical size does not, and its box at the drawn size stays.
-      // At the drawn size hinting can move an edge inwards, so the smaller of the two counts.
-      const ink = P.textInk(facts.font, text), large = ink && P.textInk(spaceFacts(style, el, String(size * 10) + "px").font, text);
-      if (large && Math.abs(large.width / 10 - ink.width) <= 0.01 * ink.width) {
-        for (const name of ["left", "right", "ascent", "descent"]) ink[name] = Math.min(ink[name], large[name] / 10);
-      }
-      inkCache.set(key, ink);
-    }
-    const ink = inkCache.get(key);
-    if (!ink) return null;
-    const out = {};
-    for (const name of ["width", "left", "right", "ascent", "descent", "fontAscent", "fontDescent"]) out[name] = ink[name] / scale;
-    return out;
-  };
-  const positionsGlyphs = (el) => ["x", "y", "dx", "dy"].some((name) => /[\\s,]/u.test((P.attr(el, name) || "").trim()))
-    || P.hasAttr(el, "rotate") || P.hasAttr(el, "textLength");
-  const zeroSpacing = (value) => !value || value === "normal" || !nonzeroLength(value);
-  const inkOf = (textEl, style, bounds, clip) => {
-    const bb = bounds.bb, origin = bounds.corners[0];
-    if (!(bb.width > 0 && bb.height > 0) || (style.writingMode || "horizontal-tb") !== "horizontal-tb") return null;
-    // The text's own axes on the screen, per unit.
-    const ax = { x: (bounds.corners[1].x - origin.x) / bb.width, y: (bounds.corners[1].y - origin.y) / bb.width };
-    const ay = { x: (bounds.corners[3].x - origin.x) / bb.height, y: (bounds.corners[3].y - origin.y) / bb.height };
-    const scale = Math.sqrt(Math.abs(ax.x * ay.y - ax.y * ay.x)), along = Math.hypot(ax.x, ax.y);
-    if (!(scale > 0 && scale < Infinity)) return null;
-    const at = (x, y) => ({ x: origin.x + (x - bb.x) * ax.x + (y - bb.y) * ay.x, y: origin.y + (x - bb.x) * ax.y + (y - bb.y) * ay.y });
-    const boxOf = (left, top, right, bottom) => {
-      const points = [at(left, top), at(right, top), at(right, bottom), at(left, bottom)], xs = points.map((p) => p.x), ys = points.map((p) => p.y);
-      return { x: Math.min(...xs), y: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
-    };
-    const collapses = COLLAPSING_WHITE_SPACE[style.whiteSpace || "normal"] === true;
-    const inner = P.all(textEl, "*");
-    const ltr = (style.direction || "ltr") === "ltr";
-    if (ltr && inner.length === 0 && !positionsGlyphs(textEl) && zeroSpacing(style.letterSpacing) && zeroSpacing(style.wordSpacing)
-      && /^(?:auto|alphabetic)$/u.test(style.dominantBaseline || "auto") && /^(?:baseline|0(?:px|%)?)$/u.test(style.baselineShift || "baseline")) {
-      const written = (P.text(textEl) || "").replace(/[ \\t\\n\\r\\f]/gu, " ");
-      const glyphs = glyphsOf(textEl, collapses ? written.replace(/ +/gu, " ").replace(/^ | $/gu, "") : written, scale);
-      const start = P.svgTextStart(textEl);
-      if (glyphs && start) {
-        const overhang = Math.max(0, glyphs.left);
-        const same = (width, left) => Math.abs(bb.width - width) * along <= Math.max(0.5, 0.01 * bb.width * along) && Math.abs(bb.x - left) * along <= 0.5;
-        if (same(glyphs.width, start.x) || same(overhang + Math.max(glyphs.width, glyphs.right), start.x - overhang)) {
-          return boxOf(start.x - glyphs.left, start.y - glyphs.ascent, start.x + glyphs.right, start.y + glyphs.descent);
-        }
-      }
-    }
-    const nodes = textNodes(textEl);
-    if (nodes.length === 0) return null;
-    // The empty part of the first and the last glyph's advance, where the text is one line from left to right.
-    const bearing = (node, last) => {
-      const parent = P.parent(node), chars = [...(P.text(node) || "").trim()], char = chars[last ? chars.length - 1 : 0];
-      const glyph = /^[\\p{L}\\p{N}\\p{P}\\p{S}]$/u.test(char) ? glyphsOf(parent, char, scale) : null;
-      if (!glyph) return 0;
-      return Math.max(0, last ? glyph.width - glyph.right + Math.max(0, number(P.style(parent, null).letterSpacing, 0)) : -glyph.left);
-    };
-    const oneLine = ltr && collapses && !positionsGlyphs(textEl) && !/[\\u0590-\\u08ff\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufb1d-\\ufdff\\ufe70-\\ufefc]/u.test(P.text(textEl) || "")
-      && inner.every((el) => el.tagName !== "textPath" && !["x", "y", "dx", "dy", "rotate", "textLength"].some((name) => P.hasAttr(el, name)));
-    let left = oneLine ? bearing(nodes[0], false) : 0, right = oneLine ? bearing(nodes[nodes.length - 1], true) : 0;
-    if (left + right >= bb.width) { left = 0; right = 0; }
-    const trimmed = left + right > 0;
-    // The heights, as a share of the font box from its top, at which the strip lies inside the clip box.
-    const slack = trimmed ? ${SVG_INK_RESOLUTION_PX} : 0.01;
-    let from = 0, to = 1;
-    for (const x of [bb.x + left, bb.x + bb.width - right]) {
-      const high = at(x, bb.y), low = at(x, bb.y + bb.height);
-      for (const [a, b, min, max] of [[high.x, low.x, clip.x, clip.x + clip.width], [high.y, low.y, clip.y, clip.y + clip.height]]) {
-        const d = b - a;
-        if (Math.abs(d) < 1e-9) { if (a < min - slack || a > max + slack) to = -1; continue; }
-        const s = (min - slack - a) / d, t = (max + slack - a) / d;
-        from = Math.max(from, Math.min(s, t)); to = Math.min(to, Math.max(s, t));
-      }
-    }
-    const without = trimmed ? boxOf(bb.x + left, bb.y, bb.x + bb.width - right, bb.y + bb.height) : null;
-    if (from > to || (from <= 0 && to >= 1)) return without;
-    let largest = P.parent(nodes[0]);
-    for (const node of nodes) if (number(P.style(P.parent(node), null).fontSize, 0) > number(P.style(largest, null).fontSize, 0)) largest = P.parent(node);
-    const x = /[\\p{L}\\p{N}]/u.test(P.text(textEl) || "") ? glyphsOf(largest, "x", scale, true) : null;
-    if (!x) return false;
-    const top = (x.fontAscent - x.ascent) / bb.height, baseline = 1 - x.fontDescent / bb.height;
-    return from <= top && to >= baseline ? false : without;
-  };
   const svg = [];
   pagesEls.forEach((page, pageIndex) => P.all(page, "svg").forEach((el, i) => {
     // querySelectorAll reaches <text> inside <defs>, <symbol>, <clipPath> and <pattern>, under
@@ -2001,11 +1892,6 @@ export const SNAPSHOT_SOURCE = `(() => {
           }
           if (!safelyContained) { unsupportedTargets += 1; continue; }
         }
-        let ink = null;
-        if (clipBox !== null && (minX < clipBox.x || minY < clipBox.y || maxX > clipBox.x + clipBox.width || maxY > clipBox.y + clipBox.height)) {
-          ink = inkOf(textEl, style, bounds, clipBox);
-          if (ink === false) { unsupportedTargets += 1; continue; }
-        }
         const textStyle = style;
         const clipped = !!textStyle.clipPath && textStyle.clipPath !== "none";
         const masked = !!textStyle.mask && textStyle.mask !== "none" && !P.startsWith(textStyle.mask, "none ");
@@ -2015,7 +1901,6 @@ export const SNAPSHOT_SOURCE = `(() => {
           sourceAddressKey: P.attr(textEl, "data-bl-svg-target"),
           signature: P.text(textEl) || "",
           boxScreen: { x: round(minX), y: round(minY), width: round(maxX - minX), height: round(maxY - minY) },
-          ...(ink === null ? {} : { inkScreen: { x: round(ink.x), y: round(ink.y), width: round(Math.max(0, ink.right - ink.x)), height: round(Math.max(0, ink.bottom - ink.y)) } }),
           clipState: clipped && masked ? "both" : clipped ? "clip-path" : masked ? "mask" : "none",
           // 0.02 px: both boxes are stored rounded to 0.01.
           ...(around !== null && (minX < around.x - 0.02 || minY < around.y - 0.02

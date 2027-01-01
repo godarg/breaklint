@@ -18,7 +18,6 @@ import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { PNG } from "pngjs";
 
 import {
   launchBrowser, ownServerLifecycle, resolveBrowser, resolvePackageRoot, type BrowserLike, type PageLike,
@@ -44,8 +43,6 @@ import {
 } from "../../src/measure/cross-check.ts";
 import { collectorSource } from "../../src/paginate/collector.ts";
 import { injectSourceIds } from "../../src/source/inject.ts";
-import { SVG_INK_RESOLUTION_PX } from "../../src/core/enums.ts";
-import { SNAPSHOT_SOURCE, type RawSnapshot } from "../../src/measure/snapshot.ts";
 
 /** Only the two members this suite calls; the driver's session type is not a published interface. */
 interface CdpSession {
@@ -103,24 +100,6 @@ ${filler}
 }
 
 /**
- * Labels in SVGs too small for any of them, so that the collector records what the glyphs cover. Each stands
- * on a page of the shape Paged.js makes, 100 px below the one before it.
- */
-const LABELS: readonly [attributes: string, text: string, svg?: string][] = [
-  ['font-size="20" font-family="serif"', "sauce"], ['font-size="18" font-family="serif"', "TOTAL"],
-  ['font-size="20" font-family="Helvetica, Arial, sans-serif"', "Jagged"], ['font-size="13" font-family="monospace"', "x = y_1;"],
-  ['font-size="20" font-family="Times New Roman, serif" font-style="italic"', "fjord of"], ['font-size="11" font-family="Georgia, serif" font-weight="700" text-anchor="middle"', "Quote"],
-  ['font-size="20" font-family="serif"', "\n  ÅÉ   (ß)\n"], ['font-size="60" font-family="serif"', "Ag"], ['font-size="20" font-family="system-ui"', "Typing"],
-  // Ten pixels to a unit: the font is smaller than any that a canvas draws well.
-  ['font-size="1.5" font-family="sans-serif"', "Revenue", 'viewBox="0 0 1 1"'],
-];
-const LABEL_SOURCE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
-body { margin: 0; background: #fff } .pagedjs_page_content { position: relative; height: ${LABELS.length * 100 + 100}px }
-svg { position: absolute; left: 100px; overflow: hidden }</style></head><body><div class="pagedjs_pages"><div class="pagedjs_page"><div class="pagedjs_pagebox"><div class="pagedjs_area"><div class="pagedjs_page_content">
-${LABELS.map(([attributes, text, svg = ""], i) => `<svg width="10" height="10" ${svg} style="top: ${i * 100 + 70}px"><text x="0" y="0" ${attributes}>${text}</text></svg>`).join("\n")}
-</div></div></div></div></div></body></html>`;
-
-/**
  * The same collection, through the DOCUMENT's own primitives.
  *
  * This is the positive control, and without it the hostile case proves nothing: if the hijack
@@ -171,9 +150,9 @@ describe("the measurement probe, live", () => {
       assert.fail(`${why}. Set BREAKLINT_LIVE_OPTIONAL=1 to allow skipping.`);
     }
     source = documentSource(readFileSync(join(pagedjsRoot!, "dist", "paged.js"), "utf8"));
-    server = createServer((req, res) => {
+    server = createServer((_req, res) => {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(req.url === "/labels.html" ? LABEL_SOURCE : source);
+      res.end(source);
     });
     serverLifecycle = ownServerLifecycle(server);
     await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", () => resolve()));
@@ -211,7 +190,7 @@ describe("the measurement probe, live", () => {
    * fires. Two independent measurements now point at the same loader design: this one, and the
    * `file://` origin measurement in `maintainers/status.md` that showed `cssRules` unreadable off a file.
    */
-  async function loaded(name = "doc.html"): Promise<PageLike> {
+  async function loaded(): Promise<PageLike> {
     const page = await browser!.newPage();
     await (page as unknown as { evaluateOnNewDocument(s: string): Promise<unknown> }).evaluateOnNewDocument(
       PRIMITIVES_SOURCE,
@@ -221,7 +200,7 @@ describe("the measurement probe, live", () => {
     );
     await page.setViewport({ width: 1000, height: 800 });
     await page.emulateMediaType("print");
-    await page.goto(`${origin}/${name}`, { waitUntil: "load", timeout: 30_000 });
+    await page.goto(`${origin}/doc.html`, { waitUntil: "load", timeout: 30_000 });
     return page;
   }
 
@@ -498,37 +477,6 @@ describe("the measurement probe, live", () => {
     const { model } = await session.send<{ model: { border: number[] } }>("DOM.getBoxModel", { nodeId });
     await page.close();
     assert.deepEqual(quadEnvelope(model.border), inPage);
-  });
-
-  /**
-   * `SVG_INK_RESOLUTION_PX` is the largest deviation found here, rounded up to half a pixel. Should a
-   * platform exceed it, the constant is wrong there and with it the error rule that uses it.
-   */
-  it("the box of an SVG label's glyphs agrees with the pixels they paint", async (t) => {
-    if (missing.length > 0 && optional) return t.skip(`missing: ${missing.join(", ")}`);
-    const page = await loaded("labels.html") as PageLike & { screenshot(options: object): Promise<Uint8Array> };
-    try {
-      const raw = await page.evaluate<RawSnapshot>(SNAPSHOT_SOURCE);
-      // The same labels, no longer cut, at four device pixels to one.
-      await page.evaluate("document.querySelectorAll('svg').forEach((svg) => { svg.style.overflow = 'visible'; })");
-      await page.setViewport({ width: 1000, height: LABELS.length * 100 + 100, deviceScaleFactor: 4 } as Parameters<PageLike["setViewport"]>[0]);
-      const png = PNG.sync.read(Buffer.from(await page.screenshot({ type: "png" })));
-      assert.equal(raw.svg.length, LABELS.length);
-      const beyond: string[] = [];
-      for (const [i, [, text]] of LABELS.entries()) {
-        const ink = raw.svg[i]!.texts[0]?.inkScreen;
-        assert.ok(ink, `${text}: the canvas did not reproduce it`);
-        let [left, top, right, bottom] = [Infinity, Infinity, -1, -1];
-        for (let y = i * 400; y < i * 400 + 400; y += 1) for (let x = 0; x < png.width; x += 1) {
-          if (png.data[(y * png.width + x) * 4]! > 245) continue;
-          left = Math.min(left, x); right = Math.max(right, x + 1); top = Math.min(top, y); bottom = Math.max(bottom, y + 1);
-        }
-        const deviations = [left / 4 - ink.x, top / 4 - ink.y, right / 4 - ink.x - ink.width, bottom / 4 - ink.y - ink.height];
-        t.diagnostic(`${text.trim()}: ${deviations.map((value) => value.toFixed(2)).join(" ")} px`);
-        if (deviations.some((value) => Math.abs(value) > SVG_INK_RESOLUTION_PX)) beyond.push(text.trim());
-      }
-      assert.deepEqual(beyond, []);
-    } finally { await page.close(); }
   });
 
   /**

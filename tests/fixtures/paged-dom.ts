@@ -290,14 +290,12 @@ export function fakePrimitives(document: FakeNode, hooks: {
       return [box];
     },
     painted: () => true,
-    // Authored, as the boxes are: a text's font box is its `data-test-box`, with `data-test-bbox` in user units
-    // where those are not pixels, and the viewport of an SVG is its `data-test-viewport` where that differs
-    // from its box, as it does for an SVG inside another one.
+    // Authored, as the boxes are: a text's font box is its `data-test-box`, and the viewport of an SVG is its
+    // `data-test-viewport` where that differs from its box, as it does for an SVG inside another one.
     svgBounds: (node: FakeNode) => {
       const b = boxOf(node);
       const corners = [[b.left, b.top], [b.right, b.top], [b.right, b.bottom], [b.left, b.bottom]].map(([x, y]) => ({ x: x!, y: y! }));
-      const [x, y, width, height] = (node.attributes.get("data-test-bbox") ?? `${b.x} ${b.y} ${b.width} ${b.height}`).split(" ").map(Number);
-      return { bb: { x, y, width, height }, first: corners[0], last: corners[2], corners };
+      return { bb: { x: b.x, y: b.y, width: b.width, height: b.height }, first: corners[0], last: corners[2], corners };
     },
     svgViewport: (node: FakeNode) => {
       const authored = node.attributes.get("data-test-viewport");
@@ -305,24 +303,6 @@ export function fakePrimitives(document: FakeNode, hooks: {
       if (authored === "unreadable") return null;
       const [x, y, width, height] = authored.split(" ").map(Number);
       return rect(x!, y!, width!, height!);
-    },
-    // The baseline starts at the left of the font box, a fifth of its height above the lower edge.
-    svgTextStart: (node: FakeNode) => {
-      const b = boxOf(node);
-      const [x, y, , height] = (node.attributes.get("data-test-bbox") ?? `${b.x} ${b.y} ${b.width} ${b.height}`).split(" ").map(Number);
-      return { x: x!, y: y! + 0.8 * height! };
-    },
-    // A font with round numbers: every glyph is half the size wide, with a tenth of it empty on either side;
-    // ascent 0.8 and descent 0.2; letters of 0.4 or 0.7 of the size above the baseline, descenders 0.2 below.
-    // The glyph box of `whole-pixels` is widened to whole pixels, as Chrome does on Linux; `optical-size` does
-    // so too and is narrower from 100 px on.
-    textInk: (font: string, text: string) => {
-      const match = /^(normal|italic|oblique(?: \S+)?) (normal|small-caps) (\d+) ([a-z-]+) ([\d.]+)px (.+)$/u.exec(font);
-      if (!match || match[6] === "unloaded-face") return null;
-      const size = Number(match[5]), width = [...text].length * size * (match[6] === "optical-size" && size >= 100 ? 0.45 : 0.5);
-      const edge = (value: number) => (match[6] === "whole-pixels" || match[6] === "optical-size" ? Math.ceil(Number(value.toFixed(6))) : value);
-      return { width, left: edge(-0.1 * size), right: edge(width - 0.1 * size), fontAscent: 0.8 * size, fontDescent: 0.2 * size,
-        ascent: edge((/[A-Zbdfhklt0-9]/u.test(text) ? 0.7 : 0.4) * size), descent: edge((/[gjpqy]/u.test(text) ? 0.2 : 0) * size) };
     },
     outerHtml: (node: FakeNode) => `<${node.tagName}>${textContent(node)}`,
     // The font's own space advance, as the canvas answers it in production: here a quarter of the
