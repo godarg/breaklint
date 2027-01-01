@@ -558,6 +558,11 @@ describe("the rules and the footnotes of a page", () => {
     assert.equal(between.verdict, "insufficient-coverage", "nobody can say whether it fits: not clean");
     assert.deepEqual(between.coverage[ruleId]!.notMeasured.map((row) => row.reason), ["env/footnote-area"]);
     assert.equal(beside(height + 1, 100).verdict, "clean");
+    // A hundredth of a pixel is rounding, beside the footnotes as well as with their room.
+    const level = (content: number) => Number((height - content).toFixed(2));
+    assert.equal(beside(level(0.01), 100).verdict, "clean");
+    assert.equal(beside(level(100.01), 100).findings.length, 0, "the page with the room of its notes is as tall as the block");
+    assert.equal(beside(level(101), 100).findings.length, 1);
   });
 
   it("refuse a snapshot whose footnote facts have the wrong type", () => {
