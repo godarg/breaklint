@@ -75,9 +75,15 @@ function infraHint(event: InfraEvent): string {
       return "the document exceeds a measurement limit; split it or check fewer pages per run";
     case "source-layout-unsupported":
       if (event.measured?.stage !== "footnotes") break;
+      if (event.measured["number-clipped"] !== undefined) return "give the notes room for their number (.note { margin-left: 2em }) or leave out list-style-position: outside, then rerun";
+      if (event.measured["number-unmeasured"] !== undefined) return "set list-style-position: inside on the notes, then rerun";
+      if (event.measured["text-twice"] !== undefined) return "a footnote is printed twice; move its call away from the end of the page, or shorten the note, then rerun";
       if (event.measured.clipped !== undefined) return "let long words and addresses in footnotes wrap (overflow-wrap: anywhere) and make images and tables fit, then rerun";
       if (event.measured["not-visible"] !== undefined) return "a style rule changes when Paged.js moves the note out of its paragraph; write it without the paragraph (.note a, not p a), then rerun";
       return "look for a footnote inside a footnote, a very long one, or a script that changes footnotes; simplify it, then rerun";
+    case "injection-interference":
+      if (!Array.isArray(event.measured?.changed) || !event.measured.changed.includes("ids")) break;
+      return "a script gives an element another id in every run, so a link to it can lead nowhere; give it the same id in every run, then rerun";
     case "document-not-attempted":
       return "check this document in a new run; the document named in the detail stopped this one";
   }

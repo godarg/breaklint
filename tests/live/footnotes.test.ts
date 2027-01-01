@@ -6,7 +6,8 @@
  * every run and the paired control read that as a changed resource. The first half shows that notes
  * are now judged and bound to evidence like the text around them; the second that the comparison has
  * lost nothing: a script that changes an address from run to run is refused as before, also when the
- * address looks like one of Paged.js. The oracle is each document's own source, never the output tested.
+ * address looks like one of Paged.js. Addresses and ids are compared in documents without a footnote as
+ * well. The oracle is each document's own source, never the output tested.
  */
 
 import assert from "node:assert/strict";
@@ -41,6 +42,14 @@ const css = (rules: string) => `<style>${rules}</style>`;
 const ADDRESS = "https://www.bundesgerichtshof.de/SharedDocs/Downloads/DE/Publikationen/Geschaeftsverteilung/geschaeftsverteilungsplan2024.pdf?__blob=publicationFile";
 const BACK = '<a class="back" href="#mine">back</a>';
 
+/** What chart scripts do: a clip path with a new random id in every load, used by the chart alone. */
+const chart = '<div class="chart"></div>' + script('ready(() => { const name = "clip-" + id(); document.querySelector(".chart").innerHTML = `<svg width="200" height="60"><defs><clipPath id="${name}"><rect width="150" height="60"/></clipPath></defs><rect width="200" height="60" fill="teal" clip-path="url(#${name})"/></svg>`; });');
+const SWAP_LINKS = '<p><a href="#aa">Alpha</a> and <a href="#bb">Bravo</a></p><h2 id="aa">Alpha</h2><h2 id="bb">Bravo</h2>' +
+  measuredRun('const [a, b] = document.querySelectorAll(\'a[href^="#"]\'); a.href = "#bb"; b.href = "#aa";');
+const RANDOM_ID = '<p><a href="#goal">Goal</a></p><h2 id="goal">Goal</h2>' + script('ready(() => { document.getElementById("goal").id = "note-" + id(); });');
+const picture = (shape: string) => `<img alt="" width="20" height="20" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E${shape}%3C/svg%3E">`;
+const outside = (rules: string) => css(`.fn { list-style-position: outside; ${rules} }`) + text(2, inline(`<em>Meier</em>, ${SENTENCE}`)) + text(2, inline("Ibid."));
+
 const DOCUMENTS: Record<string, string> = {
   inline: text(1, inline("A note.")) + `<table><tr><th>Head${inline("In a head cell.")}</th></tr><tr><td>Cell${inline("In a cell.")}</td></tr></table>` +
     `<ul><li>Item${inline("In an item.")}</li><li><p>Item ${inline("In a paragraph.")} goes on ${inline("Two in one.")}</p></li></ul>` + text(3),
@@ -66,9 +75,26 @@ const DOCUMENTS: Record<string, string> = {
   "same-reference": text(1, inline("First note.", ' data-ref="x"') + " and " + inline("Second note.", ' data-ref="x"')) + text(1, inline("Third note.")),
   "swapped-in-notes": text(2, inline('See <a href="https://example.org/a">source</a>.')) + text(2, inline('See <a href="https://example.org/b">source</a>.')) +
     measuredRun('const [a, b] = document.querySelectorAll(".fn"), kept = a.innerHTML; a.innerHTML = b.innerHTML; b.innerHTML = kept;'),
-  "swapped-links": text(2, inline("A note.")) + '<p><a href="#aa">Alpha</a> and <a href="#bb">Bravo</a></p><h2 id="aa">Alpha</h2><h2 id="bb">Bravo</h2>' +
-    measuredRun('const [a, b] = document.querySelectorAll(\'a[href^="#"]\'); a.href = "#bb"; b.href = "#aa";'),
-  "random-id": text(2, inline("A note.")) + '<p><a href="#goal">Goal</a></p><h2 id="goal">Goal</h2>' + script('ready(() => { document.getElementById("goal").id = "note-" + id(); });'),
+  "swapped-links": text(2, inline("A note.")) + SWAP_LINKS,
+  "random-id": text(2, inline("A note.")) + RANDOM_ID,
+  "chart": text(2, inline("See the chart.")) + chart + text(2),
+  // The same without a footnote.
+  "swapped-links-alone": text(2) + SWAP_LINKS,
+  "swapped-images-alone": text(2) + `<p>${picture("%3Crect width='20' height='20'/%3E")} ${picture("%3Ccircle r='20'/%3E")}</p>` +
+    measuredRun('const [a, b] = document.querySelectorAll("img"), kept = a.src; a.src = b.src; b.src = kept;'),
+  "random-id-alone": text(2) + RANDOM_ID,
+  "chart-alone": text(2) + chart + text(2),
+  "sections-alone": text(2) + "<section><h2>Goal</h2><p>Text.</p></section>" + script('ready(() => { const name = id(); document.querySelector("section").setAttribute("aria-labelledby", name); document.querySelector("h2").id = name; });'),
+  "number-outside": outside("padding-left: 1.5em;"),
+  "number-with-room": outside("margin-left: 2.5em;"),
+  "number-with-half-room": outside("margin-left: .6em;"),
+  "turned": text(2, inline('Short. <b style="display: inline-block; transform: rotate(-90deg)">A qualification of the rule</b> End.')) + text(2),
+  "scaled": text(2, inline('<b style="display: inline-block; transform: scale(2.4); transform-origin: left center">A qualification</b> End.')) + text(2),
+  "area-beyond-page": css(".pagedjs_footnote_area { width: 160%; }") + text(2, inline(SENTENCE.repeat(3))) + text(2),
+  "area-clipped": css(".pagedjs_footnote_area { clip-path: inset(0 50% 0 0); }") + text(2, inline(SENTENCE)) + text(2),
+  "area-transparent": css(".pagedjs_footnote_content { opacity: 0; }") + text(2, inline(SENTENCE)) + text(2),
+  "hidden-in-text": css("p .fn { display: none; } .pagedjs_footnote_area .fn { display: list-item; }") + text(2, inline(`See ${ADDRESS}`)) + text(2),
+  "white-in-area": css("a { color: #fff; } p a { color: #00f; }") + text(2, inline('Short. <a href="https://example.org/">Source</a>.')) + text(2),
   "broken-in-control": text(2, inline("First note.", ' data-ref="fixed"')) + text(2, inline("Second note.")) +
     script('ready(() => { if ([...document.querySelectorAll("p")].every((el) => el.attributes.length === 0)) once(\'[data-footnote-marker="fixed"]\', (el) => el.removeAttribute("data-note")); });'),
   "runs-on": text(8) + text(1, inline(`${SENTENCE.repeat(45)}He said "so" there.`)) + text(5) + text(4),
@@ -154,9 +180,23 @@ describe("footnotes of Paged.js, live", () => {
 
   it("refuses a script that exchanges addresses between the runs, or changes an id", (t) => {
     if (skip(t)) return;
-    for (const name of ["swapped-in-notes", "swapped-links", "random-id"]) {
+    for (const name of ["swapped-in-notes", "swapped-links", "random-id", "swapped-links-alone", "swapped-images-alone", "random-id-alone"]) {
       assert.equal(reports.get(name)!.verdict, "infrastructure", name);
-      assert.ok(events(name).some((event) => event.kind === "injection-interference" && /: resources$/u.test(event.detail)), name);
+      const cause = name.startsWith("random-id") ? /: ids; the id of an element is "note-[^"]+" in one run and "note-[^"]+" in the other$/u : /: resources$/u;
+      assert.ok(events(name).some((event) => event.kind === "injection-interference" && cause.test(event.detail)), name);
+    }
+  });
+
+  it("accepts the random ids that charts and accessibility scripts give their own parts", (t) => {
+    if (skip(t)) return;
+    for (const name of ["chart", "chart-alone", "sections-alone"]) bound(name);
+  });
+
+  it("refuses a note whose number the area cuts off, and accepts one that has room", (t) => {
+    if (skip(t)) return;
+    bound("number-with-room");
+    for (const name of ["number-outside", "number-with-half-room"]) {
+      assert.ok(events(name).some((event) => event.kind === "source-layout-unsupported" && /whole: 2 times its number, .+ is cut off$/u.test(event.detail)), name);
     }
   });
 
@@ -168,7 +208,8 @@ describe("footnotes of Paged.js, live", () => {
   it("refuses a note that shows less than it did in the text", (t) => {
     if (skip(t)) return;
     for (const [name, fault] of [["long-address", "cut off"], ["wide-image", "cut off"], ["cut-inside", "cut off"], ["hidden-inside", "shows in the text"],
-      ["hidden-area", "shows in the text"], ["lost-generated", "shows in the text"], ["same-reference", "do not belong together"]] as const) {
+      ["turned", "cut off"], ["scaled", "cut off"], ["area-beyond-page", "cut off"], ["area-clipped", "cut off"], ["hidden-in-text", "cut off"],
+      ["area-transparent", "shows in the text"], ["white-in-area", "shows in the text"], ["hidden-area", "shows in the text"], ["lost-generated", "shows in the text"], ["same-reference", "do not belong together"]] as const) {
       assert.equal(reports.get(name)!.verdict, "infrastructure", name);
       assert.ok(events(name).some((event) => event.kind === "source-layout-unsupported" && event.detail.includes(fault)), name);
     }

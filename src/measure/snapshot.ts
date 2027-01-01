@@ -22,6 +22,7 @@ import {
 } from "../core/enums.ts";
 import type {
   BlockRecord,
+  InfraEvent,
   InlineFootnotePart,
   InputIdentity,
   LayoutSource,
@@ -37,7 +38,7 @@ import type {
 } from "../core/types.ts";
 import { assignPageCauses } from "../paginate/breaks.ts";
 import { boundaryFactsFrom, FOOTNOTE_AREA_SELECTOR, FOOTNOTE_NOTE_SELECTOR, PAGE_AREA_SELECTOR, type CollectorResult } from "../paginate/collector.ts";
-import { FOOTNOTE_PAIRS_SOURCE, type FootnoteFault } from "../paginate/footnotes.ts";
+import { FOOTNOTE_PAIRS_SOURCE, type FootnoteFault, type NoteMarker } from "../paginate/footnotes.ts";
 import type { BreakCauseCascadeHint } from "../core/enums.ts";
 import type { InjectionResult } from "../source/inject.ts";
 import { coordinateAtUtf8Byte } from "../source/bytes.ts";
@@ -80,6 +81,8 @@ export interface SourceModel {
   blocks: Record<string, SourceBlockModel>;
   orderedBlocks: OrderedSourceBlockModel[];
   runs: SourceRunModel[];
+  /** Every id the source gives an element, before any script runs. */
+  ids: ReadonlySet<string>;
   uriRefs: Omit<UriRef, "nodeKey" | "requested">[];
   scriptBearing: boolean;
   elementCount?: number;
@@ -225,6 +228,7 @@ export function buildSourceModel(
   const blocks: Record<string, SourceBlockModel> = {};
   const orderedBlocks: OrderedSourceBlockModel[] = [];
   const runs: SourceRunModel[] = [];
+  const ids = new Set<string>();
   const uriRefs: SourceModel["uriRefs"] = [];
   let scriptBearing = false;
   let elementCount = 0;
@@ -240,6 +244,7 @@ export function buildSourceModel(
     if (isElement(node)) {
       elementCount += 1;
       const attrs = attrsOf(node);
+      if (attrs.id) ids.add(attrs.id);
       const sid = attrs["data-bl-sid"] ?? currentSid;
       const lang = attrs.lang ?? inheritedLang;
       if ((node.tagName.toLowerCase() === "script" && isExecutableScript(attrs))
@@ -315,7 +320,7 @@ export function buildSourceModel(
   const htmlLang = htmlElement ? attrsOf(htmlElement).lang ?? null : null;
   return {
     htmlLang,
-    blocks, orderedBlocks, runs, uriRefs, scriptBearing, elementCount,
+    blocks, orderedBlocks, runs, ids, uriRefs, scriptBearing, elementCount,
     figureIndex: figureDetail.index,
     figureIndexStructuralComplete: figureDetail.structuralComplete,
     tableIndex: buildTableIndex(document),
@@ -328,18 +333,69 @@ export interface ControlSignature {
   text: string;
   style: string;
   resources: string;
+  /** Every id on the pages: its place, its value, the source id of its element. Not those of whole footnotes. */
+  ids?: [place: string, value: string, sid: string | null][];
+  /** What the links inside the document name, and the ids Paged.js took from footnotes. */
+  targets?: string[];
+  takenIds?: string[];
   /** What keeps footnotes of Paged.js from being whole on the pages (src/paginate/footnotes.ts). Absent: none. */
   footnotes?: FootnoteFault[];
+  /** Where the numbers of whole footnotes have room. Not compared; the browser is asked for their boxes. */
+  markers?: NoteMarker[];
+}
+
+export interface ControlComparison {
+  equal: boolean;
+  changed: (keyof ControlSignature)[];
+  /** An id that is not the same in both runs; null for none at that place. */
+  changedId?: [injected: string | null, control: string | null];
+}
+
+/**
+ * The first id that differs between the runs and that somebody can have meant. Chart and accessibility
+ * scripts give their parts a random id in every run and use it themselves: that changes nothing a reader
+ * sees. It matters where the id stands in the source, where a link of the document leads to it, and where
+ * the element had another one in the source; an element without a source id cannot tell, so there a link
+ * that leads to an id only the source still has speaks for it.
+ */
+function changedId(injected: ControlSignature, control: ControlSignature, source: Pick<SourceModel, "ids" | "blocks">): ControlComparison["changedId"] {
+  const values = (run: ControlSignature) => new Map((run.ids ?? []).map(([place, value]) => [place, value]));
+  const one = values(injected), two = values(control), sids = new Map((injected.ids ?? []).map(([place, , sid]) => [place, sid]));
+  const held = new Set([...one.values(), ...two.values(), ...injected.takenIds ?? []]), targets = new Set([...injected.targets ?? [], ...control.targets ?? []]);
+  const lost = [...targets].some((target) => source.ids.has(target) && !held.has(target));
+  for (const place of new Set([...one.keys(), ...two.keys()])) {
+    const pair = [one.get(place) ?? null, two.get(place) ?? null] as [string | null, string | null];
+    if (pair[0] === pair[1]) continue;
+    const authored = source.blocks[sids.get(place) ?? ""]?.authorId ?? null;
+    if (lost || (authored !== null && authored !== pair[0]) || pair.some((value) => value !== null && (source.ids.has(value) || targets.has(value)))) return pair;
+  }
+  return undefined;
 }
 
 export function compareControlSignatures(
   injected: ControlSignature,
   control: ControlSignature,
-): { equal: boolean; changed: (keyof ControlSignature)[] } {
+  source: Pick<SourceModel, "ids" | "blocks">,
+): ControlComparison {
   const keys: (keyof ControlSignature)[] = ["pages", "geometry", "text", "style", "resources"];
   const changed = keys.filter((key) => injected[key] !== control[key]);
+  // With other boxes, the same place is another element.
+  const id = injected.geometry === control.geometry ? changedId(injected, control, source) : undefined;
+  if (id) changed.push("ids");
   if ((injected.footnotes ?? []).join() !== (control.footnotes ?? []).join()) changed.push("footnotes");
-  return { equal: changed.length === 0, changed };
+  return { equal: changed.length === 0, changed, ...(id ? { changedId: id } : {}) };
+}
+
+/** The refusal for two runs that differ, or null. */
+export function controlDifference({ equal, changed, changedId: pair }: ControlComparison): InfraEvent | null {
+  if (equal) return null;
+  const named = (value: string | null) => value === null ? "missing" : JSON.stringify(value.slice(0, 80));
+  return {
+    kind: "injection-interference",
+    detail: `source-id injection changed the §10.5 control quantities: ${changed.join(", ")}` +
+      (pair ? `; the id of an element is ${named(pair[0])} in one run and ${named(pair[1])} in the other` : ""),
+    measured: { changed },
+  };
 }
 
 /** Five §10.5 quantities. It deliberately does not depend on injected ids. */
@@ -352,9 +408,11 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
   const texts = [];
   const resourceUris = new Set();
   const footnotes = (${FOOTNOTE_PAIRS_SOURCE})(P);
-  // With the link of a footnote left out, nothing else would stop a script that hands the same addresses
-  // round between the runs, or changes an id. So then every address and id counts at its own element.
-  const placed = [];
+  // The set of addresses alone would not stop a script that hands the same ones round between the runs.
+  // So every address counts at its own element as well.
+  const placed = [], ids = [], targets = new Set();
+  // An id that Paged.js drew for a footnote: either the note is whole and has a name, or it is refused on its own.
+  const drawn = new Set(P.footnotes().filter((note) => note.drawn).map((note) => "note-" + note.ref));
   let place = "";
   const sourceBase = location.origin + "/source.html";
   const addResource = (raw, base = sourceBase) => {
@@ -363,7 +421,7 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
     let uri = value;
     try { uri = new URL(value, base).href; } catch (_) {}
     resourceUris.add(uri);
-    if (place) placed.push(place + uri);
+    if (place) placed.push([place, uri]);
   };
   const addCssResources = (css, base) => {
     for (const match of css.matchAll(/url\\(\\s*(?:"([^"]*)"|'([^']*)'|([^\\s)'";]+))\\s*\\)/giu)) {
@@ -381,16 +439,18 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
         s.breakBefore, s.breakAfter, s.breakInside, s.writingMode].join(":"));
       for (const attribute of ["href", "src", "poster", "data", "xlink:href"]) {
         place = geometry.length + " " + attribute + " ";
-        if (attribute === "href" && footnotes.names.has(el)) { placed.push(place + footnotes.names.get(el)); continue; }
+        if (attribute === "href" && footnotes.names.has(el)) { placed.push([place + footnotes.names.get(el)]); continue; }
         const value = P.attr(el, attribute); if (value) addResource(value);
+        if (value && attribute === "href" && el.tagName === "A" && value[0] === "#") { try { targets.add(decodeURIComponent(value.slice(1))); } catch (_) { targets.add(value.slice(1)); } }
       }
       place = geometry.length + " in ";
       const srcset = P.attr(el, "srcset");
       if (srcset) for (const candidate of srcset.split(",")) addResource(candidate.trim().split(/\\s+/u)[0] || "");
       const inlineStyle = P.attr(el, "style"); if (inlineStyle) addCssResources(inlineStyle, sourceBase);
       for (const attribute of ["id", "data-id"]) {
-        const value = P.attr(el, attribute);
-        if (value) placed.push(geometry.length + " " + attribute + " " + (attribute === "id" && footnotes.names.get(el) || value));
+        const value = P.attr(el, attribute), name = attribute === "id" && footnotes.names.get(el);
+        if (name) placed.push([geometry.length + " id " + name]);
+        else if (value && !drawn.has(value)) ids.push([geometry.length + " " + attribute, value, P.attr(el, "data-bl-sid")]);
       }
     }
   }
@@ -406,9 +466,12 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
     const base = P.sheetHref(sheet) || sourceBase;
     try { visitRules(P.sheetRules(sheet), base); } catch (_) { resourceUris.add("unreadable-css:" + base); }
   }
-  const resources = [...resourceUris].sort().concat(footnotes.names.size > 0 ? placed : []).join(";");
+  // An element names its address by number: a picture written into the document can be large and stand on every page.
+  const addresses = [...resourceUris].sort(), rank = new Map(addresses.map((uri, at) => [uri, at]));
+  const resources = addresses.concat(placed.map(([at, uri]) => uri === undefined ? at : at + rank.get(uri))).join(";");
   return { pages: pages.length, geometry: geometry.join(";"), text: texts.join("\\n"),
-    style: styles.join(";"), resources, footnotes: footnotes.faults };
+    style: styles.join(";"), resources, ids, targets: [...targets], takenIds: P.footnotes().map((note) => note.id).filter(Boolean),
+    footnotes: footnotes.faults, markers: footnotes.markers };
 })()`;
 
 interface RawBlock extends Omit<BlockRecord, "authorId" | "blockSignature" | "fragmentIndex" | "fragmentCount"> {

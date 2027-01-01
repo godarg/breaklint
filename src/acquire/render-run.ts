@@ -71,6 +71,7 @@ import {
   assembleSnapshot,
   buildSourceModel,
   compareControlSignatures,
+  controlDifference,
   CONTROL_SIGNATURE_SOURCE,
   inputIdentity,
   SNAPSHOT_SOURCE,
@@ -80,7 +81,9 @@ import {
   type RawSnapshot,
 } from "../measure/snapshot.ts";
 import { boundaryFactsFrom, collectorSource, PAGE_AREA_SELECTOR, silentHooks, type CollectorResult } from "../paginate/collector.ts";
-import { footnoteEvent, footnoteRecorderSource } from "../paginate/footnotes.ts";
+import {
+  footnoteEvent, footnoteRecorderSource, MARKER_HOLDER_SELECTOR, markerFaults, type FootnoteFault, type MarkerBox, type NoteMarker,
+} from "../paginate/footnotes.ts";
 
 /** A page's flow content: the content box inside the page area, without the footnote area. */
 const PAGE_CONTENT_SELECTOR = `${PAGE_AREA_SELECTOR} > .pagedjs_page_content`;
@@ -1202,6 +1205,31 @@ async function crossCheckPage(page: PageLike): Promise<ReturnType<typeof compare
     // visible and turns accidental sample-array truncation into a fatal cardinality mismatch.
     const required = Math.min(CROSS_CHECK_SAMPLE_SIZE, batch.eligible);
     return compareGeometry(inPage, out, CROSS_CHECK_TOLERANCE_PX, required, batch);
+  } finally {
+    await session.detach().catch(() => undefined);
+  }
+}
+
+/** Asks the browser's own tree for the boxes of numbers and bullets: no script on the page can measure a `::marker`. */
+async function footnoteMarkerFaults(page: PageLike, markers: readonly NoteMarker[]): Promise<FootnoteFault[]> {
+  if (markers.length === 0) return [];
+  if (!page.createCDPSession) throw new Error("the browser driver exposes no CDP session for the numbers of footnotes");
+  const session = await page.createCDPSession();
+  try {
+    await session.send("DOM.enable");
+    const { root } = await session.send<{ root: { nodeId: number } }>("DOM.getDocument", { depth: 0 });
+    const { nodeIds } = await session.send<{ nodeIds: number[] }>("DOM.querySelectorAll", { nodeId: root.nodeId, selector: MARKER_HOLDER_SELECTOR });
+    const boxes: MarkerBox[] = [];
+    for (const { at } of markers) {
+      try {
+        const { node } = await session.send<{ node: { pseudoElements?: { pseudoType?: string; backendNodeId: number }[] } }>("DOM.describeNode", { nodeId: nodeIds[at]!, depth: 0 });
+        const marker = node.pseudoElements?.find((pseudo) => pseudo.pseudoType === "marker");
+        if (!marker) { boxes.push(null); continue; }
+        const { model } = await session.send<{ model: { border: number[] } }>("DOM.getBoxModel", { backendNodeId: marker.backendNodeId });
+        boxes.push(quadEnvelope(model.border));
+      } catch { boxes.push(undefined); }
+    }
+    return markerFaults(markers, boxes);
   } finally {
     await session.detach().catch(() => undefined);
   }
@@ -2706,17 +2734,11 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         : crossCheckEvent(geometry, await fragmentainerResidue(page)),
     );
 
-    const footnotes = footnoteEvent(raw.control.footnotes ?? []);
+    const footnotes = footnoteEvent([...raw.control.footnotes ?? [], ...await footnoteMarkerFaults(page, raw.control.markers ?? [])]);
     if (footnotes) infrastructure.push(footnotes);
     if (controlSignature) {
-      const comparison = compareControlSignatures(raw.control, controlSignature);
-      if (!comparison.equal) {
-        infrastructure.push({
-          kind: "injection-interference",
-          detail: `source-id injection changed the §10.5 control quantities: ${comparison.changed.join(", ")}`,
-          measured: { changed: comparison.changed },
-        });
-      }
+      const difference = controlDifference(compareControlSignatures(raw.control, controlSignature, sourceModel));
+      if (difference) infrastructure.push(difference);
     }
 
     const facts = boundaryFactsFrom(collector.pages);

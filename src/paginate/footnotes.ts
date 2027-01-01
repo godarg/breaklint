@@ -18,24 +18,39 @@
  *
  * Its author's id and every other address are then compared element by element (measure/snapshot.ts).
  *
- * WHAT IS REFUSED ON ITS OWN: a recorded note without its call, its place, all of its text, or
- * something of it that showed in the text and does not show in the footnote area. Paged.js leaves a note
- * out when its call stands on the last page and no room is left for it; it throws the second of two
- * notes with one reference away; the area cuts off a long address; and a rule such as `p a::after` no
- * longer reaches a note that has left its paragraph. Nothing else in the run would notice. So the note is
- * looked at twice with the same eyes: where it stands in the text, right before Paged.js moves it, and on
- * the finished pages. What its author hides in both places is no loss.
+ * WHAT IS REFUSED ON ITS OWN: a recorded note without its call, its place, its number, all of its text
+ * once, or something of it that showed in the text and does not show in the footnote area. Paged.js leaves
+ * a note out when its call stands on the last page and no room is left for it, or prints it twice; it
+ * throws the second of two notes with one reference away; the area cuts off a long address, and the number
+ * of a note with `list-style-position: outside`; and a rule such as `p a::after` no longer reaches a note
+ * that has left its paragraph. Nothing else in the run would notice. So the note is looked at twice with
+ * the same eyes: where it stands in the text, right before Paged.js moves it, and on the finished pages.
+ * What its author hides in both places is no loss.
  *
- * NOT SEEN: backgrounds and borders, text inside an SVG, and where generated text ends in an element
- * that is a block.
+ * NOT SEEN: backgrounds and borders; text inside an SVG; where generated text ends in an element that is a
+ * block; what a mask, a filter other than `opacity(0)`, a cover or a colour close to the one below it hides;
+ * form fields; and a note that has no number because its author gave it another `display`.
  */
 
 import type { InfraEvent } from "../core/types.ts";
 import { FOOTNOTE_AREA_SELECTOR, PAGE_AREA_SELECTOR } from "./collector.ts";
 
 /** Why a footnote is not whole. */
-export const FOOTNOTE_FAULTS = ["text-lost", "clipped", "not-visible", "not-recognised"] as const;
+export const FOOTNOTE_FAULTS = ["text-lost", "text-twice", "clipped", "number-clipped", "number-unmeasured", "not-visible", "not-recognised"] as const;
 export type FootnoteFault = (typeof FOOTNOTE_FAULTS)[number];
+
+/** The elements of footnotes that can carry a number or a bullet; `NoteMarker.at` counts them. */
+export const MARKER_HOLDER_SELECTOR = "[data-footnote-marker], [data-footnote-marker] *";
+
+/** A list item of a whole note, and the room its number or bullet has. The box itself the page cannot tell. */
+export interface NoteMarker {
+  note: number;
+  at: number;
+  edge: { x: number; y: number; right: number; bottom: number };
+  /** Font size of the number, 0 where its box says nothing of its letters. */
+  em: number;
+  vertical: boolean;
+}
 
 /** What the apparatus knows of a note before Paged.js moves it. */
 export interface FootnoteRecord {
@@ -47,9 +62,11 @@ export interface FootnoteRecord {
   unique: boolean;
   /** Paged.js drew the reference; the document did not bring it along. */
   drawn: boolean;
+  /** The id it had, which Paged.js replaces. */
+  id?: string | null;
   /** One digit per character of `text`, 1 where it shows in its place in the text. Absent: all of it is taken to show. */
   visible?: string;
-  /** What else shows there: images, table cells, generated text, by element. */
+  /** What else shows there whole: images, table cells, generated text, by element. */
   boxes?: string;
 }
 
@@ -63,88 +80,128 @@ const TEXT_OF = `(node) => P.children(node).map((child) => P.nodeType(child) ===
 /**
  * A function expression: what shows of a note, given its parts and the footnote area each lies in, or
  * null while it stands in the text. `digits` has one character per character of its text: 1 shows, 0 is
- * hidden, c is cut off. The area and every element between it and the text cut off; a box may stick out by
- * the pixels Paged.js loses in rounding, one across and two down. Where a clip cannot be computed here,
- * the text counts as cut off, and as shown while it stands in the text.
+ * hidden, c is cut off while some of its text node shows, n where nothing of the node does.
+ *
+ * The rules are geometry, not a list of properties. In the area, the page, the area and every element
+ * between the page and the note cut off (`edge`); in both places every element inside the note does
+ * (`clip`). A box may stick out by the pixels Paged.js loses in rounding, one across and two down. Where
+ * a clip cannot be computed here, the text counts as cut off, and as shown while it stands in the text.
  */
 const SHOWN_SOURCE = `(parts, areaOf) => {
   const number = (value, fallback) => { const n = parseFloat(value); return Number.isFinite(n) ? n : fallback; };
   const EVERYWHERE = { x: -Infinity, y: -Infinity, right: Infinity, bottom: Infinity };
   const NOWHERE = { x: Infinity, y: Infinity, right: -Infinity, bottom: -Infinity };
-  const placed = areaOf === null, shown = new Set(), cut = new Set();
-  let digits = "";
-  // The line box of a font can be far taller than its letters: beyond one em it is an empty rim.
-  const inside = (r, clip, em) => {
-    const rim = em > 0 ? Math.max(0, (r.height - em) / 2) : 0;
-    return r.x >= clip.x - 1 && r.x + r.width <= clip.right + 1 && r.y + rim >= clip.y - 2 && r.y + r.height - rim <= clip.bottom + 2;
+  const meet = (a, b) => ({ x: Math.max(a.x, b.x), y: Math.max(a.y, b.y), right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom) });
+  const box = (r) => ({ x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height });
+  const placed = areaOf === null, whole = new Set(), framed = new Set(), cut = new Set(), gone = new Set(), markers = [];
+  let digits = "", edge = EVERYWHERE, page = null;
+  const inside = (b, clip) => b.x >= clip.x - 1 && b.right <= clip.right + 1 && b.y >= clip.y - 2 && b.bottom <= clip.bottom + 2;
+  // The line box of a font can be far taller than its letters: across the line, beyond one em it is an empty rim.
+  const letterBox = (r, font) => {
+    const b = box(r), rim = font.em > 0 ? Math.max(0, ((font.vertical ? r.width : r.height) - font.em) / 2) : 0;
+    return font.vertical ? { ...b, x: b.x + rim, right: b.right - rim } : { ...b, y: b.y + rim, bottom: b.bottom - rim };
+  };
+  // Turned or scaled text has another box than its font gives it, so it gets no rim. Moving it, or turning it
+  // upside down, keeps the box.
+  const turned = (s) => {
+    const m = /^matrix\\((.*)\\)$/u.exec(s.transform || "none"), at = m ? m[1].split(",").map(Number) : null;
+    const same = at !== null && Math.abs(Math.abs(at[0]) - 1) < 1e-6 && Math.abs(at[0] - at[3]) < 1e-6 && Math.abs(at[1]) + Math.abs(at[2]) < 1e-6;
+    return !(same || (s.transform || "none") === "none") || !/^(none|0deg|180deg)$/u.test(s.rotate || "none") || !/^(none|1)$/u.test(s.scale || "none") || (s.offsetPath || "none") !== "none";
+  };
+  const positioned = (s) => s.position === "absolute" || s.position === "fixed";
+  // The usual ways to leave a text to screen readers show nothing, here as there.
+  const veiled = (el, s) => {
+    if (number(s.opacity, 1) <= 0 || /opacity\\(0\\)/u.test(s.filter || "") || /^inset\\((50|100)%\\)$/u.test(s.clipPath || "")) return true;
+    if (!positioned(s)) return false;
+    if (/^rect\\((\\S+), \\1, \\1, \\1\\)$/u.test(s.clip || "")) return true;
+    const b = page && s.display !== "contents" ? box(P.rect(el)) : null;
+    return b !== null && b.right > b.x && (b.right <= page.x || b.bottom <= page.y);
   };
   const within = (el, s, clip) => {
-    if (s.display === "inline" || s.display === "contents") return clip;
-    const positioned = s.position === "absolute" || s.position === "fixed";
-    const shape = s.clipPath || "none", rect = positioned ? s.clip || "auto" : "auto";
-    // The usual ways to leave a text to screen readers show nothing, here as there.
-    if (/^inset\\((50|100)%\\)$/u.test(shape) || /^rect\\((\\S+), \\1, \\1, \\1\\)$/u.test(rect)) return NOWHERE;
-    if (!placed && (shape !== "none" || rect !== "auto")) return NOWHERE;
+    if (s.display === "contents") return clip;
+    if (!placed && ((s.clipPath || "none") !== "none" || (positioned(s) && (s.clip || "auto") !== "auto"))) return NOWHERE;
+    if (s.display === "inline") return clip;
     const cuts = (value) => (value || "visible") !== "visible" || /paint|strict|content/u.test(s.contain || "");
     const x = cuts(s.overflowX), y = cuts(s.overflowY);
     if (!x && !y) return clip;
-    const b = P.rect(el), edge = (side) => number(s["border" + side + "Width"], 0);
-    return { x: x ? Math.max(clip.x, b.x + edge("Left")) : clip.x, right: x ? Math.min(clip.right, b.x + b.width - edge("Right")) : clip.right,
-      y: y ? Math.max(clip.y, b.y + edge("Top")) : clip.y, bottom: y ? Math.min(clip.bottom, b.y + b.height - edge("Bottom")) : clip.bottom };
+    const b = box(P.rect(el)), border = (side) => number(s["border" + side + "Width"], 0);
+    return meet(clip, { x: x ? b.x + border("Left") : -Infinity, right: x ? b.right - border("Right") : Infinity,
+      y: y ? b.y + border("Top") : -Infinity, bottom: y ? b.bottom - border("Bottom") : Infinity });
   };
-  const letters = (node, clip, seen, em) => {
+  // What the letters stand on: a colour, or null where a picture or a mixture leaves it open.
+  const ground = (s, under) => {
+    const color = s.backgroundColor || "rgba(0, 0, 0, 0)";
+    if ((s.backgroundImage || "none") !== "none") return null;
+    return /^rgb\\(/u.test(color) ? color : /^rgba\\(.*, 0\\)$/u.test(color) ? under : null;
+  };
+  const drowned = (s, under) => {
+    const color = s.WebkitTextFillColor || s.color || "";
+    return (s.backgroundClip || "border-box") !== "text" && (/^rgba\\(.*, 0\\)$/u.test(color) || color === under);
+  };
+  const letters = (node, clip, font, seen, sunk) => {
     const value = P.text(node) || "", length = key(value).length;
     const rects = (from, to) => P.range(node, from, to).filter((r) => r.width > 0 && r.height > 0);
-    const all = seen && length > 0 ? rects() : [];
+    const fits = (r) => { const b = letterBox(r, font); return inside(b, clip) && inside(b, edge); };
+    const all = seen && !sunk && length > 0 ? rects() : [];
     if (all.length === 0) return "0".repeat(length);
-    if (all.every((r) => inside(r, clip, em))) return "1".repeat(length);
+    if (all.every(fits)) return "1".repeat(length);
     // A character without a box of its own, such as an accent, goes with the one before it.
     let own = "", last = "c";
     for (let i = 0; i < value.length; i += 1) {
       if (!key(value[i])) continue;
       const boxes = rects(i, i + 1);
-      if (boxes.length > 0) last = boxes.every((r) => inside(r, clip, em)) ? "1" : "c";
+      if (boxes.length > 0) last = boxes.every(fits) ? "1" : "c";
       own += last;
     }
     // In the text, only what shows nothing at all is hidden on purpose. What its author cuts short there counts
     // whole, so the note has to show all of it.
-    return placed ? (own.includes("1") ? "1" : "0").repeat(length) : own;
+    if (!own.includes("1")) return (placed ? "0" : "n").repeat(length);
+    return placed ? "1".repeat(length) : own;
   };
   // What is not displayed answers with no box at all, so it needs no test of its own.
-  const look = (el, outer, hidden) => {
-    const s = P.style(el, null), ref = P.attr(el, "data-ref"), tag = el.tagName.toUpperCase(), em = number(s.fontSize, 0);
-    const gone = hidden || number(s.opacity, 1) <= 0 || (s.display !== "contents" && P.skipped(el) === true);
-    const seen = !gone && s.visibility !== "hidden" && s.visibility !== "collapse";
+  const look = (el, at) => {
+    const s = P.style(el, null), ref = P.attr(el, "data-ref"), tag = el.tagName.toUpperCase(), zoom = at.zoom * number(s.zoom, 1), turn = at.turn || turned(s);
+    const font = { em: turn ? 0 : number(s.fontSize, 0) * zoom, vertical: /^(vertical|sideways)/u.test(s.writingMode || "") };
+    const hidden = at.hidden || veiled(el, s) || (s.display !== "contents" && P.skipped(el) === true);
+    const seen = !hidden && s.visibility !== "hidden" && s.visibility !== "collapse", under = ground(s, at.under);
     // In the text, a positioned element may escape what cuts off its parent, and then it shows.
-    const clip = within(el, s, placed && (s.position === "absolute" || s.position === "fixed") ? EVERYWHERE : outer);
-    const box = (name, height) => {
-      const rects = seen ? P.rects(el) : [];
-      if (rects.length > 0) (rects.every((r) => inside(r, outer, height)) ? shown : cut).add(name);
+    const outer = placed && positioned(s) ? EVERYWHERE : at.clip, clip = within(el, s, outer);
+    // What an element of the note leaves of a picture is the author's crop: that much has to lie inside the edge.
+    const thing = (name, font) => {
+      const all = (seen ? P.rects(el) : []).map((r) => letterBox(r, font)), left = all.map((b) => meet(b, outer)).filter((b) => b.right > b.x && b.bottom > b.y);
+      if (all.length === 0) return;
+      const shows = left.some((b) => { const m = meet(b, edge); return m.right > m.x && m.bottom > m.y; });
+      (!shows ? gone : !left.every((b) => inside(b, edge)) ? cut : all.every((b) => inside(b, outer)) ? whole : framed).add(name);
     };
-    if (/^(IMG|SVG|CANVAS|VIDEO|IFRAME|OBJECT|EMBED|TD|TH)$/u.test(tag)) box(ref + " " + tag, 0);
+    if (/^(IMG|SVG|CANVAS|VIDEO|IFRAME|OBJECT|EMBED|TD|TH)$/u.test(tag)) thing(ref + " " + tag, { em: 0 });
     for (const pseudo of ["::before", "::after"]) {
       const made = P.style(el, pseudo) || {}, content = (made.content || "none").trim();
       if (/^(none|normal|""|'')$/u.test(content) || made.display === "none" || made.visibility === "hidden") continue;
-      box(ref + " " + pseudo + " " + content, em);
+      thing(ref + " " + pseudo + " " + content, font);
     }
+    // The number of a note and the numbers and bullets of a list in it have a box only the browser's own tree knows.
+    if (!placed && seen && s.display === "list-item") markers.push({ el, edge: meet(clip, edge), em: turn ? 0 : number((P.style(el, "::marker") || {}).fontSize, 0) * zoom, vertical: font.vertical });
     if (tag === "SVG") { digits += "0".repeat(key(textOf(el)).length); return; }
-    const skipped = s.contentVisibility === "hidden";
+    const skipped = s.contentVisibility === "hidden", sunk = drowned(s, under);
     for (const child of P.children(el)) {
-      if (P.nodeType(child) === 3) digits += letters(child, clip, seen && !skipped, em);
-      else if (P.nodeType(child) === 1 && P.attr(child, "data-note") !== "footnote") look(child, clip, gone || skipped);
+      if (P.nodeType(child) === 3) digits += letters(child, clip, font, seen && !skipped, sunk);
+      else if (P.nodeType(child) === 1 && P.attr(child, "data-note") !== "footnote") look(child, { clip, zoom, turn, under, hidden: hidden || skipped });
     }
   };
   for (const part of parts) {
-    let clip = EVERYWHERE;
-    if (!placed) {
-      const area = areaOf(part), b = P.rect(area), chain = [];
-      clip = { x: b.left, y: b.top, right: b.right, bottom: b.bottom };
-      for (let at = P.parent(part); at && at !== area; at = P.parent(at)) chain.unshift(at);
-      for (const el of chain) clip = within(el, P.style(el, null), clip);
+    const chain = [], sheet = P.closest(part, ".pagedjs_page"), area = placed ? null : areaOf(part);
+    for (let el = P.parent(part); el && P.nodeType(el) === 1; el = P.parent(el)) chain.unshift(el);
+    page = sheet ? box(P.rect(sheet)) : null;
+    edge = placed ? EVERYWHERE : meet(page || EVERYWHERE, box(P.rect(area)));
+    let on = false, zoom = 1, turn = false, under = "rgb(255, 255, 255)", hidden = false;
+    for (const el of chain) {
+      const s = P.style(el, null);
+      on = on || el === sheet; zoom *= number(s.zoom, 1); turn = turn || turned(s); under = ground(s, under);
+      if (!placed && on) { edge = within(el, s, edge); hidden = hidden || veiled(el, s); }
     }
-    look(part, clip, false);
+    look(part, { clip: EVERYWHERE, zoom, turn, under, hidden });
   }
-  return { digits, shown: [...shown].filter((name) => !cut.has(name)), cut };
+  return { digits, whole, framed, cut, gone, markers };
 }`;
 
 /**
@@ -168,7 +225,7 @@ export function footnoteRecorderSource(capability: string): string {
         const textOf = ${TEXT_OF};
         const notes = P.all(parsed, NOTE).map((note) => {
           const ref = P.attr(note, "data-ref"), unique = times.get(ref) === 1;
-          return { ref, text: key(textOf(note)), unique, drawn: unique && !this.authoredRefs.includes(ref) };
+          return { ref, text: key(textOf(note)), unique, drawn: unique && !this.authoredRefs.includes(ref), id: P.attr(note, "id") };
         });
         for (const note of notes) this.placedFootnotes.set(note.ref, note);
         P.recordFootnotes(${JSON.stringify(capability)}, notes);
@@ -193,7 +250,7 @@ export function footnoteRecorderSource(capability: string): string {
           }
           if (seen.digits.length !== record.text.length) continue;
           record.visible = seen.digits;
-          record.boxes = seen.shown.join("\\u0000");
+          record.boxes = [...seen.whole].filter((name) => !seen.framed.has(name) && !seen.gone.has(name)).join("\\u0000");
         }
       }`;
 }
@@ -203,9 +260,9 @@ export function footnoteRecorderSource(capability: string): string {
  * run, and the faults of those that are not. `names` maps the element, so no attribute can claim to be one.
  */
 export const FOOTNOTE_PAIRS_SOURCE = `(P) => {
-  const names = new Map(), faults = [];
+  const names = new Map(), faults = [], markers = [];
   const recorded = P.footnotes();
-  if (recorded.length === 0) return { names, faults };
+  if (recorded.length === 0) return { names, faults, markers };
   const key = ${TEXT_KEY}, textOf = ${TEXT_OF};
   const pages = P.all(document, ".pagedjs_page");
   const pageOf = (el) => pages.indexOf(P.closest(el, ".pagedjs_page"));
@@ -223,6 +280,7 @@ export const FOOTNOTE_PAIRS_SOURCE = `(P) => {
   const named = byRef('[id^="note-"]', "id");
   const areaOf = (el) => P.closest(el, ${JSON.stringify(FOOTNOTE_AREA_SELECTOR)});
   const see = ${SHOWN_SOURCE};
+  const holders = new Map(P.all(document, ${JSON.stringify(MARKER_HOLDER_SELECTOR)}).map((el, at) => [el, at]));
   recorded.forEach(({ ref, text, unique, drawn, visible, boxes }, index) => {
     const call = callsOf(ref), parts = partsOf(ref), id = "note-" + ref;
     const fault = () => {
@@ -230,7 +288,8 @@ export const FOOTNOTE_PAIRS_SOURCE = `(P) => {
       if (!unique) return "not-recognised";
       // A note Paged.js left where it stood, inside another one, is on the page and not a footnote.
       if (parts.length === 0 && notesOf(ref).length > 0) return "not-recognised";
-      if (key(parts.map(textOf).join("")) !== text) return "text-lost";
+      const printed = parts.map((part) => key(textOf(part))), joined = printed.join("");
+      if (joined !== text) return joined.length > text.length && printed.every((part) => text.includes(part.split(text).join(""))) ? "text-twice" : "text-lost";
       if (call.length !== 1 || call[0].tagName !== "A" || P.attr(call[0], "data-ref") !== ref ||
           P.attr(call[0], "href") !== "#" + id || P.closest(call[0], ${JSON.stringify(PAGE_AREA_SELECTOR)}) === null) return "not-recognised";
       if (parts.length === 0 || named(id).length !== parts.length || notesOf(ref).length !== parts.length) return "not-recognised";
@@ -241,24 +300,53 @@ export const FOOTNOTE_PAIRS_SOURCE = `(P) => {
             areaOf(part) === null || pageOf(part) <= page || P.attr(part, "data-split-from") !== (i > 0 ? ref : null)) return "not-recognised";
         page = pageOf(part);
       }
-      const now = see(parts, areaOf), had = (boxes || "").split("\\u0000").filter(Boolean);
+      const now = see(parts, areaOf), had = (boxes || "").split("\\u0000").filter(Boolean), before = (i) => visible === undefined || visible[i] === "1";
+      // Cut off is cut off, whatever showed in the text. Only what shows nothing here may have been hidden by its
+      // author, and only a note that showed something in the text can tell.
+      const told = had.length > 0 || visible === undefined || visible.includes("1");
+      if (now.cut.size > 0 || (!told && now.gone.size > 0)) return "clipped";
       let lost = null;
       for (let i = 0; i < text.length; i += 1) {
-        if ((visible === undefined || visible[i] === "1") && now.digits[i] !== "1") { if (now.digits[i] === "c") return "clipped"; lost = "not-visible"; }
+        if (now.digits[i] === "c" || (now.digits[i] === "n" && (before(i) || !told))) return "clipped";
+        if (now.digits[i] === "0" && before(i)) lost = "not-visible";
       }
-      for (const name of had) if (!now.shown.includes(name)) { if (now.cut.has(name)) return "clipped"; lost = "not-visible"; }
+      for (const name of had) {
+        if (now.framed.has(name) || now.gone.has(name)) return "clipped";
+        if (!now.whole.has(name)) lost = "not-visible";
+      }
+      if (lost === null) for (const { el, ...marker } of now.markers) markers.push({ note: index, at: holders.get(el), ...marker });
       return lost;
     };
     const found = fault();
     if (found !== null) faults.push(found);
     else if (drawn) for (const el of [call[0], ...parts]) names.set(el, "footnote " + index);
   });
-  return { names, faults };
+  return { names, faults, markers };
 }`;
+
+/** Where the browser drew the number of each marker: its corners, null for one without a number, undefined where it does not say. */
+export type MarkerBox = { x: number; y: number; width: number; height: number } | null | undefined;
+
+/** One fault for every note of which a number or bullet is cut off, or cannot be measured. */
+export function markerFaults(markers: readonly NoteMarker[], boxes: readonly MarkerBox[]): FootnoteFault[] {
+  const faults = new Map<number, FootnoteFault>();
+  markers.forEach(({ note, edge, em, vertical }, index) => {
+    const box = boxes[index];
+    if (box === null || faults.get(note) === "number-clipped") return;
+    if (box === undefined) { faults.set(note, "number-unmeasured"); return; }
+    const rim = em > 0 ? Math.max(0, ((vertical ? box.width : box.height) - em) / 2) : 0, [across, down] = vertical ? [rim, 0] : [0, rim];
+    const out = box.x + across < edge.x - 1 || box.x + box.width - across > edge.right + 1 || box.y + down < edge.y - 2 || box.y + box.height - down > edge.bottom + 2;
+    if (out) faults.set(note, "number-clipped");
+  });
+  return [...faults.values()];
+}
 
 const FAULT_TEXT: Readonly<Record<FootnoteFault, string>> = {
   "text-lost": "Paged.js left out its text or part of it",
+  "text-twice": "Paged.js printed its text or part of it twice",
   "clipped": "its content does not fit into the footnote area of the page and is cut off there",
+  "number-clipped": "its number, or one in a list in it, stands outside the footnote area and is cut off",
+  "number-unmeasured": "the browser did not say where its number stands",
   "not-visible": "something of it shows in the text and not in the footnote area",
   "not-recognised": "its number and its text do not belong together the way Paged.js joins them",
 };

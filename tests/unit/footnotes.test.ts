@@ -10,9 +10,9 @@ import { describe, it } from "node:test";
 import { runDocument } from "../../src/core/engine.ts";
 import { computeExitReasons } from "../../src/core/exit-reasons.ts";
 import type { BlockRecord, Snapshot } from "../../src/core/types.ts";
-import { compareControlSignatures, CONTROL_SIGNATURE_SOURCE, SNAPSHOT_SOURCE, type ControlSignature, type RawSnapshot } from "../../src/measure/snapshot.ts";
+import { buildSourceModel, compareControlSignatures, CONTROL_SIGNATURE_SOURCE, controlDifference, SNAPSHOT_SOURCE, type ControlSignature, type RawSnapshot } from "../../src/measure/snapshot.ts";
 import { COLLECTOR_SOURCE, type CollectorResult } from "../../src/paginate/collector.ts";
-import { footnoteEvent, footnoteRecorderSource, type FootnoteRecord } from "../../src/paginate/footnotes.ts";
+import { footnoteEvent, footnoteRecorderSource, markerFaults, type FootnoteRecord } from "../../src/paginate/footnotes.ts";
 import { OVERLAY_SOURCE, type OverlayInstallation } from "../../src/render/overlay.ts";
 import { RULES_BY_ID } from "../../src/rules/index.ts";
 import { listingItsLines, loadCorpus } from "../fixtures/corpus.ts";
@@ -37,7 +37,8 @@ function signature({ ref, call: written, notes, body = "", record, also = [] }: 
   return evaluatePayload<ControlSignature>(CONTROL_SIGNATURE_SOURCE, pagedDocument(pages),
     record === null ? [] : [{ ref, text: "Notetext.", unique: true, drawn: true, ...record }, ...also]);
 }
-const compared = (one: NoteState, two: NoteState) => compareControlSignatures(signature(one), signature(two));
+/** Two runs of a document whose source is `source`. */
+const compared = (one: NoteState, two: NoteState, source = "") => compareControlSignatures(signature(one), signature(two), buildSourceModel(source, "note.html"));
 
 describe("the link of a footnote between two runs", () => {
   it("is no difference when call and note belong together, whole or split over two pages", () => {
@@ -51,20 +52,20 @@ describe("the link of a footnote between two runs", () => {
 
   it("is a difference whenever the paginator did not draw the reference", () => {
     for (const [label, record] of [["not recorded at all", null], ["brought along by the document", { drawn: false }]] as const) {
-      assert.deepEqual(compared({ ref: "r1", record }, { ref: "r2", record }).changed, ["resources"], label);
+      assert.deepEqual(compared({ ref: "r1", record }, { ref: "r2", record }).changed, ["resources", "ids"], label);
       assert.equal(compared({ ref: "r1", record }, { ref: "r1", record }).equal, true, `${label}: the same address twice is no difference`);
     }
   });
 
   it("does not cover a link of the author or of a script, however much it looks like one", () => {
     const uuid = "0f8fad5b-d9cb-469f-a165-70867728950e";
-    for (const [label, link] of [
-      ["a random address", (id: string) => `<a href="#note-${id}">x</a>`],
-      ["with the attributes of a call", (id: string) => call(id)],
-      ["with a note of its own in the text", (id: string) => call(id) + note(id, "Forged.", { box: BOX })],
+    for (const [label, link, more] of [
+      ["a random address", (id: string) => `<a href="#note-${id}">x</a>`, []],
+      ["with the attributes of a call", (id: string) => call(id), []],
+      ["with a note of its own in the text", (id: string) => call(id) + note(id, "Forged.", { box: BOX }), ["ids"]],
     ] as const) {
       const body = (id: string): string => link(id);
-      assert.deepEqual(compared({ ref: "r1", body: body(uuid) }, { ref: "r2", body: body(uuid.replace("0f", "1f")) }).changed, ["resources"], label);
+      assert.deepEqual(compared({ ref: "r1", body: body(uuid) }, { ref: "r2", body: body(uuid.replace("0f", "1f")) }).changed, ["resources", ...more], label);
     }
     // One that names the note of the paginator is not the call: it differs in every run and is refused.
     assert.deepEqual(compared({ ref: "r1", body: '<a href="#note-r1">x</a>' }, { ref: "r2", body: '<a href="#note-r2">x</a>' }).changed, ["resources"]);
@@ -90,6 +91,9 @@ describe("the link of a footnote between two runs", () => {
       ["the note stands inside another one", { ref: "r1", notes: [], body: '<i data-note="footnote" data-ref="r1">Note text.</i>' }, "not-recognised"],
       ["the note is gone", { ref: "r1", notes: [] }, "text-lost"],
       ["a part of its text is gone", { ref: "r1", notes: [note("r1", "Note")] }, "text-lost"],
+      ["it stands there twice", { ref: "r1", notes: [note("r1", "Note text.Note text.")] }, "text-twice"],
+      ["a part of it stands there twice", { ref: "r1", notes: [note("r1", "Note text."), note("r1", "text.", { split: true })] }, "text-twice"],
+      ["other words stand beside its own", { ref: "r1", notes: [note("r1", "Note text. More.")] }, "text-lost"],
       ["it stands below the area", { ref: "r1", notes: [note("r1", text, { box: "56 340 450 12" })] }, "clipped"],
     ];
     for (const [label, state, fault] of cases) {
@@ -100,7 +104,7 @@ describe("the link of a footnote between two runs", () => {
     }
     assert.equal(footnoteEvent([]), null);
     // The hint speaks of the footnotes, not of a document that may be fine, and of what is wrong with them.
-    for (const [fault, hint] of [["text-lost", /a footnote inside a footnote/u], ["not-recognised", /a script that changes footnotes/u], ["clipped", /overflow-wrap: anywhere/u], ["not-visible", /not p a/u]] as const) {
+    for (const [fault, hint] of [["text-lost", /a footnote inside a footnote/u], ["text-twice", /printed twice/u], ["number-clipped", /margin-left/u], ["number-unmeasured", /list-style-position: inside/u], ["not-recognised", /a script that changes footnotes/u], ["clipped", /overflow-wrap: anywhere/u], ["not-visible", /not p a/u]] as const) {
       const report = runDocument({ path: "note.html", snapshot: null, infrastructure: [footnoteEvent([fault])!] }, { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} }).report;
       const [cause] = computeExitReasons({ inputsFound: 1, documents: [report], failOn: "error" });
       assert.equal(cause!.exitCode, 3);
@@ -118,8 +122,6 @@ describe("an address or id of the author beside a footnote", () => {
     ["two images are exchanged", image("a.png") + image("b.png"), image("b.png") + image("a.png")],
     ["an address moves to another element", `${link("#a")}<a>x</a>`, `<a>x</a>${link("#a")}`],
     ["two backgrounds are exchanged", '<b style="background:url(a.png)"></b><b style="background:url(b.png)"></b>', '<b style="background:url(b.png)"></b><b style="background:url(a.png)"></b>'],
-    ["an id changes", '<b id="note-0f8fad5b"></b>', '<b id="note-1f8fad5b"></b>'],
-    ["the id that Paged.js kept for a note changes", '<b data-id="one"></b>', '<b data-id="two"></b>'],
   ];
 
   it("is a difference when it changes from run to run", () => {
@@ -132,13 +134,18 @@ describe("an address or id of the author beside a footnote", () => {
     assert.deepEqual(compared(notes("r1", "#a", "#b"), notes("r2", "#b", "#a")).changed, ["resources"]);
   });
 
-  it("is compared as before where no link of Paged.js was left out", () => {
-    for (const [label, one, two] of cases.slice(0, 2)) assert.equal(compared({ ref: "r1", record: null, body: one }, { ref: "r1", record: null, body: two }).equal, true, label);
+  it("is a difference in a document without a footnote as well", () => {
+    for (const [label, one, two] of cases) assert.deepEqual(compared({ ref: "r1", record: null, body: one }, { ref: "r1", record: null, body: two }).changed, ["resources"], label);
+  });
+
+  it("is held once, however often it stands on the pages: a logo in the running header can be large", () => {
+    const logo = `data:image/png;base64,${"A".repeat(5000)}`;
+    assert.ok(signature({ ref: "r1", record: null, body: image(logo).repeat(50) }).resources.length < 10_000);
   });
 
   it("is a difference when a footnote is whole in one run only, or stands on other pages", () => {
     const whole: NoteState = { ref: "r1", record: { drawn: false } }, broken: NoteState = { ...whole, call: call("r1", { tag: "a" }) + call("r1") };
-    assert.deepEqual(compareControlSignatures({ ...signature(whole), footnotes: ["clipped"] }, signature(whole)).changed, ["footnotes"]);
+    assert.deepEqual(compareControlSignatures({ ...signature(whole), footnotes: ["clipped"] }, signature(whole), buildSourceModel("", "note.html")).changed, ["footnotes"]);
     assert.ok(compared(whole, broken).changed.includes("footnotes"));
     // Same pages, boxes, words and styles; only the pair says which page holds the note.
     const one = signature({ ref: "r1" }), two = signature({ ref: "r2", notes: ["", note("r2", "Note text.")] });
@@ -151,10 +158,64 @@ describe("an address or id of the author beside a footnote", () => {
   });
 });
 
+describe("an id that a script sets", () => {
+  // `record: null`: a document without footnotes; with one, the rule is the same.
+  const differs = (one: string, two: string, source = "") => {
+    const states = [{ ref: "r1", record: null }, { ref: "r1" }].map((state) => compared({ ...state, body: one }, { ...state, body: two }, source));
+    assert.deepEqual(states[0]!.changed, states[1]!.changed);
+    return states[0]!;
+  };
+
+  it("is no difference where nobody can have meant it: the parts of a chart, the targets of aria", () => {
+    const chart = (id: string) => `<svg><defs><clipPath id="clip-${id}"></clipPath></defs><rect clip-path="url(#clip-${id})"></rect></svg>`;
+    assert.equal(differs(chart("17"), chart("94"), '<div id="chart"></div>').equal, true);
+    const section = (id: string) => `<section data-bl-sid="s0001" aria-labelledby="${id}"><h2 data-bl-sid="s0002" id="${id}">Goal</h2></section>`;
+    assert.equal(differs(section("u1"), section("u2"), '<section data-bl-sid="s0001"><h2 data-bl-sid="s0002">Goal</h2></section>').equal, true);
+  });
+
+  it("is a difference where it stands in the source, a link leads to it, or it took the place of one of the source", () => {
+    const heading = (id: string, sid = "") => `<h2${sid} id="${id}">Goal</h2>`, link = '<a href="#goal">Goal</a>', sid = ' data-bl-sid="s0001"';
+    const cases: [string, string, string, string][] = [
+      ["one run has the id of the source", heading("goal"), heading("x1"), heading("goal")],
+      ["a link leads to it in one run", link + heading("goal"), link + heading("x1"), ""],
+      ["the block had an id in the source", heading("x1", sid), heading("x2", sid), heading("goal", sid)],
+      ["a link leads to an id that only the source still has", `${link}<a id="x1"></a>`, `${link}<a id="x2"></a>`, '<a id="goal"></a>'],
+      ["it is the one Paged.js kept", '<b data-id="goal"></b>', '<b data-id="x1"></b>', '<b id="goal"></b>'],
+    ];
+    for (const [label, one, two, source] of cases) {
+      assert.deepEqual(differs(one, two, source).changed, ["ids"], label);
+      assert.equal(differs(one, one, source).equal, true, `${label}: premise`);
+    }
+    // A script may give a block another id, the same in every run.
+    assert.equal(differs(heading("x1", sid), heading("x1", sid), heading("goal", sid)).equal, true);
+  });
+
+  it("is not blamed on a link to a footnote, whose id Paged.js replaces", () => {
+    const body = (id: string) => `<a href="#mine">note 1</a><b id="${id}"></b>`, source = '<i id="mine">Note text.</i>';
+    assert.equal(compared({ ref: "r1", body: body("x1"), record: { id: "mine" } }, { ref: "r2", body: body("x2"), record: { id: "mine" } }, source).equal, true);
+  });
+
+  it("is not named beside a footnote that is refused on its own, nor where the boxes differ", () => {
+    const broken = (ref: string): NoteState => ({ ref, notes: [note(ref, "Note")] });
+    assert.deepEqual(compared(broken("r1"), broken("r2")).changed, ["resources"]);
+    assert.deepEqual(compared({ ref: "r1", body: '<b id="goal"></b>' }, { ref: "r1", body: '<b></b><b id="goal"></b>' }, '<b id="goal"></b>').changed, ["geometry", "style", "resources"]);
+  });
+
+  it("is named as the cause, with both values and what to do", () => {
+    const found = differs('<h2 id="goal">Goal</h2>', '<h2 id="x1">Goal</h2>', '<h2 id="goal">Goal</h2>');
+    const event = controlDifference(found)!;
+    assert.match(event.detail, /quantities: ids; the id of an element is "goal" in one run and "x1" in the other/u);
+    assert.equal(controlDifference(differs("", "")), null);
+    assert.match(controlDifference(compared({ ref: "r1", body: '<a href="#a">x</a>' }, { ref: "r1", body: '<a href="#b">x</a>' }))!.detail, /quantities: resources$/u);
+    const report = runDocument({ path: "note.html", snapshot: null, infrastructure: [event] }, { failOn: "error", activeRules: [], optionsByRule: {}, coverageFloors: {} }).report;
+    assert.match(computeExitReasons({ inputsFound: 1, documents: [report], failOn: "error" })[0]!.hint, /give it the same id in every run/u);
+  });
+});
+
 describe("what a footnote shows", () => {
   const LONG = "abcdefghij".repeat(15); // 4 px per character: 600 px in an area of 450 px
   const at = (box: string, text: string, style = "") => `<i style="${style}" data-test-box="${box}">${text}</i>`;
-  const faults = (inner: string, text: string, record: Partial<FootnoteRecord> = {}) => signature({ ref: "r1", notes: [note("r1", inner)], record: { text, ...record } }).footnotes;
+  const faults = (inner: string, text: string, record: Partial<FootnoteRecord> = {}, over = {}) => signature({ ref: "r1", notes: [note("r1", inner)], record: { text, ...record }, ...over }).footnotes;
   const picture = (box: string, style = "") => `<img data-ref="im" style="${style}" data-test-box="${box}">`;
 
   it("must lie inside the footnote area on every side, not only with its middle", () => {
@@ -184,6 +245,84 @@ describe("what a footnote shows", () => {
     assert.deepEqual(faults("Note text.", "Notetext.", { boxes }), ["not-visible"], "it is gone");
     assert.deepEqual(faults(`Note text.${picture("400 300 200 12", "visibility:hidden")}`, "Notetext."), [], "it did not show in the text either");
     assert.deepEqual(faults('<table data-test-box="56 300 600 12"><tr><td data-ref="c1" data-test-box="400 300 200 12"></td></tr></table>Note text.', "Notetext.", { boxes: "c1 TD" }), ["clipped"]);
+  });
+
+  it("gets no allowance for the height of a font where the text is turned, scaled or set upright", () => {
+    const tall = (style: string, box = "56 290 20 50") => faults(at(box, "abcde", `font-size:16px;${style}`), "abcde"); // 50 px high, 17 of them allowed on either side
+    for (const style of ["", "transform:none", "transform:matrix(1, 0, 0, 1, 5, 0)", "transform:matrix(-1, 0, 0, -1, 0, 0)", "rotate:180deg", "scale:1"]) assert.deepEqual(tall(style), [], style);
+    for (const style of ["transform:matrix(0, -1, 1, 0, 0, 0)", "transform:matrix(0.99, -0.14, 0.14, 0.99, 0, 0)", "transform:matrix(2.4, 0, 0, 2.4, 0, 0)", "rotate:90deg", "scale:2.4", "writing-mode:vertical-rl"]) assert.deepEqual(tall(style), ["clipped"], style);
+    // Across the line the allowance is the same in upright text; an ancestor turns the text as well.
+    assert.deepEqual(tall("writing-mode:vertical-rl", "40 300 50 20"), []);
+    assert.deepEqual(faults(`<b style="rotate:90deg">${at("56 290 20 50", "abcde", "font-size:16px")}</b>`, "abcde"), ["clipped"]);
+    // Zoomed text is as large as it looks, not as its font size says.
+    assert.deepEqual(faults(`<b style="zoom:3">${at("56 290 20 50", "abcde", "font-size:16px")}</b>`, "abcde"), ["clipped"]);
+  });
+
+  it("must lie on the page and inside everything between the page and the note", () => {
+    const placed = (area: string, style = "", box = "300 300 250 12") => {
+      const page = pagedPage({ pageBox: [0, 0, 560, 400], contentBox: [56, 56, 450, 240], content: `<p data-test-box="56 56 450 18">${call("r1")}</p>`, footnotes: note("r1", at(box, "abcdefghij")), footnoteBox: [56, 296, 600, 40] })
+        .replace('class="pagedjs_footnote_area"', `class="pagedjs_footnote_area" style="${area}"`).replace('class="pagedjs_footnote_content"', `class="pagedjs_footnote_content" data-test-box="56 296 600 40" style="${style}"`);
+      return evaluatePayload<ControlSignature>(CONTROL_SIGNATURE_SOURCE, pagedDocument([page]), [{ ref: "r1", text: "abcdefghij", unique: true, drawn: true }]).footnotes;
+    };
+    assert.deepEqual(placed(""), [], "premise");
+    assert.deepEqual(placed("", "", "540 300 40 12"), ["clipped"], "inside the area and beyond the page");
+    for (const style of ["clip-path:inset(0 50% 0 0)", "clip-path:circle(5px)"]) { assert.deepEqual(placed(style), ["clipped"], style); assert.deepEqual(placed("", style), ["clipped"], style); }
+    for (const style of ["opacity:0", "filter:opacity(0)"]) { assert.deepEqual(placed(style), ["not-visible"], style); assert.deepEqual(placed("", style), ["not-visible"], style); }
+    for (const style of ["opacity:0.8", "filter:grayscale(1)"]) { assert.deepEqual(placed(style), [], style); assert.deepEqual(placed("", style), [], style); }
+  });
+
+  it("is not cut off, whatever showed of it in the text", () => {
+    assert.deepEqual(faults(at("56 300 600 12", LONG), LONG, { visible: "0".repeat(LONG.length) }), ["clipped"], "cut short");
+    assert.deepEqual(faults(at("600 300 40 12", "abcdefghij"), "abcdefghij", { visible: "0".repeat(10) }), ["clipped"], "gone beyond the edge, and nothing in the text says that its author meant it");
+    assert.deepEqual(faults(at("56 300 40 12", "abcdefghij"), "abcdefghij", { visible: "0".repeat(10) }), [], "whole");
+    assert.deepEqual(faults(`Note ${picture("400 300 200 12")}`, "Note", { visible: "0000" }), ["clipped"], "a picture");
+    // Shown in part of the text, hidden in the rest: that rest is for screen readers, here as there.
+    const reader = `<b style="overflow-x:hidden" data-test-box="56 300 1 1">${at("56 300 40 12", "abcde")}</b>`;
+    assert.deepEqual(faults(`Note${reader}`, "Noteabcde", { visible: "111100000" }), []);
+    assert.deepEqual(faults(`Note${reader}`, "Noteabcde"), ["clipped"], "it showed in the text");
+    // A picture in a frame is the crop of its author; what the frame shows has to lie in the area.
+    const crop = (frame: string) => `Note<b style="overflow-x:hidden" data-test-box="${frame}">${picture("40 300 900 12")}</b>`;
+    assert.deepEqual(faults(crop("56 300 30 12"), "Note", { boxes: "" }), []);
+    assert.deepEqual(faults(crop("56 300 30 12"), "Note", { boxes: "im IMG" }), ["clipped"], "the frame is there in the area only");
+    assert.deepEqual(faults(crop("400 300 200 12"), "Note", { boxes: "" }), ["clipped"]);
+  });
+
+  it("does not take the colour of what lies below it", () => {
+    const word = (style: string) => at(NOTE_BOX, "text.", style);
+    const white = "color:rgb(255, 255, 255)";
+    for (const style of [white, "color:rgba(0, 0, 0, 0)", "-webkit-text-fill-color:rgb(255, 255, 255)", "color:rgb(9, 9, 9);background-color:rgb(9, 9, 9)"]) {
+      assert.deepEqual(faults(`Note ${word(style)}`, "Notetext."), ["not-visible"], style);
+      assert.deepEqual(faults(`Note ${word(style)}`, "Notetext.", { visible: "111100000" }), [], `${style}: in the text as well`);
+    }
+    for (const style of ["color:rgb(90, 90, 90)", `${white};background-color:rgb(0, 90, 200)`, `${white};background-image:url(a.png)`, `${white};background-color:rgba(0, 0, 0, 0.5)`, "color:rgba(0, 0, 0, 0);background-clip:text"]) {
+      assert.deepEqual(faults(`Note ${word(style)}`, "Notetext."), [], style);
+    }
+    assert.deepEqual(faults(`<b style="background-color:rgb(0, 0, 0)">${word(white)}</b>`, "text."), [], "on the ground of its parent");
+  });
+
+  it("must show its number, and those of a list in it", () => {
+    const item = (style = "") => `<b style="display:list-item;${style}" data-test-box="76 300 90 12">abc</b>`;
+    const markers = (inner: string, text: string) => signature({ ref: "r1", notes: [note("r1", inner)], record: { text } }).markers;
+    assert.deepEqual(markers(item(), "abc"), [{ note: 0, at: 1, edge: { x: 56, y: 296, right: 506, bottom: 336 }, em: 13.33, vertical: false }]);
+    assert.deepEqual(markers(item("overflow-x:hidden"), "abc")![0]!.edge.x, 76, "what cuts off the item cuts off its number");
+    assert.deepEqual(markers(item("visibility:hidden"), "abc"), [], "what is not seen has none");
+    assert.deepEqual(markers(`${item()}<i>lost</i>`, "abc"), [], "a note with another fault has been refused");
+    const [marker] = markers(item(), "abc")!, box = (x: number, width: number, y = 300, height = 12) => ({ x, y, width, height });
+    const cases: [string, Parameters<typeof markerFaults>[1], string[]][] = [
+      ["it stands beside the text", [box(60, 15)], []],
+      ["a pixel of rounding", [box(55, 15)], []],
+      ["it stands outside the area", [box(40, 15)], ["number-clipped"]],
+      ["half of it does", [box(50, 15)], ["number-clipped"]],
+      ["on the other side, in right-to-left text", [box(500, 15)], ["number-clipped"]],
+      ["below the area", [box(60, 15, 330)], ["number-clipped"]],
+      ["the empty rim of a tall font", [box(60, 15, 290, 30)], []],
+      ["its author took it away", [null], []],
+      ["the browser does not say", [undefined], ["number-unmeasured"]],
+    ];
+    for (const [label, boxes, expected] of cases) assert.deepEqual(markerFaults([marker!], boxes), expected, label);
+    assert.deepEqual(markerFaults([marker!, { ...marker!, at: 2 }, { ...marker!, note: 1 }], [box(40, 15), box(40, 15), box(40, 15)]), ["number-clipped", "number-clipped"], "one fault for each note");
+    assert.deepEqual(markerFaults([marker!, { ...marker!, at: 2 }], [box(40, 15), undefined]), ["number-clipped"], "what is known comes first");
+    assert.deepEqual(markerFaults([{ ...marker!, em: 0 }], [box(60, 15, 290, 30)]), ["number-clipped"], "a turned number gets no allowance");
   });
 
   it("must be visible where it was visible in the text", () => {
@@ -225,11 +364,12 @@ describe("what is recorded before the layout", () => {
   it("names every note with its own text, and says which references Paged.js drew", () => {
     const parsed = (first: string, second: string) => `<p data-ref="p1">Text <i data-note="footnote" data-ref="${first}">One <b data-ref="b1">note</b><i data-note="footnote" data-ref="${second}">in\u00ad ner</i>.</i></p>`;
     assert.deepEqual(record("<p>Text</p>", parsed("r1", "r2")).notes, [
-      { ref: "r1", text: "Onenote.", unique: true, drawn: true }, { ref: "r2", text: "inner", unique: true, drawn: true },
+      { ref: "r1", text: "Onenote.", unique: true, drawn: true, id: null }, { ref: "r2", text: "inner", unique: true, drawn: true, id: null },
     ]);
     assert.deepEqual(record('<p>Text <i data-ref="r1">One</i></p>', parsed("r1", "p1")).notes, [
-      { ref: "r1", text: "Onenote.", unique: true, drawn: false }, { ref: "p1", text: "inner", unique: false, drawn: false },
+      { ref: "r1", text: "Onenote.", unique: true, drawn: false, id: null }, { ref: "p1", text: "inner", unique: false, drawn: false, id: null },
     ]);
+    assert.equal(record("<p>Text</p>", '<p data-ref="p1">Text <i data-note="footnote" data-ref="r1" id="mine">One</i></p>').notes[0]!.id, "mine", "Paged.js replaces it");
     assert.deepEqual(record("<p>Text</p>", '<p data-ref="p1">Text</p>').notes, []);
   });
 
@@ -238,7 +378,7 @@ describe("what is recorded before the layout", () => {
       + '<img data-ref="im" data-test-box="400 56 900 12"><img data-ref="no" style="visibility:hidden" data-test-box="56 56 9 12"><a data-ref="g1" data-test-box="56 56 9 9" data-test-after=\'"x"\'></a><a data-ref="g2" data-test-after=\'""\'></a>';
     const tree = `<p data-ref="p1">Text <i data-note="footnote" data-ref="r1" data-test-box="56 56 900 12">${inner}</i></p>`;
     const { notes, order } = record("<p>Text</p>", tree, tree);
-    assert.deepEqual(notes, [{ ref: "r1", text: "Onetwosix", unique: true, drawn: true, visible: "111000000", boxes: 'im IMG\u0000g1 ::after "x"' }]);
+    assert.deepEqual(notes, [{ ref: "r1", text: "Onetwosix", unique: true, drawn: true, id: null, visible: "111000000", boxes: 'im IMG\u0000g1 ::after "x"' }]);
     assert.deepEqual(order, ["moved, 1 seen"], "the hook of Paged.js that moves the note runs after this one");
   });
 
@@ -249,6 +389,9 @@ describe("what is recorded before the layout", () => {
       return record("<p>Text</p>", tree, tree).notes[0]!.visible;
     };
     for (const style of [`position:absolute;clip:rect(0px, 0px, 0px, 0px);${cut}`, "position:absolute;clip:rect(1px, 1px, 1px, 1px)", `clip-path:inset(50%);${cut}`, "clip-path:inset(50%)", "clip-path:inset(100%)"]) assert.equal(seen(style), "111000", style);
+    // Far outside the page, where many style sheets put such a text.
+    const page = (left: number) => { const tree = `<div class="pagedjs_page" data-test-box="0 0 560 400"><p data-ref="p1">Text <i data-note="footnote" data-ref="r1" data-test-box="56 56 90 12">One<b style="position:absolute" data-test-box="${left} 56 40 12">two</b></i></p></div>`; return record("<p>Text</p>", tree, tree).notes[0]!.visible; };
+    assert.deepEqual([page(-9999), page(60)], ["111000", "111111"]);
     for (const style of ["", "clip-path:inset(10%)", "position:absolute;clip:rect(0px, 90px, 90px, 0px)"]) assert.equal(seen(style), "111111", `${style}: what is left of it is not known, so it counts`);
   });
 
