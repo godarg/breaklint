@@ -124,4 +124,15 @@ describe("refined rules on rendered documents, live", { skip: optional && missin
       assert.deepEqual(document.findings.map((finding) => finding.measurement.value), [1, 1], `${name}: one line on the next page`);
     }
   });
+
+  it("the space between two columns is no word gap, a wide gap inside a column is", () => {
+    const html = fixture("inner-columns.html");
+    const clean = check("type/excessive-word-spacing", html);
+    assert.deepEqual([clean.code, clean.found], [0, []]);
+    const gaps = clean.document.evaluations.filter((row) => row.status === "measured").map((row) => row.measurements[0]!.value as number);
+    assert.ok(gaps.length >= 2 && Math.max(...gaps) > 1, `premise: both paragraphs were measured: ${gaps.join(", ")}`);
+    // "going on" stands alone on its line, because the long word does not fit beside it.
+    const wide = check("type/excessive-word-spacing", html.replace(/(<p id="in-columns">)[^<]*/u, "$1going on incomprehensibilities going on incomprehensibilities going on"));
+    assert.deepEqual([wide.code, wide.found], [1, ["in-columns"]]);
+  });
 });

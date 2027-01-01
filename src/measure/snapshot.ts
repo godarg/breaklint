@@ -1011,6 +1011,51 @@ export const SNAPSHOT_SOURCE = `(() => {
     shiftCache.set(parent, value);
     return value;
   };
+  // INNER COLUMNS. Two lines of two columns an author set inside the page stand at the same height and
+  // less than an overflow column apart; joined, the space between the columns read as a word gap of
+  // fourteen natural spaces. Each rectangle gets the number of its column in the nearest multi-column
+  // element around it, and rectangles of different columns never share a line. Paged.js lays out the page
+  // content and the footnotes in columns of its own; those hold one page and are no author's.
+  const PAGED_COLUMNS = PAGE_AREA_SELECTOR + " > .pagedjs_page_content," + PAGE_AREA_SELECTOR + " > .pagedjs_footnote_area .pagedjs_footnote_inner_content";
+  let columnContainers = 0;
+  const columnCache = new Map();
+  // The columns an element lays out: their pitch and where they start, or null for one column or none.
+  // Only a block container has any; a flex or grid box ignores the properties.
+  const columnsOf = (el, style) => {
+    const count = parseInt(style.columnCount, 10), width = parseFloat(style.columnWidth);
+    if ((!(count > 1) && !(width > 0)) || !/^(?:block|flow-root|inline-block|list-item|table-cell|table-caption)$/u.test(style.display)) return null;
+    const first = P.rects(el)[0];
+    if (!first || (style.writingMode && style.writingMode !== "horizontal-tb")) return null;
+    // The content box of the element's first piece: computed lengths are unzoomed, rectangles zoomed.
+    const zoom = effectiveZoom(el), edge = (name) => number(style[name], 0) * zoom;
+    const left = first.x + edge("borderLeftWidth") + edge("paddingLeft");
+    const right = first.x + first.width - edge("borderRightWidth") - edge("paddingRight");
+    const gap = style.columnGap && style.columnGap !== "normal"
+      ? (/%$/u.test(style.columnGap) ? parseFloat(style.columnGap) / 100 * (right - left) : number(style.columnGap, 0) * zoom)
+      : number(style.fontSize, 0) * zoom;
+    const fitting = width > 0 ? Math.max(1, Math.floor((right - left + gap) / (width * zoom + gap))) : Infinity;
+    const used = Math.min(count > 0 ? count : Infinity, fitting);
+    if (!(used > 1)) return null;
+    columnContainers += 1;
+    return { id: columnContainers, left, right, gap, pitch: (right - left + gap) / used, rtl: style.direction === "rtl" };
+  };
+  // The columns the content of an element stands in. A box that spans all columns stands in none of them.
+  const columnsAround = (el) => {
+    if (columnCache.has(el)) return columnCache.get(el);
+    if (!el || P.nodeType(el) !== 1 || P.closest(el, PAGED_COLUMNS) === el) return null;
+    const style = P.style(el, null);
+    const around = style.columnSpan === "all" ? null : columnsAround(P.parent(el));
+    const value = columnsOf(el, style) || around;
+    columnCache.set(el, value);
+    return value;
+  };
+  const columnAt = (columns, r) => {
+    if (columns === null) return null;
+    // The middle of the part that can stand in one column: a line of code too long for its column begins there.
+    const half = Math.min(r.width, columns.pitch - columns.gap) / 2, centre = columns.rtl ? r.x + r.width - half : r.x + half;
+    return { id: columns.id, number: Math.floor(((columns.rtl ? columns.right - centre : centre - columns.left) + columns.gap / 2) / columns.pitch) };
+  };
+  const sameColumn = (a, b) => a === b || (a !== null && b !== null && a.id === b.id && a.number === b.number);
   // Whitespace that collapses to one space where the text node's white-space collapses it.
   const COLLAPSING_WHITE_SPACE = { normal: true, nowrap: true };
   const linesFor = (el, justify, blockWordSpacing, blockFacts) => {
@@ -1050,9 +1095,9 @@ export const SNAPSHOT_SOURCE = `(() => {
     // line's text in flow (fx..fright; all its text while it has none), so positioned text it took
     // in never bridges it to a tail in the overflow column: a margin note set beside the page level
     // with a printed line would otherwise reach within one gap of a tail on that baseline.
-    const joins = (g, r) => Math.abs(g.y - r.y) <= 0.5
+    const joins = (g, r, column) => Math.abs(g.y - r.y) <= 0.5 && sameColumn(g.column, column)
       && r.x - g.fright < ${OVERFLOW_COLUMN_MIN_GAP_PX} && g.fx - (r.x + r.width) < ${OVERFLOW_COLUMN_MIN_GAP_PX};
-    const newLine = (r) => ({ x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, fx: r.x, fright: r.x + r.width,
+    const newLine = (r, column) => ({ column, x: r.x, y: r.y, right: r.x + r.width, bottom: r.y + r.height, fx: r.x, fright: r.x + r.width,
       words: [], visible: false, own: false, inFlow: false, clipped: true });
     // Widens a line by a rectangle; its flow extent by a rectangle in flow, which replaces the
     // extent of positioned text the line held alone until then.
@@ -1064,14 +1109,14 @@ export const SNAPSHOT_SOURCE = `(() => {
     };
     // Puts a text rectangle on the line it joins, or on a new one. A line is clipped by its author
     // (TextLine.clipped) only when every text on it is (AUTHOR CLIPPING, above).
-    const place = (r, visible, own, inFlow, clipped) => {
+    const place = (r, visible, own, inFlow, clipped, column) => {
       // The nearest line it joins, measured from that line's text in flow.
       let existing = null, nearest = Infinity;
       for (const g of groups) {
         const distance = Math.max(0, r.x - g.fright, g.fx - (r.x + r.width));
-        if (joins(g, r) && distance < nearest) { existing = g; nearest = distance; }
+        if (joins(g, r, column) && distance < nearest) { existing = g; nearest = distance; }
       }
-      const entry = existing || newLine(r);
+      const entry = existing || newLine(r, column);
       if (visible) entry.visible = true;
       if (own) entry.own = true;
       if (!clipped) entry.clipped = false;
@@ -1127,15 +1172,17 @@ export const SNAPSHOT_SOURCE = `(() => {
       // an invisible line (TextLine.visible false); shown again inside a hidden descendant, a line.
       if (!nodeVisible && hiddenBetween(node, el)) { printed.set(node, false); continue; }
       const raised = !atom && inFlow && shiftedInline(P.parent(node));
+      const columns = columnsAround(P.parent(node));
       let laidOut = false;
       for (const r of P.range(node)) {
         if (r.width <= 0 || r.height <= 0) continue;
         laidOut = true;
         const clipped = outsideClip(r, clipOfText(node));
         if (atom) { deferred.push({ r, atom, atomClips: atomClips(node, atom), visible: nodeVisible, own, inFlow, clipped }); continue; }
-        if (!inFlow) { positioned.push({ r, visible: nodeVisible, own, clipped }); continue; }
-        if (raised) { shifted.push({ r, box: r, node, visible: nodeVisible, own, inFlow, clipped }); continue; }
-        place(r, nodeVisible, own, true, clipped);
+        const column = columnAt(columns, r);
+        if (!inFlow) { positioned.push({ r, visible: nodeVisible, own, clipped, column }); continue; }
+        if (raised) { shifted.push({ r, box: r, node, visible: nodeVisible, own, inFlow, clipped, column }); continue; }
+        place(r, nodeVisible, own, true, clipped, column);
       }
       printed.set(node, laidOut && nodeVisible);
       // An atomic inline's words are one unit: its border box, added once it has a line.
@@ -1175,6 +1222,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         if (item.atom && !atomBoxes.has(item.atom)) atomBoxes.set(item.atom, P.rect(item.atom));
         const itemBox = item.box || atomBoxes.get(item.atom);
         const top = itemBox.y, bottom = itemBox.y + itemBox.height;
+        const column = item.atom ? columnAt(columnsAround(P.parent(item.atom)), itemBox) : item.column;
         // Where the atomic inline sits on its line is its own layout box, and its host line is
         // chosen by that box. Its text can lie far from it — an image-replacement icon
         // (direction: rtl; text-indent: -9999px; overflow: hidden) draws its glyphs ten thousand
@@ -1191,15 +1239,15 @@ export const SNAPSHOT_SOURCE = `(() => {
         // one whose bottom is nearest: text on one baseline differs there only by its descent.
         let host = null, best = 0;
         for (const g of groups) {
-          if (atomLines.has(g)) continue;
+          if (atomLines.has(g) || !sameColumn(g.column, column)) continue;
           if (itemBox.x - g.fright >= ${OVERFLOW_COLUMN_MIN_GAP_PX} || g.fx - (itemBox.x + itemBox.width) >= ${OVERFLOW_COLUMN_MIN_GAP_PX}) continue;
           const overlap = Math.min(bottom, g.bottom) - Math.max(top, g.y);
           const enough = overlap >= 0.5 * Math.min(itemBox.height, g.bottom - g.y);
           const nearer = host !== null && Math.abs(overlap - best) < 0.01 && Math.abs(g.bottom - bottom) < Math.abs(host.bottom - bottom);
           if (overlap > 0 && enough && (overlap > best || nearer)) { best = Math.max(best, overlap); host = g; }
         }
-        const existing = host || groups.find((g) => joins(g, r));
-        const entry = existing || newLine(r);
+        const existing = host || groups.find((g) => joins(g, r, column));
+        const entry = existing || newLine(r, column);
         if (item.visible) entry.visible = true;
         if (item.own) entry.own = true;
         if (!item.clipped) entry.clipped = false;
@@ -1219,7 +1267,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       if (on) word.line = on.line;
     }
     settle(deferred.filter((item) => item.inFlow));
-    for (const item of positioned) place(item.r, item.visible, item.own, false, item.clipped);
+    for (const item of positioned) place(item.r, item.visible, item.own, false, item.clipped, item.column);
     settle(deferred.filter((item) => !item.inFlow));
     if (justify) {
       for (const [atom, line] of lineOfAtom) {
@@ -1228,7 +1276,12 @@ export const SNAPSHOT_SOURCE = `(() => {
           width: round(b.width), height: round(b.height), line, atom: true, beside: besideLines(atom, el) });
       }
     }
-    groups.sort((a, b) => a.y - b.y || a.x - b.x);
+    // In reading order: one column after the other, where its multi-column element begins.
+    const start = new Map();
+    for (const g of groups) if (g.column) start.set(g.column.id, Math.min(start.has(g.column.id) ? start.get(g.column.id) : Infinity, g.y));
+    const at = (g) => g.column ? start.get(g.column.id) : g.y;
+    groups.sort((a, b) => at(a) - at(b) || (a.column ? a.column.id : 0) - (b.column ? b.column.id : 0)
+      || (a.column ? a.column.number : 0) - (b.column ? b.column.number : 0) || a.y - b.y || a.x - b.x);
     return { groups, words: justify ? words : null, sampleWords, printed };
   };
 
