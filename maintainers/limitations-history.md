@@ -424,6 +424,10 @@ failures, malformed or unjoined observations, remote requests and failed success
 remain fatal. Local required-resource roles and the independent font/image geometry barriers
 still apply. This does not establish author intent or excuse an incomplete resource body.
 
+Since 0.13.0 this acceptance decides only what the message says. A stylesheet or script that is not
+there ends the run with exit 3 and is named, whether its path is absolute or relative; refused data
+ends it with exit 4.
+
 A failure diagnostic can name the observed logical resource route and status. It strips host
 directories and URL credentials, query strings and fragments; canonical resource provenance
 remains a separate record. This is not a universal anonymous-path promise for arbitrary authored
@@ -491,3 +495,25 @@ wrong cell.
 Every run ended with exit 0. The price of the `auto` layout: on a plain table with one text wider than
 its column, 51 px of drift remained (116 px before, 0 with `table-layout: fixed`, where the text
 leaves its cell). That remainder is reported; an overprinted, declined table is not.
+
+## 0.13.0: what counts as missing
+
+Most cases below are rows of `tests/live/false-clean*.test.ts`, which run each document twice, once
+with its cause and once without it. `cursor`, styles for the screen, a damaged background, a canvas in
+a shadow root, right of the page or clipped by its parent were run once by hand on 2027-01-01.
+
+- **Images.** Every local request with the browser's role `image` that did not load, by file: CSS
+  (also `cursor` and styles for the screen, because the page loads before print media apply), SVG,
+  posters, `image-set()`, `<link rel="preload" as="image">`. Left out: an `<img>` of a fixed size that
+  nothing else draws, and an image that stands only in a `<noscript>`. A file that loads and cannot be
+  decoded is not noticed, except in an `<img>`.
+- **Data.** Every other local request that failed and is not required: `fetch`, `XMLHttpRequest`,
+  `EventSource`, a preload for a script, the page of an `<iframe>`. Left out: icons and manifests.
+- **Canvas.** Read before pagination, before the measurement and once more after the PDF; each canvas
+  is held against its own copy on the page. One that cannot be read (WebGL, a foreign image, more than
+  33 554 432 pixels) counts as lost and is marked so. Left out: a canvas nobody drew on, without a box,
+  hidden, or left of or above the page. Counted although nobody would see it: one right of the page or
+  clipped by its parent. Not seen: one in a shadow root.
+- **Names.** Only files that the HTML or its stylesheets name are served. Paged.js 0.4.3 rewrites the
+  backslash of a CSS escape to a slash, so `url(mein\ bild.svg)` is not on paper although the file
+  exists; quoted without an escape it is.

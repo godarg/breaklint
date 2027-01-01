@@ -9,8 +9,8 @@ stated here rather than left to be inferred from a passing test suite.
 Live document output is Report 7 (readers accept Report 4, 5, 6 and 7) and the live measurement
 stamp is Snapshot 9 (readers accept Snapshot 5, 6, 7, 8 and 9). Both name the paginator in
 `layoutSource` (`engine`, `version`) in place of `pagedjsVersion`; Paged.js is the only engine. Five
-document-level reasons can end a run with exit 4 on their own (`DOCUMENT_DECLINE_ENV_IDS`), of which
-only `env/content-not-printed` has a producer so far. The optional fields of both formats that have
+document-level reasons can end a run with exit 4 on their own (`DOCUMENT_DECLINE_ENV_IDS`); all but
+`env/text-comparison-unavailable` have a producer. The optional fields of both formats that have
 no writer yet are listed in `src/core/enums.ts` at the two stamps. The context pack is schema 3,
 because `whatWasNotMeasured[].ruleId` can be null. No rule, threshold or finding fingerprint changes.
 
@@ -21,6 +21,30 @@ name begins with two dots, and a document that names a local file percent-encode
 are measured instead of ending with exit 3; `render`, `context` and `compare` refuse with exit 2 a
 report whose verdict, documents, causes and findings contradict each other (`verdictContradiction` in
 `src/core/exit-reasons.ts`, `src/cli/report-input.ts`).
+
+Content that is missing in one of these ways no longer passes as clean. Exit 3: a stylesheet or script under an absolute
+path, a local request of unknown kind, a PDF whose page count differs from the measured one. Exit 4:
+CSS, SVG and poster images (`env/image-not-loaded`), data and `<iframe>` pages
+(`env/local-data-blocked`), canvas drawings (`env/canvas-content-lost`). `--root` and the Action input
+`root` set the folder that absolute paths mean. Inputs behind a stop are listed as
+`document-not-attempted`. The cases and their counterparts are the live files `false-clean*.test.ts`;
+without `pdfjs-dist` and with `--no-evidence-binding` the page count is still not compared.
+
+One change narrows an exit 3: coordinates that changed during `page.pdf()` are accepted when all moved
+boxes of a page moved by its offset, kept their size to 0.01 px, no text or image changed, nothing
+lies in an overflow column, and a new layout puts everything back (`onlyStaleCoordinates` in
+`src/acquire/render-run.ts`).
+
+Known gaps of these checks. A script that draws on the page copies of a canvas, clears them in
+`beforeprint` and restores them within about 30 ms after the print still ends with exit 0. The
+producer path (`capturedResourceClosure`) does not follow `<base href>`; such a document ends with
+exit 3 or 4. For a missing `<link rel="prefetch">` page, `<object>` or SVG `<use>` file, a JSON module and a
+fetch inside a worker the run ends with exit 3, and the first reason is `network activity did not
+settle`, although the cause is a failed request.
+
+The real-document gate runs three documents. `dargel-kleingewerbe`, saved without its website, is now
+the case of an incomplete page (exit 3); `first-party-complete` takes its former role. Rights and
+publication of the new document are not confirmed yet, and the gate prints that on every run.
 
 The engine also refuses a snapshot, with exit 3, that has no page, whose records, lines or text runs
 belong to no listed page or block, whose blocks name lines that are gone, whose boxes lack a side, or
