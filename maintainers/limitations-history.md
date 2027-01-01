@@ -564,3 +564,16 @@ a shadow root, right of the page or clipped by its parent were run once by hand 
   start in the protocol; its loader id is taken from the navigation. One that is taken out while it is
   being read has only an end, as a cancelled document; that is settled when a frame that showed nothing
   yet is taken out.
+
+## 0.13.0: ordinary documents that are still refused
+
+Measured on 2027-01-01 with small documents, each on 0.12.1 and on this version, with the same result.
+
+- **Right-to-left as a whole** (`<html dir="rtl">`). One page: exit 4, because no page binds evidence
+  (`coverage/evidence-incomplete`). Nine paragraphs over several pages: exit 3, `geometry-cross-check-failed`, 1559 px;
+  the positions read in the page and those of the browser's layout tree differ. Right-to-left parts of a
+  document that runs left to right are judged.
+- **Paragraphs over inner columns** (`columns: 2` on an element inside the page): exit 3,
+  `geometry-cross-check-failed`, 399 px and 478 px, when such a paragraph is among the first boxes of the document.
+- **Web workers:** see "Requests without a name" above. A run with one ends with exit 3, even when
+  the worker asks for nothing.

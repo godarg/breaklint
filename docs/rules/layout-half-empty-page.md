@@ -10,12 +10,11 @@
 ## What is checked
 
 Reviews pages with little content and unusually late starts. `occupied-height` is the share of the
-page's content height that print covers, line spacing included; a wider gap does not count.
-Records `net-fill`, `occupied-height`, `top-gap`, `bottom-space`, `minimum-recorded-line-height`,
+page's content height that print covers, line spacing included; a wider gap does not count (stored snapshots
+without it: net fill). Records `net-fill`, `occupied-height`, `top-gap`, `bottom-space`, `minimum-recorded-line-height`,
 `natural-document-end` and `outgoing-paginator-break` in each measured evaluation.
 
-Occupied height is the share of the page's content height that printed content covers, ordinary line
-spacing included; a gap wider than a line does not count (stored snapshots without it: net fill). Below `minNetFill` it can warn only when the page is not a natural document ending and its bottom space
+Below `minNetFill` a page can warn only when it is not a natural document ending and its bottom space
 can fit at least twice the smallest positive line height recorded for a visible boxed block on that
 page; without one the guard is unavailable and the finding says so. Bottom space
 comes from the recorded vertical fill and content-box height, not the net ratio.
@@ -70,4 +69,4 @@ no low-coverage warning. A page with less remaining space than twice the smalles
 height also receives none.
 
 Illustrative cases, not a tested repair pair: the advice ships `tested: false`. Measurement record:
-[rule notes](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/rule-notes/layout-half-empty-page.md).
+[rule notes](https://github.com/godarg/breaklint/blob/v0.13.0/maintainers/rule-notes/layout-half-empty-page.md).

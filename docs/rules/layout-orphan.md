@@ -29,7 +29,7 @@ The mirror of `layout/widow`, with the same permanent ceiling of `warn` for the 
 - Fragments are counted in the chain that printed: a copy Paged.js left in the overflow column
   beside the page is excluded (`rule/overflow-residue`), here and in `layout/widow`.
 - The known false alarms of `layout/widow` apply here too; see the
-  [measurement record](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/rule-notes/layout-orphan.md).
+  [measurement record](https://github.com/godarg/breaklint/blob/v0.13.0/maintainers/rule-notes/layout-orphan.md).
 
 ## Model panel
 

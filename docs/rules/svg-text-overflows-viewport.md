@@ -52,8 +52,8 @@ The coverage floor is 1: any coverage-relevant decline ends the run with exit 4.
 ## Calibration
 
 `calibrated: false`. The zero boundary is structural, not a fitted threshold; the maintainers'
-[validation architecture](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/validation/architecture.md)
-describes how it is checked.
+[validation architecture](https://github.com/godarg/breaklint/blob/v0.13.0/maintainers/validation/architecture.md)
+explains the check.
 
 <!-- begin generated model panel: svg/text-overflows-viewport -->
 **Model panel** (0.12.0): not observed; no finding in the panel corpus. Not a calibration: [method](../model-panel.md).

@@ -37,7 +37,7 @@ without paint facts (a stored snapshot) an empty fragment declines as
 
 `calibrated: false`. Runs by default at coverage floor 0: declines are listed; exit 4 only if
 requested by name with nothing measured.
-[Rule notes](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/rule-notes/layout-empty-box-fragment.md).
+[Rule notes](https://github.com/godarg/breaklint/blob/v0.13.0/maintainers/rule-notes/layout-empty-box-fragment.md).
 
 <!-- begin generated model panel: layout/empty-box-fragment -->
 **Model panel** (0.12.0): supported; 20 of 20 confirmed (95 % interval 0.84–1.00), median impact 2 of 3. Not a calibration: [method](../model-panel.md).

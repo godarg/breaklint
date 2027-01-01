@@ -84,4 +84,4 @@ A continuation page holds only a tiny trailing fragment of an earlier block. Tig
 ```
 
 Illustrative: the advice ships `tested: false`. The measurement record is
-[in the source repository](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/rule-notes/layout-orphaned-continuation-page.md).
+[in the source repository](https://github.com/godarg/breaklint/blob/v0.13.0/maintainers/rule-notes/layout-orphaned-continuation-page.md).

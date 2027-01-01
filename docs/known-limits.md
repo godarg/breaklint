@@ -1,20 +1,20 @@
 # Known limits
 
-What breaklint 0.12 does not measure.
+What breaklint 0.13 does not measure.
 
 ## Content a clean run can miss
 
 The PDF's text is not compared with the source. Still exit 0:
 
 - **Text at a page break.** Paged.js can drop text where a page ends in a hyphenated word
-  (`hyphens: auto` or `&shy;`) or a long `<pre>`, with or without `break-inside: avoid`.
+  (`hyphens: auto` or `&shy;`) or a long `<pre>`.
 - **Cut text:** a line past the paper edge, or text cut or covered by a box (fixed height with
   `overflow: hidden`).
 - **Damaged background images,** and a `<canvas>` in a shadow root.
 
 ## Results
 
-- **Every threshold is uncalibrated:** our choice.
+- **Every threshold is uncalibrated:** breaklint's choice.
 - **Repair advice can fail.** Re-run after repairing.
 - **Typography: one language per document,** German or English from `<html lang>` (others
   unchecked), `de-DE` without one, or `--locale`. Nested text in another `lang` is skipped.
@@ -38,7 +38,7 @@ The PDF's text is not compared with the source. Still exit 0:
 
 ## Untrusted HTML
 
-Scripts run in Chrome. Blocking page requests, the default, is no egress control. Use a container
+Scripts run in Chrome; blocking page requests, the default, is no egress control. Use a container
 without egress ([security](../SECURITY.md)).
 
 ## Print documents
@@ -55,23 +55,24 @@ without egress ([security](../SECURITY.md)).
   linked stylesheet, a hidden canvas shown late, a pseudo-element that fades in.
 - **Page margin boxes and `position: fixed` elements** are not measured by block, line and page rules.
 - **Multi-column `body` or `display: contents` headings with text** end with exit 3: Paged.js can
-  lose content. A paragraph split over inner columns can end so.
+  lose content. Paragraphs over inner columns can end so too.
 - **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
   excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older stored
   snapshot's textless copy too); an in-flow block or ink beyond the page edge: exit 4. A legacy
   Snapshot 5–7 never ends with `env/content-not-printed`. Lost middles and wrapper parts pass for copies; an image
   or text-less SVG beside its printed wrapper goes undetected. Table rows there: exit 3; copied
-  responsive figures: declined. `rtl` pages bind no evidence. Content positioned off the page
-  elsewhere or beside a printed in-flow parent, an SVG under a positioned ancestor, or content its
-  clipping ancestor cuts off is excluded (`rule/target-positioned-off-page`), never claimed lost. A
+  responsive figures: declined. Content positioned off the page elsewhere or beside a printed in-flow parent, an SVG under a positioned ancestor, or content its
+  clipping ancestor cuts off is excluded (`rule/target-positioned-off-page`). A
   `clip-path` other than `inset()` or a rectangle clips everything under it.
+- **A document set right-to-left as a whole** binds no evidence (exit 4) and, when longer than one
+  page, ends with exit 3.
 - **Oversized blocks split in two.** `layout/unbreakable-block-too-tall` sums three or more pieces,
   or two after Paged.js left a copy beside an earlier page; else only a first piece above
   page height is reported.
 - **A fixed `height` or `min-height` near or above the page height** can end with exit 3
   (`geometry-cross-check-failed`), and one on `html` or `body` that hides pages does
   (`render-unstable`): remove it.
-- **Nested tables.** Paged.js can stop at a third-level table at a page end: exit 3.
+- **Nested tables.** Paged.js can stop at a third-level table: exit 3.
 - **SVG text** with complex paint (`<use>` references, filters, masks, a stroke "halo" touching the
   viewport edge) and SVG roots with borders, padding, rounded clipping or rotating transforms are
   declined. One such label: exit 4.
@@ -102,7 +103,6 @@ Only findings with a stable identity, which producer-bound runs record, can be c
 repaired; with system or fallback fonts none can.
 
 `compare` counts as shown: transparent or background-coloured text, an opacity just above 0,
-`filter: opacity(0)`, a transparent mask, covered content and text cut off in a visible frame. It
-counts as hidden, so confirms no repair: a `clip-path` it cannot compute and an empty frameless box.
+`filter: opacity(0)`, a transparent mask, covered content and text cut off in a visible frame. As hidden, so no repair: a `clip-path` it cannot compute and an empty frameless box.
 
-Release records: [maintainers](https://github.com/godarg/breaklint/tree/v0.12.1/maintainers).
+Release records: [maintainers](https://github.com/godarg/breaklint/tree/v0.13.0/maintainers).

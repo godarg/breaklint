@@ -27,7 +27,7 @@ fragment of a box whose content continues on the next page (no line, no image; S
 content either: a heading followed only by one, with no line or image between them, is
 reported whatever room remains; its measurement is the empty fragment, not the room. The message names
 the paginator's break kind; cause and author intent stay unknown.
-The threshold does not prove that the heading must move or that the remedy will fit.
+The threshold does not prove that the heading must move.
 
 A heading nothing was printed from does not end any page. The hidden in-flow original of a
 running heading is recorded as `excluded` (`rule/target-in-margin-box`); a heading the author hid is `excluded`
@@ -40,8 +40,8 @@ Headings inside a margin box are not measured. See [known limits](../known-limit
 
 ## Calibration
 
-`calibrated: false`: the threshold is not fitted to labelled real documents; this project has no such corpus. Every
-finding says so in `measurement.calibrated`. Record: [rule notes](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/rule-notes/layout-heading-at-page-bottom.md).
+`calibrated: false`: the threshold is not fitted to labelled real documents. Every
+finding says so in `measurement.calibrated`. Record: [rule notes](https://github.com/godarg/breaklint/blob/v0.13.0/maintainers/rule-notes/layout-heading-at-page-bottom.md).
 
 <!-- begin generated model panel: layout/heading-at-page-bottom -->
 **Model panel** (0.12.0): supported; 25 of 25 confirmed (95 % interval 0.87–1.00), median impact 2 of 3, 2 missed on probe pages. Not a calibration: [method](../model-panel.md).
