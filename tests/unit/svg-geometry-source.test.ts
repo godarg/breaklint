@@ -179,6 +179,9 @@ describe("the font box of an SVG text leaves the viewport, and its letters may n
     const lines = (second: string) => said(label(run("A") + second, "22 0 50 48", "200 30"));
     assert.deepEqual([lines(run(".", 'y="8"')), lines(run(".", 'dy="-20"'))], [DECLINED, DECLINED]);
     assert.deepEqual(lines(run("B", 'y="8"')), [[20], []], "two lines of letters, one of them cut through");
+    const sized = (size: number, attrs = "") => `<tspan ${attrs} style="fill: black; stroke: none; font-size: ${size}px">a</tspan>`;
+    assert.deepEqual(lines(run("A") + sized(10, 'dy="-10"')), DECLINED, "a raised figure is smaller than the letters beside it");
+    assert.deepEqual(said(label(sized(10) + sized(20), "22 14 15 20", "200 30")), DECLINED, "6 px off the top are below no x of the larger size");
   });
 
   it("a position on the only tspan is that of the text", () => {
