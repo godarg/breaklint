@@ -1540,7 +1540,7 @@ interface OpenedContentPage {
   collectorNonce: string | null;
   pageErrors: string[];
   cascadeHints: Record<string, BreakCauseCascadeHint | null>;
-  sourceLayoutRisks: string[];
+  sourceLayoutRisks: { risk: string; count: number }[];
   /** The visible canvases before pagination, in the order they are kept in the page; read in the measured run only. */
   canvases: CanvasState[];
   imageFailures: ImageDecodeFailure[];
@@ -1669,6 +1669,8 @@ export interface RuntimeIntegrityStatus {
   displacedSids?: string[];
   /** Source ids inside margin boxes: `position: running(...)` clones of an in-flow original. */
   marginSids?: string[];
+  /** Elements that scripts put into the document after Paged.js had read it. */
+  lateElements?: number;
 }
 
 export function validateRuntimeSidState(
@@ -1848,15 +1850,19 @@ function integritySourceWithCapability(expectedSids: readonly string[], capabili
     const isOwn = (node) => { for (let i = 0; i < ownNodes.length; i += 1) if (ownNodes[i] === node) return true; return false; };
     // A \`loading="lazy"\` image or frame far below the window would wait for scrolling that never comes,
     // and Paged.js, which waits for the images of each page, with it. Chrome's own print loads them too.
-    // The change starts the load at once and is taken back before a style or a script can see it.
+    // The change starts the load at once and is taken back in the same step, so no style is drawn with it.
+    // A MutationObserver of the document and a customized <img> with observedAttributes do see it: the
+    // browser offers no way without the attribute. Images that are there already are left alone.
     const LAZY = 'img[loading="lazy" i],iframe[loading="lazy" i]';
     let lazySeen = false;
     const loadNow = (elements) => {
-      for (let i = 0; i < elements.length; i += 1) {
-        const written = P.attr(elements[i], "loading");
-        P.setAttr(elements[i], "loading", "eager");
-        P.setAttr(elements[i], "loading", written);
+      const waiting = elements.filter((el) => el.localName !== "img" || !P.imageComplete(el));
+      for (const el of waiting) {
+        const written = P.attr(el, "loading");
+        P.setAttr(el, "loading", "eager");
+        P.setAttr(el, "loading", written);
       }
+      return waiting.length;
     };
     const process = (records) => {
       for (const record of records) {
@@ -1896,16 +1902,69 @@ function integritySourceWithCapability(expectedSids: readonly string[], capabili
       if (paginationStarted) return false;
       process(P.mutationTakeRecords(observer));
       paginationStarted = true;
+      for (const el of P.all(document, "body > *")) sourceObserver.observe(el, { subtree: true, childList: true });
       return true;
+    };
+    // Paged.js parses the body anew from its HTML. The elements that a script got hold of before drop out
+    // of the document, and what it puts into them from then on is on no page.
+    const lateElements = new Set(), movedElements = new Set();
+    const judgeSource = (records) => {
+      for (const record of records) {
+        for (const node of P.mutationRemovedNodes(record)) if (!lateElements.delete(node)) movedElements.add(node);
+        for (const node of P.mutationAddedNodes(record)) {
+          if (movedElements.delete(node) || P.nodeType(node) !== 1) continue;
+          if (!/^(?:script|style|link|meta|template|noscript)$/u.test(node.localName)) lateElements.add(node);
+        }
+      }
+    };
+    const sourceObserver = new Observer(judgeSource);
+    /**
+     * What the document shows, in the form that Paged.js and the animation freeze leave alone. The text of
+     * a <noscript> would become elements, and a style in it would act. An animation that holds its last
+     * state (\`forwards\`) would lose it: a text that faded in would be gone.
+     */
+    const settleSource = () => {
+      if (paginationStarted) return;
+      process(P.mutationTakeRecords(observer));
+      for (const el of P.all(document, "body noscript")) P.setText(el, "");
+      P.holdAnimationEnds();
+      process(P.mutationTakeRecords(observer).filter((record) => P.mutationType(record) === "attributes"
+        ? P.mutationAttributeName(record) !== "style" : P.mutationAddedNodes(record).length > 0));
+    };
+    // The print runs in one go, and a script can change the pages when it begins and restore them when it
+    // ends. Listeners run in the order they were added: this one for the end before all of the document's,
+    // the one for the beginning, added just before the print, after them.
+    let print = null;
+    const look = () => {
+      const parts = window.__blFreezeParts(), paint = [];
+      for (const el of P.all(document, ".pagedjs_page, .pagedjs_page *")) {
+        const s = P.style(el, null);
+        paint.push([el.localName, s.display, s.visibility, s.opacity, s.color, s.backgroundColor, s.backgroundImage, s.filter, s.clipPath, s.maskImage].join(" "));
+      }
+      parts.paint = paint.join(";");
+      return parts;
+    };
+    // At the end the boxes stand where the print had them; what they show is the same.
+    const shown = (parts) => ({ pageCount: parts.pageCount, paint: parts.paint, canvas: parts.canvas.replace(/-?[\\d.]+(?:,-?[\\d.]+){3}/gu, "") });
+    const differing = (a, b) => Object.keys(a).filter((name) => a[name] !== b[name]);
+    P.on(window, "afterprint", () => { if (print !== null) print.ended = differing(shown(print.before), shown(look())); }, true);
+    const watchPrint = () => {
+      const own = print = { before: look(), began: null, ended: null };
+      P.on(window, "beforeprint", () => { own.began = differing(own.before, look()); }, { once: true });
+    };
+    const printChanges = () => {
+      const { began, ended } = print;
+      print = null;
+      return began === null || ended === null ? null : [...new Set([...began, ...ended])];
     };
     const loadLazy = () => {
       process(P.mutationTakeRecords(observer));
       const lazy = P.all(document, LAZY);
       lazySeen = lazy.length > 0;
-      loadNow(lazy);
+      const asked = loadNow(lazy);
       const records = P.mutationTakeRecords(observer);
       // Exactly the two changes of each element are the apparatus's own.
-      if (records.length !== 2 * lazy.length) process(records);
+      if (records.length !== 2 * asked) process(records);
     };
     const markOwn = (node) => { ownNodes[ownNodes.length] = node; return true; };
     const armLate = () => { if (late) return false; late = true; return true; };
@@ -1918,6 +1977,7 @@ function integritySourceWithCapability(expectedSids: readonly string[], capabili
     // still flow. One query in document order, over the ids and the page areas, tells which ids
     // come before their page's area.
     const status = () => {
+      judgeSource(P.mutationTakeRecords(sourceObserver));
       const sids = [], footnoteSids = [], pageBoxSids = [], displacedSids = [], marginSids = [];
       const pages = P.all(document, ".pagedjs_page"), areaSeen = [];
       const pageIndexOf = (page) => { for (let i = 0; i < pages.length; i += 1) if (pages[i] === page) return i; return -1; };
@@ -1936,14 +1996,14 @@ function integritySourceWithCapability(expectedSids: readonly string[], capabili
         } else displacedSids[displacedSids.length] = sid;
       }
       return { sidMutations, prePaginationScriptMutations, mutationRecordsAfterRendered, paginationPreviewCalls, sids, pageCount: pages.length,
-        footnoteSids, pageBoxSids, displacedSids, marginSids, expected };
+        footnoteSids, pageBoxSids, displacedSids, marginSids, expected, lateElements: lateElements.size };
     };
     const recordPaginationPreview = (tree) => {
       paginationPreviewCalls += 1;
       if (paginationPreviewCalls === 1) previewFigureTree = tree === undefined ? null : tree;
       return paginationPreviewCalls;
     };
-    P.installIntegrity(${JSON.stringify(capability)}, { markPaginationStart, armLate, recordPreview: recordPaginationPreview, markOwn, loadLazy,
+    P.installIntegrity(${JSON.stringify(capability)}, { markPaginationStart, armLate, recordPreview: recordPaginationPreview, markOwn, loadLazy, settleSource, watchPrint, printChanges,
       previewFigureTree: () => previewFigureTree, status });
   })()`;
 }
@@ -2096,89 +2156,6 @@ function parseBoxEntry(entry: string): BoxEntry | null {
   return { tag: entry.slice(0, colon), x: nums[0]!, y: nums[1]!, width: nums[2]!, height: nums[3]! };
 }
 
-/** Geometry-relevant computed styles of an out-of-flow candidate, read before and after page.pdf(). */
-export interface OofStyle {
-  position: string; left: string; top: string; right: string; bottom: string;
-  transform: string; translate: string; marginLeft: string; marginTop: string;
-}
-export interface OofFact {
-  /** Index in the freeze `boxes` enumeration (every non-`display:none` element of every page). */
-  index: number;
-  pageIndex: number;
-  /** Boxes index of the offsetParent, null when it is not inside a page. */
-  parentIndex: number | null;
-  box: { x: number; y: number; width: number; height: number };
-  parent: { x: number; y: number; borderLeft: number; borderTop: number } | null;
-  content: { x: number; y: number };
-  style: OofStyle;
-  /** After the PDF only: the same element object, and the same offsetParent object, as before. */
-  sameNode?: boolean;
-  sameParent?: boolean;
-}
-export interface OofFacts { pageHeights: number[]; elements: OofFact[] }
-
-/**
- * Facts about every absolutely positioned candidate inside page content (no source id, not in a
- * footnote area or margin box). Mode "before" stashes the element and offsetParent identities in
- * the primitive closure; mode "after" compares against them, so identity is never re-derived from
- * an index alone.
- */
-function oofFactsSource(capability: string, mode: "before" | "after"): string {
-  return `(() => {
-    const P = window.__blPrimitives;
-    const pages = P.all(document, ".pagedjs_page");
-    const pageHeights = pages.map((page) => P.rect(page).height);
-    const indexOf = new Map();
-    const candidates = [];
-    let idx = 0;
-    for (let pageIndex = 0; pageIndex < pages.length; pageIndex += 1) {
-      for (const el of P.all(pages[pageIndex], "*")) {
-        const s = P.style(el, null);
-        if (s.display === "none") continue;
-        indexOf.set(el, idx);
-        if (s.position === "absolute" && !P.hasAttr(el, "data-bl-sid") && P.closest(el, ".pagedjs_page_content") !== null &&
-            P.closest(el, ".pagedjs_footnote_area") === null && P.closest(el, ".pagedjs_margin") === null) {
-          candidates.push({ el, index: idx, pageIndex, s });
-        }
-        idx += 1;
-      }
-    }
-    const stashed = ${JSON.stringify(mode)} === "after" ? P.stashedOofNodes(${JSON.stringify(capability)}) : null;
-    const nodes = [];
-    const elements = candidates.map((c, i) => {
-      const parent = P.offsetParent(c.el);
-      const parentIndex = parent && indexOf.has(parent) ? indexOf.get(parent) : null;
-      const content = P.rect(P.closest(c.el, ".pagedjs_page_content"));
-      const parentRect = parent ? P.rect(parent) : null;
-      const parentStyle = parent ? P.style(parent, null) : null;
-      const b = P.rect(c.el);
-      const round = (n) => Math.round(n * 100) / 100;
-      const fact = {
-        index: c.index, pageIndex: c.pageIndex, parentIndex,
-        box: { x: round(b.x), y: round(b.y), width: round(b.width), height: round(b.height) },
-        parent: parentRect ? { x: parentRect.x, y: parentRect.y,
-          borderLeft: parseFloat(parentStyle.borderLeftWidth) || 0, borderTop: parseFloat(parentStyle.borderTopWidth) || 0 } : null,
-        content: { x: content.x, y: content.y },
-        style: { position: c.s.position, left: c.s.left, top: c.s.top, right: c.s.right, bottom: c.s.bottom,
-          transform: c.s.transform, translate: c.s.translate || "none", marginLeft: c.s.marginLeft, marginTop: c.s.marginTop },
-      };
-      nodes.push({ el: c.el, parent });
-      if (stashed) {
-        const prior = stashed.find((entry) => entry.index === c.index);
-        fact.sameNode = !!prior && prior.el === c.el;
-        fact.sameParent = !!prior && prior.parent === parent;
-      }
-      return fact;
-    });
-    if (!stashed) P.stashOofNodes(${JSON.stringify(capability)}, nodes.map((n, i) => ({ index: elements[i].index, el: n.el, parent: n.parent })));
-    return { pageHeights, elements };
-  })()`;
-}
-
-export async function readOofFacts(page: PageLike, capability: string, mode: "before" | "after"): Promise<OofFacts> {
-  return page.evaluate<OofFacts>(oofFactsSource(capability, mode));
-}
-
 const OOF_ROUNDING_ALLOWANCE_PX = 2.5;
 /** Sum of the print rounding of the page heights before `pageIndex` (A4: 0.48 px per page). */
 function printRoundingSum(pageHeights: readonly number[], pageIndex: number): number {
@@ -2187,66 +2164,8 @@ function printRoundingSum(pageHeights: readonly number[], pageIndex: number): nu
   return sum;
 }
 
-/**
- * Chrome Blink's LayoutNG can retain a stale screen-space coordinate on out-of-flow
- * `position: absolute` elements inside `.pagedjs_page_content` immediately after `page.pdf()`
- * leaves print media, dropping the page's fragmentainer offset while the PDF itself, the element's
- * containing block (`offsetParent`), its box dimensions and its resolved CSS `top`/`left` remain
- * completely unchanged. This pure decision accepts a `boxes` drift as that artifact only when every
- * drifted entry is such an element whose identity, offsetParent and geometry styles (offsets,
- * transform, translate, margins) are the same object/values before and after the same PDF, whose
- * position before the PDF follows from its CSS offsets, and whose upward shift equals its page
- * content origin within the actual print rounding of the preceding page heights + 2.5 px. Every
- * element on one page must shift by the same amount.
- */
-export function judgePostPdfOofDrift(input: { beforeBoxes: string; afterBoxes: string; before: OofFacts; after: OofFacts }): boolean {
-  const beforeEntries = input.beforeBoxes === "" ? [] : input.beforeBoxes.split(";");
-  const afterEntries = input.afterBoxes === "" ? [] : input.afterBoxes.split(";");
-  if (beforeEntries.length === 0 || beforeEntries.length !== afterEntries.length) return false;
-  if (input.before.pageHeights.length !== input.after.pageHeights.length) return false;
-  const drifted: { index: number; before: BoxEntry; after: BoxEntry }[] = [];
-  for (let i = 0; i < beforeEntries.length; i += 1) {
-    if (beforeEntries[i] === afterEntries[i]) continue;
-    const before = parseBoxEntry(beforeEntries[i]!);
-    const after = parseBoxEntry(afterEntries[i]!);
-    if (!before || !after || before.tag !== after.tag) return false;
-    if (before.width !== after.width || before.height !== after.height) return false;
-    if (before.y <= after.y) return false;
-    drifted.push({ index: i, before, after });
-  }
-  if (drifted.length === 0) return false;
-  const driftedIndices = new Set(drifted.map(item => item.index));
-  const beforeFacts = new Map(input.before.elements.map(fact => [fact.index, fact]));
-  const afterFacts = new Map(input.after.elements.map(fact => [fact.index, fact]));
-  const dyByPage = new Map<number, number>();
-  const styleKeys: (keyof OofStyle)[] = ["position", "left", "top", "right", "bottom", "transform", "translate", "marginLeft", "marginTop"];
-  for (const item of drifted) {
-    const before = beforeFacts.get(item.index);
-    const after = afterFacts.get(item.index);
-    if (!before || !after || after.sameNode !== true || after.sameParent !== true) return false;
-    if (before.pageIndex !== after.pageIndex || before.style.position !== "absolute") return false;
-    if (styleKeys.some(key => before.style[key] !== after.style[key])) return false;
-    if (before.parentIndex === null || before.parentIndex !== after.parentIndex || driftedIndices.has(before.parentIndex)) return false;
-    if (!before.parent) return false;
-    const left = Number.parseFloat(before.style.left);
-    const top = Number.parseFloat(before.style.top);
-    if (!Number.isFinite(left) || !Number.isFinite(top)) return false;
-    const expectedX = before.parent.x + before.parent.borderLeft + left;
-    const expectedY = before.parent.y + before.parent.borderTop + top;
-    if (Math.abs(expectedX - item.before.x) > 2 || Math.abs(expectedY - item.before.y) > 2) return false;
-    const dx = item.before.x - item.after.x;
-    const dy = item.before.y - item.after.y;
-    const allowance = printRoundingSum(input.before.pageHeights, before.pageIndex) + OOF_ROUNDING_ALLOWANCE_PX;
-    if (Math.abs(dx - before.content.x) > 1.5 || Math.abs(dy - before.content.y) > allowance) return false;
-    const prior = dyByPage.get(before.pageIndex);
-    if (prior === undefined) dyByPage.set(before.pageIndex, dy);
-    else if (Math.abs(dy - prior) > 0.5) return false;
-  }
-  return true;
-}
-
-/** One page as the freeze sample counts it: how many `boxes` entries, and where its content begins. */
-export interface PageOrigin { boxes: number; x: number; y: number; height: number }
+/** One page as the freeze sample counts it: how many entries of each kind, and where its content begins. */
+export interface PageOrigin { boxes: number; svgGeometry?: number; replaced?: number; canvas?: number; x: number; y: number; height: number }
 
 const PAGE_ORIGINS_SOURCE = `(() => {
   const P = window.__blPrimitives;
@@ -2254,7 +2173,8 @@ const PAGE_ORIGINS_SOURCE = `(() => {
     let boxes = 0;
     for (const el of P.all(page, "*")) if (P.style(el, null).display !== "none") boxes += 1;
     const content = P.rect(P.all(page, ".pagedjs_page_content")[0] || page);
-    return { boxes, x: content.x, y: content.y, height: P.rect(page).height };
+    return { boxes, svgGeometry: P.all(page, "svg *").length, replaced: P.all(page, "img,video,object,iframe").length, canvas: P.all(page, "canvas").length,
+      x: content.x, y: content.y, height: P.rect(page).height };
   });
 })()`;
 
@@ -2280,38 +2200,59 @@ const SAMPLE_STEP_PX = 0.011;
 const POSITION_COMPONENTS: ReadonlySet<string> = new Set(["boxes", "svgGeometry", "replaced", "canvas"]);
 
 /**
- * True when every box that differs kept its size and moved by exactly the offset of its page's
- * content: the stale coordinates described at `judgePostPdfOofDrift()`, seen on the boxes alone, so
- * it also covers a positioned `<footer>` with a source id and everything inside it. All boxes of a
- * page moved by the same distance, and a page without an offset has nothing a box could lose. It says
- * how the boxes moved, not why; the caller asks the browser for a new layout as well.
+ * Right after `page.pdf()`, Chrome can report `position: absolute` elements and all they hold without
+ * the offset of their page: the coordinates are stale, the PDF and the styles are not.
+ *
+ * Per page the distance its boxes moved, or null for a page where none did. Null as a whole unless
+ * every box that differs kept its size and moved by exactly the offset of its page's content. All
+ * boxes of a page moved by the same distance, and a page without an offset has nothing a box could
+ * lose. It says how the boxes moved, not why; the caller asks the browser for a new layout as well.
  */
-export function movedByPageOffset(beforeBoxes: string, afterBoxes: string, pages: readonly PageOrigin[]): boolean {
+export function movedByPageOffset(beforeBoxes: string, afterBoxes: string, pages: readonly PageOrigin[]): ({ x: number; y: number } | null)[] | null {
   const before = beforeBoxes === "" ? [] : beforeBoxes.split(";");
   const after = afterBoxes === "" ? [] : afterBoxes.split(";");
-  if (before.length !== after.length || before.length !== pages.reduce((sum, page) => sum + page.boxes, 0)) return false;
+  if (before.length !== after.length || before.length !== pages.reduce((sum, page) => sum + page.boxes, 0)) return null;
   const heights = pages.map((page) => page.height);
   let index = 0;
-  let moved = 0;
+  const shifts: ({ x: number; y: number } | null)[] = [];
   for (const [pageIndex, page] of pages.entries()) {
     const allowance = printRoundingSum(heights, pageIndex) + OOF_ROUNDING_ALLOWANCE_PX;
     let shift: { x: number; y: number } | null = null;
     for (const end = index + page.boxes; index < end; index += 1) {
       if (before[index] === after[index]) continue;
-      if (Math.hypot(page.x, page.y) <= allowance) return false;
+      if (Math.hypot(page.x, page.y) <= allowance) return null;
       const was = parseBoxEntry(before[index]!);
       const is = parseBoxEntry(after[index]!);
-      if (!was || !is || was.tag !== is.tag) return false;
-      if (Math.abs(was.width - is.width) > SAMPLE_STEP_PX || Math.abs(was.height - is.height) > SAMPLE_STEP_PX) return false;
+      if (!was || !is || was.tag !== is.tag) return null;
+      if (Math.abs(was.width - is.width) > SAMPLE_STEP_PX || Math.abs(was.height - is.height) > SAMPLE_STEP_PX) return null;
       const x = was.x - is.x;
       const y = was.y - is.y;
-      if (Math.abs(x - page.x) > 1.5 || Math.abs(y - page.y) > allowance) return false;
+      if (Math.abs(x - page.x) > 1.5 || Math.abs(y - page.y) > allowance) return null;
       shift ??= { x, y };
-      if (Math.abs(x - shift.x) > 0.5 || Math.abs(y - shift.y) > 0.5) return false;
-      moved += 1;
+      if (Math.abs(x - shift.x) > 0.5 || Math.abs(y - shift.y) > 0.5) return null;
     }
+    shifts.push(shift);
   }
-  return moved > 0;
+  return shifts.some((shift) => shift !== null) ? shifts : null;
+}
+
+/** Whether the SVG shapes, images or canvases that differ did so by the distance of the boxes of their page. */
+function movedAlong(before: string, after: string, counts: readonly number[], shifts: readonly ({ x: number; y: number } | null)[]): boolean {
+  if (before === after) return true;
+  const was = before.split(";");
+  const is = after.split(";");
+  if (was.length !== is.length || was.length !== counts.reduce((sum, count) => sum + count, 0)) return false;
+  const pageOf = counts.flatMap((count, page) => Array.from({ length: count }, () => page));
+  // `x,y` of a shape's two corners, or `x,y,width,height` of an image.
+  const points = (entry: string): number[][] => [...entry.matchAll(/(?<=:)-?[\d.]+(?:,-?[\d.]+)+/gu)].map(([list]) => list.split(",").map(Number));
+  return was.every((entry, index) => {
+    const shift = shifts[pageOf[index]!];
+    if (entry === is[index]) return true;
+    const from = points(entry);
+    const to = points(is[index]!);
+    return shift != null && from.length === to.length && from.every((point, at) => point.every((value, axis) =>
+      Math.abs(value - (to[at]![axis] ?? Number.NaN) - (axis === 0 ? shift.x : axis === 1 ? shift.y : 0)) <= (axis < 2 ? 0.5 : SAMPLE_STEP_PX)));
+  });
 }
 
 /**
@@ -2325,7 +2266,12 @@ export async function onlyStaleCoordinates(page: PageLike, before: FreezeParts, 
   if (residue.count > 0 || !driftedComponents(before, after).every((component) => POSITION_COMPONENTS.has(component))) return false;
   const unplaced = (part: string): string => part.replace(/-?[\d.]+(?:,-?[\d.]+){3}/gu, "");
   if (unplaced(before.replaced) !== unplaced(after.replaced) || unplaced(before.canvas) !== unplaced(after.canvas)) return false;
-  if (!movedByPageOffset(before.boxes, after.boxes, await page.evaluate<PageOrigin[]>(PAGE_ORIGINS_SOURCE))) return false;
+  const pages = await page.evaluate<PageOrigin[]>(PAGE_ORIGINS_SOURCE);
+  const shifts = movedByPageOffset(before.boxes, after.boxes, pages);
+  if (shifts === null) return false;
+  for (const component of ["svgGeometry", "replaced", "canvas"] as const) {
+    if (!movedAlong(before[component], after[component], pages.map((origin) => origin[component] ?? 0), shifts)) return false;
+  }
   await page.evaluate<void>(LAYOUT_AGAIN_SOURCE);
   return driftedComponents(before, await sampleParts(page)).length === 0;
 }
@@ -2376,6 +2322,7 @@ function animationFreezeSource(capability: string): string {
   return `(() => {
   const P = window.__blPrimitives;
   if (P.all(document, 'style[data-breaklint-intervention="animations-disabled"]').length > 0) return;
+  P.integritySettleSource(${JSON.stringify(capability)});
   const style = P.create("style");
   P.setAttr(style, "data-breaklint-intervention", "animations-disabled");
   P.setText(style, "*,*::before,*::after{animation:none!important;transition:none!important}");
@@ -2427,7 +2374,14 @@ export function pdfReconciliationDetail(
   stage: string,
   drifted: readonly string[],
   residue: FragmentainerReport,
+  /** `script`: what a script changed when the print began, null when nobody could look; `images`: what only the print asked for. */
+  print: { script: readonly string[] | null; images: readonly string[] } = { script: [], images: [] },
 ): string {
+  if (print.script === null) return `the pages could not be compared when the ${stage} print began: a script stopped the beforeprint or afterprint event`;
+  if (print.script.length > 0) return `a script changed the pages for the print (${print.script.join(", ")}), so the PDF does not show what the rules measured`;
+  if (print.images.length > 0) {
+    return `the print asked for another image: ${print.images.slice(0, 3).join(", ")}; a <picture> or srcset chooses it for the paper. Give the printed version one fixed src`;
+  }
   const what = drifted.length > 0
     ? `freeze component(s) ${drifted.join(", ")} changed across ${stage} PDF production`
     : `the runtime integrity counters changed across ${stage} PDF production`;
@@ -2556,23 +2510,31 @@ const CASCADE_HINT_SOURCE = `(() => {
   return out;
 })()`;
 
-interface CanvasState {
+interface CanvasState extends CanvasReading {
   /** Place among the canvases of the document, from 1. */
   position: number;
   /** Place among the canvases of the same owner, from 0: with `sid` it names the clone on the page. */
   nth: number;
-  /** `unreadable`: WebGL, a foreign image, a lost context, or too large. `blank`: nothing to see so far. */
-  state: "ink" | "unreadable" | "blank";
+  /** What the original showed when it was last read. */
+  latest?: string | null;
   /** The nearest element with a source id, because a canvas has none. */
   sid: string | null;
   tag: string | null;
 }
 
+interface CanvasReading {
+  /** `unreadable`: WebGL, a foreign image, a lost context, or too large. `blank`: nothing to see so far. */
+  state: "ink" | "unreadable" | "blank";
+  /** Size and digest of a drawing, to tell it from another one. */
+  pixels?: string | null;
+}
+
 const CANVAS_STATE_SOURCE = `(bitmap) => {
-    if (bitmap.width === 0 || bitmap.height === 0) return "blank";
-    if (bitmap.data === null) return "unreadable";
-    for (let i = 0; i < bitmap.data.length; i += 1) if (bitmap.data[i] !== 0) return "ink";
-    return "blank";
+    if (bitmap.width === 0 || bitmap.height === 0) return { state: "blank", pixels: null };
+    if (bitmap.data === null) return { state: "unreadable", pixels: null };
+    let hash = 0x811c9dc5, ink = false;
+    for (let i = 0; i < bitmap.data.length; i += 1) { if (bitmap.data[i] !== 0) ink = true; hash = Math.imul(hash ^ bitmap.data[i], 0x01000193); }
+    return ink ? { state: "ink", pixels: bitmap.width + "x" + bitmap.height + ":" + (hash >>> 0) } : { state: "blank", pixels: null };
   }`;
 
 /**
@@ -2594,7 +2556,7 @@ export function canvasStateSource(selector: string, capability: string | null = 
     const box = P.rect(el);
     if (!(box.width > 0 && box.height > 0 && box.right > root.left && box.bottom > root.top) || P.painted(el) === false) return;
     kept.push(el);
-    out.push({ position: index + 1, nth, state: state(P.canvas(el, ${MAX_CANVAS_PIXELS}, ${capability !== null})), sid, tag: owner ? owner.localName : null });
+    out.push({ position: index + 1, nth, ...state(P.canvas(el, ${MAX_CANVAS_PIXELS}, ${capability !== null})), sid, tag: owner ? owner.localName : null });
   });
   ${capability === null ? "" : `P.stashCanvases(${JSON.stringify(capability)}, kept);`}
   return out;
@@ -2612,7 +2574,7 @@ export function canvasAgainSource(capability: string, last: boolean): string {
   const state = ${CANVAS_STATE_SOURCE};
   return P.stashedCanvases(${JSON.stringify(capability)}).map((el) => {
     const copied = state(P.canvas(el, ${MAX_CANVAS_PIXELS}, true));
-    return copied === "blank" && ${last} ? state(P.canvas(el, ${MAX_CANVAS_PIXELS}, false)) : copied;
+    return copied.state === "blank" && ${last} ? state(P.canvas(el, ${MAX_CANVAS_PIXELS}, false)) : copied;
   });
 })()`;
 }
@@ -2620,7 +2582,8 @@ export function canvasAgainSource(capability: string, last: boolean): string {
 /**
  * Paged.js puts a clone of each canvas on the page, and a clone is empty. The canvases of the page
  * tree are read as well, each held against its own original, so that a drawing that does arrive
- * there is no loss, and none hides the loss of another.
+ * there is no loss, and none hides the loss of another: it has to be the same drawing, because a
+ * script can take a clone away, or draw something else on it.
  */
 export function canvasDeclines(
   before: readonly CanvasState[],
@@ -2628,8 +2591,9 @@ export function canvasDeclines(
   sourceMap: Readonly<Record<string, SourceRef>>,
 ): NotMeasured[] {
   const key = ({ sid, nth }: CanvasState): string => `${sid ?? ""}#${nth}`;
-  const printed = new Set(after.filter(({ state }) => state === "ink").map(key));
-  const lost = before.filter((canvas) => canvas.state !== "blank" && !printed.has(key(canvas)));
+  const printed = new Map(after.filter(({ state }) => state === "ink").map((canvas) => [key(canvas), canvas.pixels]));
+  const lost = before.filter((canvas) => canvas.state !== "blank" &&
+    !(printed.has(key(canvas)) && [canvas.pixels, canvas.latest].includes(printed.get(key(canvas)))));
   if (lost.length === 0) return [];
   const named = lost.slice(0, 4).map(({ position, state, sid, tag }) => {
     const line = sid === null ? undefined : sourceMap[sid]?.line;
@@ -2790,6 +2754,8 @@ async function openContentPage(
     await page.evaluate<void>(paginationBundleSource(context.pagedjsSource));
     if (collectorNonce) await page.evaluate<void>(collectorSource(apparatusCapability, collectorNonce));
     await page.evaluate<void>(paginationApparatusSource(apparatusCapability, { figureTree: capturePrePaginationFigureTree }));
+    // In print media: a style for the paper decides what an animation ends with.
+    await page.emulateMediaType("print");
     await page.evaluate<void>(animationFreezeSource(apparatusCapability));
     await verifyAnimationIntervention(page, "pre-pagination");
     const prePagination = await page.evaluate<RuntimeIntegrityStatus>(integrityStatusSource(apparatusCapability));
@@ -2797,7 +2763,6 @@ async function openContentPage(
     if (sidIssues.length > 0) throw new Error(`runtime source-id integrity failed: ${sidIssues.join("; ")}`);
     // Print-only font faces do not enter the FontFaceSet until the print media query applies.
     // The readiness/error barrier and cascade-hint read therefore share the print phase.
-    await page.emulateMediaType("print");
     const ready = await withTimeout(
       page.evaluate<ResourceBarrierResult>(resourceBarrierSource(apparatusCapability)),
       context.options.documentTimeoutMs ?? DOCUMENT_TIMEOUT_MS,
@@ -2838,16 +2803,39 @@ async function openContentPage(
     const cascadeHints = await page.evaluate<Record<string, BreakCauseCascadeHint | null>>(CASCADE_HINT_SOURCE);
     // Read the authored print tree before Paged.js clones or discards its nodes. A normal
     // snapshot cannot prove completeness after either of these pagination failure modes.
-    const sourceLayoutRisks = await page.evaluate<string[]>(`(() => {
+    const sourceLayoutRisks = await page.evaluate<{ risk: string; count: number }[]>(`(() => {
       const risks = [];
       const body = getComputedStyle(document.body);
-      if (body.columnCount !== "auto" || body.columnWidth !== "auto") risks.push("body-column-container");
+      if (body.columnCount !== "auto" || body.columnWidth !== "auto") risks.push({ risk: "body-column-container", count: 1 });
       for (const heading of document.querySelectorAll("h1,h2,h3,h4,h5,h6")) {
         if (heading.textContent?.trim() && getComputedStyle(heading).display === "contents") {
-          risks.push("contents-heading");
+          risks.push({ risk: "contents-heading", count: 1 });
           break;
         }
       }
+      if (document.scripts.length === 0) return risks;
+      // Paged.js parses the HTML of the body anew, which does not hold what a script put into a field,
+      // and it reads the text of a <style>, which does not hold what a script did to its rules.
+      const state = (el) => (el.localName === "select" ? [...el.options].map((option) => option.selected).join() :
+        /^(?:checkbox|radio)$/.test(el.type) ? String(el.checked) : el.value.trim());
+      let fields = 0;
+      for (const el of document.querySelectorAll("body :is(input, textarea, select)")) {
+        if (/^(?:hidden|password|file)$/.test(el.type) || el.getBoundingClientRect().width === 0) continue;
+        const anew = document.createElement("template");
+        anew.innerHTML = el.outerHTML;
+        if (state(anew.content.firstElementChild) !== state(el)) fields += 1;
+      }
+      if (fields > 0) risks.push({ risk: "form-values-by-script", count: fields });
+      let styles = 0;
+      for (const el of document.querySelectorAll("style:not([data-breaklint-intervention])")) {
+        if (el.sheet === null) continue;
+        const anew = new CSSStyleSheet();
+        anew.replaceSync(el.textContent);
+        // A constructed sheet takes no @import, and in quirks mode it reads some values otherwise.
+        const rules = (sheet) => [...sheet.cssRules].filter((rule) => !(rule instanceof CSSImportRule)).map((rule) => (document.compatMode === "CSS1Compat" ? rule.cssText : "")).join("\\n");
+        if (rules(el.sheet) !== rules(anew)) styles += 1;
+      }
+      if (styles > 0) risks.push({ risk: "style-rules-by-script", count: styles });
       return risks;
     })()`);
     await page.emulateMediaType(null);
@@ -3153,11 +3141,14 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     );
     openedMain = opened;
     const page = opened.page;
-    for (const risk of opened.sourceLayoutRisks) {
+    for (const { risk, count } of opened.sourceLayoutRisks) {
       infrastructure.push({
         kind: "source-layout-unsupported",
-        detail: `${risk}: authored print CSS can silently omit text during Paged.js pagination; this document cannot be certified clean`,
-        measured: { stage: "pre-pagination-print-style", risk },
+        detail: `${risk}: ${
+          risk === "form-values-by-script" ? `a script filled in or changed ${count} form field(s), and Paged.js prints them as the HTML has them; write the values into the HTML`
+          : risk === "style-rules-by-script" ? `a script changed the rules of ${count} <style> element(s), and Paged.js reads only their text; write the rules as text or into document.adoptedStyleSheets`
+          : "authored print CSS can silently omit text during Paged.js pagination; this document cannot be certified clean"}`,
+        measured: { stage: "pre-pagination-print-style", risk, count },
       });
     }
     if (fatalInfrastructure(infrastructure)) {
@@ -3276,11 +3267,14 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       });
     }
     const printedCanvases = opened.canvases.length === 0 ? [] : await page.evaluate<CanvasState[]>(canvasStateSource(".pagedjs_page canvas"));
-    /** The originals that were blank so far are read again: a script may draw at any time. */
+    /** The originals are read again where that can matter: a script may draw at any time. */
     const readCanvasesAgain = async (last: boolean): Promise<void> => {
-      if (!opened.canvases.some(({ state }) => state === "blank")) return;
-      const now = await page.evaluate<CanvasState["state"][]>(canvasAgainSource(opened.apparatusCapability, last));
-      for (const [index, canvas] of opened.canvases.entries()) if (canvas.state === "blank") canvas.state = now[index]!;
+      if (!opened.canvases.some(({ state }) => state === "blank") && !printedCanvases.some(({ state }) => state === "ink")) return;
+      const now = await page.evaluate<CanvasReading[]>(canvasAgainSource(opened.apparatusCapability, last));
+      for (const [index, canvas] of opened.canvases.entries()) {
+        canvas.latest = now[index]!.pixels ?? null;
+        if (canvas.state === "blank") canvas.state = now[index]!.state;
+      }
     };
     await readCanvasesAgain(false);
     const use = served.resources.some((resource) => resource.outcome !== "loaded") ? await page.evaluate<ResourceUse>(RESOURCE_USE_SOURCE) : null;
@@ -3537,28 +3531,31 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
       // the PDF the print-media reflow has already happened and the residue is gone -- measured:
       // the same probe run either side of one `page.pdf()` reported 3 elements and then 0.
       const residueBefore = await fragmentainerResidue(page);
-      const oofBefore = await readOofFacts(page, opened.apparatusCapability, "before");
+      opened.network.lateImages.clear();
+      await page.evaluate<void>(`window.__blPrimitives.integrityWatchPrint(${JSON.stringify(opened.apparatusCapability)})`);
       const pdf = await page.pdf({ printBackground: true, preferCSSPageSize: true });
+      const changedForPrint = await page.evaluate<string[] | null>(`window.__blPrimitives.integrityPrintChanges(${JSON.stringify(opened.apparatusCapability)})`);
       // As late as can be: also what a `beforeprint` handler drew counts as not printed.
       await readCanvasesAgain(true);
       stateDeclines();
       const afterParts = await sampleParts(page);
-      const oofAfter = await readOofFacts(page, opened.apparatusCapability, "after");
       const afterIntegrity = await page.evaluate<RuntimeIntegrityStatus>(integrityStatusSource(opened.apparatusCapability));
       const afterSidIssues = validateRuntimeSidState(expectedSids, afterIntegrity);
       const drifted = driftedComponents(beforeParts, afterParts);
-      const nonBoxChanged =
+      if ((afterIntegrity.lateElements ?? 0) > 0) {
+        throw new OperationalBoundaryFailure([{
+          kind: "document-not-quiescent",
+          detail: `a script added ${afterIntegrity.lateElements} element(s) to the document after its pages were made, so they are on no page; add them before the load event`,
+          measured: { stage, lateElements: afterIntegrity.lateElements },
+        }]);
+      }
+      const scriptChanged = changedForPrint === null || changedForPrint.length > 0 ||
         afterIntegrity.mutationRecordsAfterRendered !== beforeIntegrity.mutationRecordsAfterRendered ||
         afterIntegrity.sidMutations !== beforeIntegrity.sidMutations || afterSidIssues.length > 0 ||
-        opened.pageErrors.length > 0 || opened.network.activityAfterRendered > 0 ||
+        opened.pageErrors.length > 0;
+      const nonBoxChanged = scriptChanged || opened.network.activityAfterRendered > 0 ||
         opened.network.inFlight.size > 0 || opened.network.pendingBodies.size > 0;
       let changed = drifted.length > 0 || nonBoxChanged;
-      if (changed && !nonBoxChanged && residueBefore.count === 0 &&
-          drifted.length === 1 && drifted[0] === "boxes") {
-        if (judgePostPdfOofDrift({ beforeBoxes: beforeParts.boxes, afterBoxes: afterParts.boxes, before: oofBefore, after: oofAfter })) {
-          changed = false;
-        }
-      }
       if (changed && !nonBoxChanged) changed = !await onlyStaleCoordinates(page, beforeParts, afterParts, residueBefore);
       await verifyAnimationIntervention(page, `${stage}-pdf-after`);
       if (changed) {
@@ -3569,10 +3566,14 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
         // re-wrapped as an anonymous crash by the catch in `renderOne`.
         throw new OperationalBoundaryFailure([{
           kind: "render-unstable",
-          detail: pdfReconciliationDetail(stage, drifted, residueBefore),
+          detail: pdfReconciliationDetail(stage, drifted, residueBefore, {
+            script: changedForPrint,
+            images: scriptChanged || drifted.length > 0 ? [] : [...opened.network.lateImages],
+          }),
           measured: {
             stage,
             driftedComponents: drifted,
+            changedForPrint,
             // Which ENTRIES moved, not just which component. `boxes` alone is 2 137 entries on the
             // document this was written for, of which 22 differed -- all of them one table.
             driftSample: componentDeltas(beforeParts, afterParts),

@@ -321,6 +321,7 @@ export function fakePrimitives(document: FakeNode, hooks: {
     publishOverlay: (_capability: string, control: unknown) => hooks.publishOverlay?.(control),
     randomToken: () => "fake-overlay-capability",
     mutationType: () => "childList",
+    mutationTakeRecords: () => [],
     mutationAttributeName: () => null,
     // The overlay builds its layer from these. New nodes live in the same fake tree, so a later
     // query sees them exactly as it would see the real layer.

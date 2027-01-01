@@ -1367,6 +1367,11 @@ describe("the live path fails closed at its process boundary", () => {
     assert.equal(canvasDeclines([ink(1, "s0000"), ink(2, "s0001", 0), ink(3, "s0001", 1)], [ink(1, "s0001", 1)], map)[0]!.detail,
       "2 canvas drawings are not in the PDF: canvas 1 (in the <div> of line 14), canvas 2 (in the <div> of line 31)");
     assert.deepEqual(canvasDeclines([{ ...ink(1), state: "blank" }], [], {}), [], "nobody drew on it");
+    // The place alone is not enough: a script can draw something else there, or take the clone before it away.
+    const drawing = (pixels: string) => ({ ...ink(1), pixels });
+    assert.deepEqual(canvasDeclines([drawing("2x1:7")], [drawing("2x1:7")], {}), []);
+    assert.equal(canvasDeclines([drawing("2x1:7")], [drawing("2x1:8")], {}).length, 1, "another drawing");
+    assert.deepEqual(canvasDeclines([{ ...drawing("2x1:7"), latest: "2x1:8" }], [drawing("2x1:8")], {}), [], "drawn further since");
   });
 
   it("reads a canvas only where a drawing could be seen, and none that is empty or too large", () => {
@@ -1392,12 +1397,13 @@ describe("the live path fails closed at its process boundary", () => {
     assert.ok(reads.every(([, , copy]) => copy === true), "a canvas without a context was given one before the scripts were done");
     assert.equal(kept.length, 6);
     kept[1]!.data = [0, 0, 0, 1];
-    assert.deepEqual(evaluate(canvasAgainSource("cap", false)), ["ink", "ink", "unreadable", "blank", "ink", "ink"]);
+    const states = (last: boolean): string[] => (evaluate(canvasAgainSource("cap", last)) as { state: string }[]).map(({ state }) => state);
+    assert.deepEqual(states(false), ["ink", "ink", "unreadable", "blank", "ink", "ink"]);
     // A WebGL canvas copies as blank; asked for a 2D context, which only the last reading does, it has none.
     kept[1]!.data = [0, 0, 0, 0];
     P.canvas = (el: unknown, _limit: unknown, copy: unknown) => (el === kept[1] && copy === false ? { ...kept[1], data: null } : el);
-    assert.equal((evaluate(canvasAgainSource("cap", false)) as string[])[1], "blank");
-    assert.equal((evaluate(canvasAgainSource("cap", true)) as string[])[1], "unreadable");
+    assert.equal(states(false)[1], "blank");
+    assert.equal(states(true)[1], "unreadable");
     assert.match(PRIMITIVES_SOURCE, /if \(typeof maxPixels === "number" && width \* height > maxPixels\) return \{ width, height, data: null \};/u);
   });
 

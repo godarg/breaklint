@@ -16,8 +16,8 @@ import { after, before, describe, it, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  cleanupBrowserProfile, closeBrowserBounded, integritySource, judgePostPdfOofDrift, paginationApparatusSource,
-  paginationBundleSource, PAGINATION_PREVIEW_SOURCE, readOofFacts, renderDocuments, type RenderOptions, type RenderResult,
+  cleanupBrowserProfile, closeBrowserBounded, integritySource, onlyStaleCoordinates, paginationApparatusSource,
+  paginationBundleSource, PAGINATION_PREVIEW_SOURCE, renderDocuments, type RenderOptions, type RenderResult,
 } from "../../src/acquire/render-run.ts";
 import { freezeSource, sampleParts } from "../../src/measure/freeze.ts";
 import { PRIMITIVES_SOURCE, TEST_PRIMITIVES_CAPABILITY } from "../../src/measure/primitives.ts";
@@ -1339,11 +1339,10 @@ matchMedia("print").addEventListener("change", e => { if (e.matches && !once && 
       assert.ok(unstable, `a CSSOM transform during PDF production must not pass as the OOF artifact: ${JSON.stringify(badDoc.infrastructure)}`);
       assert.deepEqual((unstable.measured as { driftedComponents?: string[] }).driftedComponents, ["boxes"]);
 
-      // The facts pipeline on a real paginated page, one page.pdf() in between: every candidate is
-      // found with stable identity and unchanged styles, and its CSS offsets explain its position.
-      // The browser available here does not reproduce the stale-coordinate artifact itself
-      // (measured: with the tolerance disabled the 42-page control stays clean), so a synthetic
-      // shift by each page's content origin is applied to the real facts and must be accepted.
+      // The decision on a real paginated page, one page.pdf() in between. The browser available here does
+      // not reproduce the stale-coordinate artifact itself on this document (measured: with the tolerance
+      // disabled the 42-page control stays clean), so a synthetic shift by each page's content origin is
+      // applied to the real boxes and must be accepted, with the rounding of 42 real page heights.
       const pagedjs = readFileSync(join(resolvePackageRoot("pagedjs", REPO)!, "dist", "paged.js"), "utf8");
       const launched = await launchBrowser(REPO);
       assert.ok(launched.browser, launched.detail);
@@ -1357,29 +1356,30 @@ matchMedia("print").addEventListener("change", e => { if (e.matches && !once && 
         assert.equal((await page.evaluate<{ paginationError: string | null }>(PAGINATION_PREVIEW_SOURCE)).paginationError, null);
         await page.evaluate<void>(freezeSource(TEST_PRIMITIVES_CAPABILITY));
         const beforeParts = await sampleParts(page);
-        const before = await readOofFacts(page, TEST_PRIMITIVES_CAPABILITY, "before");
         await page.pdf({ printBackground: true, preferCSSPageSize: true });
-        const afterParts = await sampleParts(page);
-        const afterFacts = await readOofFacts(page, TEST_PRIMITIVES_CAPABILITY, "after");
-        assert.ok(before.pageHeights.length >= 40);
-        assert.equal(before.elements.length, before.pageHeights.length, "one absolutely positioned candidate per page");
-        assert.ok(afterFacts.elements.every((f) => f.sameNode === true && f.sameParent === true));
-        assert.deepEqual(afterFacts.elements.map((f) => f.style), before.elements.map((f) => f.style));
-        assert.equal(beforeParts.boxes, afterParts.boxes, "this browser kept every box across the PDF");
-        const entries = beforeParts.boxes.split(";");
-        const shifted = entries.map((entry, index) => {
-          const fact = before.elements.find((f) => f.index === index);
-          if (!fact) return entry;
-          const [tag, rest] = [entry.slice(0, entry.indexOf(":")), entry.slice(entry.indexOf(":") + 1)];
-          const [x, y, w, h] = rest.split(",").map(Number) as [number, number, number, number];
-          return `${tag}:${x - fact.content.x},${y - fact.content.y},${w},${h}`;
-        }).join(";");
-        assert.equal(judgePostPdfOofDrift({ beforeBoxes: beforeParts.boxes, afterBoxes: shifted, before, after: afterFacts }), true);
-        // Same real facts, but the shift on the last page exceeds the actual rounding allowance.
-        const last = before.elements.at(-1)!;
-        const tooFar = shifted.split(";").map((entry, index) => index !== last.index ? entry
-          : entry.replace(/^([^:]+):([^,]+),([^,]+),/u, (_m, tag: string, x: string, y: string) => `${tag}:${x},${Number(y) - 40},`)).join(";");
-        assert.equal(judgePostPdfOofDrift({ beforeBoxes: beforeParts.boxes, afterBoxes: tooFar, before, after: afterFacts }), false);
+        assert.equal(beforeParts.boxes, (await sampleParts(page)).boxes, "this browser kept every box across the PDF");
+        const moved = await page.evaluate<{ index: number; x: number; y: number }[]>(`(() => {
+          let index = -1;
+          return [...document.querySelectorAll(".pagedjs_page")].flatMap((page) => [...page.querySelectorAll("*")].flatMap((el) => {
+            if (getComputedStyle(el).display === "none") return [];
+            index += 1;
+            const { x, y } = page.querySelector(".pagedjs_page_content").getBoundingClientRect();
+            return el.id.startsWith("m") && getComputedStyle(el).position === "absolute" ? [{ index, x, y }] : [];
+          }));
+        })()`);
+        assert.ok(moved.length >= 40, "one absolutely positioned element per page");
+        const shifted = (extra: number): string => {
+          const entries = beforeParts.boxes.split(";");
+          for (const [at, { index, x, y }] of moved.entries()) {
+            entries[index] = entries[index]!.replace(/^([^:]+):([^,]+),([^,]+),/u, (_m, tag: string, left: string, top: string) =>
+              `${tag}:${Number(left) - x},${Number(top) - y - (at === moved.length - 1 ? extra : 0)},`);
+          }
+          return entries.join(";");
+        };
+        const residue = { count: 0 } as Parameters<typeof onlyStaleCoordinates>[3];
+        assert.equal(await onlyStaleCoordinates(page, beforeParts, { ...beforeParts, boxes: shifted(0) }, residue), true);
+        // The same, but the shift on the last page exceeds the actual rounding allowance.
+        assert.equal(await onlyStaleCoordinates(page, beforeParts, { ...beforeParts, boxes: shifted(40) }, residue), false);
         await page.close();
       } finally { await launched.browser.close(); }
     } finally {

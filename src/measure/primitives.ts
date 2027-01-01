@@ -166,6 +166,7 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const fontFamilyGet = getter(FontFace.prototype, "family");
   const imageCurrentSrcGet = getter(HTMLImageElement.prototype, "currentSrc");
   const imageSrcGet = getter(HTMLImageElement.prototype, "src");
+  const imageCompleteGet = getter(HTMLImageElement.prototype, "complete");
   const imageNaturalWidthGet = getter(HTMLImageElement.prototype, "naturalWidth");
   const imageNaturalHeightGet = getter(HTMLImageElement.prototype, "naturalHeight");
   const videoCurrentSrcGet = getter(HTMLMediaElement.prototype, "currentSrc");
@@ -218,12 +219,14 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const groupingRulesGet = typeof CSSGroupingRule === "undefined" ? null : getter(CSSGroupingRule.prototype, "cssRules");
   const mutationTypeGet = getter(MutationRecord.prototype, "type");
   const mutationAttributeNameGet = getter(MutationRecord.prototype, "attributeName");
+  const animationsOfFn = Document.prototype.getAnimations, commitStylesFn = Animation.prototype.commitStyles;
+  const animationEffectGet = getter(Animation.prototype, "effect"), animationStateGet = getter(Animation.prototype, "playState");
+  const animationTime = Object.getOwnPropertyDescriptor(Animation.prototype, "currentTime");
+  const computedTimingFn = AnimationEffect.prototype.getComputedTiming;
   const mutationRemovedNodesGet = getter(MutationRecord.prototype, "removedNodes");
   const mutationAddedNodesGet = getter(MutationRecord.prototype, "addedNodes");
   const takeRecordsFn = MutationObserver.prototype.takeRecords;
-  const offsetParentGet = getter(HTMLElement.prototype, "offsetParent");
   let integrity = null;
-  let oofNodes = null;
   let keptCanvases = [];
   let collector = null;
   let pagedCapture = null;
@@ -290,6 +293,9 @@ const PRIMITIVES_TEMPLATE = `(() => {
       integrityRecordPreview: (capability, tree) => { requireCapability(capability); return integrity.recordPreview(tree); },
       integrityMarkOwn: (capability, node) => { requireCapability(capability); return integrity.markOwn(node); },
       integrityLoadLazy: (capability) => { requireCapability(capability); return integrity.loadLazy(); },
+      integritySettleSource: (capability) => { requireCapability(capability); return integrity.settleSource(); },
+      integrityWatchPrint: (capability) => { requireCapability(capability); return integrity.watchPrint(); },
+      integrityPrintChanges: (capability) => { requireCapability(capability); return integrity.printChanges(); },
       integrityPreviewFigureTree: (capability) => { requireCapability(capability); return integrity.previewFigureTree(); },
       integrityStatus: (capability) => { requireCapability(capability); return integrity.status(); },
       installCollector: (capability, nonce, value) => {
@@ -344,17 +350,14 @@ const PRIMITIVES_TEMPLATE = `(() => {
           value, writable: false, configurable: false, enumerable: false,
         });
       },
-      // Node identities of the out-of-flow candidates read before page.pdf(); compared after it.
-      stashOofNodes: (capability, nodes) => { requireCapability(capability); oofNodes = nodes; return true; },
-      stashedOofNodes: (capability) => { requireCapability(capability); return oofNodes; },
       stashCanvases: (capability, elements) => { requireCapability(capability); keptCanvases = elements; return true; },
       stashedCanvases: (capability) => { requireCapability(capability); return keptCanvases; },
       mutationType: (record) => call.call(mutationTypeGet, record),
       mutationAttributeName: (record) => call.call(mutationAttributeNameGet, record),
       mutationRemovedCount: (record) => { const list = mutationRemovedNodesGet ? call.call(mutationRemovedNodesGet, record) : null; return list ? list.length : 0; },
+      mutationRemovedNodes: (record) => { const list = mutationRemovedNodesGet ? call.call(mutationRemovedNodesGet, record) : null; return list ? call.call(sliceFn, list) : []; },
       mutationAddedNodes: (record) => { const list = mutationAddedNodesGet ? call.call(mutationAddedNodesGet, record) : null; return list ? call.call(sliceFn, list) : []; },
       mutationTakeRecords: (observer) => call.call(takeRecordsFn, observer),
-      offsetParent: (el) => (offsetParentGet && el instanceof HTMLElement ? call.call(offsetParentGet, el) : null),
       randomToken: () => {
         const words = new Uint32Array(4);
         call.call(randomValuesFn, window.crypto, words);
@@ -366,6 +369,20 @@ const PRIMITIVES_TEMPLATE = `(() => {
       },
       decodeImage: (image) => call.call(imageDecodeFn, image),
       imageUri: (image) => call.call(imageCurrentSrcGet, image) || call.call(imageSrcGet, image) || "",
+      holdAnimationEnds: () => {
+        for (const animation of call.call(animationsOfFn, document)) {
+          try {
+            const { fill, endTime } = call.call(computedTimingFn, call.call(animationEffectGet, animation));
+            if ((fill !== "forwards" && fill !== "both") || !(endTime < Infinity) || call.call(animationStateGet, animation) === "paused") continue;
+            const now = call.call(animationTime.get, animation);
+            // Past the end: exactly at it, after a long delay, commitStyles() writes the beginning (Chrome 159).
+            call.call(animationTime.set, animation, endTime + 1000);
+            call.call(commitStylesFn, animation);
+            call.call(animationTime.set, animation, now);
+          } catch (_) { /* of a pseudo-element, or not displayed: there is no style attribute to hold it */ }
+        }
+      },
+      imageComplete: (image) => call.call(imageCompleteGet, image) === true,
       fonts: () => call.call(fontsGet, document),
       fontsReady: (set) => call.call(fontReadyGet, set),
       fontFaces: (set) => {
@@ -577,9 +594,9 @@ export const PRIMITIVES_CHECK = `(() => {
   for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds",
     "outerHtml", "painted", "byId", "replaced", "canvas", "spaceAdvance", "styleSheets", "sheetHref", "sheetRules", "ruleCssText", "nestedRules",
     "rects", "setAttr", "setText", "nodeType", "parent", "next", "create", "append", "remove", "setCssText",
-    "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityLoadLazy", "integrityPreviewFigureTree",
+    "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityLoadLazy", "integritySettleSource", "integrityWatchPrint", "integrityPrintChanges", "imageComplete", "holdAnimationEnds", "integrityPreviewFigureTree",
     "integrityStatus", "installCollector", "collectorResult", "lockPagination", "lockPreviewer",
-    "publishFreeze", "publishOverlay", "stashOofNodes", "stashedOofNodes", "stashCanvases", "stashedCanvases", "mutationType", "mutationAttributeName", "mutationRemovedCount", "mutationAddedNodes", "mutationTakeRecords", "offsetParent", "randomToken", "startsWith"]) {
+    "publishFreeze", "publishOverlay", "stashCanvases", "stashedCanvases", "mutationType", "mutationAttributeName", "mutationRemovedCount", "mutationRemovedNodes", "mutationAddedNodes", "mutationTakeRecords", "randomToken", "startsWith"]) {
     if (typeof p[name] !== "function") return { ok: false, reason: "captured primitive missing: " + name };
   }
   return { ok: true, reason: "" };
