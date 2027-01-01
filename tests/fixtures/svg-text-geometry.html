@@ -100,11 +100,12 @@
     as four, so the figure above cannot tell the two apart. At 45 they differ by the height of the
     box, and this label is placed in that gap: the box over all four corners crosses the left edge
     of the viewport, the box over one diagonal does not. textLength fixes the width so the verdict
-    does not depend on which font happened to be installed.
+    does not depend on which font happened to be installed. The label lies far enough outside for the
+    whole foot of its C to be lost: less deep, only the corner of the letter's box would be.
   -->
   <svg id="rotated45" viewBox="0 0 400 200" xmlns="http://www.w3.org/2000/svg">
     <rect x="0" y="0" width="400" height="200" fill="#eeeeee"></rect>
-    <g transform="translate(-160 0) rotate(45 200 100)">
+    <g transform="translate(-166 0) rotate(45 200 100)">
       <text x="140" y="112" textLength="120" lengthAdjust="spacingAndGlyphs"
             font-size="40" font-family="serif">Corner case</text>
     </g>

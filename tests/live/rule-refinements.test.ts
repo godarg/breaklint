@@ -216,6 +216,7 @@ ${svg("fits", 30, 90, '<text transform="translate(20 85) rotate(-90)" font-size=
     assert.deepEqual(judge([
       label("group", 300, 120, `<text x="5" y="15" font-size="12">Title</text>${icon}<g transform="translate(40,60)"><svg width="160" height="40" overflow="visible"><text x="8" y="18" font-size="12">Label</text></svg></g>`),
       label("turned", 80, 60, '<text transform="translate(4.7 50) rotate(-30)" font-size="12">February</text>'),
+      label("turned-tspan", 80, 60, '<text transform="translate(4.7 50) rotate(-30)" font-size="12"><tspan>February</tspan></text>'),
     ]), [0, [], []]);
     // Cut, each at its last letter. Negative spacing leaves no space after it; the
     // canvas kerns a long label that the SVG does not, and ends it earlier.
@@ -224,8 +225,9 @@ ${svg("fits", 30, 90, '<text transform="translate(20 85) rotate(-90)" font-size=
       label("tight-tspan", 100, 30, '<text x="101" y="20" text-anchor="end" font-size="20"><tspan letter-spacing="-4">Total</tspan></text>'),
       label("unkerned", 480, 30, '<text x="483" y="20" text-anchor="end" font-size="14" style="font-kerning: none">Total greenhouse gas emissions of the transport sector, AVERAGE</text>'),
       label("turned", 40, 60, '<text transform="translate(12 50) rotate(-30)" font-size="12">February</text>'),
+      label("turned-tspan", 40, 60, '<text transform="translate(12 50) rotate(-30)" font-size="12"><tspan>February</tspan></text>'),
       label("group", 80, 120, '<g transform="translate(40,20) scale(2)"><svg width="160" height="60" overflow="visible"><text x="8" y="18" font-size="12">A long label</text></svg></g>'),
-    ]), [1, ["tight", "tight-tspan", "unkerned", "turned", "group"], []]);
+    ]), [1, ["tight", "tight-tspan", "unkerned", "turned", "turned-tspan", "group"], []]);
     // Only the corner of its box lies outside, where a turned L has no ink; the tool cannot tell that from a loss.
     assert.deepEqual(judge([label("corner", 40, 80, '<text transform="translate(10 30) rotate(45)" font-size="40">L</text>')]), [4, [], ["env/svg-painted-bounds-unsupported"]]);
     // A viewport that is itself turned has no box on the screen.
