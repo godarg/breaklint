@@ -759,7 +759,7 @@ describe("the M2d live production chain", () => {
     const document = noSource!.documents[3]!;
     assert.equal(document.snapshot, null);
     assert.ok(document.infrastructure.some((event) =>
-      event.kind === "checker-crashed" && /sid-less exact source identity join ambiguous/iu.test(event.detail)));
+      event.kind === "checker-crashed" && /^a block on the pages could not be matched to the source by its text; run without --no-source-map/u.test(event.detail)));
   });
 
   /**
