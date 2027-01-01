@@ -257,12 +257,13 @@ export function footnoteRecorderSource(capability: string): string {
 
 /**
  * A function expression: the calls and notes that are whole, each with a name that is the same in every
- * run, and the faults of those that are not. `names` maps the element, so no attribute can claim to be one.
+ * run, and the faults of those that are not. `names` and `calls` hold the elements, so no attribute can claim
+ * to be one. The link of a call is the paginator's; a note can be a link of its author.
  */
 export const FOOTNOTE_PAIRS_SOURCE = `(P) => {
-  const names = new Map(), faults = [], markers = [];
+  const names = new Map(), calls = new Set(), faults = [], markers = [];
   const recorded = P.footnotes();
-  if (recorded.length === 0) return { names, faults, markers };
+  if (recorded.length === 0) return { names, calls, faults, markers };
   const key = ${TEXT_KEY}, textOf = ${TEXT_OF};
   const pages = P.all(document, ".pagedjs_page");
   const pageOf = (el) => pages.indexOf(P.closest(el, ".pagedjs_page"));
@@ -319,9 +320,9 @@ export const FOOTNOTE_PAIRS_SOURCE = `(P) => {
     };
     const found = fault();
     if (found !== null) faults.push(found);
-    else if (drawn) for (const el of [call[0], ...parts]) names.set(el, "footnote " + index);
+    else if (drawn) { calls.add(call[0]); for (const el of [call[0], ...parts]) names.set(el, "footnote " + index); }
   });
-  return { names, faults, markers };
+  return { names, calls, faults, markers };
 }`;
 
 /** Where the browser drew the number of each marker: its corners, null for one without a number, undefined where it does not say. */

@@ -135,6 +135,19 @@ describe("an address or id of the author beside a footnote", () => {
   });
 
   it("is a difference in a document without a footnote as well", () => {
+  it("is a difference where the note is the link itself: only the address of its call belongs to Paged.js", () => {
+    // `also`: an attribute of the document that looks like the mark of a call does not hide it either.
+    for (const also of ["", ' data-footnote-call="x"']) {
+      const linked = (ref: string, href: string): NoteState => ({ ref, notes: [note(ref, "Note text.").replace("<span", `<a href="${href}"${also}`).replace("</span>", "</a>")] });
+      assert.deepEqual(signature(linked("r1", "https://example.org/a")).footnotes, [], "premise");
+      assert.equal(compared(linked("r1", "https://example.org/a"), linked("r2", "https://example.org/a")).equal, true);
+      assert.deepEqual(compared(linked("r1", "https://example.org/a"), linked("r2", "https://example.org/b")).changed, ["resources"]);
+      // It leads somewhere like any other link.
+      const goal = (ref: string, id: string): NoteState => ({ ...linked(ref, "#goal"), body: `<b id="${id}"></b>` });
+      assert.deepEqual(compared(goal("r1", "goal"), goal("r2", "x1")).changed, ["ids"]);
+    }
+  });
+
     for (const [label, one, two] of cases) assert.deepEqual(compared({ ref: "r1", record: null, body: one }, { ref: "r1", record: null, body: two }).changed, ["resources"], label);
   });
 
@@ -191,11 +204,27 @@ describe("an id that a script sets", () => {
   });
 
   it("is not blamed on a link to a footnote, whose id Paged.js replaces", () => {
-    const body = (id: string) => `<a href="#mine">note 1</a><b id="${id}"></b>`, source = '<i id="mine">Note text.</i>';
+    const body = (id: string) => `<a href="#mine">note 1</a><i id="${id}"></i>`, source = '<i id="mine">Note text.</i>';
     assert.equal(compared({ ref: "r1", body: body("x1"), record: { id: "mine" } }, { ref: "r2", body: body("x2"), record: { id: "mine" } }, source).equal, true);
   });
 
   it("is not named beside a footnote that is refused on its own, nor where the boxes differ", () => {
+  it("is not blamed on a link to something that is not on the pages, or that a script removed", () => {
+    // <html> and <body> lie outside the pages, a template is not laid out: the link is the same dead end in both runs.
+    const body = (id: string, href = "#top") => `<a href="${href}">Back to top</a><svg><clipPath id="${id}"></clipPath></svg>`;
+    for (const source of ['<body id="top"></body>', '<html id="top"></html>', '<template id="top"></template>', '<p>An <i id="top">old</i> word.</p>']) assert.equal(differs(body("c1"), body("c2"), source).equal, true, source);
+    // An element of the same kind may be the one that lost it, unless it came from the source without an id.
+    const anchor = (id: string, sid = "") => `<a href="#top">Back to top</a><a id="${id}"${sid}></a>`, source = '<a id="top"></a><p data-bl-sid="s0009"></p>';
+    assert.deepEqual(differs(anchor("c1"), anchor("c2"), source).changed, ["ids"]);
+    assert.equal(differs(anchor("c1", ' data-bl-sid="s0009"'), anchor("c2", ' data-bl-sid="s0009"'), source).equal, true);
+  });
+
+  it("is a difference where a link names it in the control run only, or percent-encoded", () => {
+    const at = (id: string, href: string) => `<a href="${href}">x</a><b id="${id}"></b>`;
+    assert.ok(differs(at("x1", "#other"), at("x2", "#x2")).changed.includes("ids"));
+    assert.deepEqual(differs(at("\u00fcber", "#%C3%BCber"), at("x2", "#%C3%BCber")).changed, ["ids"]);
+  });
+
     const broken = (ref: string): NoteState => ({ ref, notes: [note(ref, "Note")] });
     assert.deepEqual(compared(broken("r1"), broken("r2")).changed, ["resources"]);
     assert.deepEqual(compared({ ref: "r1", body: '<b id="goal"></b>' }, { ref: "r1", body: '<b></b><b id="goal"></b>' }, '<b id="goal"></b>').changed, ["geometry", "style", "resources"]);

@@ -81,8 +81,8 @@ export interface SourceModel {
   blocks: Record<string, SourceBlockModel>;
   orderedBlocks: OrderedSourceBlockModel[];
   runs: SourceRunModel[];
-  /** Every id the source gives an element, before any script runs. */
-  ids: ReadonlySet<string>;
+  /** Every id the source gives an element, before any script runs, with the tag of that element. */
+  ids: ReadonlyMap<string, string>;
   uriRefs: Omit<UriRef, "nodeKey" | "requested">[];
   scriptBearing: boolean;
   elementCount?: number;
@@ -228,7 +228,7 @@ export function buildSourceModel(
   const blocks: Record<string, SourceBlockModel> = {};
   const orderedBlocks: OrderedSourceBlockModel[] = [];
   const runs: SourceRunModel[] = [];
-  const ids = new Set<string>();
+  const ids = new Map<string, string>();
   const uriRefs: SourceModel["uriRefs"] = [];
   let scriptBearing = false;
   let elementCount = 0;
@@ -244,7 +244,7 @@ export function buildSourceModel(
     if (isElement(node)) {
       elementCount += 1;
       const attrs = attrsOf(node);
-      if (attrs.id) ids.add(attrs.id);
+      if (attrs.id) ids.set(attrs.id, node.tagName.toLowerCase());
       const sid = attrs["data-bl-sid"] ?? currentSid;
       const lang = attrs.lang ?? inheritedLang;
       if ((node.tagName.toLowerCase() === "script" && isExecutableScript(attrs))
@@ -333,8 +333,8 @@ export interface ControlSignature {
   text: string;
   style: string;
   resources: string;
-  /** Every id on the pages: its place, its value, the source id of its element. Not those of whole footnotes. */
-  ids?: [place: string, value: string, sid: string | null][];
+  /** Every id on the pages: its place, its value, the source id of its element, its tag. Not those of whole footnotes. */
+  ids?: [place: string, value: string, sid: string | null, tag: string][];
   /** What the links inside the document name, and the ids Paged.js took from footnotes. */
   targets?: string[];
   takenIds?: string[];
@@ -356,18 +356,19 @@ export interface ControlComparison {
  * scripts give their parts a random id in every run and use it themselves: that changes nothing a reader
  * sees. It matters where the id stands in the source, where a link of the document leads to it, and where
  * the element had another one in the source; an element without a source id cannot tell, so there a link
- * that leads to an id only the source still has speaks for it.
+ * speaks for it that leads to an id only the source still has, on an element of the same kind. A link to
+ * <body>, or to something a script removed, says nothing of the parts of a chart.
  */
 function changedId(injected: ControlSignature, control: ControlSignature, source: Pick<SourceModel, "ids" | "blocks">): ControlComparison["changedId"] {
   const values = (run: ControlSignature) => new Map((run.ids ?? []).map(([place, value]) => [place, value]));
-  const one = values(injected), two = values(control), sids = new Map((injected.ids ?? []).map(([place, , sid]) => [place, sid]));
+  const one = values(injected), two = values(control), elements = new Map((injected.ids ?? []).map(([place, , sid, tag]) => [place, { sid, tag }]));
   const held = new Set([...one.values(), ...two.values(), ...injected.takenIds ?? []]), targets = new Set([...injected.targets ?? [], ...control.targets ?? []]);
-  const lost = [...targets].some((target) => source.ids.has(target) && !held.has(target));
+  const lost = new Set([...targets].filter((target) => !held.has(target)).map((target) => source.ids.get(target)));
   for (const place of new Set([...one.keys(), ...two.keys()])) {
     const pair = [one.get(place) ?? null, two.get(place) ?? null] as [string | null, string | null];
     if (pair[0] === pair[1]) continue;
-    const authored = source.blocks[sids.get(place) ?? ""]?.authorId ?? null;
-    if (lost || (authored !== null && authored !== pair[0]) || pair.some((value) => value !== null && (source.ids.has(value) || targets.has(value)))) return pair;
+    const { sid, tag } = elements.get(place) ?? { sid: null, tag: undefined }, authored = source.blocks[sid ?? ""]?.authorId ?? null;
+    if ((sid === null && tag !== undefined && lost.has(tag)) || (authored !== null && authored !== pair[0]) || pair.some((value) => value !== null && (source.ids.has(value) || targets.has(value)))) return pair;
   }
   return undefined;
 }
@@ -439,7 +440,7 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
         s.breakBefore, s.breakAfter, s.breakInside, s.writingMode].join(":"));
       for (const attribute of ["href", "src", "poster", "data", "xlink:href"]) {
         place = geometry.length + " " + attribute + " ";
-        if (attribute === "href" && footnotes.names.has(el)) { placed.push([place + footnotes.names.get(el)]); continue; }
+        if (attribute === "href" && footnotes.calls.has(el)) { placed.push([place + footnotes.names.get(el)]); continue; }
         const value = P.attr(el, attribute); if (value) addResource(value);
         if (value && attribute === "href" && el.tagName === "A" && value[0] === "#") { try { targets.add(decodeURIComponent(value.slice(1))); } catch (_) { targets.add(value.slice(1)); } }
       }
@@ -450,7 +451,7 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
       for (const attribute of ["id", "data-id"]) {
         const value = P.attr(el, attribute), name = attribute === "id" && footnotes.names.get(el);
         if (name) placed.push([geometry.length + " id " + name]);
-        else if (value && !drawn.has(value)) ids.push([geometry.length + " " + attribute, value, P.attr(el, "data-bl-sid")]);
+        else if (value && !drawn.has(value)) ids.push([geometry.length + " " + attribute, value, P.attr(el, "data-bl-sid"), el.tagName.toLowerCase()]);
       }
     }
   }

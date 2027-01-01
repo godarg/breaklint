@@ -71,7 +71,7 @@ describe("the live snapshot seam", () => {
 
   it("a style-only difference is a §10.5 failure even when every other quantity is equal", () => {
     const base = { pages: 1, geometry: "p:0,0,10,10", text: "same", style: "color:black", resources: "" };
-    const changed = compareControlSignatures({ ...base, style: "color:red" }, base, { ids: new Set(), blocks: {} });
+    const changed = compareControlSignatures({ ...base, style: "color:red" }, base, { ids: new Map(), blocks: {} });
     assert.equal(changed.equal, false);
     assert.deepEqual(changed.changed, ["style"]);
   });
