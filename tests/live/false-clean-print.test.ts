@@ -10,10 +10,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
 
-import { falseCleanSuite, script, SVG, TEXT, type Case, type LiveReport } from "../fixtures/false-clean.ts";
+import { falseCleanSuite, paperOf, script, SVG, SVG_COLOUR, TEXT, type Case, type LiveReport } from "../fixtures/false-clean.ts";
 
 const CANVAS = "coverage/canvas-content-lost";
 const PAGES = "infrastructure/render-unstable";
+const LATE = "infrastructure/document-not-quiescent";
+const UNPRINTABLE = "infrastructure/source-layout-unsupported";
 const REQUESTED = "coverage/requested-rule-not-measured";
 const canvas = (draw: string): string => `<div class="diagramm"><canvas id="c" width="80" height="40"></canvas></div>${script(`const c = document.getElementById("c"); ${draw}`)}`;
 const BAR = 'const g = c.getContext("2d"); g.fillStyle = "#246"; g.fillRect(0, 0, 80, 40);';
@@ -41,6 +43,29 @@ const CASES: Case[] = [
     exit: 4, code: CANVAS, names: [/^1 canvas drawing is not in the PDF: canvas 1 \(/u], repair: { doc: { body: SVG } } },
   { row: "19b: a canvas that gets its WebGL context late", body: canvas('addEventListener("beforeprint", () => { if (!c.getContext("webgl")) c.getContext("bitmaprenderer"); });'),
     exit: 4, code: CANVAS, names: [/^1 canvas drawing is not in the PDF: canvas 1 \(in the <div> of line 1, cannot be read\)$/u], repair: { doc: { body: SVG } } },
+  // The chart is redrawn on the clones of the pages. In the first runs something else is there.
+  { row: "17e: another drawing on the place of the lost one", body: `${canvas(BAR)}${script(`const wait = setInterval(() => { const k = document.querySelector(".pagedjs_page canvas"); if (!k) return; clearInterval(wait); k.getContext("2d").fillRect(0, 0, 1, 1); }, 1);`)}`,
+    exit: 4, code: CANVAS, names: [/^1 canvas drawing is not in the PDF: canvas 1 /u], repair: { doc: { body: `${canvas(BAR)}${script(`const wait = setInterval(() => { const c = document.querySelector(".pagedjs_page canvas"); if (!c) return; clearInterval(wait); ${BAR} }, 1);`)}` } } },
+  ...[["beforeprint", 0], ["beforeprint", 30], ["print media", 0]].map(([when, delay]): Case => {
+    const draw = `const all = () => document.querySelectorAll(".pagedjs_page canvas"); const full = () => { for (const c of all()) { ${BAR} } }; const wait = setInterval(() => { if (all().length === 0) return; clearInterval(wait); full(); }, 1);`;
+    const empty = '() => { for (const c of all()) c.getContext("2d").clearRect(0, 0, 999, 999); }';
+    return { row: `17f: a drawing on the pages that is cleared for the print and comes back ${delay} ms after it (${when})`,
+      body: canvas(`${BAR} ${draw} const empty = ${empty}; ${when === "beforeprint" ? 'addEventListener("beforeprint", empty);' : 'matchMedia("print").addEventListener("change", (e) => { if (e.matches) empty(); });'} addEventListener("afterprint", () => ${delay === 0 ? "full()" : `setTimeout(full, ${delay})`});`),
+      exit: 3, code: PAGES, names: [/^a script changed the pages for the print \(.*canvas.*\), so the PDF does not show what the rules measured$/u], repair: { doc: { body: canvas(`${BAR} ${draw}`) } } };
+  }),
+  { row: "17g: text that a style hides only while the print runs", body: script('const s = new CSSStyleSheet(); s.replaceSync("p { opacity: 0 }"); addEventListener("beforeprint", () => { document.adoptedStyleSheets = [s]; }); addEventListener("afterprint", () => { document.adoptedStyleSheets = []; });'),
+    exit: 3, code: PAGES, names: [/^a script changed the pages for the print \(paint\)/u], repair: { doc: { body: script("1;") } } },
+  { row: "17i: text that a style moves only while the print runs, which the end of the print does not show", body: script('const s = new CSSStyleSheet(); s.replaceSync("p { margin-left: 30mm }"); addEventListener("beforeprint", () => { document.adoptedStyleSheets = [s]; }); addEventListener("afterprint", () => { document.adoptedStyleSheets = []; });'),
+    exit: 3, code: PAGES, names: [/^a script changed the pages for the print \(boxes\)/u], repair: { doc: { body: script("1;") } } },
+  { row: "17h: a chart that a script puts into the document after its pages were made", body: `<div id="d"></div>${script(`const d = document.getElementById("d"); const wait = setInterval(() => { if (!document.querySelector(".pagedjs_page")) return; clearInterval(wait); setTimeout(() => { d.innerHTML = '${SVG}'; }, 300); }, 10);`)}`, 
+    exit: 3, code: LATE, names: [/^a script added 1 element\(s\) to the document after its pages were made, so they are on no page; add them before the load event$/u], repair: { doc: { body: `<div id="d"></div>${script(`document.getElementById("d").innerHTML = '${SVG}';`)}` } } },
+  { row: "20b: values that a script puts into form fields", body: `<input id="n" size="30"><select id="s"><option>eins</option><option>zwei</option></select><input id="c" type="checkbox">${script('n.value = "Muster GmbH"; s.selectedIndex = 1; c.checked = true;')}`,
+    exit: 3, code: UNPRINTABLE, names: [/^form-values-by-script: a script filled in or changed 3 form field\(s\)/u],
+    // What the HTML says, in every way in which a field reads it otherwise than it stands there.
+    repair: { doc: { body: `<input value="Muster GmbH" size="30"><select><option>eins</option><option selected>zwei</option></select><select><option>a</option></select><input type="checkbox" checked><input type="range"><input type="color"><input type="number" value="x"><textarea>\n\nText</textarea>${script("1;")}` } } },
+  { row: "20c: rules that a script inserts into a <style>", body: `<div class="k">Kasten</div>${script('const s = document.createElement("style"); document.head.append(s); s.sheet.insertRule(".k { width: 80px; height: 40px; background: #246 }");')}`,
+    exit: 3, code: UNPRINTABLE, names: [/^style-rules-by-script: a script changed the rules of 1 <style> element\(s\)/u],
+    repair: { doc: { head: '<style>@charset "x"; @import url("leer.css"); @media print { .z { color: red; foo: bar } } .k:hover { } </style>', body: `<div class="k">Kasten</div>${script('const s = document.createElement("style"); s.textContent = ".k { width: 80px; height: 40px; background: #246 }"; document.head.append(s);')}` }, files: { "leer.css": "" } } },
   { row: "22: five pages measured and one printed", head: "<style>html, body { height: 100%; overflow: hidden }</style>", body: LONG,
     exit: 3, code: PAGES, names: [/^the PDF has 1 page, but \d+ were measured$/u], repair: { doc: { body: LONG } } },
   { row: "23: the same with evidence marks", args: [], head: "<style>html, body { height: 100%; overflow: hidden }</style>", body: LONG,
@@ -58,6 +83,36 @@ falseCleanSuite("what is missing in the PDF is no clean run, live", CASES, ({ ro
       script(`for (const c of document.querySelectorAll(".h")) { ${BAR} }`) }, {}, false);
     assert.equal(status, 0, shown);
     assert.deepEqual(report.summary.exitReasons, []);
+  });
+
+  it("keeps what an animation ends with: it is what the paper shows", async () => {
+    // Without the last state the first two are invisible; the third runs for ever and holds none.
+    const { status, shown, report } = run({ head: `<style>@keyframes ein { from { opacity: 0 } to { opacity: 1 } } @keyframes puls { 50% { opacity: 0.5 } } .f { opacity: 0; animation: ein 0.6s ease 0.2s forwards } .s { animation: ein 0.3s 20s both } .p { animation: puls 1s infinite }
+      @keyframes schmal { to { width: 10px } } .w { width: 80px; height: 40px; background: #246; animation: schmal 0.1s forwards } @media print { .w { animation: none } }</style>`,
+      body: `<p class="f">Kennwort eins</p><p class="f s">Kennwort zwei</p><p class="p">Kennwort drei</p><p id="w" style="opacity: 0">Kennwort vier</p><div class="w"></div>${script('document.getElementById("w").animate([{ opacity: 0 }, { opacity: 1 }], { duration: 100, fill: "forwards" });')}` }, {}, false);
+    assert.equal(status, 0, shown);
+    assert.deepEqual(report.summary.exitReasons, []);
+    const paper = await paperOf(report, root());
+    assert.deepEqual(["eins", "zwei", "drei", "vier"].filter((word) => !paper.text.includes(`Kennwort ${word}`)), []);
+    assert.ok(paper.colours.includes(SVG_COLOUR));
+  });
+
+  it("accepts what scripts do after the pages are made, as long as nothing is missing: a list sorted anew, a note that goes again", () => {
+    const { status, shown } = run({ body: `<ul id="l"><li>eins</li><li>zwei</li></ul><div id="d"></div>${script(`const l = document.getElementById("l"), d = document.getElementById("d"); const wait = setInterval(() => { if (!document.querySelector(".pagedjs_page")) return; clearInterval(wait);
+      setTimeout(() => { l.append(l.firstElementChild); const p = document.createElement("p"); d.append(p); setTimeout(() => p.remove(), 20); }, 300); }, 10);`)}` }, {}, false);
+    assert.equal(status, 0, shown);
+  });
+
+  it("says so when a script keeps the beginning of the print to itself", () => {
+    const { status, shown, report } = run({ body: script('addEventListener("beforeprint", (e) => e.stopImmediatePropagation());') }, {}, false);
+    assert.equal(status, 3, shown);
+    assert.match(report.summary.exitReasons[0]!.detail, /^the pages could not be compared when the baseline print began: a script stopped the beforeprint/u);
+  });
+
+  it("names the image that only the paper asks for", () => {
+    const { status, shown, report } = run({ body: '<picture><source media="(min-width: 900px)" srcset="breit.svg"><img src="schmal.svg" alt="" width="80" height="40"></picture>' }, { "breit.svg": SVG, "schmal.svg": SVG }, false);
+    assert.equal(status, 3, shown);
+    assert.match(report.summary.exitReasons[0]!.detail, /^the print asked for another image: \/schmal\.svg; a <picture> or srcset chooses it for the paper\. Give the printed version one fixed src$/u);
   });
 
   it("row 27: a requested rule without a place in the document does not end the run", () => {

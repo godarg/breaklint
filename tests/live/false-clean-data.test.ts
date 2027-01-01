@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { it } from "node:test";
 
-import { falseCleanSuite, script, type Case } from "../fixtures/false-clean.ts";
+import { falseCleanSuite, script, SVG, type Case } from "../fixtures/false-clean.ts";
 
 const REFUSED = "infrastructure/source-acquisition-failed";
 const IMAGE = "coverage/image-not-loaded";
@@ -28,13 +28,17 @@ const CASES: Case[] = [
     exit: 4, code: DATA, names: [/^\/daten\.json \(403, the file exists but is not served\)$/u], repair: { doc: { body: `<p id="d">leer</p>${script('d.textContent = "Umsatz 12";')}` } } },
   { row: "15g: data whose file an <img> of a fixed size names in another spelling", body: script('fetch("/daten.json").then(() => { const i = new Image(80, 40); i.width = 80; i.height = 40; i.src = location.origin + "//daten.json"; document.body.append(i); });'),
     exit: 4, code: DATA, names: [/^\/daten\.json \(403\)$/u], repair: { doc: { body: script("1;") } } },
+  { row: "15i: data that is also the icon of the browser tab", head: '<link rel="icon" href="daten.json">', body: script('fetch("daten.json").catch(() => {});'),
+    exit: 4, code: DATA, names: [/^\/daten\.json \(403\)$/u], repair: { doc: { head: '<link rel="icon" href="daten.json">', body: script("1;") } } },
+  { row: "15j: the file of an <object>", body: '<object data="fehlt.svg" width="80" height="40"></object>',
+    exit: 4, code: DATA, names: [/^\/fehlt\.svg \(403\)$/u], repair: { files: { "fehlt.svg": SVG } } },
   { row: "15h: a name that leads out of the folder says nothing about the file there", body: script('fetch("/..%2fgeheim.json").catch(() => {});'), always: { "../geheim.json": "1" },
     exit: 4, code: DATA, names: [/^\/\.\.\/geheim\.json \(403\)$/u], repair: { doc: { body: script("1;") } } },
 ];
 
 falseCleanSuite("local data that was refused is no clean run, live", CASES, ({ run }) => {
-  it("does not count the icon of the browser tab, also one that a script adds, nor a manifest", () => {
-    const { status, shown, report } = run({ head: '<link rel="shortcut icon" href="/img/icon.png"><link rel="manifest" href="/site.webmanifest">',
+  it("does not count the icon of the browser tab, also one that a script adds, nor a manifest or a page to fetch in advance", () => {
+    const { status, shown, report } = run({ head: '<link rel="shortcut icon" href="/img/icon.png"><link rel="manifest" href="/site.webmanifest"><link rel="prefetch" href="weiter.html">',
       body: script('const l = document.createElement("link"); l.rel = "icon"; l.href = "spaet.svg"; document.head.append(l);') }, {}, false);
     assert.equal(status, 0, shown);
     assert.deepEqual(report.summary.exitReasons, []);

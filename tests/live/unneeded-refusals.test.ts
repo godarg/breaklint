@@ -16,6 +16,7 @@ import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { resolveBrowser, resolvePackageRoot } from "../../src/acquire/browser.ts";
+import { paperOf, type LiveReport as FalseCleanReport } from "../fixtures/false-clean.ts";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const CLI = join(REPO, "src/cli/index.ts");
@@ -86,12 +87,39 @@ describe("ordinary documents are not refused for a fault of the tools, live", { 
     assert.ok(report.summary.exitReasons.some(({ detail }) => /fehlt\.html \(403\)/u.test(detail)), shown);
   });
 
-  it("frames that Paged.js moves to the next page while their file is on the way", () => {
-    writeFileSync(join(root, "teil.html"), "<!doctype html><title>Teil</title><p>Teil</p>");
-    const { status, shown, report } = run(document_(PLAIN, Array.from({ length: 12 }, (_, i) =>
-      `<p><iframe src="teil.html" width="200" height="60"></iframe></p>${`<p>${TEXT}</p>`.repeat(1 + (i % 3))}`).join("\n")), "--no-evidence-binding");
+  it("frames that Paged.js moves to the next page while they load, also lazy ones, are all on paper", async () => {
+    // Taken out before its request was let through, a frame leaves one without an end. It depends on the
+    // moment, so the twenty lazy ones run three times.
+    for (const name of ["teil.html", ...Array.from({ length: 20 }, (_, i) => `teil-${i}.html`)]) writeFileSync(join(root, name), `<!doctype html><title>Teil</title><img src="bild-0.svg" width="20" height="12"><p>Rahmen ${name}.</p>`);
+    // Named by the document as well, or the frames' own image would not be served.
+    const frames = (count: number, attributes: string, file: (i: number) => string): string => document_(PLAIN, Array.from({ length: count }, (_, i) =>
+      `${i === 0 ? '<img src="bild-0.svg" alt="">' : ""}<p><iframe ${attributes} src="${file(i)}" width="200" height="60"></iframe></p>${`<p>${TEXT}</p>`.repeat(1 + (i % 3))}`).join("\n"));
+    const many = frames(20, 'loading="lazy"', (i) => `teil-${i}.html`);
+    for (const [html, names] of [[frames(12, "", () => "teil.html"), ["teil.html"]], ...[1, 2, 3].map(() => [many, Array.from({ length: 20 }, (_, i) => `teil-${i}.html`)])] as [string, string[]][]) {
+      const { status, shown, report } = run(html, "--no-evidence-binding");
+      assert.equal(status, 0, shown);
+      assert.ok(report.pagesAnalysed >= 4);
+      const { text } = await paperOf(report as unknown as FalseCleanReport, root);
+      assert.deepEqual(names.filter((name) => !text.includes(`Rahmen ${name}.`)), []);
+    }
+  });
+
+  it("a frame whose page stands in the document itself (srcdoc), near and far down", async () => {
+    const frame = (word: string, lazy = ""): string => `<iframe ${lazy} width="200" height="60" srcdoc="<p>Rahmen ${word}.</p>"></iframe>`;
+    const { status, shown, report } = run(document_(PLAIN, `${frame("oben")}${`<p>${TEXT}</p>`.repeat(14)}${frame("unten")}<p>${TEXT}</p>${frame("danach")}${`<p>${TEXT}</p>`.repeat(6)}${frame("träge", 'loading="lazy"')}`), "--no-evidence-binding");
     assert.equal(status, 0, shown);
-    assert.ok(report.pagesAnalysed >= 4);
+    const { text } = await paperOf(report as unknown as FalseCleanReport, root);
+    assert.deepEqual(["oben", "unten", "danach", "träge"].filter((word) => !text.includes(`Rahmen ${word}.`)), []);
+  });
+
+  it("names the file when a request keeps the network from getting quiet", () => {
+    for (const [body, cause] of [['<svg width="80" height="40"><use href="fehlt.svg#a"/></svg>', /\/fehlt\.svg \(403\)$/u],
+      ["<script>new Worker(URL.createObjectURL(new Blob(['1'])));</script>", /blob:\[payload withheld\] \(a worker, whose requests breaklint cannot follow\)$/u]] as const) {
+      const { status, shown, report } = run(document_(PLAIN, `<p>${TEXT}</p>${body}`), "--no-evidence-binding");
+      assert.equal(status, 3, shown);
+      assert.match(report.summary.exitReasons[0]!.detail, /^network activity did not settle after afterRendered: /u);
+      assert.match(report.summary.exitReasons[0]!.detail, cause);
+    }
   });
 
   it("a footer that stands on every page by position: absolute, on coloured pages", () => {

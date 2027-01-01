@@ -15,11 +15,13 @@
 import { strict as assert } from "node:assert";
 import { it } from "node:test";
 
+import { MARK_FONT_BASE64, MARK_FONT_CHARS } from "../../src/render/mark-font.ts";
 import { falseCleanSuite, script, type Case } from "../fixtures/false-clean.ts";
 
 const REFUSED = "infrastructure/source-acquisition-failed";
 const OWN_FOLDER = /The document's own folder is the server root; .* pass --root <folder of the website>/u;
 const CSS = "p { color: #123 }";
+const fontFace = (url: string): string => `<style>@font-face { font-family: Eigen; src: url("${url}") } .e { font-family: Eigen }</style>`;
 
 const CASES: Case[] = [
   { row: "1: a stylesheet with an absolute path", head: '<link rel="stylesheet" href="/assets/app.css">',
@@ -40,6 +42,10 @@ const CASES: Case[] = [
     exit: 3, code: REFUSED, names: [/\/assets\/app\.css \(403\)\. Not found below the --root folder$/u], repair: { files: { "../assets/app.css": CSS } } },
   { row: "6b: names that start from <base href>", root: true, head: '<base href="/"><link rel="stylesheet" href="css/site.css">', body: '<script src="js/app.js"></script>', always: { "../js/app.js": "" },
     exit: 3, code: REFUSED, names: [/: required document resource is missing: \/css\/site\.css\. Not found below the --root folder$/u], repair: { files: { "../css/site.css": CSS } } },
+  // Loaded before the pages are made, and gone from the stylesheet that Paged.js writes; images with such names are row 10e.
+  { row: "6c: a font whose name holds brackets", head: fontFace("Eigen (1).ttf"), body: `<p class="e">${MARK_FONT_CHARS}</p>`, always: { "Eigen (1).ttf": Buffer.from(MARK_FONT_BASE64, "base64") },
+    exit: 3, code: "infrastructure/font-load-failed", names: [/^Paged\.js drops a url\(\) with brackets in the name, so the pages are set in another font: \/Eigen \(1\)\.ttf; write %28 and %29$/u],
+    repair: { doc: { head: fontFace("Eigen%20%281%29.ttf"), body: `<p class="e">${MARK_FONT_CHARS}</p>` } } },
   { row: "8: a stylesheet above the document's folder", head: '<link rel="stylesheet" href="../app.css">', always: { "../app.css": CSS },
     exit: 3, code: REFUSED, names: [/\.\.\/app\.css\. The document/u, OWN_FOLDER], repair: { root: true } },
   { row: "8b: a script above the document's folder", body: '<script src="../app.js"></script>', always: { "../app.js": "" },
