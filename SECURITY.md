@@ -50,7 +50,9 @@ intended, and each says what it does not cover:
   keeps data on the machine.
 - **Known Paged.js text-loss styles are refused.** The computed print style is read from the
   source tree before pagination. A multi-column `body` (including `column-count: 1` and
-  `columns: 1`) or a nonempty `display: contents` heading produces a fatal diagnostic and exit 3.
+  `columns: 1`) or a nonempty `display: contents` heading produces a fatal diagnostic and exit 3. So
+  does what a script leaves only in the browser's memory and Paged.js therefore does not print: values
+  of form fields and rules inserted into a `<style>` element.
   This is conservative: a short heading that happens to print in full is refused too. It does not
   establish a general PDF/source text-completeness guarantee: hyphenated text, long code blocks,
   other multicolumn and footnote cases can still lose text ([known limits](docs/known-limits.md)).

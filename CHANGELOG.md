@@ -10,14 +10,17 @@ as in 0.12.1.
 - **0, 1 or 4 → 3:** a stylesheet or script linked with an absolute path is missing, the PDF has
   another number of pages than were measured, or a local request fails whose kind breaklint cannot
   tell.
+- **0, 1 or 4 → 3:** a script does something that Paged.js does not print: it fills in form fields,
+  changes the rules of a `<style>`, adds elements after the pages were made, or changes the pages only
+  for the print. Or a stylesheet names a font file with brackets in `url()`.
 - **0 or 1 → 4:** a CSS or SVG image, local data, the page of an `<iframe>` or a `<canvas>` drawing is
   missing from the PDF.
 - **0 or 1 → 4:** a rule you ask for by name could not judge any of its places.
 - **0 or 1 → 4:** `compare --fail-on-new` cannot classify a finding as new or old.
 - **3 → the document's own result:** a document in a folder that is a symlink, a document or linked
   file whose name begins with two dots, and a document that names a local file in percent-encoded
-  form or with a bare `%`; lazy images, frames that move to the next page, positioned footers and
-  `<base href>`, each as described below.
+  form or with a bare `%`; lazy images, frames that move to the next page or hold their page in `srcdoc`,
+  positioned footers, `<base href>` and `<link rel="prefetch">`, each as described below.
 - **Another file is checked:** `link/../x.html`, when a symlink stands before the `..`.
 - **2 instead of a result:** `render`, `context`, `bundle` and `compare` refuse a report that
   contradicts itself; a run refuses an `--out` that names an existing file when it cannot tell which
@@ -36,11 +39,21 @@ The entries below give the details.
   a run could end with exit 0. Images used only on screen, a `cursor` image and a preloaded image count
   too. A missing `<img>` with a fixed size stays a note in the report, unless something else draws the
   same file. breaklint still serves only files that the HTML or its stylesheets name, so a file that
-  only a script names counts as missing, even when it exists; the message then says so.
+  only a script names counts as missing, even when it exists; the message then says so. That holds for
+  an `<img>` of a fixed size too.
+- **A name with brackets in `url()`** ends with exit 4, for example `url("photo (1).png")` in a
+  stylesheet, and with exit 3 for a font. Paged.js writes the name back without quotes, which is no
+  valid CSS, so the image was missing with exit 0. Write `%28` and `%29`; a `style` attribute is not
+  concerned.
+- **What a script does to the document, and Paged.js does not print, ends with exit 3.** Each ended with
+  exit 0 and is now named: values put into form fields, rules changed with `insertRule()` in a
+  `<style>`, elements added after the pages were made, and pages that are changed when the print begins
+  and restored when it ends.
 - **A drawing on a `<canvas>` ends with exit 4** (`coverage/canvas-content-lost`), because Paged.js
   prints an empty copy. The report gives the number of the canvas and, if it can, the line of the element
-  around it. A drawing made after pagination or for the print counts as well; a canvas nobody drew on or
-  a hidden one does not.
+  around it. A drawing made on that canvas after pagination or for the print counts as well; a canvas
+  nobody drew on or a hidden one does not. A script that draws on the printed copy must draw the same
+  there.
 - **The number of pages in the PDF is compared with the measured pages,** also with
   `--no-evidence-binding`. A difference ends with exit 3, for example when a fixed height on `html` or
   `body` hides the rest. Without `pdfjs-dist` the pages of the PDF cannot be counted.
@@ -49,9 +62,9 @@ The entries below give the details.
 - **Every input appears in the report when a run stops early,** for example at the time limit of one
   document. The documents behind it are listed as `document-not-attempted` with the one that stopped
   the run; before, they were missing. `--out` protects the files they use as well.
-- **When breaklint cannot tell which files a document uses,** for example in UTF-16 without a byte order
-  mark, `--out` replaces an existing file only if it is empty or a breaklint report in JSON or HTML.
-  Otherwise the run ends with exit 2.
+- **When breaklint cannot tell which files a document uses,** `--out` replaces an existing file only if
+  it is empty or an earlier breaklint output. Otherwise the run ends with exit 2. That is so when
+  the document declares no encoding it can be read in, or holds a script or frame and was not run.
 - **A rule you ask for by name must measure something.** That is a rule in `--only`, one set to
   `true` in the configuration, or one that your options turn on although the profile leaves it off.
   If the document has places for it and none can be measured, the run ends with exit 4 and the
@@ -100,17 +113,28 @@ The entries below give the details.
 - **Images and frames with `loading="lazy"` are loaded,** also far down the document. Before, such a
   document could run into the time limit.
 - **A frame that Paged.js moves to the next page while it loads** no longer ends the run with exit 3, as
-  it could before.
+  it could before. Nor does an `<iframe srcdoc>`, which always did.
+- **Content that fades in stays on paper.** breaklint switches animations off; what an animation ends
+  with (`forwards`) is now kept. Before, such content was missing from the PDF, with exit 0.
+- **Nothing in a `<noscript>` acts any more.** Paged.js makes elements of it, so its styles and frames
+  took effect in the PDF although scripts run.
+- **A missing or refused `<link rel="prefetch">`** no longer ends the run with exit 3.
+- **Messages name the file** when a request keeps the network from getting quiet, or say that it is a web
+  worker, and the image when a `<picture>` or `srcset` chooses another one for the paper (both exit 3).
 - **A positioned header or footer on coloured pages** no longer ends with `render-unstable` when Chrome
   only reports old coordinates after printing. breaklint accepts this only if all moved boxes of a page
   moved by the offset of that page and a new layout puts everything back where it was measured.
-- **File names resolve from `<base href>`, as in the browser.** The producer API does not do this yet.
+- **File names in the HTML resolve from `<base href>`, as in the browser,** also with the producer API.
+  Paged.js ignores it for `url()` in a `<style>`; that image is missing on paper, and the message says so.
+- **A backslash in a file name is read as a slash, as in the browser,** also after a CSS escape. It
+  ended the run with exit 3 and `unsafe document resource relative path`.
 - **More ways to name a file are understood:** `image-set()`, `<feImage>`, `@import"x.css"` without a
   space, `imagesrcset`, the `background` attribute, and names with brackets, two slashes, `#` or `?`.
 - **When Paged.js stops before the end of a document, the report says so,** with the number of missing
   blocks and the line of the first. Before, it read like a crash of breaklint. The exit code stays 3.
 - **A missing stylesheet is named as the document writes it,** not by a path of your machine.
-- **`--out` recognises the files of a UTF-16 document,** which it could overwrite.
+- **`--out` recognises the files of a document in UTF-16 or in an encoding it declares,** which it could
+  overwrite.
 - **`link/../x.html` checks the file the operating system means.** breaklint shortened the path
   first and could check another file without saying so. `--out-dir link/../proof` follows the same
   rule; it used to end with exit 3 and a message about the browser.

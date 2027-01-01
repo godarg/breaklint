@@ -35,12 +35,12 @@ boxes of a page moved by its offset, kept their size to 0.01 px, no text or imag
 lies in an overflow column, and a new layout puts everything back (`onlyStaleCoordinates` in
 `src/acquire/render-run.ts`).
 
-Known gaps of these checks. A script that draws on the page copies of a canvas, clears them in
-`beforeprint` and restores them within about 30 ms after the print still ends with exit 0. The
-producer path (`capturedResourceClosure`) does not follow `<base href>`; such a document ends with
-exit 3 or 4. For a missing `<link rel="prefetch">` page, `<object>` or SVG `<use>` file, a JSON module and a
-fetch inside a worker the run ends with exit 3, and the first reason is `network activity did not
-settle`, although the cause is a failed request.
+Exit 3 as well, each exit 0 before: form values and `<style>` rules that only a script set
+(`source-layout-unsupported`), elements that a script adds after the pages were made
+(`document-not-quiescent`), pages that a script changes for the print alone (`render-unstable`), and a
+font whose name holds brackets in `url()` (`font-load-failed`); an image with such a name is exit 4. What is
+compared and what stays unseen is in `maintainers/limitations-history.md` ("0.13.0: what counts as
+missing").
 
 The real-document gate runs three documents. `dargel-kleingewerbe`, saved without its website, is now
 the case of an incomplete page (exit 3); `first-party-complete` takes its former role. Rights and
@@ -882,7 +882,7 @@ exit 1 and `no measurement report was written`; with it, exit 0 with no promoted
 the machine-checked figures marker below; every scalar and every empty object or array counts as
 one leaf, and no path appears in one run and not the other.
 
-<!-- breaklint-status-figures-v1 unitTests=1372 aggregateTests=1590 liveTests=261 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
+<!-- breaklint-status-figures-v1 unitTests=1371 aggregateTests=1589 liveTests=286 liveReportLeaves=235 s1RasterDiffPx=200 s1ForeignRasterDiffPx=200 -->
 
 The number of leaves that DIFFER between two runs is not a constant of this tool, and saying "one"
 flatly was wrong. It is one when nothing outside the run changes: a wall-clock time (90 ms against

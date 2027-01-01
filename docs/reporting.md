@@ -9,7 +9,7 @@ projection of it for a particular reader.
 replaces an earlier report there; `--out /dev/stdout` prints only the report. Exit 2, unchanged, if
 that file is a document, the configuration, a local file it recognised as used by a document (best
 effort), or a non-empty HTML file that is not a breaklint report (update with `--format html`). When a
-document's files are unknown, only an empty file or a JSON or HTML breaklint report is replaced.
+document's files are unknown, only an empty file or an earlier breaklint output is replaced.
 
 | Format | For | Contains |
 |---|---|---|

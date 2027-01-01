@@ -505,15 +505,55 @@ a shadow root, right of the page or clipped by its parent were run once by hand 
 - **Images.** Every local request with the browser's role `image` that did not load, by file: CSS
   (also `cursor` and styles for the screen, because the page loads before print media apply), SVG,
   posters, `image-set()`, `<link rel="preload" as="image">`. Left out: an `<img>` of a fixed size that
-  nothing else draws, and an image that stands only in a `<noscript>`. A file that loads and cannot be
-  decoded is not noticed, except in an `<img>`.
+  nothing else on the finished pages draws, unless the file exists and breaklint holds it back (a script
+  named it). A file that loads and cannot be decoded is not noticed, except in an `<img>`.
 - **Data.** Every other local request that failed and is not required: `fetch`, `XMLHttpRequest`,
-  `EventSource`, a preload for a script, the page of an `<iframe>`. Left out: icons and manifests.
+  `EventSource`, a preload for a script, the page of an `<iframe>`. Left out: icons, manifests and
+  `<link rel="prefetch">`.
 - **Canvas.** Read before pagination, before the measurement and once more after the PDF; each canvas
-  is held against its own copy on the page. One that cannot be read (WebGL, a foreign image, more than
+  is held against its own copy on the page, by place, size and a digest of the pixels. One that
+  cannot be read (WebGL, a foreign image, more than
   33 554 432 pixels) counts as lost and is marked so. Left out: a canvas nobody drew on, without a box,
   hidden, or left of or above the page. Counted although nobody would see it: one right of the page or
   clipped by its parent. Not seen: one in a shadow root.
 - **Names.** Only files that the HTML or its stylesheets name are served. Paged.js 0.4.3 rewrites the
   backslash of a CSS escape to a slash, so `url(mein\ bild.svg)` is not on paper although the file
-  exists; quoted without an escape it is.
+  exists; quoted without an escape it is. It writes every `url()` back without quotes, so a name with
+  brackets is no valid CSS any more: an image counts as missing (exit 4), a font ends the run (exit 3).
+  This is told from the source, so a rule that no element uses counts too. A custom property does not:
+  Paged.js leaves it alone. It resolves `url()` in a `<style>` from the document's address and
+  ignores `<base href>` there; that ends with exit 4 and the message names the cause.
+- **Scripts.** Paged.js copies the body by its HTML and the text of each `<style>`. Before pagination the
+  form fields and the rules of each `<style>` are compared with what their HTML yields when parsed anew;
+  a difference is `source-layout-unsupported` (exit 3). Elements that a script puts into the original
+  body afterwards are counted until the PDF is written (`document-not-quiescent`, exit 3); an element that
+  only moves or goes again is not. A chart drawn after the PDF is not seen: the run has ended.
+- **The print itself.** The pages are sampled just before the print, by a `beforeprint` listener that runs
+  after those of the document, and by an `afterprint` listener that runs before them: boxes, generated
+  content, images and drawings, and for each element display, visibility, opacity, colours, background
+  image, filter, clip path and mask image. The last sample leaves the coordinates out. A difference, or a
+  sample that could not be taken, is `render-unstable` (exit 3).
+- **Animations** are switched off for the measurement. What one ends with (`fill: forwards` or `both`) is
+  written into the `style` attribute first, in print media (read one second past the end: exactly at it,
+  after a delay of 20 s, `commitStyles()` of Chrome 159 writes the beginning). A paused one is left where it is.
+- **Not seen.** Rules that a script inserts into a linked stylesheet (`document.styleSheets[0]` is often
+  one); a canvas that is hidden while the pages are made and shown and drawn on later; a `::before` or
+  `::after` that fades in, which has no `style` attribute; a `box-shadow` or `text-shadow` that a script
+  changes only for the print.
+- **Requests without a name.** A web worker ends with exit 3: its script is asked for in the page's network
+  session and answered in one of its own, which breaklint does not follow. The message names the worker,
+  and the second reason the file it missed. An SVG `<use>` file and a JSON module that are missing end
+  with exit 3 as before, now by name; the file of an `<object>` ends with exit 4.
+- **`url("\\bild.svg")`, a name that starts with an escaped backslash,** is `/bild.svg` to the browser. In a linked
+  stylesheet and in a `style` attribute it loads. In a `<style>` Paged.js reads the two backslashes as
+  `//bild.svg`, another server: exit 3, and the message names `http://bild.svg/`.
+- **Seen by the document.** Lazy images and frames are asked for by setting `loading` to `eager` and back in
+  one step. No style is drawn with it, but a `MutationObserver` on attributes and a customized `<img>` with
+  `observedAttributes` are told, and one that reacts can change or end the run. The browser offers no way
+  without the attribute except a start switch, which changed how documents behave. `<noscript>` in the body
+  is emptied, which an observer sees too.
+- **Frames.** Paged.js takes a frame out and puts it on the next page while it loads. Requests are told by
+  their frame: what a frame was loading is settled when the frame is gone. `about:srcdoc` has an end and no
+  start in the protocol; its loader id is taken from the navigation. One that is taken out while it is
+  being read has only an end, as a cancelled document; that is settled when a frame that showed nothing
+  yet is taken out.
