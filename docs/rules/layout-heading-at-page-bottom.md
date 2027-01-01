@@ -27,11 +27,10 @@ such a block: a heading followed only by one, with no line or image printed betw
 reported whatever room remains; its measurement is the empty fragment, not the room. The finding
 records the count of following blocks and remaining heading-line heights. Its message names the outgoing
 paginator break kind and determination method, while leaving cause and author intent unknown.
-The threshold does not prove that the heading must move or that the remedy will fit.
+The threshold does not prove that the heading must move.
 
-A heading nothing was printed from does not end any page. The in-flow original of a running
-heading, which Paged.js hides with `display: none` while its clones print in the margin boxes, is
-recorded as `excluded` (`rule/target-in-margin-box`); a heading the author hid is `excluded`
+A heading nothing was printed from does not end any page. The hidden in-flow original of a
+running heading is recorded as `excluded` (`rule/target-in-margin-box`); a heading the author hid is `excluded`
 (`rule/target-not-rendered`); both stay outside the coverage base. A `display: contents` heading
 has no box of its own but prints its text; it is placed by its visible line boxes, and so are a
 block below it and a zero-size heading whose text prints outside its box. One whose recorded lines are all
@@ -41,7 +40,7 @@ Headings inside a margin box are not measured. See [known limits](../known-limit
 
 ## Calibration
 
-`calibrated: false`: no labelled corpus of real documents exists to fit the threshold to; every
+`calibrated: false`: the threshold is not fitted to labelled real documents; this project has no such corpus. Every
 finding says so in `measurement.calibrated`. Record: [rule notes](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/rule-notes/layout-heading-at-page-bottom.md).
 
 <!-- begin generated model panel: layout/heading-at-page-bottom -->
@@ -51,7 +50,7 @@ finding says so in `measurement.calibrated`. Record: [rule notes](https://github
 ## Remediation
 
 <!-- begin generated remediation: layout/heading-at-page-bottom -->
-A heading sits at the bottom of the page with less room than the uncalibrated threshold following it, or with only an empty fragment of the next box below it. Add 'break-after: avoid;' to the heading style rule so it advances with its following content, or insert an explicit 'break-before: page;' before the heading. If only an empty fragment follows, also keep that box together with 'break-inside: avoid'.
+A heading sits at the bottom of the page with less room than the uncalibrated threshold following it, or with only an empty fragment of the next box below it. Add 'break-after: avoid;' to the heading style rule so it advances with its following content, or insert an explicit 'break-before: page;' before the heading. Where a subheading follows directly, use the page break if the upper heading stays behind: Paged.js 0.4.3 can move the subheading alone. If only an empty fragment follows, also keep that box together with 'break-inside: avoid'.
 <!-- end generated remediation: layout/heading-at-page-bottom -->
 
 ## Examples
