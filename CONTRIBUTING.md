@@ -8,6 +8,9 @@ Three files, and a test enforces all three:
 2. A trigger fixture and at least one clean fixture in `tests/fixtures/corpus.ts`.
 3. `docs/rules/<namespace>-<name>.md`.
 
+It also needs an entry in `src/rules/evidence-basis.ts`: what the rule is based on, with sources from
+`maintainers/evidence/rule-evidence.json`. Write "no … found", never "none exists".
+
 ## Two rules about tests
 
 **Every fixture names its complication.** A fixture without the case that breaks the naive

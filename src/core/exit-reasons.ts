@@ -131,7 +131,7 @@ function declineHint(reason: DocumentDeclineEnvId, document: Partial<Pick<Docume
   return DECLINE_HINTS[reason];
 }
 
-const FINDINGS_HINT = "read each finding's message, source and evidence; findings[].remediation is untested advice";
+const FINDINGS_HINT = "read each finding's message, source and evidence; findings[].remediation says whether its advice was tested";
 
 function reason(verdict: ExitReason["verdict"], fields: Omit<ExitReason, "verdict" | "exitCode">): ExitReason {
   return { code: fields.code, verdict, exitCode: EXIT_CODE_BY_VERDICT[verdict] as ExitReason["exitCode"], ruleId: fields.ruleId,

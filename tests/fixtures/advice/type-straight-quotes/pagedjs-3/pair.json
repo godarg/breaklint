@@ -1,0 +1,11 @@
+{
+  "rule": "type/straight-quotes",
+  "engine": "pagedjs",
+  "advicePart": "use the <q> tag with a matching CSS 'quotes' value",
+  "target": "greeting",
+  "replace": {
+    "from": "\"Good morning\"",
+    "to": "<q style=\"quotes: '“' '”'\">Good morning</q>"
+  },
+  "generated": "“”"
+}

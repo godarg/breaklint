@@ -13,15 +13,19 @@ The opening fragment of a block on a page carries fewer lines than the author as
 
 ## Why
 
-**`error` is permanently excluded.** CSS Fragmentation Level 3 §4.4 drops the widow/orphan rule when keeping it would leave too few break points. So `lines < widows` does not prove a defect — it may be exactly the relaxation the specification permits, and this version has no way to prove the relaxation was unwarranted.
+**`error` is permanently excluded.** CSS Fragmentation Level 3 §4.4 drops the widow/orphan rule when keeping it would leave too few break points. So `lines < widows` does not prove a defect: this version cannot tell a permitted relaxation from an unwarranted one.
 
-At `widows: 6; orphans: 6` a 9-line paragraph with room for 8 lines splits 6+3, which **is** a violation — a permitted one, because widows+orphans = 12 exceeds the 9 lines and no conforming split exists. The browser kept `orphans` and relaxed `widows`; `tests/live/fragmentation-levers.test.ts` pins this case.
+At `widows: 6; orphans: 6` a 9-line paragraph with room for 8 lines splits 6+3, a permitted violation: widows+orphans = 12 exceeds the 9 lines, so no conforming split exists. The browser kept `orphans` and relaxed `widows`; `tests/live/fragmentation-levers.test.ts` pins this case.
+
+<!-- begin generated basis: layout/widow -->
+**Basis.** Specification: the line count the block's own CSS asks for. The reason behind it is a printing convention; no controlled reader experiment found. **Limit.** The block's CSS value; no source found shows that the default of 2 is best. **Sources.** [CSS Fragmentation 3, §4.4](https://www.w3.org/TR/css-break-3/); [GPO Style Manual, rule 2.6](https://www.govinfo.gov/content/pkg/GPO-STYLEMANUAL-2016/pdf/GPO-STYLEMANUAL-2016.pdf); [Mittelbach 2018](https://tug.org/TUGboat/tb39-3/tb123mitt-widows.pdf).
+<!-- end generated basis: layout/widow -->
 
 ## Limits and known false alarms
 
 - Skipped after a forced incoming break ([break cause](../known-limits.md#the-break-cause-of-a-page-boundary))
   and on blocks without a visible text line.
-- Only the block's own lines count, and only the run the break split; a `<section>` is not judged
+- Only the block's own lines and the run the break split count; a `<section>` is not judged
   by its paragraph's lines, and unrecorded elements (custom elements) are not judged.
 - Nested inline layouts (a `<p>` in an `inline-block` span) can miscount lines; see the
   [measurement record](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/rule-notes/layout-widow.md).
@@ -35,18 +39,15 @@ At `widows: 6; orphans: 6` a 9-line paragraph with room for 8 lines splits 6+3, 
 ## Remediation
 
 <!-- begin generated remediation: layout/widow -->
-A block fragments across a page break and the fragment OPENING the next page carries fewer lines than the block's own 'widows' value (plus any configured extra lines) asks for. Chromium applies a paragraph's 'widows' and 'orphans' when Paged.js splits it; when the paragraph has too few lines at the break to satisfy both, the browser keeps 'orphans' and relaxes 'widows', as CSS Fragmentation Level 3 permits, so this rule is only a warning. Changing the block's 'widows' moves the threshold with it and is not a fix. For paragraphs, keep the block together with 'break-inside: avoid', force an earlier break with 'break-before: page', or reword/re-space the text. If this occurs inside a table row, keep the row together with 'tr { break-inside: avoid; }'.
+A block fragments across a page break and the fragment OPENING the next page carries fewer lines than the block's own 'widows' value (plus any configured extra lines) asks for. Chromium applies a paragraph's 'widows' and 'orphans' when Paged.js splits it; when the paragraph has too few lines at the break to satisfy both, the browser keeps 'orphans' and relaxes 'widows', as CSS Fragmentation Level 3 permits, so this rule is only a warning. Changing the block's 'widows' moves the threshold with it and is not a fix. For paragraphs, keep the block together with 'break-inside: avoid' or force an earlier break with 'break-before: page'. If this occurs inside a table row, keep the row together with 'tr { break-inside: avoid; }'.
 <!-- end generated remediation: layout/widow -->
 
 > [!NOTE]
 > Chromium applies `widows` when Paged.js splits a paragraph. Paged.js 0.4.3 never reads the
 > property, but it cuts every page where the browser's own column fragmentation broke, and the
 > browser honours `widows` there: over one geometry, `widows` 1, the initial 2 and 5 split a
-> 9-line paragraph 8+1, 7+2 and 4+5. `tests/live/fragmentation-levers.test.ts` pins those splits
-> and goes red when the browser stops producing them.
->
-> The value is also this rule's threshold, so changing it moves the threshold and is not a fix.
-> What is left for this rule to report is a split the browser had to relax.
+> 9-line paragraph 8+1, 7+2 and 4+5. The same test pins those splits. What is
+> left to report is a split the browser had to relax.
 
 ## Examples
 

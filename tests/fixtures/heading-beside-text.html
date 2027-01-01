@@ -1,0 +1,38 @@
+<!doctype html>
+<!--
+  Five stranded headings, each with one and a half of its lines of room left and with text beside it that
+  runs on below it, and one heading that two lines of its own section follow.
+
+  THE COMPLICATION: a sidebar cell, a column to the right, a float and a positioned note have lines
+  lower on the page than the heading, in one block that starts above the heading's lower edge, so that
+  no block follows the heading. None of these lines is what the heading introduces. The text of the
+  last heading has no element of its own; the div around both holds it.
+
+  Geometry is font-independent: 220px of page content, 20px lines, notes in 10px lines, and the
+  paragraph after each heading needs both of its lines on one page (`orphans: 2`).
+-->
+<html lang="en"><head><meta charset="utf-8"><title>stranded headings beside other text</title><style>
+@page { size: 400px 300px; margin: 40px; }
+body { margin: 0; font-family: serif; font-size: 12px; line-height: 20px; }
+p, h2 { margin: 0; }
+.case { break-before: page; }
+.case.first { break-before: auto; }
+h2 { font-size: 14px; }
+aside, td.side { font-size: 8px; line-height: 10px; }
+.grid { display: grid; grid-template-columns: 100px 200px; gap: 20px; }
+table { border-collapse: collapse; } td { padding: 0; vertical-align: top; width: 150px; }
+.space { height: 150px; }
+</style></head><body>
+<p class="case first">case grid</p><div class="grid"><aside>note 1<br>note 2<br>note 3<br>note 4<br>note 5<br>note 6<br>note 7<br>note 8<br>note 9<br>note 10<br>note 11<br>note 12<br>note 13<br>note 14<br>note 15<br>note 16<br>note 17<br>note 18<br>note 19</aside><div><div class="space"></div>
+<h2 id="grid">Heading grid</h2></div></div><p>first line after grid<br>second line after grid</p>
+<p class="case">case right</p><div class="grid"><div><div class="space"></div>
+<h2 id="right">Heading right</h2></div><aside>note 1<br>note 2<br>note 3<br>note 4<br>note 5<br>note 6<br>note 7<br>note 8<br>note 9<br>note 10<br>note 11<br>note 12<br>note 13<br>note 14<br>note 15<br>note 16<br>note 17<br>note 18<br>note 19</aside></div><p>first line after right<br>second line after right</p>
+<p class="case">case table</p><table><tr><td class="side">note 1<br>note 2<br>note 3<br>note 4<br>note 5<br>note 6<br>note 7<br>note 8<br>note 9<br>note 10<br>note 11<br>note 12<br>note 13<br>note 14<br>note 15<br>note 16<br>note 17<br>note 18<br>note 19</td><td><div class="space"></div>
+<h2 id="table">Heading table</h2></td></tr></table><p>first line after table<br>second line after table</p>
+<p class="case">case float</p><div><aside style="float: right; width: 60px">note 1<br>note 2<br>note 3<br>note 4<br>note 5<br>note 6<br>note 7<br>note 8<br>note 9<br>note 10<br>note 11<br>note 12<br>note 13<br>note 14<br>note 15<br>note 16<br>note 17<br>note 18<br>note 19</aside><div class="space"></div>
+<h2 id="float">Heading float</h2></div><p>first line after float<br>second line after float</p>
+<p class="case">case note</p><div style="position: relative"><div class="space"></div>
+<h2 id="note">Heading note</h2><aside style="position: absolute; left: 40px; top: 160px">note 1<br>note 2<br>note 3</aside></div><p>first line after note<br>second line after note</p>
+<p class="case">case bare</p><div style="height: 144px"></div><div style="line-height: 16px">
+<h2 id="bare" style="line-height: 20px">Heading bare</h2>first bare line<br>second bare line</div><p>first line after bare<br>second line after bare</p>
+</body></html>

@@ -1,0 +1,10 @@
+{
+  "rule": "type/straight-quotes",
+  "engine": "pagedjs",
+  "advicePart": "'&ldquo;'/'&rdquo;' for English",
+  "target": "greeting",
+  "replace": {
+    "from": "\"Good morning\"",
+    "to": "&ldquo;Good morning&rdquo;"
+  }
+}

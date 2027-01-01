@@ -26,14 +26,13 @@ export const localUri = defineRule(
     experimental: false,
     unit: "occurrences",
     defaultOptions: { maxOccurrences: 0 },
-    summary: "A file: URI or an absolute build-machine path remains in the artefact.",
+    summary: "A file: URI or a Windows drive or network path remains in the artefact.",
     declines: [],
     remediation: {
       advice:
-        "A resource points to a local filesystem URI ('file:') or an absolute machine path. The rule has no notion of a distribution root: EVERY absolute path is reported, inside the project or not, because an absolute path resolves only on the machine that wrote it. Replace it with a relative URL, an absolute URL on the host the document is published from, or embed the asset directly (e.g. a data URI for a small image).",
-      // No trigger/remedied pair ships with this package and no gate re-runs one, so this
-      // advice is untested in the sense the field defines.
-      tested: false,
+        "A resource points to a 'file:' URI, a path on a Windows drive ('C:') or on a Windows network share, inside the project or not. A path starting with '/' is not reported: it can be a normal link on a web server. Replace it with a relative URL, an absolute URL on the host the document is published from, or embed the asset directly (e.g. a data URI for a small image).",
+      // One pair per suggestion: tests/fixtures/advice, judged by tests/live/advice-pairs.test.ts.
+      tested: true,
     },
   },
   (snapshot, ctx) => {
@@ -49,14 +48,17 @@ export const localUri = defineRule(
       measured += 1;
 
       const scheme = ref.scheme.toLowerCase();
-      // A data: URI carries its own content; a relative path travels with the document.
-      if (scheme === "data" || scheme === "") {
+      // Before the scheme: a URL parser reads the drive letter as a scheme and finds none in a share.
+      const raw = ref.rawValue.trim();
+      const isNetworkShare = /^\\\\[^\\/]+[\\/]/u.test(raw) || (scheme === "file" && /^file:\/\/[^/]/u.test(ref.resolvedUri));
+      const isWindowsPath = isNetworkShare || /^[A-Za-z]:[\\/]/u.test(raw);
+      // A data: URI carries its own content; a relative path travels with the document. A path that
+      // starts with one slash can be a normal link on a web server.
+      if (!isWindowsPath && (scheme === "data" || scheme === "")) {
         evaluations.push(targetEvaluation({ ruleId: "artifact/local-uri", keyType: "resource", nodeKey: ref.nodeKey, sid: null, occurrenceKey: String(refIndex), status: "measured", measurements: [{ name: "is-local-uri", value: false, unit: null, operator: "=", threshold: true }, { name: "local-uri-occurrence-index", value: seen, unit: "occurrences", operator: ">", threshold: permitted }], connective: "all", violated: false }));
         continue;
       }
-      const isFileScheme = scheme === "file";
-      const isAbsoluteLocalPath = /^\/(?!\/)/u.test(ref.rawValue) && !/^\/\//u.test(ref.rawValue);
-      const local = isFileScheme || isAbsoluteLocalPath;
+      const local = scheme === "file" || isWindowsPath;
       if (local) seen += 1;
       evaluations.push(targetEvaluation({ ruleId: "artifact/local-uri", keyType: "resource", nodeKey: ref.nodeKey, sid: null, occurrenceKey: String(refIndex), status: "measured", measurements: [{ name: "is-local-uri", value: local, unit: null, operator: "=", threshold: true }, { name: "local-uri-occurrence-index", value: seen, unit: "occurrences", operator: ">", threshold: permitted }], connective: "all", violated: local && seen > permitted }));
       if (!local || seen <= permitted) continue;
@@ -68,7 +70,7 @@ export const localUri = defineRule(
           severity: "warn",
           message:
             `occurrences: ${seen} (permitted: ${permitted}). ${ref.attribute}="${ref.rawValue}" resolves only on ` +
-            `the machine that produced this document` +
+            (isNetworkShare ? `the network that has this share` : `the machine that produced this document`) +
             (ref.requested ? "." : " and was never fetched, so no load error revealed it.") +
             ` Heuristic: a local reference can be deliberate.`,
           page: 1,

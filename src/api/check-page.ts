@@ -7,7 +7,7 @@ import { EXIT_CODE_BY_VERDICT, type RunVerdict } from "../core/enums.ts";
 import { MAX_DRIFT_DETAILS, computeScreenDriftDetails, summarizeDriftDetails } from "../web/drift.ts";
 import { evaluateScreenTargets, screenFindings } from "../web/evaluate.ts";
 import { validateCheckPageOptions } from "../web/options.ts";
-import { digestBrowserSample, sha, stable, type BrowserRawSample, type BrowserRawTarget, type RawSample, type RawSampleSignature } from "../web/raw-sample.ts";
+import { digestBrowserSample, sha, stable, unsampledCount, type BrowserRawSample, type BrowserRawTarget, type RawSample, type RawSampleSignature } from "../web/raw-sample.ts";
 import { verifyBinding, type Binding } from "../web/receipt.ts";
 import {
   SCREEN_REPORT_SCHEMA_VERSION,
@@ -139,6 +139,7 @@ export interface SampleInput { maxTargets: number; allowed: string[]; overlays: 
 export async function samplePage(page: StructuralPage, input: SampleInput): Promise<RawSample> {
   const sampled: BrowserRawSample = await page.evaluate(async (options) => {
     type Box = { x: number; y: number; width: number; height: number };
+    type Edges = { left: number; top: number; right: number; bottom: number };
     const sx = window.scrollX;
     const sy = window.scrollY;
     const coordSystem: "css-viewport-pixels" | "css-document-pixels" = options.fullPage ? "css-document-pixels" : "css-viewport-pixels";
@@ -146,7 +147,7 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       Number.isFinite(r.x) && Number.isFinite(r.y) && r.width >= 0 && r.height >= 0
         ? { x: options.fullPage ? r.x + sx : r.x, y: options.fullPage ? r.y + sy : r.y, width: r.width, height: r.height }
         : null;
-    const contained = (outer: DOMRect, inner: DOMRect): "none" | "partial" | "outside" => {
+    const contained = (outer: Edges, inner: Edges): "none" | "partial" | "outside" => {
       const left = Math.max(outer.left, inner.left), top = Math.max(outer.top, inner.top), right = Math.min(outer.right, inner.right), bottom = Math.min(outer.bottom, inner.bottom);
       if (right <= left || bottom <= top) return "outside";
       return left === inner.left && top === inner.top && right === inner.right && bottom === inner.bottom ? "none" : "partial";
@@ -211,7 +212,22 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       return sp.length === 2 ? parseAlphaToken(sp[1]!) : 1;
     };
     const svgPaintAlpha = (paint: string, opacity: string): number | null => { if (paint.trim() === "none") return 0; const paintAlpha = alpha(paint); const componentOpacity = Number(opacity); return paintAlpha === null || !Number.isFinite(componentOpacity) || componentOpacity < 0 || componentOpacity > 1 ? null : paintAlpha * componentOpacity; };
-    const transform = (style: CSSStyleDeclaration): string | null => { const v = style.transform; if (v === "none") return null; const match = v.match(/^matrix\(([^)]+)\)$/u); if (!match) return "unsupported-transform"; const n = match[1]!.split(",").map(Number); return n.length === 6 && Number.isFinite(n[0]) && Number.isFinite(n[3]) && n[0]! > 0 && n[3]! > 0 && n[1] === 0 && n[2] === 0 ? null : "unsupported-transform"; };
+    // rotate, scale and translate are properties of their own and leave `transform` at none; a motion
+    // path turns its element too. Upright boxes stay measured: no turn but full ones, a positive scale, no depth.
+    const individualTransform = (style: CSSStyleDeclaration): boolean => {
+      // The values apart: a space inside a function, also a nested one, separates none.
+      const outer = (name: string): string[] => {
+        const text = style.getPropertyValue(name), parts = [""]; let depth = 0;
+        for (const char of text === "none" ? "" : text) {
+          if (char === "(") depth++; else if (char === ")") depth--;
+          if (char === " " && depth === 0) parts.push(""); else parts[parts.length - 1] += char;
+        }
+        return parts.filter(Boolean);
+      };
+      const turn = outer("rotate").at(-1), scale = outer("scale").map(Number), depth = outer("translate")[2];
+      return (turn !== undefined && Number.parseFloat(turn) % 360 !== 0) || scale.some((n, axis) => !(n > 0) || (axis === 2 && n !== 1)) || (depth !== undefined && Number.parseFloat(depth) !== 0) || !["", "none"].includes(style.getPropertyValue("offset-path"));
+    };
+    const transform = (style: CSSStyleDeclaration): string | null => { if (individualTransform(style)) return "unsupported-transform"; const v = style.transform; if (v === "none") return null; const match = v.match(/^matrix\(([^)]+)\)$/u); if (!match) return "unsupported-transform"; const n = match[1]!.split(",").map(Number); return n.length === 6 && Number.isFinite(n[0]) && Number.isFinite(n[3]) && n[0]! > 0 && n[3]! > 0 && n[1] === 0 && n[2] === 0 ? null : "unsupported-transform"; };
     const matchCount = (selectors: string[]): number[] => selectors.map((s) => { try { return document.querySelectorAll(s).length; } catch { return -1; } });
     const allowedCounts = matchCount(options.allowed), overlayCounts = matchCount(options.overlays);
     const isMatch = (node: Element, selectors: string[]): boolean => selectors.some((s) => { try { return node.matches(s) || !!node.closest(s); } catch { return false; } });
@@ -226,13 +242,18 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       ? new DOMRect(0, 0, Math.max(window.innerWidth, document.documentElement.scrollWidth), Math.max(window.innerHeight, document.documentElement.scrollHeight))
       : new DOMRect(0, 0, window.innerWidth, window.innerHeight);
 
-    const paintValues = (style: CSSStyleDeclaration): string[] => [style.color, style.getPropertyValue("-webkit-text-fill-color"), style.backgroundColor, style.fill, style.getPropertyValue("fill-opacity"), style.stroke, style.getPropertyValue("stroke-opacity"), style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.fontStretch, style.fontKerning, style.lineHeight, style.letterSpacing, style.wordSpacing, style.opacity, style.filter, style.backdropFilter, style.maskImage, style.webkitMaskImage, style.clipPath, style.clip, style.transform];
+    const paintValues = (style: CSSStyleDeclaration): string[] => [style.color, style.getPropertyValue("-webkit-text-fill-color"), style.backgroundColor, style.fill, style.getPropertyValue("fill-opacity"), style.stroke, style.getPropertyValue("stroke-opacity"), style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.fontStretch, style.fontKerning, style.lineHeight, style.letterSpacing, style.wordSpacing, style.opacity, style.filter, style.backdropFilter, style.maskImage, style.webkitMaskImage, style.clipPath, style.clip, style.transform, ...["rotate", "scale", "translate", "offset-path"].map((name) => style.getPropertyValue(name))];
     let signatureTextBytes = 0; let signatureTextComplete = true; let ancestorSignatureComplete = true;
     const nodes = [...document.querySelectorAll("*")]; const capped = nodes.length > options.maxTargets; const selected = nodes.slice(0, options.maxTargets);
 
     const INTERACTIVE_TAGS = new Set(["button", "select", "textarea", "summary"]);
     const INTERACTIVE_ROLES = new Set(["button", "link", "checkbox", "radio", "switch", "tab"]);
     const RUNNING_TEXT_INTERACTIVE = 'a[href], button, [role="link"], [role="button"]';
+    // Of the elements inside an <svg>, only these draw with their own fill and stroke, and an <a> that
+    // holds text of a <text>. A container (svg, g, switch, use, any other a) hands both down, and a
+    // picture ignores them.
+    const SVG_SHAPES = new Set(["path", "rect", "circle", "ellipse", "line", "polyline", "polygon"]);
+    const SVG_TEXT = new Set(["text", "tspan", "textPath"]);
     const REPLACED_TAGS = new Set(["img", "video", "canvas", "input", "button", "select", "textarea", "iframe", "svg"]);
 
     const isInteractiveControl = (node: Element, tag: string): boolean => {
@@ -313,9 +334,11 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
     // Effective opacity of a target: opacity and every filter opacity() multiplied along the
     // ancestor chain. null when a value is not a finite number in [0, 1] (fail closed).
     const filterOpacityRe = /opacity\(\s*([^)]*?)\s*\)/giu;
+    // Inside a shadow root the chain goes on at its host.
+    const above = (part: Node): Element | null => part.parentElement ?? (part.parentNode instanceof ShadowRoot ? part.parentNode.host : null);
     const effectiveOpacity = (node: Element): number | null => {
       let product = 1;
-      for (let part: Element | null = node; part; part = part.parentElement) {
+      for (let part: Element | null = node; part; part = above(part)) {
         const ps = getComputedStyle(part);
         const op = Number(ps.opacity);
         if (!Number.isFinite(op) || op < 0 || op > 1) return null;
@@ -330,11 +353,48 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       return product;
     };
 
+    // Content the sample does not enter. Anything drawn inside the capture area counts, so a page never
+    // becomes clean by keeping its content in a shadow root. What the check excludes in the document
+    // itself is excluded here too: hidden, transparent and visually hidden content (a route announcer),
+    // and slotted children, which are measured where they stand.
+    const inCapture = (rect: DOMRect): boolean => rect.width > 0 && rect.height > 0 && contained(visibleArea, options.fullPage ? new DOMRect(rect.x + sx, rect.y + sy, rect.width, rect.height) : rect) !== "outside";
+    // checkVisibility() does not know the opacity a filter gives.
+    const shows = (el: Element, visibilityProperty = true): boolean => (typeof el.checkVisibility !== "function" || el.checkVisibility({ opacityProperty: true, visibilityProperty, contentVisibilityAuto: true })) && effectiveOpacity(el) !== 0;
+    // An element with display: contents has no box and is never "visible", so the nearest one with a box is
+    // asked, but not for its visibility: that is the text's own parent's, also below a hidden element.
+    const textShows = (text: Node): boolean => {
+      let el = above(text);
+      if (el && getComputedStyle(el).visibility !== "visible") return false;
+      while (el && getComputedStyle(el).display === "contents") el = above(el);
+      return !el || shows(el, false);
+    };
+    // A form shows its controls as properties, so a control named shadowRoot stands in the way.
+    const openRoot = (el: Element): ShadowRoot | null => el.shadowRoot instanceof ShadowRoot ? el.shadowRoot : null;
+    /** Whether anything below `root` is drawn; null when it is too large to settle within the bound of one sample. */
+    const drawsContent = (root: Node): boolean | null => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (part) => {
+        if (!(part instanceof Element)) return NodeFilter.FILTER_ACCEPT;
+        const s = getComputedStyle(part), box = part.getBoundingClientRect();
+        const visuallyHidden = s.position === "absolute" && box.width <= 1 && box.height <= 1 && (s.clip !== "auto" || s.clipPath !== "none");
+        return s.display === "none" || visuallyHidden ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      });
+      let visited = 0, settled = true;
+      for (let part = walker.nextNode(); part; part = walker.nextNode()) {
+        if (++visited > options.maxTargets) return null;
+        if (part instanceof Element ? inCapture(part.getBoundingClientRect()) && shows(part) : visibleRects(part).some(inCapture) && textShows(part)) return true;
+        const inner = part instanceof Element ? openRoot(part) : null;
+        const drawn = inner !== null && drawsContent(inner);
+        if (drawn) return true;
+        if (drawn === null) settled = false;
+      }
+      return settled ? false : null;
+    };
+
     // The clipping viewport of an <svg> in client CSS pixels: the content box of an outer <svg>;
     // for a nested <svg>, its x/y/width/height, which are in the user space of its parent element
     // (a transformed <g> included), mapped through that parent's screen CTM. null when the browser
     // cannot provide the mapping.
-    const svgViewport = (svg: SVGSVGElement): { left: number; top: number; right: number; bottom: number } | null => {
+    const svgViewport = (svg: SVGSVGElement): Edges | null => {
       const owner = svg.ownerSVGElement;
       if (!owner) {
         const r = svg.getBoundingClientRect(); const st = getComputedStyle(svg);
@@ -348,6 +408,258 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       const corners = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([cx, cy]) => [ctm.a * cx! + ctm.c * cy! + ctm.e, ctm.b * cx! + ctm.d * cy! + ctm.f]);
       const xs = corners.map((c) => c[0]!), ys = corners.map((c) => c[1]!);
       return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+    };
+
+    // How much larger than its layout the nearest box around `node` is drawn, along one axis (a transform).
+    const drawnScale = (node: Element | null, axis: "x" | "y"): number => {
+      let el = node;
+      while (el instanceof HTMLElement && el.offsetWidth === 0) el = el.parentElement;
+      if (!(el instanceof HTMLElement)) return 1;
+      const rect = el.getBoundingClientRect();
+      const [drawn, laidOut] = axis === "x" ? [rect.width, el.offsetWidth] : [rect.height, el.offsetHeight];
+      return laidOut > 0 && Math.abs(drawn - laidOut) > 0.5 ? drawn / laidOut : 1;
+    };
+    // The overflow of <html>, and of a <body> below an <html> without one, belongs to the viewport.
+    const scrollsViewport = (el: Element): boolean => {
+      if (el === document.documentElement) return true;
+      const root = getComputedStyle(document.documentElement);
+      return el === document.body && root.overflowX === "visible" && root.overflowY === "visible";
+    };
+    // Whether content starts at the right (x) or the bottom (y) edge of a box, so that it is scrolled
+    // to the other side: right-to-left text, vertical lines and a flex container that is reversed
+    // along (flex-direction) or across (wrap-reverse).
+    const startsAtFarEdge = (style: CSSStyleDeclaration): { x: boolean; y: boolean } => {
+      const flow = style.display.endsWith("flex") ? `${style.flexDirection} ${style.flexWrap}` : "";
+      const inline = (style.direction === "rtl") !== (style.writingMode === "sideways-lr") !== /^(?:row-reverse|column.* wrap-reverse)/u.test(flow);
+      const block = style.writingMode.endsWith("-rl") !== /^(?:column-reverse|row.* wrap-reverse)/u.test(flow);
+      return style.writingMode === "horizontal-tb" ? { x: inline, y: block } : { x: block, y: inline };
+    };
+
+    // Where an element's own overflow ends its content, per axis: `cuts` holds the edges that hide it
+    // (hidden, clip), `scrolls` those a reader can scroll past (auto, scroll); an axis without such an
+    // edge is open. null when both are. The edges are those of the padding box, where the
+    // content ends and the border begins. overflow-clip-margin moves them, and only where both axes
+    // say `clip`. Nobody can scroll to what lies before the start of a scroll axis (the top of a
+    // centred dialog higher than its container), so there it has a cut as well.
+    const OPEN_EDGE_PX = 1e9;
+    // offsetWidth is a whole number and a transform is computed in floats, so an edge moved in from
+    // the border box is known to about this much. Without it, content that ends at the border is cut.
+    const EDGE_SLACK_PX = 0.1;
+    // Entries of a list are often pulled one pixel over each other, the first one over the start.
+    const START_SLACK_PX = 1.1;
+    const clipEdges = (el: Element, style: CSSStyleDeclaration): { cuts: Edges; scrolls: Edges } | null => {
+      const hides = (value: string): boolean => value === "hidden" || value === "clip";
+      if (style.overflowX === "visible" && style.overflowY === "visible") return null;
+      // overflow does nothing on an inline box.
+      if ((style.display === "inline" || style.display === "contents") && !REPLACED_TAGS.has(el.localName)) return null;
+      const rect = el.getBoundingClientRect();
+      let area: Edges | null = el instanceof SVGSVGElement ? svgViewport(el) : null;
+      if (!area) {
+        const px = (name: string): number => Number.parseFloat(style.getPropertyValue(name)) || 0;
+        // Collapsed borders are shared: half of the computed width lies inside this box.
+        const shared = style.borderCollapse === "collapse" && /^(?:inline-)?table(?:-cell)?$/u.test(style.display) ? 0.5 : 1;
+        const margin = style.overflowX === "clip" && style.overflowY === "clip" ? style.getPropertyValue("overflow-clip-margin") : "";
+        const marginPx = Number(/([\d.]+)px/u.exec(margin)?.[1] ?? 0);
+        const inset = (side: "left" | "top" | "right" | "bottom"): number => {
+          const css = (margin.includes("border-box") ? 0 : px(`border-${side}-width`) * shared) + (margin.includes("content-box") ? px(`padding-${side}`) : 0) - marginPx;
+          return css === 0 ? 0 : css * drawnScale(el, side === "left" || side === "right" ? "x" : "y") - EDGE_SLACK_PX;
+        };
+        area = { left: rect.left + inset("left"), top: rect.top + inset("top"), right: rect.right - inset("right"), bottom: rect.bottom - inset("bottom") };
+      }
+      const box = area;
+      const where = (x: boolean, y: boolean): Edges => ({ left: x ? box.left : -OPEN_EDGE_PX, top: y ? box.top : -OPEN_EDGE_PX, right: x ? box.right : OPEN_EDGE_PX, bottom: y ? box.bottom : OPEN_EDGE_PX });
+      const scrollsX = style.overflowX !== "visible" && !hides(style.overflowX), scrollsY = style.overflowY !== "visible" && !hides(style.overflowY);
+      const cuts = where(hides(style.overflowX), hides(style.overflowY));
+      if (el instanceof HTMLElement && (scrollsX || scrollsY) && !scrollsViewport(el)) {
+        // The scroll offset is negative where content starts at the far edge; at 0 only the style tells.
+        const far = startsAtFarEdge(style);
+        if (scrollsX) { const start = el.scrollLeft; if (start < 0 || (start === 0 && far.x)) cuts.right = box.right - start * drawnScale(el, "x") + START_SLACK_PX; else cuts.left = box.left - start * drawnScale(el, "x") - START_SLACK_PX; }
+        if (scrollsY) { const start = el.scrollTop; if (start < 0 || (start === 0 && far.y)) cuts.bottom = box.bottom - start * drawnScale(el, "y") + START_SLACK_PX; else cuts.top = box.top - start * drawnScale(el, "y") - START_SLACK_PX; }
+      }
+      return { cuts, scrolls: where(scrollsX, scrollsY) };
+    };
+
+    // Which boxes an absolutely or fixed positioned part is laid out in; one between the two neither
+    // cuts nor scrolls it. The boxes of the viewport hold every part that no other one does.
+    const loosePosition = (el: Element): "absolute" | "fixed" | null => { const { position } = getComputedStyle(el); return position === "absolute" || position === "fixed" ? position : null; };
+    const holdsPositioned = (el: Element, position: "absolute" | "fixed"): boolean => {
+      const s = getComputedStyle(el);
+      if ((position === "absolute" && s.position !== "static") || el.localName === "foreignObject" || scrollsViewport(el)) return true;
+      if (s.filter !== "none" || (position === "absolute" && /\bposition\b/u.test(s.willChange))) return true;
+      if (s.display === "inline" || s.display === "contents") return false;
+      return ["transform", "translate", "rotate", "scale", "offset-path", "perspective", "backdrop-filter"].some((name) => !["", "none"].includes(s.getPropertyValue(name)))
+        || /\b(?:transform|translate|rotate|scale|offset-path|perspective|filter|backdrop-filter)\b/u.test(s.willChange)
+        || /\b(?:paint|layout|strict|content)\b/u.test(s.contain) || s.contentVisibility === "auto" || s.transformStyle === "preserve-3d";
+    };
+    // The legend of a <fieldset> stands on its border and the caption of a table beside its box: the
+    // overflow of neither box reaches them.
+    const standsOutside = (child: Element, box: Element): boolean => {
+      if (getComputedStyle(box).display.endsWith("table")) return getComputedStyle(child).display === "table-caption";
+      if (!(box instanceof HTMLFieldSetElement) || !(child instanceof HTMLLegendElement)) return false;
+      return child === [...box.children].find((part) => { const s = getComputedStyle(part); return part instanceof HTMLLegendElement && s.display !== "none" && s.float === "none" && s.position !== "absolute" && s.position !== "fixed"; });
+    };
+
+    // The rectangle of text is the box of its font. A tight line height lets that box stand over the
+    // line on both sides, where it holds no letter; so text is judged by its line, but by no less than
+    // the font size, which the letters take. Returns the part of a text rectangle inside its line:
+    // Chrome gives each side half of the difference, in whole pixels, the larger half to the start
+    // (vertical lines: that much on both).
+    const insideLine = (rect: Edges, style: CSSStyleDeclaration, owner: Element, lineHeightPx = Number.parseFloat(style.lineHeight)): Edges => {
+      const horizontal = style.writingMode === "horizontal-tb", scale = drawnScale(owner, horizontal ? "y" : "x");
+      const fontBox = (horizontal ? rect.bottom - rect.top : rect.right - rect.left) / scale;
+      const over = fontBox - Math.max(lineHeightPx || fontBox, Number.parseFloat(style.fontSize));
+      if (!(over > 0)) return rect;
+      const larger = Math.ceil(over / 2 - 0.01), start = larger * scale + EDGE_SLACK_PX, end = (horizontal ? over - larger : larger) * scale + EDGE_SLACK_PX;
+      return horizontal ? { left: rect.left, top: rect.top + start, right: rect.right, bottom: rect.bottom - end } : { left: rect.left + start, top: rect.top, right: rect.right - end, bottom: rect.bottom };
+    };
+    /** The part of a target that is judged against the boxes around it: an inline box is as high as its font, like text. */
+    const judgedPart = (node: Element, style: CSSStyleDeclaration, rect: DOMRect): Edges => {
+      if (node instanceof SVGElement || REPLACED_TAGS.has(node.localName) || (style.display !== "inline" && style.display !== "contents")) return rect;
+      const [first] = style.display === "inline" ? node.getClientRects() : [...node.childNodes].filter((child) => child.nodeType === Node.TEXT_NODE).flatMap(visibleRects);
+      if (!first) return rect;
+      const horizontal = style.writingMode === "horizontal-tb", sides = horizontal ? ["top", "bottom"] : ["left", "right"];
+      const px = (name: string): number => style.display === "inline" ? (Number.parseFloat(style.getPropertyValue(name)) || 0) * drawnScale(node, horizontal ? "y" : "x") : 0;
+      const [before, after] = sides.map((side) => px(`padding-${side}`) + px(`border-${side}-width`)) as [number, number];
+      // All its lines have the same font box, so what the first one loses is taken off the whole.
+      const text = horizontal ? { left: first.left, top: first.top + before, right: first.right, bottom: first.bottom - after } : { left: first.left + before, top: first.top, right: first.right - after, bottom: first.bottom };
+      const line = insideLine(text, style, node);
+      return { left: rect.left + line.left - text.left, top: rect.top + line.top - text.top, right: rect.right + line.right - text.right, bottom: rect.bottom + line.bottom - text.bottom };
+    };
+
+    // Declared truncation: text-overflow and -webkit-line-clamp say that text may be left out. Each
+    // excuses only the text it shortens itself, on its own edge; a cut anywhere else stays a defect.
+    const visibleRects = (text: Node): DOMRect[] => {
+      if ((text.textContent ?? "").trim().length === 0) return [];
+      const range = document.createRange(); range.selectNodeContents(text);
+      return [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+    };
+    // Whether an element is part of the lines around it (`blocks`: or a plain block among them, whose
+    // lines a clamp counts). A picture, a control or a box with its own layout is not. Nor is one that
+    // position: relative moves out of its place, since lines are shortened before it is moved; within
+    // half a letter (a raised number) it still stands in its own line.
+    const inLines = (el: Element, blocks: boolean): boolean => {
+      if (REPLACED_TAGS.has(el.localName)) return false;
+      const s = getComputedStyle(el);
+      if (s.position === "relative") {
+        const sides = blocks !== (s.writingMode === "horizontal-tb") ? [s.left, s.right] : [s.top, s.bottom];
+        if (sides.some((value) => Math.abs(Number.parseFloat(value) || 0) > (blocks ? Number.parseFloat(s.fontSize) / 2 : 0))) return false;
+      }
+      if (s.display === "inline" || s.display === "contents") return true;
+      return blocks && (s.display === "block" || s.display === "list-item") && s.overflowX === "visible" && s.overflowY === "visible" && s.float === "none" && (s.position === "static" || s.position === "relative");
+    };
+    const flowsInto = (from: Element | null, box: Element, blocks: boolean): boolean => {
+      for (let el = from; el !== box; el = el.parentElement) if (!el || !inLines(el, blocks)) return false;
+      return true;
+    };
+    // text-overflow is not inherited and works on the lines of its own block container, at their end.
+    const ELLIPSIS_BOXES = new Set(["block", "inline-block", "list-item", "flow-root", "table-cell", "table-caption"]);
+    const ellipsisEdge = (style: CSSStyleDeclaration): keyof Edges | null => {
+      if (style.textOverflow === "clip" || !ELLIPSIS_BOXES.has(style.display)) return null;
+      const far = startsAtFarEdge(style);
+      return style.writingMode === "horizontal-tb" ? (far.x ? "left" : "right") : far.y ? "top" : "bottom";
+    };
+    const beyond = (edges: Edges, rect: Edges, side: keyof Edges): number => side === "left" || side === "top" ? edges[side] - rect[side] : rect[side] - edges[side];
+    // What has no box, and what is positioned (a text for screen readers), takes no part in the lines.
+    const partsInFlow = (root: Element): TreeWalker => document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (part) =>
+      part instanceof Element && (getComputedStyle(part).display === "none" || loosePosition(part)) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+    // Whether an ellipsis leaves anything to read. In a box too narrow for both, Chrome keeps the first
+    // character and cuts the dots. Without room for that character and half of the dots, which are
+    // up to one font size wide, nothing says that there is more text: it is gone, not shortened.
+    const readableByBox = new Map<Element, boolean>();
+    const leavesText = (box: Element, edges: Edges, end: keyof Edges): boolean => {
+      const known = readableByBox.get(box);
+      if (known !== undefined) return known;
+      const s = getComputedStyle(box), scale = drawnScale(box, end === "left" || end === "right" ? "x" : "y");
+      let readable = false;
+      const walker = partsInFlow(box);
+      for (let part = walker.nextNode(); part && !readable; part = walker.nextNode()) {
+        if (!(part instanceof Text) || visibleRects(part).length === 0) continue;
+        // A line starts with the first character of a text or, where text runs against its box, with a last one.
+        const { data } = part, first = data.search(/\S/u), last = data.trimEnd().length;
+        readable = [[first, first + ((data.codePointAt(first) ?? 0) > 0xffff ? 2 : 1)], [last - 1, last]].some(([from, to]) => {
+          const range = document.createRange(); range.setStart(part!, from!); range.setEnd(part!, to!);
+          return -beyond(edges, range.getBoundingClientRect(), end) >= Number.parseFloat(s.fontSize) / 2 * scale;
+        });
+      }
+      readableByBox.set(box, readable);
+      return readable;
+    };
+    // A line clamp needs display: -webkit-box and -webkit-box-orient: vertical. Where it works, Chrome
+    // computes the display as flow-root (inline-block for -webkit-inline-box); without the
+    // orientation it does nothing. The lines after the last one kept are laid out below it and still
+    // painted, so the clamp accounts for a cut only where the edge lies between the letters of these
+    // two: a height that shows part of the next line, or that cuts a kept one, is a defect.
+    const LINE_EDGE_TOLERANCE_PX = 0.5;
+    const CLAMP_DISPLAYS = new Set(["flow-root", "inline-block", "-webkit-box", "-webkit-inline-box"]);
+    type Line = { top: number; bottom: number; firstInk: number; lastInk: number };
+    const clampByBox = new Map<Element, { last: Line; next: Line } | null>();
+    const readClamp = (box: Element): { last: Line; next: Line } | null => {
+      const s = getComputedStyle(box);
+      const kept = Number(s.getPropertyValue("-webkit-line-clamp"));
+      if (!(kept > 0) || s.getPropertyValue("-webkit-box-orient") !== "vertical" || !CLAMP_DISPLAYS.has(s.display) || s.writingMode !== "horizontal-tb") return null;
+      const scale = drawnScale(box, "y");
+      const parts: Line[] = [];
+      const read = (parent: Element): void => {
+        const ps = getComputedStyle(parent);
+        // The rectangle is the font's box; the line is as high as line-height says, around it, and the letters as high as the font.
+        const add = (rect: DOMRect): void => {
+          const middle = (rect.top + rect.bottom) / 2, half = (Number.parseFloat(ps.lineHeight) * scale || rect.height) / 2, letters = insideLine(rect, ps, parent, 1);
+          parts.push({ top: middle - half, bottom: middle + half, firstInk: letters.top, lastInk: letters.bottom });
+        };
+        for (const part of parent.childNodes) {
+          if (part instanceof Text) visibleRects(part).forEach(add);
+          else if (part instanceof HTMLBRElement) [...part.getClientRects()].forEach(add);
+          else if (!(part instanceof Element)) continue;
+          else if (inLines(part, true)) read(part);
+          // A picture or a box in a line is part of that line, whatever it holds.
+          else if (getComputedStyle(part).display.startsWith("inline") && getComputedStyle(part).float === "none" && !loosePosition(part)) {
+            for (const { top, bottom } of part.getClientRects()) if (bottom > top) parts.push({ top, bottom, firstInk: top, lastInk: bottom });
+          }
+        }
+      };
+      read(box);
+      parts.sort((a, b) => a.top + a.bottom - b.top - b.bottom);
+      const lines: Line[] = [];
+      for (const part of parts) {
+        const line = lines.at(-1);
+        if (line && (part.top + part.bottom) / 2 < line.bottom) { line.top = Math.min(line.top, part.top); line.bottom = Math.max(line.bottom, part.bottom); line.firstInk = Math.min(line.firstInk, part.firstInk); line.lastInk = Math.max(line.lastInk, part.lastInk); }
+        else lines.push({ ...part });
+      }
+      const last = lines[kept - 1], next = lines[kept];
+      return last && next ? { last, next } : null;
+    };
+    const clampedAt = (box: Element, bottom: number): boolean => {
+      const clamp = clampByBox.has(box) ? clampByBox.get(box)! : readClamp(box);
+      clampByBox.set(box, clamp);
+      return clamp !== null && bottom >= clamp.last.lastInk - LINE_EDGE_TOLERANCE_PX && bottom <= clamp.next.firstInk + LINE_EDGE_TOLERANCE_PX;
+    };
+    /** The edges of `cutter` without those at which a declaration shortens the text of `target`. Asked once for all its lines. */
+    const undeclaredEdges = (target: Element, cutter: Element, edges: Edges): Edges => {
+      const rest = { ...edges };
+      if ((target.textContent ?? "").trim().length === 0) return rest;
+      const end = ellipsisEdge(getComputedStyle(cutter));
+      if (end && flowsInto(target, cutter, false) && leavesText(cutter, edges, end)) rest[end] = end === "left" || end === "top" ? -OPEN_EDGE_PX : OPEN_EDGE_PX;
+      let box: Element | null = target;
+      while (box && box !== cutter && !clampedAt(box, edges.bottom)) box = box.parentElement;
+      if (box && clampedAt(box, edges.bottom) && flowsInto(target, box, true)) rest.bottom = OPEN_EDGE_PX;
+      return rest;
+    };
+    /** Whether only text that the element's own text-overflow shortens makes it wider than its box. */
+    const ellipsisOverflow = (node: Element, style: CSSStyleDeclaration): boolean => {
+      const end = ellipsisEdge(style);
+      const own = clipEdges(node, style);
+      if (!own || (end !== "left" && end !== "right")) return false;
+      const edges = { ...own.cuts, left: Math.max(own.cuts.left, own.scrolls.left), right: Math.min(own.cuts.right, own.scrolls.right) };
+      if (!leavesText(node, edges, end)) return false;
+      let shortened = false;
+      const walker = partsInFlow(node);
+      for (let part = walker.nextNode(); part; part = walker.nextNode()) {
+        const isText = part instanceof Text;
+        if (!(isText ? visibleRects(part) : [(part as Element).getBoundingClientRect()]).some((rect) => beyond(edges, rect, end) > 0)) continue;
+        if (!flowsInto(isText ? part.parentElement : part as Element, node, false)) return false;
+        shortened ||= isText;
+      }
+      return shortened;
     };
 
     // SVG text whose own box lies outside the capture area, but which an enclosing clipping SVG
@@ -413,10 +725,16 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
 
       const directTextNodes = [...node.childNodes].filter((child): child is Text => child.nodeType === Node.TEXT_NODE);
       const hasDirectText = directTextNodes.some((t) => (t.textContent ?? "").trim().length > 0);
-      const ownClip = [style.overflow, style.overflowX, style.overflowY].some((value) => value === "hidden" || value === "clip");
+      const ownClip = state === "candidate" ? clipEdges(node, style) : null;
       let clipped: "none" | "partial" | "outside" = "none";
-      let clipByAllowed = false;
-      if (state === "candidate" && ownClip && box && directTextNodes.some((text) => { const range = document.createRange(); range.selectNodeContents(text); return [...range.getClientRects()].some((textRect) => contained(domRect, textRect) !== "none"); })) { clipped = "partial"; clipByAllowed = isSelf(node, options.allowed); }
+      let clipByAllowed = false; let clipByTruncation = false;
+      const cutText = ownClip ? directTextNodes.flatMap(visibleRects).map((textRect) => insideLine(textRect, style, node)).filter((line) => contained(ownClip.cuts, line) !== "none") : [];
+      if (ownClip && cutText.length > 0) {
+        clipped = "partial"; clipByAllowed = isSelf(node, options.allowed);
+        const rest = clipByAllowed ? ownClip.cuts : undeclaredEdges(node, node, ownClip.cuts);
+        clipByTruncation = !clipByAllowed && cutText.every((line) => contained(rest, line) === "none");
+      }
+      const unpaintedShape = SVG_SHAPES.has(node.localName) && svgPaintAlpha(style.fill, style.getPropertyValue("fill-opacity") || "1") === 0 && svgPaintAlpha(style.stroke, style.getPropertyValue("stroke-opacity") || "1") === 0;
       // SVG text is measured against the SVG viewports that clip it (content box of the outer
       // <svg>, x/y/width/height of a nested <svg>), in client CSS pixels, before the generic
       // ancestor classification. Clipping by an SVG viewport is decided by that rule alone (one
@@ -438,7 +756,7 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       // excluded rule/target-not-applicable rather than a silent measured 0). Text and its
       // <tspan>/<textPath> belong to web/svg-text-overflows-viewport.
       let svgViewportCut = false;
-      if (state === "candidate" && svgInterior && !isSvgText && !node.closest("text")) {
+      if (state === "candidate" && svgInterior && !isSvgText && !unpaintedShape && !node.closest("text")) {
         for (let part = node.parentElement; part instanceof SVGElement && !svgViewportCut; part = part.parentElement) {
           if (!(part instanceof SVGSVGElement) || getComputedStyle(part).overflow === "visible") continue;
           const viewport = svgViewport(part);
@@ -446,35 +764,41 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
           svgViewportCut = contained(new DOMRect(viewport.left, viewport.top, viewport.right - viewport.left, viewport.bottom - viewport.top), domRect) !== "none";
         }
       }
-      let ancestor: Element | null = node.parentElement;
-      if (isSvgText || svgInterior) while (ancestor instanceof SVGElement) ancestor = ancestor.parentElement;
+      let child: Element = node;
+      if (svgInterior) while (child.parentElement instanceof SVGElement) child = child.parentElement;
       // The first box that is not an allowed scroll container and cuts the visible part of the
       // target decides. An allowed scroll container exempts only the clipping it causes: the search
       // goes on with the part it shows, so a second clip further out is still found, and an own
-      // clip of the target is not overruled by it. A scroll container (overflow auto or scroll)
-      // hides nothing a reader cannot scroll to, so it narrows the visible part without a finding.
-      let visiblePart: DOMRect = domRect;
-      while (state === "candidate" && ancestor && box) {
-        const ps = getComputedStyle(ancestor); const axes = [ps.overflow, ps.overflowX, ps.overflowY];
-        const clip = axes.some((v) => v === "hidden" || v === "clip");
-        const scrolls = !clip && axes.some((v) => v === "auto" || v === "scroll");
-        if (clip || scrolls) {
-          const ancestorRect = ancestor.getBoundingClientRect();
-          const outcome = contained(ancestorRect, visiblePart);
+      // clip of the target is not overruled by it. Text shortened by declaration is treated the same.
+      // Each axis counts for itself: one that scrolls (overflow auto or scroll) hides nothing a reader
+      // cannot scroll to, so it narrows the visible part without a finding, and an entry it has
+      // scrolled away can still be cut on the other axis. A shape without paint has nothing to lose.
+      let visiblePart = judgedPart(node, style, domRect);
+      let loose = loosePosition(child);
+      for (let ancestor = child.parentElement; state === "candidate" && !unpaintedShape && ancestor && box; child = ancestor, ancestor = ancestor.parentElement) {
+        if (loose && !holdsPositioned(ancestor, loose)) continue;
+        loose = loosePosition(ancestor);
+        const clip = standsOutside(child, ancestor) ? null : clipEdges(ancestor, getComputedStyle(ancestor));
+        if (clip) {
+          const outcome = contained(clip.cuts, visiblePart);
           if (outcome !== "none") {
-            if (clip && !isSelf(ancestor, options.allowed)) {
-              clipped = outcome; clipByAllowed = false;
+            const allowed = isSelf(ancestor, options.allowed);
+            const truncation = !allowed && contained(undeclaredEdges(node, ancestor, clip.cuts), visiblePart) === "none";
+            if (!allowed && !truncation) {
+              clipped = outcome; clipByAllowed = false; clipByTruncation = false;
               if (outcome === "outside") { state = "not-measured"; reason = "evidence/target-clipped-outside"; }
               break;
             }
-            if (clip && clipped === "none") { clipped = outcome; clipByAllowed = true; }
-            // Content scrolled out of a scroll container is intended, not missing evidence.
+            if (clipped === "none") { clipped = outcome; clipByAllowed = allowed; clipByTruncation = truncation; }
             if (outcome === "outside") break;
-            const left = Math.max(ancestorRect.left, visiblePart.left), top = Math.max(ancestorRect.top, visiblePart.top);
-            visiblePart = new DOMRect(left, top, Math.min(ancestorRect.right, visiblePart.right) - left, Math.min(ancestorRect.bottom, visiblePart.bottom) - top);
           }
+          // Content scrolled out of a scroll container is intended, not missing evidence.
+          if (contained(clip.scrolls, visiblePart) === "outside") break;
+          visiblePart = {
+            left: Math.max(clip.cuts.left, clip.scrolls.left, visiblePart.left), top: Math.max(clip.cuts.top, clip.scrolls.top, visiblePart.top),
+            right: Math.min(clip.cuts.right, clip.scrolls.right, visiblePart.right), bottom: Math.min(clip.cuts.bottom, clip.scrolls.bottom, visiblePart.bottom),
+          };
         }
-        ancestor = ancestor.parentElement;
       }
 
       const chain = [node, ...(() => { const out: Element[] = []; let x = node.parentElement; while (x) { out.push(x); x = x.parentElement; } return out; })()];
@@ -504,22 +828,29 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
           }
         }
       }
-      if (state === "candidate") {
+      if (state === "candidate" && !isSvg) {
         const textAlpha = alpha(style.color);
         const webkitTextFill = style.getPropertyValue("-webkit-text-fill-color");
         const textFillAlpha = webkitTextFill ? alpha(webkitTextFill) : textAlpha;
+        if (textAlpha === 0 || textFillAlpha === 0) { state = "not-measured"; reason = "evidence/target-not-visible"; paint = reason; }
+        else if (textAlpha === null || textFillAlpha === null) { state = "not-measured"; reason = "evidence/paint-unsupported"; paint = reason; }
+      }
+      if (state === "candidate" && (SVG_SHAPES.has(node.localName) || SVG_TEXT.has(node.localName) || (isSvg && node.localName === "a" && hasDirectText && node.closest("text") !== null))) {
         const fill = svgPaintAlpha(style.fill, style.getPropertyValue("fill-opacity") || "1");
         const stroke = svgPaintAlpha(style.stroke, style.getPropertyValue("stroke-opacity") || "1");
-        if ((!isSvg && (textAlpha === 0 || textFillAlpha === 0)) || (isSvg && fill === 0 && stroke === 0)) {
-          state = "not-measured"; reason = "evidence/target-not-visible"; paint = reason;
-        } else if ((!isSvg && (textAlpha === null || textFillAlpha === null)) || (isSvg && (fill === null || stroke === null))) {
-          state = "not-measured"; reason = "evidence/paint-unsupported"; paint = reason;
-        }
+        if (fill === null || stroke === null) { state = "not-measured"; reason = "evidence/paint-unsupported"; paint = reason; }
+        // A shape without paint is a spacer: most icon sets draw one the size of the icon. Text
+        // nobody can see is worth a look, so it stays a gap.
+        else if (unpaintedShape) { state = "excluded"; reason = "target/not-visible"; }
+        else if (fill === 0 && stroke === 0) { state = "not-measured"; reason = "evidence/target-not-visible"; paint = reason; }
       }
       statesByNode.set(node, state);
 
       const svgTextOverflowPx = state === "candidate" && svgClipped ? Math.round(Math.max(0, svgViewportOverflow) * 100) / 100 : 0;
 
+      // Inside an <svg>, scrollWidth is in CSS pixels and clientWidth in user units; the pair
+      // measures viewBox scaling, not overflow. SVG content is web/svg-text-overflows-viewport's.
+      const horizontalOverflow = svgInterior ? 0 : Math.max(0, node.scrollWidth - node.clientWidth);
       const fontSizePx = Number.parseFloat(style.fontSize) || 0;
       const className = typeof node.className === "string" ? node.className : node.getAttribute("class") ?? "";
       // Text the browser does not render cannot be in the screenshot: it stays out of the stability
@@ -540,10 +871,8 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
           paintSignature: JSON.stringify([targetPaintSignature, ancestorSignature]),
           ancestorSignatureComplete: targetAncestorSignatureComplete, box, coordinateSystem: coordSystem,
           state, reason, paint, transform: transform(style), clipped,
-          // Inside an <svg>, scrollWidth is in CSS pixels and clientWidth in user units; the pair
-          // measures viewBox scaling, not overflow. SVG content is web/svg-text-overflows-viewport's.
-          horizontalOverflow: svgInterior ? 0 : Math.max(0, node.scrollWidth - node.clientWidth), svgInterior,
-          allowedScroll: isSelf(node, options.allowed), clipByAllowed, svgViewportCut, overlay,
+          horizontalOverflow, svgInterior, overflowByTruncation: state === "candidate" && horizontalOverflow > 0 && ellipsisOverflow(node, style),
+          allowedScroll: isSelf(node, options.allowed), clipByAllowed, clipByTruncation, svgViewportCut, overlay,
           sourceContainer: containerIndex(node), scroll: { x: sx, y: sy },
         },
       };
@@ -621,6 +950,22 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       }
     }
 
+    // A frame of size 0 still draws its border, but nothing of the page in it.
+    const hasContentBox = (frame: Element): boolean => {
+      const s = getComputedStyle(frame), px = (value: string): number => Number.parseFloat(value) || 0;
+      return frame.clientWidth - px(s.paddingLeft) - px(s.paddingRight) > 0 && frame.clientHeight - px(s.paddingTop) - px(s.paddingBottom) > 0;
+    };
+    const unsampled: RawSample["unsampled"] = { shadowRoots: 0, frames: 0, opaque: 0, names: [] };
+    for (const { node, record } of rawRecords) {
+      const isFrame = record.tag === "iframe" || record.tag === "frame", root = openRoot(node);
+      // What cannot be settled is not checked: never empty for an open root, never readable for a closed one.
+      if (isFrame ? record.state === "excluded" || !hasContentBox(node) : root ? drawsContent(root) === false
+        // A closed root cannot be read, but it shows: a defined custom element with a box and nothing in it that is drawn.
+        : !node.localName.includes("-") || !customElements.get(node.localName) || record.state === "excluded" || drawsContent(node) === true) continue;
+      if (isFrame) unsampled.frames++; else if (root) unsampled.shadowRoots++; else unsampled.opaque++;
+      if (unsampled.names.length < 3) unsampled.names.push(node.id ? `#${CSS.escape(node.id)}` : `<${record.tag}>`);
+    }
+
     const safeHref = (() => { try { const u = new URL(location.href); u.search = ""; u.hash = ""; return u.toString(); } catch { return "about:invalid"; } })();
     const targets: BrowserRawTarget[] = rawRecords.map((item) => item.record);
     const signature: RawSampleSignature = {
@@ -630,10 +975,20 @@ export async function samplePage(page: StructuralPage, input: SampleInput): Prom
       document: [document.documentElement.scrollWidth, document.documentElement.scrollHeight, document.documentElement.clientWidth, document.documentElement.clientHeight, nodes.length],
       fonts: document.fonts?.status ?? "unsupported",
     };
-    return { signature, fontsReady: document.fonts?.status === "loaded", deviceScaleFactor: devicePixelRatio, candidates: nodes.length, omittedCount: capped ? nodes.length - selected.length : 0, signatureTextComplete, ancestorSignatureComplete, exceptions: { allowed: allowedCounts, overlay: overlayCounts, allowedRoot: rootMatch(options.allowed), overlayRoot: rootMatch(options.overlays) }, targets, ...(options.colorProbe ? { colorProbe: options.colorProbe.map(alpha) } : {}) };
+    return { signature, fontsReady: document.fonts?.status === "loaded", deviceScaleFactor: devicePixelRatio, candidates: nodes.length, omittedCount: capped ? nodes.length - selected.length : 0, unsampled, signatureTextComplete, ancestorSignatureComplete, exceptions: { allowed: allowedCounts, overlay: overlayCounts, allowedRoot: rootMatch(options.allowed), overlayRoot: rootMatch(options.overlays) }, targets, ...(options.colorProbe ? { colorProbe: options.colorProbe.map(alpha) } : {}) };
   }, input);
 
   return digestBrowserSample(sampled, input.siblingOverlap);
+}
+
+/** "2 shadow roots and 1 frame were not checked: #menu, #ad, #map." */
+function unsampledDetail(unsampled: RawSample["unsampled"]): string {
+  const { shadowRoots, frames, opaque, names } = unsampled;
+  const parts = ([[shadowRoots, "shadow root"], [frames, "frame"], [opaque, "custom element without readable content"]] as const)
+    .filter(([count]) => count > 0).map(([count, noun]) => `${count} ${count === 1 ? noun : noun.replace(/^(shadow root|frame|custom element)/u, "$1s")}`);
+  const total = unsampledCount(unsampled);
+  const list = parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  return `${list} ${total === 1 ? "was" : "were"} not checked: ${names.join(", ")}${total > names.length ? ` and ${total - names.length} more` : ""}`;
 }
 
 /** The rendered source and output build ids the host declared; null each when unbound, absent, or unreadable. */
@@ -901,16 +1256,18 @@ export async function checkPage(page: StructuralPage, rawOptions: unknown): Prom
   const measured = evaluations.filter((entry) => entry.status === "measured").length;
   const excluded = evaluations.filter((entry) => entry.status === "excluded").length;
   const notMeasured = evaluations.filter((entry) => entry.status === "not-measured").length;
+  const unsampled = unsampledCount(settled.unsampled);
+  if (unsampled > 0) infrastructure.push({ kind: "screen-subtree-unsampled", detail: unsampledDetail(settled.unsampled), fatal: false });
   // A page with candidates but no measurements has no positive observation to support Clean.
-  const insufficient = !stableCapture || settled.omittedCount > 0 || notMeasured > 0 || measured === 0 || rootException;
+  const insufficient = !stableCapture || settled.omittedCount > 0 || unsampled > 0 || notMeasured > 0 || measured === 0 || rootException;
   const verdict: RunVerdict = infrastructure.some((entry) => entry.fatal) ? "infrastructure" : insufficient ? "insufficient-coverage" : gatingFindings > 0 ? "findings" : "clean";
 
   const report: PublicScreenReport = {
     ...await reportHead(verdict, settled.deviceScaleFactor),
     targetInventory: {
-      complete: settled.omittedCount === 0 && completeSignature,
-      omittedCount: settled.omittedCount,
-      reason: settled.omittedCount ? "screen/target-enumeration-capped" : !completeSignature ? "screen/signature-incomplete" : null,
+      complete: settled.omittedCount === 0 && unsampled === 0 && completeSignature,
+      omittedCount: settled.omittedCount + unsampled,
+      reason: settled.omittedCount ? "screen/target-enumeration-capped" : unsampled ? "screen/unsampled-subtree" : !completeSignature ? "screen/signature-incomplete" : null,
     },
     coverage: {
       candidates: evaluations.length,

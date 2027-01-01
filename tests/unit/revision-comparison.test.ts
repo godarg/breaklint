@@ -285,6 +285,26 @@ it("an SVG text is repaired only when all of it is shown, wherever its SVG lies"
   });
 });
 
+it("an SVG that no longer clips is a repair only if none around it clips", async () => {
+  // A legend at x = 50 of a chart; its text moves left, out of the legend and then out of the chart as well.
+  const svg = (i: number) => `<svg class="chart" width="200" height="60"><svg id="legend-${i}" x="50" width="100" height="60"><g id="shift-${i}"><text id="label-${i}" x="0" y="30" font-size="20">Label ${i}</text></g></svg></svg>`;
+  await inProject(svg(0) + "\n" + svg(1), async ({ style, commit, check }) => {
+    const css = (chart: string, legend: string, shifts: number[]) => [`svg { display: block } .chart { overflow: ${chart} }`, ...shifts.map((shift, i) => `#legend-${i} { overflow: ${legend} } #shift-${i} { transform: translateX(${shift}px) }`)].join("\n");
+    const rules = ["svg/text-overflows-viewport", "layout/unbreakable-block-too-tall"];
+    style(css("hidden", "hidden", [-20, -70])); commit();
+    const before = await check(rules);
+    assert.equal(before.findings.length, 2, JSON.stringify(before.documents[0]!.infrastructure));
+    // The legend opened, the chart not: the first label prints, the second is cut at the chart's edge.
+    style(css("hidden", "visible", [-20, -70]));
+    const half = await check(rules);
+    assert.equal(half.findings.length, 1);
+    assert.deepEqual([...await outcomes(before, half)], [[2, "resolved"], [3, "finding-observed"]]);
+    style(css("visible", "visible", [-20, -70]));
+    const open = await check(rules);
+    assert.deepEqual([...await outcomes(before, open)], [[2, "resolved"], [3, "resolved"]]);
+  });
+});
+
 it("checkProducedDocuments passes on which rules were asked for: one that measured nothing ends with exit 4", async () => {
   // The drift rule cannot follow a table whose cells span rows; the widow rule measures the paragraph.
   const rows = Array.from({ length: 60 }, (_, i) => `<tr><td>Row ${i}</td><td>${i}</td></tr>`).join("");

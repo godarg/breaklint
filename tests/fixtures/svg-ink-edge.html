@@ -1,0 +1,21 @@
+<!doctype html>
+<!--
+  Labels whose font box leaves the SVG. "sauce" and "TOTAL" have no descender, and all of their
+  letters print. The other three lose ink: "gypsy" its descenders, the label in a `<tspan>` and the
+  letter-spaced label their last letters.
+
+  THE COMPLICATION: `getBBox()` answers with the ascent and descent of the font, not with the
+  letters. The box of the harmless labels leaves the viewport like that of the cut ones.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>SVG text at the edge of its viewport</title><style>
+@page { size: 400px 300px; margin: 40px; }
+body { margin: 0; font-family: serif; font-size: 12px; line-height: 20px; }
+p, h2 { margin: 0; }
+</style></head><body>
+<p>Five labels</p>
+<svg id="sauce" width="200" height="20" style="display: block; overflow: hidden; margin-bottom: 4px"><text x="2" y="16" font-size="20">sauce</text></svg>
+<svg id="total" width="200" height="20" style="display: block; overflow: hidden; margin-bottom: 4px"><text x="2" y="19" font-size="18">TOTAL</text></svg>
+<svg id="gypsy" width="200" height="20" style="display: block; overflow: hidden; margin-bottom: 4px"><text x="2" y="17" font-size="20">gypsy</text></svg>
+<svg id="tspan" width="60" height="30" style="display: block; overflow: hidden; margin-bottom: 4px"><text x="10" y="20" font-size="14"><tspan>Revenue 2026</tspan></text></svg>
+<svg id="spaced" width="60" height="30" style="display: block; overflow: hidden; margin-bottom: 4px"><text x="10" y="20" font-size="14" letter-spacing="6">Revenue</text></svg>
+</body></html>

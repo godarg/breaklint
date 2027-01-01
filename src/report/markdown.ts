@@ -119,7 +119,7 @@ export function renderMarkdown(report: Report, options: MarkdownOptions = {}): s
         return remediation ? [{ ruleId, remediation }] : [];
       });
       if (hints.length > 0) {
-        out.push("## Fix hints", "", "One per rule. Advice, not a tested repair.", "");
+        out.push("## Fix hints", "", "One per rule. Rerun after a change.", "");
         for (const { ruleId, remediation } of hints) {
           out.push(`### ${text(ruleId)}`, "", `Remediation: ${text(remediation.advice)}`, "",
             `Remediation tested: ${remediation.tested ? "yes" : "no (untested)"}`, "");

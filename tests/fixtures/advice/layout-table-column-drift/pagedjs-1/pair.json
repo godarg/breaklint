@@ -1,0 +1,10 @@
+{
+  "rule": "layout/table-column-drift",
+  "engine": "pagedjs",
+  "advicePart": "Set one percentage width per column in every row without a 'colspan' cell: 'tr:not(:has(> [colspan])) > :nth-child(2) { width: 40%; }'",
+  "target": "entries",
+  "replace": {
+    "from": "tr { color: #222; }",
+    "to": "tr { color: #222; } tr:not(:has(> [colspan])) > :nth-child(1) { width: 15%; } tr:not(:has(> [colspan])) > :nth-child(2) { width: 65%; } tr:not(:has(> [colspan])) > :nth-child(3) { width: 20%; }"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "rule": "layout/widow",
+  "engine": "pagedjs",
+  "advicePart": "force an earlier break with 'break-before: page'",
+  "target": "probe",
+  "replace": {
+    "from": ".probe { color",
+    "to": ".probe { break-before: page; color"
+  }
+}

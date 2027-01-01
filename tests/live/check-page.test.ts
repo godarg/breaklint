@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { launchBrowser, resolveBrowser, type BrowserLike, type PageLike } from "../../src/acquire/browser.ts";
 import { cleanupBrowserProfile, closeBrowserBounded } from "../../src/acquire/render-run.ts";
 import { checkPage, parseCssColorAlpha, samplePage } from "../../src/api/check-page.ts";
+import { formatScreenFailure } from "../../src/api/screen-assert.ts";
 import type { StructuralPage } from "../../src/web/types.ts";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
@@ -805,5 +806,446 @@ describe("screen checkPage host-page adapter, live", { skip: optional && missing
       "allowed-scroller-inside-roomy-box", allowed,
     );
     assert.equal(roomy.report.runVerdict, "clean", clips(roomy.report));
+  });
+
+  type ScreenReport = Awaited<ReturnType<typeof inspect>>["report"];
+  /** Exit code, findings as "rule selector", and why each named target was not measured by web/content-clipped. */
+  const outcome = (report: ScreenReport) => ({
+    exit: report.exitCode,
+    findings: report.findings.map((f) => `${f.ruleId} ${f.target.selector}`),
+    reasons: Object.fromEntries(report.evaluations.filter((e) => e.ruleId === "web/content-clipped" && e.reason !== null && /^#/u.test(e.target.selector)).map((e) => [e.target.selector, e.reason])),
+  });
+  const row = "margin:0;height:20px;line-height:20px";
+  /** Pages on which nothing is wrong, and pages with one real defect: the exit code and one finding that must be there. */
+  const cleanPages = async (pages: Record<string, string>) => {
+    for (const [name, html] of Object.entries(pages)) {
+      const found = outcome((await inspect(html, name)).report);
+      assert.deepEqual([found.exit, found.findings], [0, []], `${name}: ${JSON.stringify(found)}`);
+    }
+  };
+  const defects = async (pages: Record<string, readonly [html: string, finding: string]>) => {
+    for (const [name, [html, finding]] of Object.entries(pages)) {
+      const found = outcome((await inspect(html, name)).report);
+      assert.ok(found.exit === 1 && found.findings.includes(finding), `${name}: ${JSON.stringify(found)}`);
+    }
+  };
+
+  it("judges each axis by its own overflow, at the padding box", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const list = (inner: string) => `<div id="list" style="width:100px;height:50px;overflow-x:hidden;overflow-y:auto">${inner}</div>`;
+    // The third row is half below the edge of an axis that scrolls: nothing is lost.
+    const scrolls = await inspect(list(`<p id="r1" style="${row}">one</p><p id="r2" style="${row}">two</p><p id="r3" style="${row}">three</p>`), "axis-scrolls");
+    assert.deepEqual(outcome(scrolls.report), { exit: 0, findings: [], reasons: {} });
+    // The same list cuts a row that is too wide, also when that row is half scrolled out.
+    const wide = await inspect(list(`<p style="${row}">one</p><p style="${row}">two</p><p id="wide" style="${row};width:300px">three, and wider than the list</p>`), "axis-cuts");
+    assert.deepEqual(outcome(wide.report), { exit: 1, findings: ["web/unexpected-horizontal-overflow #list", "web/content-clipped #wide"], reasons: {} });
+    // clip on one axis leaves the other open; own text follows the same rule.
+    const open = await inspect(`<div style="width:200px;height:20px;overflow-x:clip"><p id="tall" style="margin:0;height:60px">text</p></div><div id="own" style="width:200px;height:20px;margin-top:60px;overflow-x:clip">one<br>two<br>three</div>`, "axis-open");
+    assert.deepEqual(outcome(open.report), { exit: 0, findings: [], reasons: {} });
+    const ownCut = await inspect('<div id="own" style="width:200px;height:20px;overflow-y:clip">one<br>two<br>three</div>', "axis-own-cut");
+    assert.deepEqual(outcome(ownCut.report), { exit: 1, findings: ["web/content-clipped #own"], reasons: {} });
+
+    // Content behind a border is cut there; overflow-clip-margin moves the edge, but only with clip on both axes.
+    const framed = (css: string, height: number) => `<div style="width:100px;height:40px;border:8px solid #888;${css}"><p id="in" style="margin:0;height:${height}px">text</p></div>`;
+    for (const [css, height, cut] of [
+      ["overflow:hidden", 46, true], ["overflow:hidden", 40, false], ["overflow:hidden;padding-bottom:6px", 46, false],
+      ["overflow:clip;overflow-clip-margin:10px", 46, false], ["overflow:clip;overflow-clip-margin:4px", 46, true], ["overflow:hidden;overflow-clip-margin:10px", 46, true],
+      ["overflow-x:visible;overflow-y:clip;overflow-clip-margin:10px", 46, true], ["overflow:clip;padding-bottom:6px;overflow-clip-margin:content-box", 46, true],
+    ] as const) {
+      const { report } = await inspect(framed(css, height), "padding-box");
+      assert.deepEqual(outcome(report), { exit: cut ? 1 : 0, findings: cut ? ["web/content-clipped #in"] : [], reasons: {} }, `${css}, ${height}px`);
+    }
+    // An <svg> cuts at its content box, wherever its own box ends.
+    const foreign = (padding: number) => `<svg width="100" height="40" style="overflow:hidden;padding:${padding}px"><foreignObject width="100" height="60" overflow="visible"><p id="in" style="margin:0;height:50px">text</p></foreignObject></svg>`;
+    for (const padding of [0, 12]) assert.deepEqual(outcome((await inspect(foreign(padding), "padding-svg")).report).findings, ["web/content-clipped #in"], `svg, ${padding}px`);
+    // Content that ends exactly at the border is whole: in a scaled box at a fraction of a pixel, and in a cell with shared borders.
+    const exact = await inspect(
+      '<div style="transform:translate(3.3px,1.7px) scale(.7);transform-origin:0 0;width:100.3px"><div style="height:40.4px;border:9px solid #888;overflow:hidden"><p id="scaled" style="margin:0;height:40.4px">text</p></div></div>' +
+      '<table style="border-collapse:collapse"><tr><td style="border:7px solid #888;padding:0;overflow:hidden"><p id="cell" style="margin:0;width:100px;height:20px">text</p></td></tr></table>',
+      "padding-box-exact",
+    );
+    assert.deepEqual(outcome(exact.report), { exit: 0, findings: [], reasons: {} });
+  });
+
+  it("takes an entry scrolled out of a list for neither a defect nor missing evidence", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const rows = [1, 2, 3, 4, 5, 6].map((n) => `<p id="r${n}" style="${row}">entry ${n}</p>`).join("");
+    const card = (inner: string) => `<div style="width:200px;overflow:hidden;border-radius:8px"><div style="height:50px;overflow-x:hidden;overflow-y:auto">${inner}</div></div>`;
+    const list = await inspect(card(rows), "scrolled-away");
+    assert.deepEqual(outcome(list.report), { exit: 0, findings: [], reasons: {} });
+    assert.ok(list.report.evaluations.some((e) => e.target.selector === "#r6" && e.status === "measured"));
+    // An entry too wide for the list is cut wherever the list is scrolled to.
+    const cut = await inspect(card(`${rows}<p id="wide" style="${row};width:300px">an entry that is wider than the list</p>`), "scrolled-away-cut");
+    assert.ok(cut.report.findings.some((f) => f.ruleId === "web/content-clipped" && f.target.selector === "#wide"), JSON.stringify(outcome(cut.report)));
+    // The same entries in a box that hides them on that axis cannot be reached by anyone.
+    const hidden = await inspect(`<div style="height:40px;overflow-x:auto;overflow-y:hidden">${rows}</div>`, "hidden-away");
+    assert.equal(hidden.report.exitCode, 4);
+    assert.equal(outcome(hidden.report).reasons["#r6"], "evidence/target-clipped-outside");
+  });
+
+  it("reports what lies before the start of a scroll axis, where nobody can scroll to", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const dialog = (css: string) => `<div style="position:fixed;inset:0;${css};display:flex;align-items:center;justify-content:center"><div id="dialog" style="flex:none;width:300px;height:600px"><h2 style="margin:0">Confirm your order</h2><p>text</p></div></div>`;
+    const messages = (css: string, first: string, second: string) => `<div style="margin:40px 0 0 100px;width:200px;height:100px;overflow-x:hidden;overflow-y:auto;display:flex;${css}"><p id="first" style="margin:0;flex:none;height:60px">${first}</p><p id="second" style="margin:0;flex:none;height:70px">${second}</p></div>`;
+    await defects({
+      "start-dialog": [dialog("overflow-x:hidden;overflow-y:auto"), "web/content-clipped #dialog"],
+      "start-dialog-auto": [dialog("overflow:auto"), "web/content-clipped #dialog"],
+      "start-flex-end": [messages("flex-direction:column;justify-content:flex-end", "older", "newer"), "web/content-clipped #first"],
+      "start-wrap-reversed": [messages("flex-wrap:wrap-reverse;align-items:flex-start", "text", "text").replace("height:60px", "height:60px;margin-bottom:-30px"), "web/content-clipped #first"],
+      // A reversed flex container starts at its end, so there it is the lower edge.
+      "start-reversed": [messages("flex-direction:column-reverse;justify-content:flex-end", "newer", "older"), "web/content-clipped #first"],
+      "start-left": ['<div style="margin-left:50px;width:200px;overflow-x:auto"><p id="text" style="margin-left:-30px">before the start</p></div>', "web/content-clipped #text"],
+      "start-right-to-left": ['<div dir="rtl" style="width:200px;overflow-x:auto"><p id="text" style="margin-right:-30px">before the start</p></div>', "web/content-clipped #text"],
+      // Scrolled down, the heading is still out of reach.
+      "start-scrolled": [`<div id="list" style="margin-top:60px;height:60px;overflow-y:auto"><h2 id="text" style="margin:-20px 0 0;height:90px">heading</h2>${"<p>row</p>".repeat(9)}</div><script>document.getElementById("list").scrollTop = 40</script>`, "web/content-clipped #text"],
+    });
+    const rows = `<p style="${row}">row</p>`.repeat(12);
+    await cleanPages({
+      "start-reach-scrolled": `<div id="list" style="margin-top:60px;height:60px;overflow-x:hidden;overflow-y:auto">${rows}</div><script>document.getElementById("list").scrollTop = 70</script>`,
+      "start-reach-reversed": messages("flex-direction:column-reverse", "newer", "older"),
+      "start-reach-wrap-reversed": messages("flex-wrap:wrap-reverse", "newer", "older").replaceAll("flex:none", "flex:none;width:200px"),
+      "start-reach-right-to-left": '<div dir="rtl" style="margin-left:100px;width:200px;overflow-x:auto;overflow-y:hidden"><p style="width:200px;margin:0 0 0 0">text</p></div>',
+      // Entries one pixel over each other, and a page whose body overflow belongs to the viewport.
+      "start-pulled-entry": `<ul style="list-style:none;margin:0;padding:0;height:60px;overflow-y:auto"><li style="margin-top:-1px;border:1px solid">entry</li>${rows}</ul>`,
+      "start-viewport": '<style>body{overflow-y:scroll;margin:8px}</style><h1 style="margin:-8px 0 0 -8px">heading</h1>',
+    });
+    const away = await inspect('<div style="margin-top:80px;height:100px;overflow-x:hidden;overflow-y:auto"><h2 id="text" style="margin:-60px 0 0;height:30px">heading</h2><p style="height:200px">text</p></div>', "start-away");
+    assert.deepEqual([away.report.exitCode, outcome(away.report).reasons["#text"]], [4, "evidence/target-clipped-outside"]);
+  });
+
+  it("judges a positioned part only by the boxes that hold it", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const menu = '<div style="position:relative;width:260px;height:120px;overflow:hidden"><div style="height:60px;overflow-x:hidden;overflow-y:auto"><p style="margin:0">row</p><p style="margin:0">row <span id="menu" style="position:absolute;left:20px;top:70px;width:120px;height:90px">Edit<br>Copy<br>Move<br>Delete</span></p></div></div>';
+    const framed = (outer: string, inner: string, part: string) => `<div style="width:240px;height:120px;${outer}"><div style="width:160px;height:60px;border:20px solid silver;overflow:hidden;${inner}"><div id="label" style="${part};left:5px;top:30px;width:100px;height:24px">label</div></div></div>`;
+    await defects({
+      "held-menu": [menu, "web/content-clipped #menu"],
+      "held-by-box": [framed("", "position:relative", "position:absolute;margin-left:-20px"), "web/content-clipped #label"],
+      "held-by-transform": [framed("", "transform:translateX(0)", "position:fixed;margin-left:-20px"), "web/content-clipped #label"],
+      "held-by-containment": [framed("", "contain:layout", "position:fixed;margin-left:-20px"), "web/content-clipped #label"],
+      // A part of the page that sticks out of it is cut by the viewport, whose overflow the body states.
+      "held-by-viewport": ['<style>body{overflow-x:hidden}</style><div style="height:100px"><p id="label" style="position:absolute;margin:0;left:600px;width:200px">text</p></div>', "web/content-clipped #label"],
+    });
+    await cleanPages({
+      "held-elsewhere": framed("position:relative", "", "position:absolute"),
+      "held-fixed": framed("", "position:relative", "position:fixed"),
+      "held-svg": '<div style="position:relative;width:200px;height:100px"><div style="width:20px;height:20px;overflow:hidden"><svg style="position:absolute;left:40px;top:10px" width="60" height="40"><rect width="60" height="40"/></svg></div></div>',
+    });
+  });
+
+  it("applies overflow to no legend, caption or inline box, which it does not cut", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const table = (css: string) => `<table style="overflow:hidden;border:1px solid #ccc;border-spacing:0;width:300px;${css}"><caption><b>Sales by month</b></caption><tr><td>cell</td></tr></table>`;
+    await cleanPages({
+      "outside-legend": '<fieldset style="overflow:hidden"><legend><b>Address</b></legend><p>text</p></fieldset>',
+      "outside-legend-border": '<fieldset style="overflow:hidden;border:4px solid"><legend>Address</legend><p>text</p></fieldset>',
+      "outside-caption": table(""), "outside-caption-below": table("caption-side:bottom"),
+      "outside-inline": '<p style="width:150px">Use <code style="overflow:hidden;border:2px solid #ccc;padding:0 2px">npm install --save-dev something</code> now</p>',
+      "outside-inline-parent": '<p style="width:150px">Use <a style="overflow:hidden;border:2px solid #ccc"><b>npm install --save-dev something</b></a> now</p>',
+    });
+    await defects({
+      "outside-fieldset-text": ['<fieldset style="overflow:hidden;height:30px"><legend>Address</legend><p id="text" style="height:80px">text</p></fieldset>', "web/content-clipped #text"],
+      // Only the first legend stands on the border.
+      "outside-second-legend": ['<fieldset style="overflow:hidden;height:30px"><legend>Address</legend><p style="margin:0">text</p><legend id="text" style="height:80px">text</legend></fieldset>', "web/content-clipped #text"],
+      "outside-inline-block": ['<p>Use <code id="text" style="display:inline-block;width:60px;overflow:hidden;white-space:nowrap">npm install --save-dev something</code></p>', "web/content-clipped #text"],
+    });
+  });
+
+  it("judges text by its line, not by the empty space the font keeps around it", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const badge = (css: string, inner = "Typography gj") => `<span id="badge" style="display:inline-block;border:1px solid;overflow:hidden;line-height:1;padding:0 6px;${css}">${inner}</span>`;
+    const child = '<b id="text">Typography gj</b>';
+    await cleanPages({
+      "line-badge": badge(""), "line-badge-child": badge("", child), "line-badge-plain": badge("border:0", '<a><b>Typography gj</b></a>'), "line-badge-contents": badge("", '<span style="display:contents">Typography gj</span>'),
+      "line-badge-scaled": `<div style="transform:scale(.5)">${badge("", child)}</div><div style="transform:scale(2);transform-origin:0 0;width:200px">${badge("", child)}</div>`,
+      "line-ellipsis": badge("width:60px;white-space:nowrap;text-overflow:ellipsis"),
+    });
+    // Vertical lines stand over the sides instead. Chrome counts that as scrollable width, so only the cut is asked here.
+    const vertical = await inspect(badge("writing-mode:vertical-rl;padding:6px 0", child), "line-badge-vertical");
+    assert.deepEqual(outcome(vertical.report).findings.filter((finding) => finding.startsWith("web/content-clipped")), []);
+    // Letters that the box cuts: a line lower than the font, a box lower than the line, also in a scaled box.
+    await defects({
+      "line-too-low": [badge("line-height:.7"), "web/content-clipped #badge"],
+      "line-box-low": [badge("height:12px"), "web/content-clipped #badge"],
+      "line-box-low-child": [badge("height:12px", child), "web/content-clipped #text"],
+      "line-box-low-scaled": [`<div style="transform:scale(2);transform-origin:0 0;width:200px">${badge("height:12px", child)}</div>`, "web/content-clipped #text"],
+      "line-chip": [badge("", '<b id="text" style="padding:3px 0">chip</b>'), "web/content-clipped #text"],
+    });
+  });
+
+  it("lets neither an unfilled icon path nor the element around it end the check", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const icon = (attributes: string, inner: string) => `<svg id="icon" width="24" height="24" viewBox="0 0 24 24" ${attributes}>${inner}</svg>`;
+    const filled = await inspect(icon('fill="none"', '<path id="spacer" d="M0 0h24v24H0z"/><path id="ink" fill="#000" d="M4 4h16v16H4z"/>'), "icon-filled");
+    assert.deepEqual(outcome(filled.report), { exit: 0, findings: [], reasons: { "#spacer": "target/not-visible" } });
+    const stroked = await inspect(icon('fill="none"', '<g id="group"><a id="link"><path id="ink" stroke="#000" d="M4 4h16v16H4z"/></a></g><use id="use" href="#ink" fill="none" stroke="none"/><image id="picture" width="8" height="8" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E"/>'), "icon-stroked");
+    assert.deepEqual(outcome(stroked.report), { exit: 0, findings: [], reasons: {} });
+    // What cannot be judged stays a gap: text without paint, and paint the check cannot read.
+    const text = await inspect(icon("", '<text id="label" y="16" fill="none">A</text>'), "icon-text-unpainted");
+    assert.deepEqual(outcome(text.report), { exit: 4, findings: [], reasons: { "#label": "evidence/target-not-visible" } });
+    const gradient = await inspect(icon("", '<path id="ink" fill="url(#g)" d="M4 4h16v16H4z"/>'), "icon-gradient");
+    assert.deepEqual(outcome(gradient.report), { exit: 4, findings: [], reasons: { "#ink": "evidence/paint-unsupported" } });
+    const link = await inspect(icon("", '<text y="16"><a id="label" href="#account" fill="none" stroke="none">A</a></text>'), "icon-text-link-unpainted");
+    assert.deepEqual(outcome(link.report), { exit: 4, findings: [], reasons: { "#label": "evidence/target-not-visible" } });
+    // A spacer outside a box that cuts it loses nothing; a painted path there is missing.
+    const outside = (paint: string) => `<div style="width:24px;height:24px;overflow:hidden">${icon('fill="none"', `<path id="ink" fill="#000" d="M4 4h16v16H4z"/><path id="spacer" ${paint} d="M2 60h20v20H2Z"/>`).replace("<svg", '<svg overflow="visible"')}</div>`;
+    const spacer = await inspect(outside(""), "icon-spacer-outside");
+    assert.deepEqual(outcome(spacer.report), { exit: 0, findings: [], reasons: { "#spacer": "target/not-visible" } });
+    const missing = await inspect(outside('fill="#000"'), "icon-ink-outside");
+    assert.deepEqual([missing.report.exitCode, outcome(missing.report).reasons["#spacer"]], [4, "evidence/target-clipped-outside"]);
+    // An icon inside a box that cuts it is still found.
+    const cut = await inspect(`<div style="width:12px;overflow:hidden">${icon('fill="none"', '<path id="ink" stroke="#000" d="M4 4h16v16H4z"/>')}</div>`, "icon-cut");
+    assert.ok(cut.report.findings.some((f) => f.ruleId === "web/content-clipped" && f.target.selector === "#icon"), JSON.stringify(outcome(cut.report)));
+  });
+
+  const cutLine = "width:80px;overflow:hidden;white-space:nowrap;";
+  const truncated = "target/declared-truncation";
+  it("excludes declared truncation on its own edge only", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const excluded = (report: ScreenReport, selector: string) => report.evaluations.filter((e) => e.target.selector === selector && e.reason === truncated).map((e) => e.ruleId);
+    const own = await inspect(`<div id="line" style="${cutLine}text-overflow:ellipsis">long text that <b id="part">goes on</b> <i id="gone">and on</i></div>`, "ellipsis");
+    assert.deepEqual(outcome(own.report), { exit: 0, findings: [], reasons: { "#line": truncated, "#part": truncated, "#gone": truncated } });
+    assert.deepEqual(excluded(own.report, "#line"), ["web/unexpected-horizontal-overflow", "web/content-clipped"]);
+    const cell = await inspect(`<table style="table-layout:fixed;width:80px"><tr><td id="cell" style="${cutLine}text-overflow:ellipsis">long text that goes on</td></tr></table>`, "ellipsis-cell");
+    assert.deepEqual(outcome(cell.report), { exit: 0, findings: [], reasons: { "#cell": truncated } });
+    const rtl = await inspect(`<div id="line" dir="rtl" style="${cutLine}text-overflow:ellipsis">long text that goes on</div>`, "ellipsis-rtl");
+    assert.deepEqual(outcome(rtl.report), { exit: 0, findings: [], reasons: { "#line": truncated } });
+
+    // The same text without the declaration, cut at another edge, cut again further out, or in a
+    // flex container, whose text the property does not reach.
+    for (const [name, html, findings] of [
+      ["ellipsis-none", `<div id="line" style="${cutLine}">long text that goes on</div>`, ["web/unexpected-horizontal-overflow #line", "web/content-clipped #line"]],
+      ["ellipsis-below", '<div id="line" style="width:80px;height:20px;line-height:20px;overflow:hidden;text-overflow:ellipsis">long text that goes on</div>', ["web/content-clipped #line"]],
+      ["ellipsis-low", `<div id="line" style="${cutLine}text-overflow:ellipsis;height:10px;line-height:20px"><span id="part">long text that goes on</span></div>`, ["web/content-clipped #part"]],
+      ["ellipsis-start", `<div id="line" style="${cutLine}text-overflow:ellipsis;text-indent:-40px">long text</div>`, ["web/content-clipped #line"]],
+      ["ellipsis-outer", `<div style="width:50px;overflow:hidden"><div id="line" style="${cutLine}text-overflow:ellipsis">long text that goes on</div></div>`, ["web/content-clipped #line"]],
+      ["ellipsis-flex", `<div id="line" style="${cutLine}display:flex;text-overflow:ellipsis">long text that goes on</div>`, ["web/unexpected-horizontal-overflow #line", "web/content-clipped #line"]],
+    ] as const) {
+      const found = outcome((await inspect(html, name)).report);
+      assert.equal(found.exit, 1, name);
+      for (const finding of findings) assert.ok(found.findings.includes(finding), `${name}: ${JSON.stringify(found)}`);
+    }
+  });
+
+  const ellipsis = `${cutLine}text-overflow:ellipsis;`;
+  it("excuses an ellipsis beside a hidden or positioned part, and only where it shortens text and leaves some", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const forReaders = '<span style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap">(opens in a new tab)</span>';
+    await cleanPages({
+      "shortened-for-readers": `<a style="display:block;${ellipsis}">long text that goes on ${forReaders}</a>`,
+      "shortened-for-readers-relative": `<a style="position:relative;display:block;${ellipsis}">long text that goes on ${forReaders}</a>`,
+      "shortened-stretched-link": `<div style="position:relative;width:300px;height:60px"><h3 style="${ellipsis}"><a><span style="position:absolute;inset:0"></span>long text that goes on</a></h3></div>`,
+      "shortened-hidden": `<div dir="rtl" style="margin-left:200px;${ellipsis}">long text that goes on <span hidden>hidden</span></div>`,
+      "shortened-script": `<div dir="rtl" style="margin-left:200px;${ellipsis}">long text<script>1</script> that goes on</div>`,
+      "shortened-scrolling": `<div style="${ellipsis}overflow:auto hidden">long text that goes on</div>`,
+      "shortened-icon": `<div style="${ellipsis}"><span style="display:inline-block;width:16px;height:16px"></span> long text that goes on</div>`,
+    });
+    const narrow = (width: number) => `<div style="display:flex;width:120px"><b style="flex:none;width:${120 - width}px">Name</b><span id="line" style="min-width:0;${cutLine}width:auto;text-overflow:ellipsis">Important value</span></div>`;
+    await defects({
+      // A word moved over the edge after its line was made gets no ellipsis: it is cut.
+      "shortened-moved": [`<div id="line" style="width:100px;${ellipsis}width:100px"><span id="part" style="position:relative;left:75px">Account</span></div>`, "web/content-clipped #part"],
+      "shortened-moved-overflow": [`<div id="line" style="${ellipsis}width:100px"><span id="part" style="position:relative;left:75px">Account</span></div>`, "web/unexpected-horizontal-overflow #line"],
+      "shortened-moved-vertical": [`<div style="writing-mode:vertical-rl;height:100px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><span id="part" style="position:relative;top:75px">Account</span></div>`, "web/content-clipped #part"],
+      "shortened-badge": [`<div id="line" style="position:relative;${ellipsis}">text <b id="part" style="position:absolute;left:60px;width:60px">12345</b></div>`, "web/content-clipped #part"],
+      "shortened-badge-overflow": [`<div id="line" style="position:relative;${ellipsis}">text <b id="part" style="position:absolute;left:60px;width:60px">12345</b></div>`, "web/unexpected-horizontal-overflow #line"],
+      // In five pixels stands the letter I, without a sign that there is more; in two not even that.
+      "shortened-to-letter": [narrow(5), "web/content-clipped #line"],
+      "shortened-to-letter-overflow": [narrow(5), "web/unexpected-horizontal-overflow #line"],
+      "shortened-to-nothing": [narrow(2), "web/content-clipped #line"],
+    });
+    await cleanPages({ "shortened-to-dots": narrow(20), "shortened-to-dots-scaled": `<div style="transform:scale(.5)">${narrow(20)}</div>` });
+  });
+
+  it("asks what a declaration shortens once for all lines of a text", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    // Counted, not timed: how often the text of the element is read must not grow with its lines.
+    const page = await open(`<div id="lines" style="${ellipsis}white-space:pre"></div><script>
+      const lines = document.getElementById("lines"); for (let i = 0; i < 400; i++) lines.append("a line that is cut\\n");
+      const own = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); window.reads = 0;
+      Object.defineProperty(Node.prototype, "textContent", { ...own, get() { if (this === lines) window.reads++; return own.get.call(this); } });</script>`);
+    try {
+      const sample = await samplePage(hostPage(page, 640), { maxTargets: 100, allowed: [], overlays: [], containers: [], fullPage: false, siblingOverlap: false });
+      const line = sample.targets.find((target) => target.id === "lines");
+      assert.deepEqual([line?.clipped, line?.clipByTruncation, line?.overflowByTruncation], ["partial", true, true]);
+      const reads = await page.evaluate(() => (window as unknown as { reads: number }).reads);
+      assert.ok(reads < 20, `${reads} reads of the text of one element`);
+    } finally { await page.close(); }
+  });
+
+  it("notices when a declaration goes while the page is captured", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    // The line is cut below as well, so its box, its clipping and its findings stay as they were.
+    const page = await open(`<div id="line" style="${ellipsis}height:10px;line-height:20px">long text that goes on</div>`);
+    try {
+      const { report } = await checkPage(hostPage(page, 640, async (p) => { await p.evaluate(() => { document.getElementById("line")!.style.textOverflow = "clip"; }); }), {
+        trust: "host-controlled-page", networkPolicy: "host-owned", scenario: "truncation-drift", output: { dir: output, screenshot: "viewport" },
+      });
+      assert.deepEqual([report.exitCode, report.capture.drifted], [4, true], JSON.stringify(report.infrastructure));
+    } finally { await page.close(); }
+  });
+
+  it("lets an ellipsis on an ancestor excuse neither a block child nor an image", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const block = await inspect(`<div id="line" style="${cutLine}text-overflow:ellipsis"><div id="block">long text that goes on</div></div>`, "ellipsis-block-child");
+    assert.deepEqual(outcome(block.report), { exit: 1, findings: ["web/unexpected-horizontal-overflow #line", "web/unexpected-horizontal-overflow #block"], reasons: {} });
+    const wide = await inspect(`<div id="line" style="${cutLine}text-overflow:ellipsis">text<div id="block" style="width:200px">a wide block</div></div>`, "ellipsis-wide-block-child");
+    assert.deepEqual(outcome(wide.report), { exit: 1, findings: ["web/unexpected-horizontal-overflow #line", "web/content-clipped #block"], reasons: {} });
+    const image = await inspect(`<div id="line" style="${cutLine}text-overflow:ellipsis">text <img id="image" alt="" width="200" height="10" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22200%22 height=%2210%22/%3E"></div>`, "ellipsis-image");
+    assert.deepEqual(outcome(image.report), { exit: 1, findings: ["web/unexpected-horizontal-overflow #line", "web/content-clipped #image"], reasons: {} });
+  });
+
+  it("excludes the lines a working line clamp drops, and reports a clamp that does not work", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const words = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen";
+    const clamp = "width:120px;line-height:20px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;";
+    const works = await inspect(`<div id="box" style="${clamp}">${words} <b id="gone">fifteen</b></div>`, "clamp");
+    assert.deepEqual(outcome(works.report), { exit: 0, findings: [], reasons: { "#box": truncated, "#gone": truncated } });
+    const paragraphs = await inspect(`<div id="box" style="${clamp}"><p style="margin:0">one two</p><p style="margin:0"><span id="words">${words}</span></p><p id="third" style="margin:0">more</p></div>`, "clamp-paragraphs");
+    assert.deepEqual(outcome(paragraphs.report), { exit: 0, findings: [], reasons: { "#words": truncated, "#third": truncated } });
+    for (const [name, html, target] of [
+      ["clamp-no-display", `<div id="box" style="${clamp}display:block;height:40px">${words}</div>`, "#box"],
+      ["clamp-no-orient", `<div id="box" style="${clamp}-webkit-box-orient:horizontal;height:40px">${words}</div>`, "#box"],
+      // The next line shows in the padding, or a lower maximum height cuts before the ellipsis.
+      ["clamp-padding", `<div id="box" style="${clamp}padding-bottom:12px">${words}</div>`, "#box"],
+      ["clamp-max-height", `<div id="box" style="${clamp}max-height:20px">${words}</div>`, "#box"],
+      ["clamp-wide", `<div style="${clamp}"><span id="box">incomprehensibilities ${words}</span></div>`, "#box"],
+      // Seven pixels show the upper part of the next line's letters.
+      ["clamp-padding-letters", `<div id="box" style="${clamp}padding-bottom:7px">${words}</div>`, "#box"],
+      // A clamp counts neither a float nor a box with its own layout, so it shortens no line of theirs.
+      ["clamp-float", `<div style="${clamp}height:40px"><p id="box" style="float:left;margin:0;width:50px">one two three four five</p>${words}</div>`, "#box"],
+      ["clamp-own-layout", `<div style="${clamp}height:40px"><p id="box" style="overflow:hidden;margin:0">one<br>two<br>three<br>four</p></div>`, "#box"],
+      // A word of a kept line that is moved below the edge is cut, not clamped.
+      ["clamp-moved", `<div style="${clamp}">one <b id="box" style="position:relative;top:30px">two</b> ${words}</div>`, "#box"],
+      ["clamp-image", `<div style="${clamp}">${words}<img id="image" alt="" width="60" height="60" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E"></div>`, "#image"],
+    ] as const) {
+      const { report } = await inspect(html, name);
+      assert.notEqual(report.exitCode, 0, name);
+      assert.ok(report.evaluations.some((e) => e.ruleId === "web/content-clipped" && e.target.selector === target && (e.predicate.violated === true || e.reason === "evidence/target-clipped-outside")), `${name}: ${JSON.stringify(outcome(report))}`);
+    }
+  });
+
+  it("takes a working line clamp for one in tight, padded, scaled and mixed lines", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const words = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen";
+    const clamp = "width:120px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;";
+    const image = 'alt="" width="110" height="16" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22/%3E"';
+    await cleanPages({
+      "clamped-1.1": `<p style="${clamp}line-height:1.1">${words}</p>`,
+      "clamped-1.2": `<p style="${clamp}line-height:1.2">${words}</p>`,
+      "clamped-normal": `<p style="${clamp}">${words}</p>`,
+      "clamped-padded": `<p style="${clamp}line-height:1.5;padding:2px 0">${words}</p>`,
+      "clamped-image-line": `<p style="${clamp}line-height:20px"><img ${image}> ${words}</p>`,
+      "clamped-box-line": `<p style="${clamp}line-height:20px"><span style="display:inline-block;width:110px">one</span> ${words}</p>`,
+      "clamped-empty-line": `<p style="${clamp}line-height:20px">one<br><br>two three<br>four</p>`,
+      "clamped-scaled": `<div style="transform:scale(.4)"><p style="${clamp}line-height:20px">${words}</p></div>`,
+      "clamped-raised": `<p style="${clamp}line-height:20px">${words} <sup style="position:relative;top:-.5em;font-size:75%;line-height:0;vertical-align:baseline">1</sup></p>`,
+    });
+  });
+
+  it("does not measure text turned by an individual transform property", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    for (const css of ["rotate:20deg", "rotate:x 20deg", "scale:-1 1", "scale:1 1 2", "translate:-1px -2px 3px", "translate:calc(min(50%, 40px) - 50px) 0 3px", "rotate:180deg", "offset-path:path('M0 0L100 100')"]) {
+      const { report } = await inspect(`<div style="${css}"><p id="text" style="margin:40px">text</p></div>`, "individual-transform");
+      assert.deepEqual(outcome(report), { exit: 4, findings: [], reasons: { "#text": "evidence/transform-unsupported" } }, css);
+    }
+    // What keeps the box upright is measured, and its defects are found.
+    for (const css of ["rotate:0deg", "scale:.5 2", "scale:50%", "translate:calc(5px - (50% + 1px)) 5px", "translate:calc(min(50%, 40px) - 50px)", "translate:calc(min(50%, 40px) - 50px) max(1px, 1%)", "rotate:360deg", "rotate:-2turn"]) {
+      const { report } = await inspect(`<div style="${css}"><p id="text">text</p></div>`, "individual-transform-upright");
+      assert.deepEqual(outcome(report), { exit: 0, findings: [], reasons: {} }, css);
+    }
+    const cut = await inspect('<div style="scale:.5"><div style="width:100px;overflow:hidden"><p id="text" style="width:300px">wider than its box</p></div></div>', "individual-transform-cut");
+    assert.ok(cut.report.findings.some((f) => f.ruleId === "web/content-clipped" && f.target.selector === "#text"), JSON.stringify(outcome(cut.report)));
+
+    // A turn between the samples is drift, also where the box and the reason stay as they were.
+    const page = await open('<p id="text" style="margin:0;width:100px;height:100px;rotate:90deg">text</p>');
+    try {
+      const { report } = await checkPage(hostPage(page, 640, async (p) => { await p.evaluate(() => { document.getElementById("text")!.style.rotate = "180deg"; }); }), {
+        trust: "host-controlled-page", networkPolicy: "host-owned", scenario: "individual-transform-drift", output: { dir: output, screenshot: "viewport" },
+      });
+      assert.equal(report.exitCode, 4);
+      assert.equal(report.capture.drifted, true, JSON.stringify(report.infrastructure));
+    } finally { await page.close(); }
+  });
+
+  /** A script that defines a custom element whose shadow root holds `html`. */
+  const element = (name: string, mode: "open" | "closed", html: string) =>
+    `<script>customElements.define("${name}", class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: "${mode}" }).innerHTML = ${JSON.stringify(html).replaceAll("</", "<\\/")}; } })</script>`;
+  const cutText = '<div style="width:60px;overflow:hidden;white-space:nowrap">text that its box cuts</div>';
+  const unsampled = (report: ScreenReport) => ({ exit: report.exitCode, inventory: report.targetInventory, detail: report.infrastructure.filter((e) => e.kind === "screen-subtree-unsampled").map((e) => e.detail) });
+  const unchecked = (omittedCount: number, detail: string) => ({ exit: 4, inventory: { complete: false, omittedCount, reason: "screen/unsampled-subtree" }, detail: [detail] });
+
+  it("never calls a page with an open shadow root or a visible frame clean", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const root = await inspect(`<p>text</p><x-menu id="menu"></x-menu>${element("x-menu", "open", cutText)}`, "shadow-open");
+    assert.deepEqual(unsampled(root.report), unchecked(1, "1 shadow root was not checked: #menu"));
+    assert.match(formatScreenFailure(root) ?? "", /1 shadow root was not checked: #menu/u);
+    const frame = await inspect('<p>text</p><iframe id="map" srcdoc="<p>text</p>"></iframe>', "frame");
+    assert.deepEqual(unsampled(frame.report), unchecked(1, "1 frame was not checked: #map"));
+    const several = await inspect(`<x-menu id="menu"></x-menu><x-menu></x-menu><iframe id="ad"></iframe><iframe id="map"></iframe>${element("x-menu", "open", cutText)}`, "shadow-and-frames");
+    assert.deepEqual(unsampled(several.report), unchecked(4, "2 shadow roots and 2 frames were not checked: #menu, <x-menu>, #ad and 1 more"));
+    // Content behind a second root, bare text, and content outside the box of its host.
+    for (const html of ['<x-inner style="display:contents"></x-inner>', "bare text", '<div style="height:0"><p style="position:absolute;top:50px;margin:0">text</p></div>']) {
+      const { report } = await inspect(`<p>text</p><x-outer id="outer" style="display:contents"></x-outer>${element("x-inner", "open", cutText)}${element("x-outer", "open", html)}`, "shadow-hidden-in-shadow");
+      assert.deepEqual(unsampled(report), unchecked(1, "1 shadow root was not checked: #outer"), html);
+    }
+    // Text that is visible again below a hidden host, without a box of its own.
+    const contents = await inspect(`<p>text</p><x-menu id="menu" style="visibility:hidden"></x-menu>${element("x-menu", "open", '<span style="display:contents;visibility:visible">text</span>')}`, "shadow-visible-again");
+    assert.deepEqual(unsampled(contents.report), unchecked(1, "1 shadow root was not checked: #menu"));
+  });
+
+  it("calls what is too large to look through unchecked, whether its root is open or closed", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const fill = '<script>for (let i = 0; i < 30; i++) (document.querySelector("x-big").shadowRoot ?? document.querySelector("x-big")).append(" ")</script>';
+    for (const [mode, detail] of [["open", "1 shadow root was not checked: #big"], ["closed", "1 custom element without readable content was not checked: #big"]] as const) {
+      const { report } = await inspect(`<p>text</p><x-big id="big" style="display:block;height:20px"></x-big>${element("x-big", mode, mode === "open" ? "" : cutText)}${fill}`, `shadow-large-${mode}`, { maxTargets: 20 });
+      assert.deepEqual(unsampled(report), unchecked(1, detail));
+    }
+    // A root that holds nothing but such a root is not settled either.
+    const inner = await inspect(`<p>text</p><x-outer id="outer"></x-outer>${element("x-big", "open", "")}${element("x-outer", "open", "<x-big></x-big>")}${fill.replaceAll('document.querySelector("x-big")', 'document.querySelector("x-outer").shadowRoot.querySelector("x-big")')}`, "shadow-large-inside", { maxTargets: 20 });
+    assert.deepEqual(unsampled(inner.report), unchecked(1, "1 shadow root was not checked: #outer"));
+  });
+
+  it("checks a form whose controls are named like the shadow root of an element", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    await cleanPages({ "form-names": '<form><label><input type="radio" name="shadowRoot"> one</label><label><input type="radio" name="shadowRoot"> two</label></form>' });
+    const { report } = await inspect(`<x-form id="host"></x-form>${element("x-form", "open", '<form><input type="radio" name="shadowRoot" hidden><input type="radio" name="shadowRoot"></form>')}`, "form-names-in-root");
+    assert.deepEqual(unsampled(report), unchecked(1, "1 shadow root was not checked: #host"));
+  });
+
+  it("never calls a defined custom element without readable content clean", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    const closed = await inspect(`<p>text</p><x-card id="card"></x-card>${element("x-card", "closed", cutText)}`, "shadow-closed");
+    assert.deepEqual(unsampled(closed.report), unchecked(1, "1 custom element without readable content was not checked: #card"));
+    // Children that the closed root does not slot are not drawn either.
+    const unslotted = await inspect(`<p>text</p><x-card>text <b>and more</b></x-card>${element("x-card", "closed", cutText)}`, "shadow-closed-unslotted");
+    assert.deepEqual(unsampled(unslotted.report), unchecked(1, "1 custom element without readable content was not checked: <x-card>"));
+    // A name nobody defined is an ordinary element, and a custom element that shows its children is measured.
+    const plain = await inspect('<x-unknown style="display:block;height:20px"></x-unknown><x-light id="light"><p>text</p></x-light><script>customElements.define("x-light", class extends HTMLElement {})</script>', "custom-element-light");
+    assert.deepEqual([plain.report.exitCode, plain.report.targetInventory.complete], [0, true], JSON.stringify(plain.report.infrastructure));
+  });
+
+  it("is not changed by an empty shadow root, slotted content or a hidden frame", async (t) => {
+    if (missingBrowser && optional) return t.skip("missing browser");
+    // The announcer is what a common framework keeps on every page for screen readers.
+    const announcer = '<div role="alert" style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap"><span>The name of this page</span></div>';
+    const quiet = await inspect(
+      `<x-empty></x-empty><x-slot id="slot">slotted text</x-slot><x-announcer style="position:absolute"></x-announcer><div style="opacity:0"><x-full></x-full></div><x-full style="filter:opacity(0)"></x-full><x-faint></x-faint><x-full style="position:absolute;left:0;top:900px"></x-full><x-shut style="display:block;height:20px;opacity:0"></x-shut><details><summary>more</summary><x-full></x-full></details>` +
+      '<iframe hidden></iframe><iframe style="visibility:hidden"></iframe><iframe width="0" height="0" style="border:0"></iframe><iframe width="0" height="0" srcdoc="<p>text</p>"></iframe><iframe style="width:0;height:0;padding:3px"></iframe><iframe style="opacity:0"></iframe><iframe style="position:absolute;left:0;top:900px"></iframe>' +
+      element("x-empty", "open", "<style>p{}</style>  ") + element("x-slot", "open", "<style>p{}</style><slot></slot>") + element("x-announcer", "open", announcer) + element("x-full", "open", "<p>text</p>") + element("x-faint", "open", '<div style="filter:opacity(0)"><p>text</p></div>') + element("x-shut", "closed", "<p>text</p>"),
+      "unsampled-nothing",
+    );
+    assert.deepEqual(outcome(quiet.report).findings, []);
+    assert.deepEqual(unsampled(quiet.report), { exit: 0, inventory: { complete: true, omittedCount: 0, reason: null }, detail: [] });
+    // Slotted content is measured where it stands.
+    const slotted = await inspect(`<x-slot><div id="cut" style="width:60px;overflow:hidden;white-space:nowrap">text that its box cuts</div></x-slot>${element("x-slot", "open", "<slot></slot>")}`, "slotted-cut");
+    assert.ok(slotted.report.findings.some((f) => f.ruleId === "web/content-clipped" && f.target.selector === "#cut"), JSON.stringify(outcome(slotted.report)));
+    // Content that appears in a root while the page is captured is drift.
+    const page = await open(`<p>text</p><x-late id="late"></x-late>${element("x-late", "open", "")}`);
+    try {
+      const { report } = await checkPage(hostPage(page, 640, async (p) => { await p.evaluate(() => { document.getElementById("late")!.shadowRoot!.innerHTML = '<p style="position:absolute;top:100px">late</p>'; }); }), {
+        trust: "host-controlled-page", networkPolicy: "host-owned", scenario: "shadow-late", output: { dir: output, screenshot: "viewport" },
+      });
+      assert.deepEqual([report.exitCode, report.capture.drifted], [4, true], JSON.stringify(report.infrastructure));
+      assert.ok((report.capture.driftDetails ?? []).some((d) => d.field === "unsampled" && d.before === 0 && d.after === 1), JSON.stringify(report.capture.driftDetails));
+    } finally { await page.close(); }
   });
 });

@@ -1,0 +1,10 @@
+{
+  "rule": "figure/dangling-reference",
+  "engine": "pagedjs",
+  "advicePart": "Correct the local href",
+  "target": "mention",
+  "replace": {
+    "from": "href=\"#fig-9\"",
+    "to": "href=\"#fig-2\""
+  }
+}

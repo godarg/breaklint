@@ -1,0 +1,10 @@
+{
+  "rule": "svg/text-overflows-viewport",
+  "engine": "pagedjs",
+  "advicePart": "Enlarge the 'viewBox'",
+  "target": "label",
+  "replace": {
+    "from": "viewBox=\"0 0 100 60\"",
+    "to": "viewBox=\"0 0 260 60\""
+  }
+}

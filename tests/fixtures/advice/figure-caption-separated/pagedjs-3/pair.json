@@ -1,0 +1,10 @@
+{
+  "rule": "figure/caption-separated",
+  "engine": "pagedjs",
+  "advicePart": "set 'break-after: avoid' on the caption",
+  "target": "caption",
+  "replace": {
+    "from": "figcaption { color",
+    "to": "figcaption { break-after: avoid; color"
+  }
+}

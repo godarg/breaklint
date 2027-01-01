@@ -10,8 +10,8 @@ const SPACED_HYPHEN = / - /gu;
 /**
  * type/spaced-hyphen — a hyphen used with spaces around it, where a dash belongs.
  *
- * Permanently a warning. The German orthography ruleset distinguishes the hyphen from the dash
- * by *function*, and a minus sign in `x - y = 0` is neither. About that case the ruleset says
+ * Permanently a warning. The German orthography ruleset (2024, §77 and §81) distinguishes the hyphen
+ * from the dash by *function*, and a minus sign in `x - y = 0` is neither. About that case the ruleset says
  * nothing at all, so the rule cannot claim a norm covers it.
  *
  * The mathematical exclusion below is a neighbourhood test with a window of ±12 characters.
@@ -32,9 +32,8 @@ export const spacedHyphen = defineRule(
     remediation: {
       advice:
         "A hyphen surrounded by whitespace (' - ') is used where a typographic dash is customary. Replace ' - ' with an en-dash (' &ndash; ' or ' – ') or an unspaced em-dash ('&mdash;' or '—').",
-      // No trigger/remedied pair ships with this package and no gate re-runs one, so this
-      // advice is untested in the sense the field defines.
-      tested: false,
+      // One pair per suggestion: tests/fixtures/advice, judged by tests/live/advice-pairs.test.ts.
+      tested: true,
     },
   },
   (snapshot, ctx) => {

@@ -1,0 +1,10 @@
+{
+  "rule": "layout/heading-at-page-bottom",
+  "engine": "pagedjs",
+  "advicePart": "insert an explicit 'break-before: page;' before the heading",
+  "target": "chapter",
+  "replace": {
+    "from": "h2 { margin: 0;",
+    "to": "h2 { break-before: page; margin: 0;"
+  }
+}

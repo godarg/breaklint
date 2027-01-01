@@ -139,7 +139,7 @@ export function renderConsole(report: Report, opts: { colour?: boolean } = {}): 
     return remediation ? [{ ruleId, remediation }] : [];
   });
   if (hints.length > 0) {
-    out.push("", "Fix hints (one per rule; advice, not a tested repair)");
+    out.push("", "Fix hints (one per rule; rerun after a change)");
     for (const { ruleId, remediation } of hints) {
       out.push(`  ${ruleId}${remediation.tested ? "" : " (untested)"}`, `     ${remediation.advice}`);
     }

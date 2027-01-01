@@ -1,7 +1,7 @@
 /** Helpers shared by rules. Nothing here reaches outside the snapshot. */
 
 import type { EnvId, KeyType, Severity } from "../core/enums.ts";
-import type { BlockRecord, Box, Finding, NotMeasured, PageRecord, Snapshot, SourceRef, TargetEvaluation, TextLine } from "../core/types.ts";
+import type { BlockRecord, Box, Finding, NotMeasured, PageFill, PageRecord, Snapshot, SourceRef, TargetEvaluation, TextLine } from "../core/types.ts";
 import type { RuleContext } from "../core/rule.ts";
 import { pagePlacement } from "./placement.ts";
 
@@ -135,6 +135,26 @@ export function targetEvaluation(input: {
   };
 }
 
+/**
+ * How much of its height a page fills, for the rules that ask whether it is nearly empty. Net fill
+ * adds up letters without the space between their lines, and a page set at `line-height: 3` read .33
+ * when it was full. `PageFill.occupied` (Snapshot 9) counts that space; without it net fill decides,
+ * as before. The measurement a rule records says which of the two did; with a threshold of `null`
+ * neither did, and both are recorded without a comparison.
+ */
+export function pageFillShare(fill: PageFill, threshold: number | null): { share: number; measurements: TargetEvaluation["measurements"] } {
+  const operator = threshold === null ? null : "<";
+  if (fill.occupied === undefined) {
+    return { share: fill.net, measurements: [{ name: "net-fill", value: fill.net, unit: "fill ratio", operator, threshold }] };
+  }
+  // Both are rounded to 0.01, so the occupied height can be recorded one step below net fill.
+  const share = Math.max(fill.occupied, fill.net);
+  return { share, measurements: [
+    { name: "net-fill", value: fill.net, unit: "fill ratio", operator: null, threshold: null },
+    { name: "occupied-height", value: share, unit: "fill ratio", operator, threshold },
+  ] };
+}
+
 export function pageByNumber(snapshot: Snapshot, pageNumber: number): PageRecord | undefined {
   return snapshot.pages.find((p) => p.pageNumber === pageNumber);
 }
@@ -259,7 +279,7 @@ export function inFlowBlock(block: Pick<BlockRecord, "display" | "float" | "posi
   return block.position !== "absolute" && block.position !== "fixed";
 }
 
-function within(inner: Box, outer: Box, tolerance: number): boolean {
+export function within(inner: Box, outer: Box, tolerance: number): boolean {
   return inner.x >= outer.x - tolerance && inner.y >= outer.y - tolerance &&
     inner.x + inner.width <= outer.x + outer.width + tolerance &&
     inner.y + inner.height <= outer.y + outer.height + tolerance;
@@ -470,6 +490,15 @@ export function num(value: unknown, fallback: number): number {
 }
 
 /**
+ * Whether a difference of snapshot values exceeds a limit by more than their rounding to two
+ * decimals explains. Each recorded number is off by up to 0.005 px, so `roundedTerms` of them by up
+ * to half as many hundredths. Compared in whole hundredths: 118.01 - 118 is not 0.01 in a double.
+ */
+export function exceedsRounding(value: number, limit: number, roundedTerms: number): boolean {
+  return Math.round((value - limit) * 100) > roundedTerms / 2;
+}
+
+/**
  * Whether a block record has a box of its own: not zero in both dimensions.
  *
  * Both dimensions, never one. An empty paragraph is laid out with the full column width and no
@@ -662,4 +691,27 @@ export function isEmptyLeadingFragment(snapshot: Snapshot, block: BlockRecord): 
   const chain = pagePlacement(snapshot).chain(block);
   return chain.count > 1 && chain.index < chain.count - 1
     && fragmentContent(snapshot, block) === "empty";
+}
+
+const VISIBLE_LINE_KEYS = new WeakMap<object, Set<string>>();
+
+/**
+ * Whether a record paints nothing: no visible line and no ink (an ink element or a decoration of
+ * its own box), whatever its height. Such a fragment does not OPEN a page by being renumbered
+ * first in its element's printed chain: Paged.js left a figure's copy beside page 18, a 0 px
+ * fragment of it on page 19 and the figure on page 20, and page 19 — blank — is a continuation
+ * page (measured on a fuzzed document, 2026-12-21; 0.11.1 reported it). A fragment of 1 px — a
+ * padding or border edge left at the split, nothing painted in it — is as empty (sixth audit
+ * round). Without paint facts (`paint`, absent on Snapshot 5–7) or without measured lines
+ * (`lines: null`, as `fragmentContent` reads it: unmeasured lines are no evidence of emptiness,
+ * re-audit seven) only a fragment of no height is known to paint nothing.
+ */
+export function paintsNothing(snapshot: Snapshot, block: BlockRecord): boolean {
+  let visible = VISIBLE_LINE_KEYS.get(snapshot.textLines);
+  if (visible === undefined) {
+    visible = new Set(snapshot.textLines.filter((line) => line.visible).map((line) => line.blockKey));
+    VISIBLE_LINE_KEYS.set(snapshot.textLines, visible);
+  }
+  const ink = block.paint !== undefined && (block.paint.inkElements > 0 || block.paint.decoration.length > 0);
+  return !visible.has(block.nodeKey) && !ink && ((block.paint !== undefined && block.lines !== null) || block.box.height === 0);
 }

@@ -1,0 +1,10 @@
+{
+  "rule": "svg/text-overflows-viewport",
+  "engine": "pagedjs",
+  "advicePart": "move the <text> with 'x', 'y' or 'text-anchor'",
+  "target": "label",
+  "replace": {
+    "from": "y=\"90\"",
+    "to": "y=\"30\""
+  }
+}

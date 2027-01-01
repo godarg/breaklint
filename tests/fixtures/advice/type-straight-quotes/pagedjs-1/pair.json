@@ -1,0 +1,10 @@
+{
+  "rule": "type/straight-quotes",
+  "engine": "pagedjs",
+  "advicePart": "'&bdquo;'/'&ldquo;' for German",
+  "target": "greeting",
+  "replace": {
+    "from": "\"Guten Morgen\"",
+    "to": "&bdquo;Guten Morgen&ldquo;"
+  }
+}

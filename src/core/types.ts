@@ -348,8 +348,10 @@ export interface SvgTextTarget {
   sourceAddressKey?: string | null;
   boxScreen: Box;
   /**
-   * Box of the painted glyphs, in the coordinates of `boxScreen` (Snapshot 9, optional). Absent:
-   * not determined; `boxScreen` is the font's box, which is larger than the ink.
+   * What the glyphs cover, in the coordinates of `boxScreen` (Snapshot 9, optional): their own box, or,
+   * where one canvas run does not reproduce the text, the font's box without the empty space before its
+   * first and after its last glyph. Recorded only where `boxScreen`, the font's box, leaves the clip
+   * box. Absent there: not determined.
    */
   inkScreen?: Box;
   clipState: "none" | "clip-path" | "mask" | "both";

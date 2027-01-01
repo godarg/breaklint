@@ -1,0 +1,30 @@
+<!doctype html>
+<!--
+  One justified paragraph set in two columns inside the text area, and the same words in one column.
+
+  THE COMPLICATION: a line of the left column and one of the right column stand at the same height.
+  Joined, the space between the columns becomes a word gap of many times the natural space. The
+  container has the columns; the paragraph itself has none.
+
+  The eight short paragraphs come first because the geometry cross-check compares the first eight
+  boxes of a document, and a paragraph split over inner columns has no single box (exit 3).
+-->
+<html lang="en"><head><meta charset="utf-8"><title>two text columns inside a page</title><style>
+@page { size: 400px 300px; margin: 40px; }
+body { margin: 0; font-family: serif; font-size: 12px; line-height: 20px; }
+p, h2 { margin: 0; }
+p { text-align: justify; }
+.short { font-size: 8px; line-height: 10px; }
+.columns { column-count: 2; column-gap: 40px; }
+</style></head><body>
+<p class="short">short 1</p>
+<p class="short">short 2</p>
+<p class="short">short 3</p>
+<p class="short">short 4</p>
+<p class="short">short 5</p>
+<p class="short">short 6</p>
+<p class="short">short 7</p>
+<p class="short">short 8</p>
+<div class="columns"><p id="in-columns">a b c d e f g h i j k l m n o p q r s t u v w x y z a b c d e f g h i j k l m n o p q r s t u v w x y z a b c d e f g h i j k l m n o p q r s t u v w x y z</p></div>
+<div><p id="in-one-column">a b c d e f g h i j k l m n o p q r s t u v w x y z a b c d e f g h i j k l m n o p q r s t u v w x y z a b c d e f g h i j k l m n o p q r s t u v w x y z</p></div>
+</body></html>

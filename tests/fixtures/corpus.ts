@@ -454,6 +454,37 @@ export function loadCorpus(): CorpusEntry[] {
         blocks: [block("t1", { tag: "table", box: box(48, 48, 399, 545), effectiveStyle: style({ breakInside: "avoid" }) })],
       }),
     },
+    {
+      name: "too-tall-clean-avoid-column",
+      kind: "clean",
+      about: "layout/unbreakable-block-too-tall",
+      complication:
+        "The table of the trigger with `break-inside: avoid-column`. The value contains the word " +
+        "avoid, but it asks for nothing at a page break; read by that word, it was an error.",
+      snapshot: snapshot({
+        blocks: [block("t1", { tag: "table", box: box(48, 48, 399, 848), effectiveStyle: style({ breakInside: "avoid-column" }) })],
+      }),
+    },
+    {
+      name: "too-tall-clean-one-hundredth",
+      kind: "clean",
+      about: "layout/unbreakable-block-too-tall",
+      complication:
+        "A block whose recorded height is 0.01 px above the page's. Both heights are rounded to two " +
+        "decimals, so the two may be equal.",
+      snapshot: snapshot({
+        blocks: [block("t1", { tag: "table", box: box(48, 48, 399, 606.01), effectiveStyle: style({ breakInside: "avoid" }) })],
+      }),
+    },
+    {
+      name: "too-tall-trigger-three-hundredths",
+      kind: "trigger",
+      about: "layout/unbreakable-block-too-tall",
+      complication: "The same block 0.03 px above the page's height: more than two rounded numbers explain.",
+      snapshot: snapshot({
+        blocks: [block("t1", { tag: "table", box: box(48, 48, 399, 606.03), effectiveStyle: style({ breakInside: "avoid" }) })],
+      }),
+    },
 
     // ------------------------------------------------ layout/heading-at-page-bottom
     {
@@ -530,6 +561,138 @@ export function loadCorpus(): CorpusEntry[] {
           textLines: kept.textLines,
         });
       })(),
+    },
+    {
+      name: "heading-bottom-trigger-empty-anchor",
+      kind: "trigger",
+      about: "layout/heading-at-page-bottom",
+      complication:
+        "The stranded heading with an empty anchor under it: a block of its own that prints nothing. " +
+        "Counted as what follows the heading, it silenced the rule.",
+      snapshot: snapshot({
+        blocks: [
+          block("h1", { tag: "h2", box: box(48, 630, 399, 20), lineHeight: 20, paint: NO_PAINT }),
+          block("a1", { tag: "div", box: box(48, 650, 399, 0), lines: [], paint: NO_PAINT }),
+        ],
+        textLines: [{ ...line("h1", 0), box: box(48, 632, 200, 16) }],
+      }),
+    },
+    {
+      name: "heading-bottom-clean-image-beside-empty-anchor",
+      kind: "clean",
+      about: "layout/heading-at-page-bottom",
+      complication:
+        "An empty anchor and then a bare <img>, which has no record of its own. The heading has 1.7 of " +
+        "its line heights left, and the page's ink reaches 640 px (fill.vertical 0.977): the image follows it.",
+      snapshot: snapshot({
+        pages: [page(1, { fill: { vertical: 0.977, topGap: 0.02, net: 0.7, area: 1 } })],
+        blocks: [
+          block("h1", { tag: "h2", box: box(48, 600, 399, 20), lineHeight: 20, paint: NO_PAINT }),
+          block("a1", { tag: "div", box: box(48, 620, 399, 0), lines: [], paint: NO_PAINT }),
+        ],
+        textLines: [{ ...line("h1", 0), box: box(48, 602, 200, 16) }],
+      }),
+    },
+    ...[2, 1].map((count): CorpusEntry => ({
+      name: count === 2 ? "heading-bottom-clean-two-lines-overlapping-box" : "heading-bottom-trigger-one-line-overlapping-box",
+      kind: count === 2 ? "clean" : "trigger",
+      about: "layout/heading-at-page-bottom",
+      complication: count === 2
+        ? "A heading whose line box is three times its letters, and a paragraph pulled up into it: the " +
+          "paragraph's box starts above the heading's lower edge, so no block follows by box geometry. Two of " +
+          "its lines print below the heading's letters."
+        : "The same heading with one line of the paragraph on the page. One line is no start of a section.",
+      snapshot: snapshot({
+        blocks: [
+          block("h1", { tag: "h2", box: box(48, 560, 399, 60), lineHeight: 60 }),
+          block("p1", { box: box(48, 600, 399, count * 20), lineHeight: 20, lines: Array.from({ length: count }, (_, i) => i) }),
+        ],
+        textLines: [
+          { ...line("h1", 0), box: box(48, 579, 200, 22) },
+          ...Array.from({ length: count }, (_, i) => ({ ...line("p1", i), box: box(48, 602 + i * 20, 399, 16) })),
+        ],
+      }),
+    })),
+
+    ...(() => {
+      // The same stranded heading each time, 1.7 of its line heights above the page end, in a column of
+      // its own; what differs is the text that stands beside it. None of it is the heading's section.
+      const heading = block("h1", { tag: "h2", box: box(198, 600, 249, 20), lineHeight: 20 });
+      const headingLine = { ...line("h1", 0), box: box(198, 602, 200, 16) };
+      const lines = (key: string, x: number, width: number, ownText = true) =>
+        Array.from({ length: 14 }, (_, i): TextLine => ({ ...line(key, i), box: box(x, 430 + i * 16, width, 14), width, ownText }));
+      const indices = Array.from({ length: 14 }, (_, i) => i);
+      const cases: [string, string, BlockRecord[], TextLine[]][] = [
+        ["sidebar", "a sidebar to its left, before it in the source, runs on below it, in one section with it",
+          [block("both", { tag: "section", box: box(48, 430, 399, 224), lines: [...indices, 14] }),
+            block("side", { tag: "aside", box: box(48, 430, 160, 224), lines: indices }), heading],
+          [...lines("both", 48, 160, false), { ...headingLine, blockKey: "both", index: 14, ownText: false }, ...lines("side", 48, 160)]],
+        ["right-column", "a column to its right, after it in the source, runs on below it",
+          [{ ...heading, box: box(48, 600, 249, 20) }, block("side", { tag: "aside", box: box(317, 430, 130, 224), lines: indices })], lines("side", 317, 130)],
+        ["float-note", "a float inside the measure of the heading, after it in the source, holds paragraphs",
+          [heading, block("note", { tag: "aside", float: "right", box: box(317, 430, 130, 224), lines: indices }),
+            block("notetext", { box: box(317, 430, 130, 224), lines: indices })], [...lines("note", 317, 130, false), ...lines("notetext", 317, 130)]],
+        ["absolute-note", "an absolutely positioned note over the measure of the heading holds paragraphs",
+          [heading, block("note", { tag: "aside", position: "absolute", box: box(317, 430, 130, 224), lines: indices }),
+            block("notetext", { outOfFlowAncestor: true, box: box(317, 430, 130, 224), lines: indices })], [...lines("note", 317, 130, false), ...lines("notetext", 317, 130)]],
+      ];
+      return cases.map(([name, what, blocks, textLines]): CorpusEntry => ({
+        name: `heading-bottom-trigger-beside-${name}`, kind: "trigger", about: "layout/heading-at-page-bottom",
+        complication: `A heading alone at the foot of its page: ${what}. Counted as lines that follow the heading, they silenced the rule.`,
+        snapshot: snapshot({ blocks, textLines: [{ ...headingLine, box: { ...headingLine.box, x: blocks.find((b) => b.nodeKey === "h1")!.box.x } }, ...textLines] }),
+      }));
+    })(),
+    {
+      name: "heading-bottom-clean-bare-text",
+      kind: "clean",
+      about: "layout/heading-at-page-bottom",
+      complication:
+        "A heading and two lines of bare text in one <div>. The text has no record of its own, only the " +
+        "<div> has, and that begins before the heading.",
+      snapshot: snapshot({
+        blocks: [
+          block("d1", { tag: "div", box: box(48, 600, 399, 52), lines: [0, 1, 2] }),
+          block("h1", { tag: "h2", box: box(48, 600, 399, 20), lineHeight: 20 }),
+        ],
+        textLines: [
+          { ...line("d1", 0), box: box(48, 602, 200, 16), ownText: false },
+          { ...line("d1", 1), box: box(48, 621, 399, 14) },
+          { ...line("d1", 2), box: box(48, 637, 300, 14) },
+          { ...line("h1", 0), box: box(48, 602, 200, 16) },
+        ],
+      }),
+    },
+    {
+      name: "heading-bottom-clean-hidden-heading",
+      kind: "clean",
+      about: "layout/heading-at-page-bottom",
+      complication:
+        "A heading with `visibility: hidden` before an empty anchor. It takes up room and prints nothing, " +
+        "so it ends no page.",
+      snapshot: snapshot({
+        blocks: [
+          block("h1", { tag: "h2", box: box(48, 630, 399, 20), lineHeight: 20, paint: NO_PAINT }),
+          block("a1", { tag: "div", box: box(48, 650, 399, 0), lines: [], paint: NO_PAINT }),
+        ],
+        textLines: [{ ...line("h1", 0), box: box(48, 632, 200, 16), visible: false }],
+      }),
+    },
+    {
+      name: "heading-bottom-trigger-overhanging-letters",
+      kind: "trigger",
+      about: "layout/heading-at-page-bottom",
+      complication:
+        "A large heading set tighter than its letters, before an empty anchor. The letters end 7 px below " +
+        "the heading's own box; read as something printed below it, they silenced the rule.",
+      snapshot: snapshot({
+        // 48 + 0.987 * 606 = 646.1: the lower edge of the letters.
+        pages: [page(1, { fill: { vertical: 0.987, topGap: 0.02, net: 0.7, area: 1 } })],
+        blocks: [
+          block("h1", { tag: "h2", box: box(48, 585, 399, 54), lineHeight: 54, paint: NO_PAINT }),
+          block("a1", { tag: "div", box: box(48, 639, 399, 0), lines: [], paint: NO_PAINT }),
+        ],
+        textLines: [{ ...line("h1", 0), box: box(48, 578, 300, 68) }],
+      }),
     },
 
     // --------------------------------------------------------- layout/empty-box-fragment
@@ -817,6 +980,50 @@ export function loadCorpus(): CorpusEntry[] {
       snapshot: snapshot({
         blocks: [block("svg1", { tag: "figure" })],
         svg: [svgWith([svgText("in", 100, 100, { boxScreen: box(60, 60, 120, 12), clipState: "none" })])],
+      }),
+    },
+    {
+      name: "svg-overflow-trigger-outer",
+      kind: "trigger",
+      about: "svg/text-overflows-viewport",
+      complication: "A legend in a nested SVG with overflow: visible. Its own viewport does not cut it, the chart around it does.",
+      snapshot: snapshot({
+        blocks: [block("svg1", { tag: "figure" })],
+        svg: [svgWith([svgText("out", 100, 100, { boxScreen: box(300, 60, 120, 12), clipState: "none" })], {
+          overflow: "visible", viewportScreen: box(290, 48, 50, 200), clipScreen: box(48, 48, 300, 200),
+        })],
+      }),
+    },
+    {
+      name: "svg-overflow-clean-outer",
+      kind: "clean",
+      about: "svg/text-overflows-viewport",
+      complication: "The same legend, reaching past its own viewport but not past the chart that clips.",
+      snapshot: snapshot({
+        blocks: [block("svg1", { tag: "figure" })],
+        svg: [svgWith([svgText("in", 100, 100, { boxScreen: box(300, 60, 45, 12), clipState: "none" })], {
+          overflow: "visible", viewportScreen: box(290, 48, 50, 200), clipScreen: box(48, 48, 300, 200),
+        })],
+      }),
+    },
+    {
+      name: "svg-overflow-trigger-ink",
+      kind: "trigger",
+      about: "svg/text-overflows-viewport",
+      complication: "A label whose descenders end 3 px below the viewport; its font box ends 4 px below.",
+      snapshot: snapshot({
+        blocks: [block("svg1", { tag: "figure" })],
+        svg: [svgWith([svgText("cut", 100, 100, { boxScreen: box(60, 232, 80, 20), inkScreen: box(61, 236, 78, 15), clipState: "none" })])],
+      }),
+    },
+    {
+      name: "svg-overflow-clean-ink",
+      kind: "clean",
+      about: "svg/text-overflows-viewport",
+      complication: "The same font box, and letters that end on the baseline: what leaves the viewport is the font's empty space.",
+      snapshot: snapshot({
+        blocks: [block("svg1", { tag: "figure" })],
+        svg: [svgWith([svgText("whole", 100, 100, { boxScreen: box(60, 232, 80, 20), inkScreen: box(61, 234, 78, 14), clipState: "none" })])],
       }),
     },
 
@@ -1107,6 +1314,134 @@ export function loadCorpus(): CorpusEntry[] {
         ],
       }),
     },
+    {
+      name: "word-spacing-trigger-rtl",
+      kind: "trigger",
+      about: "type/excessive-word-spacing",
+      complication:
+        "The line of the trigger set right to left: the second word stands to the LEFT of the first. " +
+        "Taken in document order the gap is negative and was skipped.",
+      snapshot: snapshot({
+        blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify", lang: "he" }), spaceWidth: 4.2, lines: [0] })],
+        textLines: [
+          {
+            ...line("p1", 0),
+            wordBoxes: [
+              { ...box(407, 48, 40, 15), text: "שלום" },
+              { ...box(347, 48, 40, 15), text: "עולם" },
+            ],
+          },
+        ],
+      }),
+    },
+    {
+      name: "word-spacing-clean-rtl",
+      kind: "clean",
+      about: "type/excessive-word-spacing",
+      complication:
+        "A left-to-right line with two Hebrew words at the natural distance. The first Hebrew word " +
+        "stands to the right of the second, so in document order the way to it, across the second, " +
+        "read as a gap of 11.5 spaces.",
+      snapshot: snapshot({
+        blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify" }), spaceWidth: 4.2, lines: [0] })],
+        textLines: [
+          {
+            ...line("p1", 0),
+            wordBoxes: [
+              { ...box(48, 48, 40, 15), text: "see" },
+              { ...box(136.4, 48, 40, 15), text: "שלום" },
+              { ...box(92.2, 48, 40, 15), text: "עולם" },
+              { ...box(180.6, 48, 40, 15), text: "here" },
+            ],
+          },
+        ],
+      }),
+    },
+    {
+      name: "word-spacing-trigger-mixed-direction",
+      kind: "trigger",
+      about: "type/excessive-word-spacing",
+      complication:
+        "The line of `word-spacing-clean-rtl` stretched to gaps of 5 spaces: the way across a word is no gap, " +
+        "the space between the two Hebrew words is.",
+      snapshot: snapshot({
+        blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify" }), spaceWidth: 4.2, lines: [0] })],
+        textLines: [
+          {
+            ...line("p1", 0),
+            wordBoxes: [
+              { ...box(48, 48, 40, 15), text: "see" },
+              { ...box(170, 48, 40, 15), text: "שלום" },
+              { ...box(109, 48, 40, 15), text: "עולם" },
+              { ...box(231, 48, 40, 15), text: "here" },
+            ],
+          },
+        ],
+      }),
+    },
+    {
+      name: "word-spacing-trigger-direction-boundary",
+      kind: "trigger",
+      about: "type/excessive-word-spacing",
+      complication:
+        "The line of `word-spacing-clean-rtl` with a margin after the Hebrew words. Only the gap where the " +
+        "direction changes is wide, and no two words around it are neighbours in the source.",
+      snapshot: snapshot({
+        blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify" }), spaceWidth: 4.2, lines: [0] })],
+        textLines: [
+          {
+            ...line("p1", 0),
+            wordBoxes: [
+              { ...box(48, 48, 40, 15), text: "see" },
+              { ...box(136.4, 48, 40, 15), text: "שלום" },
+              { ...box(92.2, 48, 40, 15), text: "עולם" },
+              { ...box(218, 48, 40, 15), text: "here" },
+            ],
+          },
+        ],
+      }),
+    },
+    {
+      name: "word-spacing-clean-word-inside-another",
+      kind: "clean",
+      about: "type/excessive-word-spacing",
+      complication:
+        "A raised note over a long word, and the next word at the natural distance from the long one. " +
+        "From the end of the note, the way there is 24 spaces.",
+      snapshot: snapshot({
+        blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify" }), spaceWidth: 4.2, lines: [0] })],
+        textLines: [
+          {
+            ...line("p1", 0),
+            wordBoxes: [
+              { ...box(48, 48, 150, 15), text: "Donaudampfschifffahrt" },
+              { ...box(90, 48, 12, 15), text: "12" },
+              { ...box(202.2, 48, 40, 15), text: "fährt" },
+            ],
+          },
+        ],
+      }),
+    },
+    {
+      name: "word-spacing-clean-exact-threshold",
+      kind: "clean",
+      about: "type/excessive-word-spacing",
+      complication:
+        "A gap of 12.6 px at a space of 4.2 px: three spaces, the threshold itself. As doubles the " +
+        "difference of the positions is a little more than 12.6.",
+      snapshot: snapshot({
+        blocks: [block("p1", { effectiveStyle: style({ textAlign: "justify", lang: "he" }), spaceWidth: 4.2, lines: [0] })],
+        textLines: [
+          {
+            ...line("p1", 0),
+            wordBoxes: [
+              { ...box(399.6, 48, 40, 15), text: "שלום" },
+              { ...box(347, 48, 40, 15), text: "עולם" },
+            ],
+          },
+        ],
+      }),
+    },
 
     // ------------------------------------------------------------- artifact/local-uri
     {
@@ -1167,6 +1502,72 @@ export function loadCorpus(): CorpusEntry[] {
             origin: "",
             requested: true,
             insideDistributionRoot: true,
+          },
+        ],
+      }),
+    },
+    {
+      name: "local-uri-trigger-windows-drive",
+      kind: "trigger",
+      about: "artifact/local-uri",
+      complication:
+        "A path on a Windows drive. A URL parser reads its letter as the scheme `c`, which is neither " +
+        "`file` nor empty.",
+      snapshot: snapshot({
+        uriRefs: [
+          {
+            nodeKey: "a1",
+            attribute: "href",
+            rawValue: String.raw`C:\build\out\report.pdf`,
+            resolvedUri: String.raw`c:\build\out\report.pdf`,
+            scheme: "c",
+            origin: "c://",
+            requested: false,
+            insideDistributionRoot: false,
+          },
+        ],
+      }),
+    },
+    {
+      name: "local-uri-trigger-windows-share",
+      kind: "trigger",
+      about: "artifact/local-uri",
+      complication:
+        "A path on a Windows network share. It has no scheme at all, like a relative path that travels " +
+        "with the document.",
+      snapshot: snapshot({
+        uriRefs: [
+          {
+            nodeKey: "a1",
+            attribute: "href",
+            rawValue: String.raw`\\fileserver\share\report.pdf`,
+            resolvedUri: "file://fileserver/share/report.pdf",
+            scheme: "",
+            origin: "",
+            requested: false,
+            insideDistributionRoot: false,
+          },
+        ],
+      }),
+    },
+    {
+      name: "local-uri-clean-root-relative",
+      kind: "clean",
+      about: "artifact/local-uri",
+      complication:
+        "A path that starts with one slash. It can be a normal link on a web server, and the rule cannot " +
+        "tell that from a path on the build machine.",
+      snapshot: snapshot({
+        uriRefs: [
+          {
+            nodeKey: "a1",
+            attribute: "href",
+            rawValue: "/assets/report.pdf",
+            resolvedUri: "file:///site/assets/report.pdf",
+            scheme: "",
+            origin: "",
+            requested: false,
+            insideDistributionRoot: false,
           },
         ],
       }),

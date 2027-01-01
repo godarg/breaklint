@@ -13,7 +13,11 @@ A text element lies outside its SVG's viewport and is not drawn.
 
 ## Why
 
-The second rule carrying `error`. Two directly measured boxes, a structural boundary. Both are normalised through `getScreenCTM()` before comparison: `getBBox()` returns local coordinates, and on a transformed group local (60, 0) is absolute (284.57, 70.78) — an error of 235.46 px. Comparing a local box against an absolute viewport is a different measurement, not an approximation.
+The second rule carrying `error`. Two directly measured boxes, a structural boundary. Both are normalised through `getScreenCTM()` before comparison: `getBBox()` returns local coordinates, and on a transformed group local (60, 0) is absolute (284.57, 70.78) — an error of 235.46 px.
+
+<!-- begin generated basis: svg/text-overflows-viewport -->
+**Basis.** Follows from the SVG specification: where the viewport clips, text outside it is not drawn. **Limit.** 0 px follows from that definition. **Sources.** [SVG 2, §3.11](https://www.w3.org/TR/SVG2/render.html).
+<!-- end generated basis: svg/text-overflows-viewport -->
 
 ## How the boxes are obtained
 
@@ -55,7 +59,7 @@ describes how it is checked against an independent geometry implementation.
 ## Remediation
 
 <!-- begin generated remediation: svg/text-overflows-viewport -->
-Text rendered inside an SVG extends outside the SVG viewport bounds and is clipped. Enlarge the SVG 'viewBox' or its width/height, or adjust the <text> coordinates ('x', 'y', 'text-anchor'). 'overflow: visible' on the container also clears the finding, but it does not move the text: the viewport then no longer clips, the target becomes non-applicable and this rule stops measuring it. Use that only where the overflow is intended.
+Text rendered inside an SVG extends outside the SVG viewport bounds and is clipped. Enlarge the 'viewBox', or the 'width' or 'height' of an SVG that has none (with a 'viewBox' they only scale the drawing), or move the <text> with 'x', 'y' or 'text-anchor'. 'overflow: visible' on every SVG around the text also clears the finding, but it does not move the text: no viewport then clips it, the target becomes non-applicable and this rule stops measuring it. Use that only where the overflow is intended.
 <!-- end generated remediation: svg/text-overflows-viewport -->
 
 ## Examples

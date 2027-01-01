@@ -30,7 +30,9 @@ import { runDocument } from "../../src/core/engine.ts";
 import type { BlockRecord, Snapshot, TargetEvaluation, TextLine } from "../../src/core/types.ts";
 import { halfEmptyPage } from "../../src/rules/layout/half-empty-page.ts";
 import { orphanedContinuationPage } from "../../src/rules/layout/orphaned-continuation-page.ts";
+import { SNAPSHOT_SOURCE, type RawSnapshot } from "../../src/measure/snapshot.ts";
 import { listingItsLines, loadCorpus } from "../fixtures/corpus.ts";
+import { evaluatePayload, pagedDocument, pagedPage } from "../fixtures/paged-dom.ts";
 
 const corpusSnapshot = (name: string): Snapshot => {
   const entry = loadCorpus().find((item) => item.name === name);
@@ -437,6 +439,75 @@ describe("page-fill rules", () => {
     assert.equal(measurementsOf(run(snapshot).evaluations, "pg4").values["continuation-only"], false);
   });
 
+  // `PageFill.occupied` (Snapshot 9): net fill with the gaps closed that line spacing explains. The
+  // numbers are those of a last page filled to 89 % at line-height 3, and of letters and invoices.
+  const tail = (fill: Partial<Snapshot["pages"][number]["fill"]>): Snapshot => {
+    const snapshot = corpusSnapshot("orphaned-continuation-trigger");
+    Object.assign(snapshot.pages[0]!.fill, fill);
+    return snapshot;
+  };
+  const fillOf = (snapshot: Snapshot, rule: typeof orphanedContinuationPage) => run(snapshot, rule).evaluations[0]!.measurements
+    .filter((m) => /^(?:net-fill|occupied-height)$/u.test(m.name)).map((m) => [m.name, m.value, m.operator, m.threshold]);
+
+  it("a page filled at line height 3 is not nearly empty", () => {
+    const full = tail({ vertical: 0.89, topGap: 0.02, net: 0.33, occupied: 0.87 });
+    for (const [rule, threshold] of [[orphanedContinuationPage, 0.5], [halfEmptyPage, 0.6]] as const) {
+      assert.deepEqual(run(full, rule).findings, [], rule.id);
+      assert.deepEqual(fillOf(full, rule), [["net-fill", 0.33, null, null], ["occupied-height", 0.87, "<", threshold]]);
+      // Rounded apart: an occupied height recorded one step below net fill reports nothing new.
+      const edge = tail({ vertical: 0.7, topGap: 0.02, net: threshold, occupied: threshold - 0.01 });
+      assert.deepEqual(run(edge, rule).findings, [], rule.id);
+    }
+  });
+
+  it("one line at the foot still is, and so is one line at the top", () => {
+    // The gap between the lines is no line spacing, so the collector leaves it open.
+    for (const fill of [{ vertical: 0.99, topGap: 0.02, net: 0.05, occupied: 0.07 }, { vertical: 0.2, topGap: 0.02, net: 0.06, occupied: 0.08 }]) {
+      const [orphaned] = run(tail(fill)).findings;
+      assert.deepEqual([orphaned!.measurement.value, orphaned!.measurement.threshold], [fill.occupied, 0.5]);
+      assert.match(orphaned!.message, new RegExp(`its content covers ${(fill.occupied * 100).toFixed(0)}\\.0 % of the page's content height; threshold 50 %`, "u"));
+    }
+    const [low] = run(tail({ vertical: 0.2, topGap: 0.02, net: 0.06, occupied: 0.08 }), halfEmptyPage).findings;
+    assert.deepEqual([low!.measurement.value, low!.measurement.threshold], [0.08, 0.6]);
+    assert.match(low!.message, /^Page 1 has content on 8\.0 % of its content height; threshold 60 %/u);
+    const foot = corpusSnapshot("half-empty-trigger-foot-line");
+    foot.pages[0]!.fill.occupied = 0.06;
+    assert.match(run(foot, halfEmptyPage).findings[0]!.message, /^Page 1 starts 94\.0 % down/u);
+  });
+
+  it("half-empty-page records the fill as compared only where it decides", () => {
+    // `any` over the recorded comparisons is the recorded verdict: a page the fill cannot condemn says so.
+    const agrees = (snapshot: Snapshot) => {
+      const [row] = run(snapshot, halfEmptyPage).evaluations;
+      const compared = row!.measurements.filter((m) => m.operator !== null)
+        .map((m) => m.operator === "<" ? Number(m.value) < Number(m.threshold) : Number(m.value) > Number(m.threshold));
+      assert.equal(row!.predicate.connective, "any");
+      assert.equal(compared.some(Boolean), row!.predicate.violated);
+      return [row!.predicate.violated, compared.length];
+    };
+    const fill = { vertical: 0.2, topGap: 0.02, net: 0.05 };
+    const set = (change: Partial<Snapshot["pages"][number]["fill"]>, natural = false): Snapshot => {
+      const snapshot = tail({ ...fill, ...change });
+      Object.assign(snapshot.pages[0]!, natural ? { isLast: true, outgoingBreakCause: { kind: "document-end", determinedBy: "document-boundary", cascadeHint: null } } : {});
+      return snapshot;
+    };
+    for (const occupied of [{}, { occupied: 0.07 }]) {
+      assert.deepEqual(agrees(set(occupied)), [true, 2], "nearly empty");
+      assert.deepEqual(agrees(set({ ...occupied, vertical: 0.99 })), [false, 1], "no room at the foot");
+      assert.deepEqual(agrees(set(occupied, true)), [false, 1], "the end of the document");
+      assert.deepEqual(agrees(set({ ...occupied, vertical: 0.99, topGap: 0.94 })), [true, 1], "one line at the foot");
+      assert.deepEqual(agrees(set({ net: 0.8, ...(occupied.occupied === undefined ? {} : { occupied: 0.8 }) })), [false, 2], "full enough");
+    }
+  });
+
+  it("without the occupied height the net fill decides, as in every earlier snapshot", () => {
+    for (const [rule, threshold] of [[orphanedContinuationPage, 0.5], [halfEmptyPage, 0.6]] as const) {
+      const old = tail({ vertical: 0.7, net: 0.33 });
+      assert.equal(run(old, rule).findings.length, 1, rule.id);
+      assert.deepEqual(fillOf(old, rule), [["net-fill", 0.33, "<", threshold]]);
+    }
+  });
+
   it("half-empty-page says what net fill is and claims no ceiling", () => {
     const report = run(corpusSnapshot("half-empty-trigger"), halfEmptyPage);
     assert.equal(report.findings.length, 1);
@@ -472,5 +543,34 @@ describe("page-fill rules", () => {
       const text = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
       assert.equal(FALSE_CEILING.exec(text)?.[0] ?? null, null, `${file} still states a net-fill ceiling`);
     }
+  });
+});
+
+describe("the occupied height of a page, as the collector records it", () => {
+  /** Net fill and occupied height of a page whose content area is 1000 px high. */
+  const fill = (content: string): [number, number] => {
+    const raw = evaluatePayload<RawSnapshot>(SNAPSHOT_SOURCE, pagedDocument([pagedPage({ pageBox: [0, 0, 500, 1040], contentBox: [20, 20, 460, 1000], content })]));
+    return [raw.pages[0]!.fill.net, raw.pages[0]!.fill.occupied!];
+  };
+  /** One line of 20 px letters per top edge, in a block of the given line height. */
+  const text = (tops: number[], lineHeight: string, inner = "") => `<p data-bl-sid="p" style="line-height: ${lineHeight}" data-test-box="20 20 460 1000">` +
+    tops.map((top) => `<span style="display: inline; line-height: ${inner || lineHeight}" data-test-box="20 ${20 + top} 300 20">line</span>`).join("") + "</p>";
+  const fifteen = Array.from({ length: 15 }, (_, i) => 20 + i * 60);
+  const footer = `<div data-bl-sid="foot" style="position: absolute; line-height: 24px" data-test-box="20 1000 460 20">footer</div>`;
+
+  it("closes the gaps that line spacing leaves", () => {
+    assert.deepEqual(fill(text(fifteen, "60px")), [0.3, 0.86], "fifteen lines from 20 to 880");
+    assert.deepEqual(fill(text(fifteen, "60px", "20px")), [0.3, 0.86], "the block's lines are not set closer than its own line height");
+    assert.deepEqual(fill(text([0, 20, 40], "20px")), [0.06, 0.06], "nothing to close");
+  });
+
+  it("and no wider one: a footer, a large margin, pictures", () => {
+    assert.deepEqual(fill(text([0], "24px") + footer), [0.04, 0.04], "a line at the top and a footer 960 px below it");
+    assert.deepEqual(fill(text([0, 60, 120], "60px") + footer), [0.08, 0.16]);
+    assert.deepEqual(fill(text([0, 84], "60px")), [0.04, 0.04], "64 px apart at a line height of 60");
+    assert.deepEqual(fill(text([0, 80], "60px")), [0.04, 0.1], "60 px apart");
+    const picture = (top: number) => `<img data-test-box="20 ${20 + top} 300 100">`;
+    assert.deepEqual(fill(picture(0) + picture(120)), [0.2, 0.2], "two pictures have no line height");
+    assert.deepEqual(fill(picture(0) + text([130], "40px")), [0.12, 0.15], "text below a picture has one");
   });
 });

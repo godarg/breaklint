@@ -15,7 +15,7 @@ The PDF's text is not compared with the source. Still exit 0:
 ## Results
 
 - **Every threshold is uncalibrated.** Fixtures do not show that a rule suits you.
-- **Remediation advice is untested.** Re-run after repairing.
+- **Repair advice can fail.** Re-run after repairing.
 - **Typography: one language per document,** German or English from `<html lang>` (others
   unchecked), `de-DE` without one, or `--locale`. Nested text in another `lang` is skipped.
 
@@ -58,8 +58,8 @@ without egress ([security](../SECURITY.md)).
   lose content.
 - **Content the paginator could not place** (left of the page in `rtl`): later-printed copies are
   excluded (`rule/overflow-residue`), the rest declined (`env/target-outside-page`; an older stored
-  snapshot's textless copy too); an in-flow block or ink beyond the page edge: exit 4. A Snapshot 5–7
-  never ends with `env/content-not-printed`. Lost middles and wrapper parts pass for copies; an image
+  snapshot's textless copy too); an in-flow block or ink beyond the page edge: exit 4. A legacy
+  Snapshot 5–7 never ends with `env/content-not-printed`. Lost middles and wrapper parts pass for copies; an image
   or text-less SVG beside its printed wrapper goes undetected. Table rows there: exit 3; copied
   responsive figures: declined. `rtl` pages bind no evidence. Content positioned off the page
   elsewhere or beside a printed in-flow parent, an SVG under a positioned ancestor, or content its

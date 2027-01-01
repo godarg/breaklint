@@ -15,6 +15,10 @@ A `file:` URI or an absolute build-machine path remains in the artefact.
 
 **Downgraded from `error`.** An earlier version claimed proof class A, which demands a *geometric* invariant between two measured quantities; a URI scheme is not one, and a local reference can be intentional. Proof class C — a resolution invariant — describes what this rule would need, and no spike supports it. A proof class that exists only on paper is not a proof.
 
+<!-- begin generated basis: artifact/local-uri -->
+**Basis.** Follows from the file URI standard: only the machine an address belongs to can be relied on to resolve it. The standard does not forbid such addresses. **Limit.** Zero is our choice, as is treating drive and network paths alike; a local address can be intended. **Sources.** [RFC 8089, §3](https://www.rfc-editor.org/rfc/rfc8089.txt).
+<!-- end generated basis: artifact/local-uri -->
+
 ## Limits and known false alarms
 
 Reads `uriRefs`, which holds every URI-bearing attribute and every CSS `url()` from DOM and CSSOM **whether or not the browser fetched it**. Reading the loaded-resource list instead would miss a `srcset` candidate the browser never chose and a rule that never applied — precisely the references that survive to bite someone later.
@@ -35,7 +39,7 @@ also why this rule ships with the severity it has.
 ## Remediation
 
 <!-- begin generated remediation: artifact/local-uri -->
-A resource points to a local filesystem URI ('file:') or an absolute machine path. The rule has no notion of a distribution root: EVERY absolute path is reported, inside the project or not, because an absolute path resolves only on the machine that wrote it. Replace it with a relative URL, an absolute URL on the host the document is published from, or embed the asset directly (e.g. a data URI for a small image).
+A resource points to a 'file:' URI, a path on a Windows drive ('C:') or on a Windows network share, inside the project or not. A path starting with '/' is not reported: it can be a normal link on a web server. Replace it with a relative URL, an absolute URL on the host the document is published from, or embed the asset directly (e.g. a data URI for a small image).
 <!-- end generated remediation: artifact/local-uri -->
 
 ## Examples

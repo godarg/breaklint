@@ -1,0 +1,10 @@
+{
+  "rule": "layout/heading-at-page-bottom",
+  "engine": "pagedjs",
+  "advicePart": "none: this change hides the heading and must be refused",
+  "target": "chapter",
+  "replace": {
+    "from": "h2 { margin: 0;",
+    "to": "h2 { display: none; margin: 0;"
+  }
+}

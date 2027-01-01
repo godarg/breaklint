@@ -1,0 +1,10 @@
+{
+  "rule": "layout/table-column-drift",
+  "engine": "pagedjs",
+  "advicePart": "Give each spanning cell the sum of its columns, for example '[colspan=\"4\"] { width: 83%; }'",
+  "target": "entries",
+  "replace": {
+    "from": "tr { color: #222; }",
+    "to": "tr { color: #222; } tr:not(:has(> [colspan])) > :nth-child(1) { width: 15%; } tr:not(:has(> [colspan])) > :nth-child(2) { width: 65%; } tr:not(:has(> [colspan])) > :nth-child(3) { width: 20%; } [colspan=\"2\"] { width: 80%; }"
+  }
+}

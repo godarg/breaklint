@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { pageKey } from "../../core/fingerprint.ts";
 import type { BlockRecord, Box, PageRecord, Snapshot, TextLine } from "../../core/types.ts";
-import { declined, holdsOnlyFootnotes, makeFinding, num, renderedBox, targetEvaluation } from "../shared.ts";
+import { declined, holdsOnlyFootnotes, makeFinding, num, pageFillShare, paintsNothing, renderedBox, targetEvaluation } from "../shared.ts";
 import { pagePlacement } from "../placement.ts";
 
 /** Box-coordinate slack for rounded geometry, in CSS px. A tolerance, not a threshold. */
@@ -16,27 +16,6 @@ const EDGE_TOLERANCE_PX = 1;
  * (`pagePlacement`). Each carries its index in the element's printed chain.
  */
 type FlowBlock = { block: BlockRecord; box: Box; fragmentIndex: number };
-const VISIBLE_LINE_KEYS = new WeakMap<object, Set<string>>();
-/**
- * Whether a record paints nothing: no visible line and no ink (an ink element or a decoration of
- * its own box), whatever its height. Such a fragment does not OPEN a page by being renumbered
- * first in its element's printed chain: Paged.js left a figure's copy beside page 18, a 0 px
- * fragment of it on page 19 and the figure on page 20, and page 19 — blank — is a continuation
- * page (measured on a fuzzed document, 2026-12-21; 0.11.1 reported it). A fragment of 1 px — a
- * padding or border edge left at the split, nothing painted in it — is as empty (sixth audit
- * round). Without paint facts (`paint`, absent on Snapshot 5–7) or without measured lines
- * (`lines: null`, as `fragmentContent` reads it: unmeasured lines are no evidence of emptiness,
- * re-audit seven) only a fragment of no height is known to paint nothing.
- */
-function paintsNothing(snapshot: Snapshot, block: BlockRecord): boolean {
-  let visible = VISIBLE_LINE_KEYS.get(snapshot.textLines);
-  if (visible === undefined) {
-    visible = new Set(snapshot.textLines.filter((line) => line.visible).map((line) => line.blockKey));
-    VISIBLE_LINE_KEYS.set(snapshot.textLines, visible);
-  }
-  const ink = block.paint !== undefined && (block.paint.inkElements > 0 || block.paint.decoration.length > 0);
-  return !visible.has(block.nodeKey) && !ink && ((block.paint !== undefined && block.lines !== null) || block.box.height === 0);
-}
 
 function flowBlocks(snapshot: Snapshot, page: PageRecord): FlowBlock[] {
   const top = page.contentBox.y;
@@ -153,7 +132,8 @@ function nextPageOpensWithRunningText(
  * or more. When what goes on to the next page is running text, such a page is full: the text
  * stopped because its next line did not fit. Net fill counts glyph boxes, not line boxes, so a
  * full page reads far below 1 — measured 0.34–0.36 at `line-height: 3` — and the rule reported
- * every middle page of a long paragraph set with generous leading.
+ * every middle page of a long paragraph set with generous leading. The LAST page of such a
+ * paragraph is judged by the height it occupies (`pageFillShare`), line spacing included.
  *
  * So a page is judged only when what it carries ENDS on it (`ends-on-page`): the next page does
  * not open with text running on from it. "Running on" is a text line of a block that continues
@@ -254,8 +234,9 @@ export const orphanedContinuationPage = defineRule(
       const onPage = flow.length > 0 ? flow : offFlowRecords(snapshot, page);
       const continuationOnly = onPage.length > 0 && onPage.every((f) => f.fragmentIndex > 0);
       const endsOnPage = onPage.length > 0 && !nextPageOpensWithRunningText(snapshot, page, linesByBlock);
-      const violated = continuationOnly && endsOnPage && page.fill.net < maxNetFill;
-      evaluations.push(targetEvaluation({ ruleId: "layout/orphaned-continuation-page", keyType: "page", nodeKey: page.nodeKey, sid: null, boxScreen: page.contentBox, status: "measured", measurements: [{ name: "continuation-only", value: continuationOnly, unit: null, operator: "=", threshold: true }, { name: "ends-on-page", value: endsOnPage, unit: null, operator: "=", threshold: true }, { name: "net-fill", value: page.fill.net, unit: "fill ratio", operator: "<", threshold: maxNetFill }], connective: "all", violated }));
+      const { share, measurements: fill } = pageFillShare(page.fill, maxNetFill);
+      const violated = continuationOnly && endsOnPage && share < maxNetFill;
+      evaluations.push(targetEvaluation({ ruleId: "layout/orphaned-continuation-page", keyType: "page", nodeKey: page.nodeKey, sid: null, boxScreen: page.contentBox, status: "measured", measurements: [{ name: "continuation-only", value: continuationOnly, unit: null, operator: "=", threshold: true }, { name: "ends-on-page", value: endsOnPage, unit: null, operator: "=", threshold: true }, ...fill], connective: "all", violated }));
       if (!violated) continue;
 
       const key = pageKey({
@@ -269,7 +250,8 @@ export const orphanedContinuationPage = defineRule(
           severity: "warn",
           message:
             `Page ${page.pageNumber} carries only content continued from an earlier page, which ends ` +
-            `there, and its net fill is ${(page.fill.net * 100).toFixed(1)} %; threshold ` +
+            `there, and its ${page.fill.occupied === undefined ? "net fill is" : "content covers"} ` +
+            `${(share * 100).toFixed(1)} %${page.fill.occupied === undefined ? "" : " of the page's content height"}; threshold ` +
             `${(maxNetFill * 100).toFixed(0)} %. Paginator opening: ${page.incomingBreakCause.kind} ` +
             `(${page.incomingBreakCause.determinedBy}). The avoidable cause and author intent are unknown.`,
           page: page.pageNumber,
@@ -279,7 +261,7 @@ export const orphanedContinuationPage = defineRule(
           sid: null,
           boxScreen: page.contentBox,
           source: null,
-          value: page.fill.net,
+          value: share,
           threshold: maxNetFill,
           unit: "fill ratio",
           ambiguity: key.ambiguous ? { groupSize: 2, resolvable: false } : null,

@@ -1,0 +1,21 @@
+<!doctype html>
+<!--
+  Links that lead to a file on one computer or one network, beside links that travel.
+
+  THE COMPLICATION: `C:\build\x.pdf` parses as a URL with the scheme `c`, and `\\server\share`
+  as a relative one. Neither is a `file:` URI, and both are dead anywhere else. A path that starts
+  with one slash can be a normal link on a web server.
+-->
+<html lang="en"><head><meta charset="utf-8"><title>local paths of a build machine</title><style>
+@page { size: 400px 300px; margin: 40px; }
+body { margin: 0; font-family: serif; font-size: 12px; line-height: 20px; }
+p, h2 { margin: 0; }
+</style></head><body>
+<p><a href="C:\build\out\drive.pdf">drive, backslashes</a></p>
+<p><a href="d:/build/out/drive.pdf">drive, slashes</a></p>
+<p><a href="\\fileserver\share\network.pdf">network share</a></p>
+<p><a href="file:///build/out/file.pdf">file URI</a></p>
+<p><a href="file://fileserver/share/uri.pdf">file URI of a share</a></p>
+<p><a href="/assets/root.pdf">root-relative</a>, <a href="//example.org/x.pdf">protocol-relative</a>,
+<a href="notes.pdf">relative</a>, <a href="mailto:a@example.org">mail</a></p>
+</body></html>

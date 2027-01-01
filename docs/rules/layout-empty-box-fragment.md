@@ -9,32 +9,34 @@
 
 ## What is checked
 
-A bordered or shaded box breaks at a page and leaves a fragment with no text or image in it.
+A bordered or shaded box breaks at a page and leaves a fragment without text or image.
 
 ## Why
 
-A quotation box breaks at the page end, and its left bar, background and top padding stay behind
-while every line moves to the next page. No other rule sees it, because the fragment has no line
-to judge. It usually happens when the box's first children are chained with `break-after: avoid`
-(a label kept with the first paragraph): the paginator then carries all of them over.
+A quotation box breaks at the page end: its bar, background and top padding stay behind while
+every line moves on. No other rule sees it: the fragment has no line to judge. Usual
+cause: first children chained with `break-after: avoid` (a label kept with the first paragraph).
+
+<!-- begin generated basis: layout/empty-box-fragment -->
+**Basis.** Convention of this project: no written source found names this fault, and CSS defines how such pieces are drawn. **Limit.** No numeric limit. **Sources.** [CSS Fragmentation 3, §5.4](https://www.w3.org/TR/css-break-3/).
+<!-- end generated basis: layout/empty-box-fragment -->
 
 ## What counts
 
-A candidate is a fragment of a split box that paints something of its own, a border side, a
-background, a shadow or an outline, and is not `visibility: hidden` or `opacity: 0` (Snapshot 9
-`paint.decoration`). It is reported when it has a height and prints nothing: no visible line, its
-own or a descendant's, and no other ink (`paint.inkElements`): an image, SVG, canvas, video,
-object, form control, `hr`, generated content or list marker, or a descendant box that paints
-(a chart bar). Anything with `opacity: 0` prints nothing. A stub inside another stub, or
+A candidate is a fragment of a split box that paints a border side, background, shadow or outline
+of its own and is not `visibility: hidden` or `opacity: 0` (Snapshot 9 `paint.decoration`). It is reported when it has a height and prints nothing: no visible line, its
+own or a descendant's, and no other ink (`paint.inkElements`): image, SVG, canvas, video,
+object, form control, `hr`, generated content, list marker or a painted descendant box (a chart
+bar). Anything with `opacity: 0` prints nothing. A stub inside another stub, or
 with the same box, is excluded (`rule/target-inside-empty-fragment`); the finding names the outer
-box. Unmeasured lines decline it (`env/invalid-measurement`); without
-paint facts (a stored snapshot) an empty fragment is declined as `env/block-paint-unavailable`,
-outside the coverage base; multicolumn and vertical flow are declined.
+box. Unmeasured lines decline (`env/invalid-measurement`), as do multicolumn and vertical flow;
+without paint facts (a stored snapshot) an empty fragment declines as
+`env/block-paint-unavailable`, outside the coverage base.
 
 ## Calibration
 
-`calibrated: false`. It runs by default at coverage floor 0: declines are listed; exit
-4 only if the rule was requested by name and measured nothing.
+`calibrated: false`. Runs by default at coverage floor 0: declines are listed; exit 4 only if
+requested by name with nothing measured.
 [Rule notes](https://github.com/godarg/breaklint/blob/v0.12.1/maintainers/rule-notes/layout-empty-box-fragment.md).
 
 <!-- begin generated model panel: layout/empty-box-fragment -->
@@ -49,8 +51,7 @@ A box with a border, background or shadow breaks at a page and one of its fragme
 
 ## Examples
 
-Cases `stub` and `remedied` of `tests/fixtures/empty-box-fragment.html`, asserted by the live
-suite (page 148 × 210 mm, margin 15 mm).
+From `tests/fixtures/empty-box-fragment.html`, asserted live (page 148 × 210 mm, margin 15 mm).
 
 ### Firing case (trigger)
 

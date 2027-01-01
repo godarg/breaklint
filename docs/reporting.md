@@ -72,7 +72,7 @@ configured floors.
 | `insufficient-coverage` | `Not enough was measured` | 4 |
 
 Findings beside an infrastructure or coverage failure are labelled partial: a complete run might
-find more. An infrastructure run is always `Not trustworthy`; its counters are marked partial, never as
+find more. An infrastructure run is always `Not trustworthy`, its counters partial, never
 `Coverage met`. A run in which no rule measured a candidate is `insufficient-coverage` and its
 summary says `Not established`, even though each zero-candidate rule is `ok: true` in the JSON. A
 rule with a real shortfall shows `Below required floor`, a requested one `Requested rule not
@@ -108,9 +108,10 @@ evidence status and ambiguity
 An unknown source stays unknown. Evidence is a link only when its path has the relative
 page-artifact form breaklint writes; any other reference is shown as text.
 
-Every rule declares remediation advice; no test shows it removing its finding
-(`remediation.tested: false`). The report says so once, under the Findings heading, with the count
-it applies to; each remediation box is marked `untested`. Run breaklint again after any change.
+Every rule declares remediation advice. `remediation.tested` is `true` where small before/after
+documents in the repository show each suggestion removing its finding. For the rest the report says
+once, under the Findings heading, how many findings have untested advice, and marks each box. Run
+breaklint again after any change.
 
 ## The HTML report
 
