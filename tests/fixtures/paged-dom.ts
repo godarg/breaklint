@@ -290,6 +290,21 @@ export function fakePrimitives(document: FakeNode, hooks: {
       return [box];
     },
     painted: () => true,
+    // Authored, as the boxes are: a text's font box is its `data-test-box`, and the viewport of an SVG is its
+    // `data-test-viewport` where that differs from its box, as it does for an SVG inside another one.
+    svgBounds: (node: FakeNode) => {
+      const b = boxOf(node);
+      const corners = [[b.left, b.top], [b.right, b.top], [b.right, b.bottom], [b.left, b.bottom]].map(([x, y]) => ({ x: x!, y: y! }));
+      return { bb: { x: b.x, y: b.y, width: b.width, height: b.height }, first: corners[0], last: corners[2], corners };
+    },
+    svgViewport: (node: FakeNode) => {
+      const authored = node.attributes.get("data-test-viewport");
+      if (authored === undefined) return boxOf(node);
+      if (authored === "unreadable") return null;
+      const [x, y, width, height] = authored.split(" ").map(Number);
+      return rect(x!, y!, width!, height!);
+    },
+    outerHtml: (node: FakeNode) => `<${node.tagName}>${textContent(node)}`,
     // The font's own space advance, as the canvas answers it in production: here a quarter of the
     // shorthand's pixel size plus the letter-spacing, so a test can tell it from any rendered range
     // (4 px per character above). Only a well-formed shorthand is answered — style, caps, weight,

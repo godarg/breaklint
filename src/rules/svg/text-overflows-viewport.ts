@@ -44,7 +44,7 @@ export const textOverflowsViewport = defineRule(
     ],
     remediation: {
       advice:
-        "Text rendered inside an SVG extends outside the SVG viewport bounds and is clipped. Enlarge the SVG 'viewBox' or its width/height, or adjust the <text> coordinates ('x', 'y', 'text-anchor'). 'overflow: visible' on the container also clears the finding, but it does not move the text: the viewport then no longer clips, the target becomes non-applicable and this rule stops measuring it. Use that only where the overflow is intended.",
+        "Text rendered inside an SVG extends outside the SVG viewport bounds and is clipped. Enlarge the SVG 'viewBox' or its width/height, or adjust the <text> coordinates ('x', 'y', 'text-anchor'). 'overflow: visible' on every SVG around the text also clears the finding, but it does not move the text: no viewport then clips it, the target becomes non-applicable and this rule stops measuring it. Use that only where the overflow is intended.",
       // No trigger/remedied pair ships with this package and no gate re-runs one, so this
       // advice is untested in the sense the field defines.
       tested: false,
@@ -65,7 +65,10 @@ export const textOverflowsViewport = defineRule(
         svg.measurable ? 0 : 1,
       );
 
-      const overflowVisible = /\bvisible\b/u.test(svg.overflow);
+      // What cuts this SVG's text: its own viewport and those of the SVGs around it, as far as they
+      // clip. A snapshot before this was recorded knows only the SVG itself.
+      const clip = svg.clipScreen !== undefined ? svg.clipScreen : /\bvisible\b/u.test(svg.overflow) ? null : svg.viewportScreen;
+      const overflowVisible = clip === null;
       // Text that did not render is explicitly outside this rule's observable target set. Keep
       // the unknown count visible so removing/hiding text cannot resemble a visible repair.
       if (svg.notRenderedTargets > 0) {
@@ -79,7 +82,7 @@ export const textOverflowsViewport = defineRule(
           ], connective: "all", violated: null,
         }));
       }
-      // With overflow visible the SVG viewport does not clip its descendants, so this rule's
+      // With overflow visible here and around it no viewport clips the text, so this rule's
       // question does not arise. Decide that before asking whether target paint or viewport
       // geometry was measurable: neither can change this non-applicability fact.
       if (overflowVisible) {
@@ -180,7 +183,7 @@ export const textOverflowsViewport = defineRule(
       }
       measured += targets;
 
-      const vp = svg.viewportScreen;
+      const vp = clip;
       const permitted = num(ctx.options.maxOvershootPx, 0);
       for (const [textIndex, text] of svg.texts.entries()) {
         const b = text.boxScreen;
@@ -212,7 +215,7 @@ export const textOverflowsViewport = defineRule(
             ruleId: "svg/text-overflows-viewport",
             severity: "error",
             message:
-              `This text extends ${overshoot.toFixed(2)} px beyond the SVG viewport and is not ` +
+              `This text extends ${overshoot.toFixed(2)} px beyond the ${/\bvisible\b/u.test(svg.overflow) ? "viewport of an SVG around its own" : "SVG viewport"} and is not ` +
               `drawn. Coordinates are normalised through getScreenCTM().`,
             page: svg.page,
             keyType: "svg-text",

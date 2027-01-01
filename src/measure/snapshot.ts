@@ -1738,17 +1738,34 @@ export const SNAPSHOT_SOURCE = `(() => {
     }
     const capped = rawCapped || candidateTextEls.length + unsupportedTargets > ${SVG_TEXT_TARGET_CAP};
     const svgStyle = P.style(el, null);
+    // THE CLIP BOX. Text is cut by its own SVG and by every SVG around that one that clips: a legend in a
+    // nested SVG with overflow: visible ends at the edge of the chart. What is left is the intersection of
+    // their viewports, null when none of them clips.
+    const clipping = [];
+    for (let at = el; at; at = P.closest(P.parent(at), "svg")) {
+      if (!/\\bvisible\\b/u.test(P.style(at, null).overflow || "hidden")) clipping.push(at);
+    }
     // getBoundingClientRect is the border box. It is the viewport only when CSS has not inserted
     // another box edge or transformed that rectangle. Rounded clipping has the same problem:
     // containment in the axis-aligned rectangle is not containment in its rounded corners.
-    let viewportUnsupported = [
-      svgStyle.borderTopWidth, svgStyle.borderRightWidth,
-      svgStyle.borderBottomWidth, svgStyle.borderLeftWidth,
-      svgStyle.paddingTop, svgStyle.paddingRight, svgStyle.paddingBottom, svgStyle.paddingLeft,
-      svgStyle.borderTopLeftRadius, svgStyle.borderTopRightRadius,
-      svgStyle.borderBottomRightRadius, svgStyle.borderBottomLeftRadius,
-      svgStyle.overflowClipMargin,
-    ].some(nonzeroLength) || transformedGeometry(svgStyle);
+    let viewportUnsupported = (clipping.length > 0 ? clipping.map((at) => P.style(at, null)) : [svgStyle]).some((style) => [
+      style.borderTopWidth, style.borderRightWidth,
+      style.borderBottomWidth, style.borderLeftWidth,
+      style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft,
+      style.borderTopLeftRadius, style.borderTopRightRadius,
+      style.borderBottomRightRadius, style.borderBottomLeftRadius,
+      style.overflowClipMargin,
+    ].some(nonzeroLength)) || transformedGeometry(svgStyle);
+    let clipBox = null;
+    for (const at of clipping) {
+      // A viewport that cannot be read makes the SVG unmeasurable; its rectangle only stands in.
+      const viewport = P.svgViewport(at), box = viewport || P.rect(at);
+      viewportUnsupported = viewportUnsupported || viewport === null;
+      if (clipBox === null) { clipBox = box; continue; }
+      const x = Math.max(clipBox.x, box.x), y = Math.max(clipBox.y, box.y);
+      clipBox = { x, y, width: Math.max(0, Math.min(clipBox.x + clipBox.width, box.x + box.width) - x),
+        height: Math.max(0, Math.min(clipBox.y + clipBox.height, box.y + box.height) - y) };
+    }
     // A transform on an HTML/SVG ancestor rotates or skews BOTH the viewport and target into
     // screen space. Their getBoundingClientRect boxes are then merely axis-aligned envelopes;
     // containment between those envelopes is not containment in the transformed viewport.
@@ -1859,7 +1876,7 @@ export const SNAPSHOT_SOURCE = `(() => {
             const dy2 = (corners[3].y - corners[0].y) / bb.height;
             const padX = localRadius * (Math.abs(dx1) + Math.abs(dx2));
             const padY = localRadius * (Math.abs(dy1) + Math.abs(dy2));
-            const viewport = P.rect(el);
+            const viewport = clipBox || P.rect(el);
             // The 0.02 px gap covers the subsequent two-decimal snapshot rounding and floating
             // arithmetic. At the boundary we decline; the error rule's coverage floor stays 1.
             const gap = 0.02;
@@ -1907,6 +1924,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         : viewportUnsupported ? "env/svg-viewport-geometry-unsupported" : null,
       unreadableTargets, unsupportedTargets, notRenderedTargets,
       viewportScreen: box(el), overflow: svgStyle.overflow || "hidden",
+      clipScreen: clipBox && { x: round(clipBox.x), y: round(clipBox.y), width: round(clipBox.width), height: round(clipBox.height) },
       ...(svgOutOfFlow(el) ? { outOfFlowAncestor: true } : {}),
       ...(P.rect(el).width > 0 && P.rect(el).height > 0 && outsideClip(P.rect(el), clipOfBox(el)) ? { clipped: true } : {}),
       textTargetCount, textTargetsCapped: capped, texts, shapes: [], paths: [],

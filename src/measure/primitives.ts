@@ -176,6 +176,13 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const frameSrcGet = getter(HTMLIFrameElement.prototype, "src");
   const svgBBoxFn = SVGGraphicsElement.prototype.getBBox;
   const svgScreenCtmFn = SVGGraphicsElement.prototype.getScreenCTM;
+  const SVGGraphicsElementCtor = SVGGraphicsElement;
+  const svgXGet = getter(SVGSVGElement.prototype, "x");
+  const svgYGet = getter(SVGSVGElement.prototype, "y");
+  const svgWidthGet = getter(SVGSVGElement.prototype, "width");
+  const svgHeightGet = getter(SVGSVGElement.prototype, "height");
+  const animatedLengthGet = getter(SVGAnimatedLength.prototype, "animVal");
+  const lengthValueGet = getter(SVGLength.prototype, "value");
   const DOMPointCtor = DOMPoint;
   const matrixTransformFn = DOMPoint.prototype.matrixTransform;
   const canvasContextFn = HTMLCanvasElement.prototype.getContext;
@@ -410,6 +417,23 @@ const PRIMITIVES_TEMPLATE = `(() => {
           ],
         };
       },
+      // The viewport an <svg> clips to, on the screen. The bounding rectangle is that for an outer SVG; for
+      // one inside another SVG it is the box of its contents, which nothing in it can leave. There the
+      // viewport is x, y, width and height in the coordinates of the parent. Null where it cannot be read.
+      svgViewport: (el) => {
+        const parent = call.call(parentOf, el);
+        if (!(parent instanceof SVGGraphicsElementCtor) || call.call(localNameGet, parent) === "foreignObject") return rectValue(call.call(rectFn, el));
+        try {
+          const matrix = call.call(svgScreenCtmFn, parent);
+          if (!matrix) return null;
+          const length = (get) => call.call(lengthValueGet, call.call(animatedLengthGet, call.call(get, el)));
+          const x = length(svgXGet), y = length(svgYGet);
+          const from = call.call(matrixTransformFn, new DOMPointCtor(x, y), matrix);
+          const to = call.call(matrixTransformFn, new DOMPointCtor(x + length(svgWidthGet), y + length(svgHeightGet)), matrix);
+          const left = from.x < to.x ? from.x : to.x, top = from.y < to.y ? from.y : to.y;
+          return { x: left, y: top, width: from.x + to.x - 2 * left, height: from.y + to.y - 2 * top };
+        } catch (_) { return null; }
+      },
       outerHtml: (el) => call.call(outerHtmlGet, el),
       painted: (el) => {
         if (typeof checkVisibilityFn !== "function") return null;
@@ -560,7 +584,7 @@ export const PRIMITIVES_CHECK = `(() => {
   if (!d || d.writable === true || d.configurable === true) {
     return { ok: false, reason: "the primitive references are replaceable, so they prove nothing" };
   }
-  for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds",
+  for (const name of ["fontsReady", "fontFaces", "fontStatus", "fontFamily", "imageUri", "svgBounds", "svgViewport",
     "outerHtml", "painted", "shadowHost", "byId", "replaced", "canvas", "spaceAdvance", "styleSheets", "sheetHref", "sheetRules", "ruleCssText", "nestedRules",
     "rects", "setAttr", "setText", "nodeType", "parent", "next", "create", "append", "remove", "setCssText",
     "setStyle", "on", "invoke0", "installIntegrity", "integrityArmLate", "integrityMarkPaginationStart", "integrityRecordPreview", "integrityMarkOwn", "integrityPreviewFigureTree",

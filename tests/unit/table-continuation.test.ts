@@ -232,6 +232,7 @@ describe("a span that cannot be represented silences its own table only", () => 
       assert.deepEqual(collect(value, value), { marked: [true, false], findings: [2], declined: [why], excluded: 0 }, value);
     }
     assert.deepEqual(collect("", 'rowspan="0"'), { marked: [true, false], findings: [2], declined: [why], excluded: 0 }, "set by a script");
+    assert.deepEqual(collect('rowspan="0"', ""), { marked: [true, false], findings: [2], declined: [why], excluded: 0 }, "removed by a script");
   });
 
   it("and a table that is not displayed is excluded, whatever its spans", () => {

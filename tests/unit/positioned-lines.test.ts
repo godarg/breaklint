@@ -184,7 +184,7 @@ describe("lines of two author columns never join", () => {
   });
 
   it("and text that is not in columns joins as before", () => {
-    for (const columns of ["", "column-count: 1", "column-width: 300px; column-gap: 20px", "display: flex; column-count: 2; column-gap: 20px"]) assert.deepEqual(collect(columns, four), joined, columns);
+    for (const columns of ["", "column-count: 1", "column-width: 300px; column-gap: 20px", "column-width: 225px; font-size: 20px", "display: flex; column-count: 2; column-gap: 20px"]) assert.deepEqual(collect(columns, four), joined, columns);
     assert.deepEqual(collect("column-count: 2; column-gap: 20px", four, "", "column-span: all"), joined, "a block across all columns");
   });
 

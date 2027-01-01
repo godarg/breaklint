@@ -149,4 +149,26 @@ describe("refined rules on rendered documents, live", { skip: optional && missin
     const sparse = check(rule, html.replace(/<br>line 8 of 11.*?<\/p>/u, '<span style="position: absolute; bottom: 0; left: 0; line-height: 14px">footer</span></p>'));
     assert.deepEqual([sparse.code, sparse.document.findings.map((finding) => finding.page)], [1, [2]]);
   });
+
+  it("an outer viewport cuts the text of an inner SVG that does not clip", () => {
+    const html = fixture("nested-svg.html");
+    const cut = check("svg/text-overflows-viewport", html);
+    assert.equal(cut.code, 1);
+    assert.deepEqual(cut.document.findings.map((finding) => finding.severity), ["error"]);
+    assert.match(cut.document.findings[0]!.message, /^This text extends \d+\.\d\d px beyond the viewport of an SVG around its own and is not drawn/u);
+    // The same legend in a chart that is wide enough, and in one that does not clip either.
+    const wide = check("svg/text-overflows-viewport", html.replace('width="200" height="60" viewBox="0 0 200 60"', 'width="300" height="60" viewBox="0 0 300 60"'));
+    assert.deepEqual([wide.code, wide.document.coverage["svg/text-overflows-viewport"]?.measured], [0, 2]);
+    const open = check("svg/text-overflows-viewport", html.replace("overflow: hidden", "overflow: visible").replace("<p>", '<svg width="99" height="20"><text x="2" y="14" font-size="10">measured</text></svg><p>'));
+    assert.deepEqual([open.code, open.document.coverage["svg/text-overflows-viewport"]?.measured], [0, 1]);
+  });
+
+  it("an inner viewport cuts its own text", () => {
+    const html = fixture("nested-svg-inner-clips.html");
+    const cut = check("svg/text-overflows-viewport", html);
+    assert.deepEqual([cut.code, cut.document.findings.length], [1, 1]);
+    assert.match(cut.document.findings[0]!.message, /beyond the SVG viewport/u);
+    const wide = check("svg/text-overflows-viewport", html.replace('x="60" y="30" width="40"', 'x="60" y="30" width="130"'));
+    assert.deepEqual([wide.code, wide.document.coverage["svg/text-overflows-viewport"]?.measured], [0, 2]);
+  });
 });
