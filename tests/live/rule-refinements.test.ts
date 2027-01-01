@@ -111,4 +111,17 @@ describe("refined rules on rendered documents, live", { skip: optional && missin
     assert.deepEqual(values("following-block-count"), [0, 0], "premise: by its box, no block follows either heading");
     assert.deepEqual(values("following-line-count"), [2, 1]);
   });
+
+  it("a one-line widow with raised or smaller text on its line is reported", () => {
+    const html = fixture("widow-superscript.html");
+    const inlines = {
+      "sup": "<sup>2</sup>", "sup of normalize.css": '<span style="font-size: 75%; line-height: 0; position: relative; top: -0.5em">2</span>',
+      "sub": "<sub>2</sub>", "code": '<code style="font-family: monospace; font-size: 10px">m2</code>',
+    };
+    for (const [name, inline] of Object.entries(inlines)) {
+      const { code, found, document } = check("layout/widow", html.replace("<sup>2</sup>", inline));
+      assert.deepEqual([code, found], [1, ["superscript", "plain"]], name);
+      assert.deepEqual(document.findings.map((finding) => finding.measurement.value), [1, 1], `${name}: one line on the next page`);
+    }
+  });
 });

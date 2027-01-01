@@ -106,6 +106,62 @@ describe("the collector joins positioned text near a line to that line", () => {
   });
 });
 
+describe("a raised or smaller inline joins the line it overlaps", () => {
+  // Boxes as Blink gives them: the block's own text is 14 px high, and raised or smaller text has a top edge
+  // of its own. Read by top edges alone, one printed line was two and a one-line widow was none. The fake
+  // tree inherits no style, so text without a font here has the block's.
+  const inline = (box: string, text: string, style = "") => `<span style="display: inline; ${style}" data-test-box="${box}">${text}</span>`;
+  const collect = (content: string) => {
+    const raw = evaluatePayload<RawSnapshot>(SNAPSHOT_SOURCE, pagedDocument([pagedPage({
+      pageBox: [0, 0, 500, 700], contentBox: [20, 20, 460, 660],
+      content: `<p data-bl-sid="p" style="text-align: justify" data-test-box="20 20 300 100">${content}</p>`,
+    })]));
+    return raw.textLines.map((line) => ({ y: line.box.y, height: line.box.height, right: line.box.x + line.box.width, words: line.wordBoxes!.map((word) => word.text) }));
+  };
+  const before = inline("20 20 60 14", "20 m");
+  const after = inline("86 20 60 14", "alone");
+  const joined = (word: string) => [{ y: 20, height: 14, right: 146, words: ["20", "m", word, "alone"] }];
+
+  it("as the browser sets sup, as normalize.css does, and for sub, code and another font", () => {
+    for (const [name, box, style] of [
+      ["sup", "80 16 5 11", "vertical-align: super; font-size: 10px"],
+      ["normalize.css sup", "80 17 5 10", "font-size: 9px; position: relative; top: -4.5px; vertical-align: baseline"],
+      ["raised in the same size", "80 15 5 14", "position: relative; top: -5px"],
+      ["sub", "80 25 5 11", "vertical-align: sub; font-size: 10px"],
+      ["small code", "80 22.5 5 11", "font-size: 10px; font-family: monospace"],
+      ["code in the same size", "80 21 5 13", "font-family: monospace"],
+    ]) assert.deepEqual(collect(before + inline(box!, "2", style) + after), joined("2"), name);
+  });
+
+  it("with the element between the two marked, not the text's own parent", () => {
+    assert.deepEqual(collect(`${before}<sup style="display: inline; vertical-align: super">${inline("80 16 5 14", "2")}</sup>${after}`), joined("2"));
+  });
+
+  it("and a line of its own stays one: small text on the next line, a paragraph set in small text, a block in it", () => {
+    const small = "font-size: 10px";
+    assert.deepEqual(collect(before + inline("20 31 60 11", "small", small)).map((line) => line.y), [20, 31], "3 px over the line above, of 11");
+    assert.deepEqual(collect(inline("20 20 60 11", "one", small) + inline("20 32 60 11", "two", small)).map((line) => [line.y, line.height]), [[20, 11], [32, 11]]);
+    // A block has lines of its own, whatever its font: the case before this one, and not shifted.
+    assert.deepEqual(collect(before + `<span style="display: block; ${small}" data-test-box="20 22 60 11">label</span>`).map((line) => line.y), [20, 22]);
+  });
+
+  it("and text in small type forms the line that a smaller note in it joins, in whichever order", () => {
+    const text = inline("20 20 60 12", "small", "font-size: 10px"), note = inline("80 17 4 8", "1", "font-size: 7px; vertical-align: super");
+    for (const content of [text + note, note + text]) assert.deepEqual(collect(content).map((line) => [line.y, line.height, line.right]), [[20, 12, 84]]);
+  });
+
+  it("and large text over two lines joins the one it stands on", () => {
+    // Under a fixed line height a 40 px word covers the line above as well.
+    const lines = collect(inline("20 20 300 14", "the line above") + inline("20 40 60 14", "see") + inline("84 12 80 46", "BIG", "font-size: 40px"));
+    assert.deepEqual(lines.map((line) => [line.y, line.words.at(-1)]), [[20, "above"], [40, "BIG"]]);
+  });
+
+  it("and a badge finds its line among lines opened by shifted text", () => {
+    const badge = `<span style="display: inline-block" data-test-box="80 16 30 20">${inline("84 19 20 14", "new")}</span>`;
+    assert.deepEqual(collect(inline("20 20 60 11", "small", "font-size: 10px") + badge).map((line) => line.y), [20]);
+  });
+});
+
 const LINE = 15.4;
 const y = (page: number, slot: number) => (page - 1) * 800 + 48 + slot * LINE;
 

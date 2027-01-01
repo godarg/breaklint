@@ -991,6 +991,26 @@ export const SNAPSHOT_SOURCE = `(() => {
   // area of it is painted). An empty clip rectangle clips everything.
   const outsideClip = (r, clip) => clip !== null && (clip.right <= clip.x || clip.bottom <= clip.y
     || r.x >= clip.right || r.x + r.width <= clip.x || r.y >= clip.bottom || r.y + r.height <= clip.y);
+  // Whether an inline element between a text node and the block around it moves the text off the top
+  // edge of its line: another font, whose ascent differs, or another height (vertical-align, or the
+  // position: relative with top or bottom that normalize.css gives sup). Asked of the node's parent.
+  const shiftCache = new Map();
+  const shiftedInline = (parent) => {
+    if (shiftCache.has(parent)) return shiftCache.get(parent);
+    const own = P.style(parent, null);
+    let value = false, style = own;
+    for (let at = parent; ; style = P.style(at, null)) {
+      if (P.closest(at, SOURCE_BLOCK_SELECTOR) === at || (style.display !== "inline" && style.display !== "contents")) break;
+      const align = style.verticalAlign || "baseline";
+      if (style.display === "inline" && ((align !== "baseline" && align !== "0px")
+        || (style.position === "relative" && (nonzeroLength(style.top) || nonzeroLength(style.bottom))))) { value = true; break; }
+      at = P.parent(at);
+      if (!at || P.nodeType(at) !== 1) break;
+    }
+    for (const name of ["fontSize", "fontFamily", "fontWeight", "fontStyle"]) if (own[name] !== style[name]) value = true;
+    shiftCache.set(parent, value);
+    return value;
+  };
   // Whitespace that collapses to one space where the text node's white-space collapses it.
   const COLLAPSING_WHITE_SPACE = { normal: true, nowrap: true };
   const linesFor = (el, justify, blockWordSpacing, blockFacts) => {
@@ -1064,6 +1084,10 @@ export const SNAPSHOT_SOURCE = `(() => {
     // order never widen a line into a bridge to a tail in the overflow column, as they did when
     // lines were formed in document order (sixth audit round).
     const positioned = [];
+    // Shifted text (shiftedInline) has a top edge of its own as well: the 2 of m² made a one-line widow
+    // two lines. It is placed after the other text in flow, as atomic inlines are, by the band it
+    // overlaps, with its own rectangle for a box.
+    const shifted = [];
     const atomBoxes = new Map();
     const ATOMIC_INLINE = /^inline-(block|flex|grid|table)$/u;
     const atomOf = (node) => {
@@ -1102,6 +1126,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       // makes no visible line box of its own. Hidden because the block itself is hidden, it forms
       // an invisible line (TextLine.visible false); shown again inside a hidden descendant, a line.
       if (!nodeVisible && hiddenBetween(node, el)) { printed.set(node, false); continue; }
+      const raised = !atom && inFlow && shiftedInline(P.parent(node));
       let laidOut = false;
       for (const r of P.range(node)) {
         if (r.width <= 0 || r.height <= 0) continue;
@@ -1109,6 +1134,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         const clipped = outsideClip(r, clipOfText(node));
         if (atom) { deferred.push({ r, atom, atomClips: atomClips(node, atom), visible: nodeVisible, own, inFlow, clipped }); continue; }
         if (!inFlow) { positioned.push({ r, visible: nodeVisible, own, clipped }); continue; }
+        if (raised) { shifted.push({ r, box: r, node, visible: nodeVisible, own, inFlow, clipped }); continue; }
         place(r, nodeVisible, own, true, clipped);
       }
       printed.set(node, laidOut && nodeVisible);
@@ -1116,7 +1142,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       if (atom) continue;
       if (ownSpacing) {
         for (const r of P.range(node)) {
-          if (r.width > 0 && r.height > 0) words.push({ text: value.trim(), x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height), beside });
+          if (r.width > 0 && r.height > 0) words.push({ text: value.trim(), x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height), beside, raised: raised ? node : null });
         }
         continue;
       }
@@ -1132,7 +1158,7 @@ export const SNAPSHOT_SOURCE = `(() => {
         previousEnd = end;
         const rs = P.range(node, start, end);
         for (const r of rs) {
-          words.push({ text: match[0], x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height), beside });
+          words.push({ text: match[0], x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height), beside, raised: raised ? node : null });
           if (eligible) sampleWords.push({ sepOk, x: r.x, right: r.x + r.width, y: r.y });
         }
       }
@@ -1144,12 +1170,11 @@ export const SNAPSHOT_SOURCE = `(() => {
     // (re-audit seven). Atomic inlines out of the flow follow the positioned text, as it does.
     const atomLines = new Set();
     const lineOfAtom = new Map();
-    const settleAtoms = (items) => {
-      const hosts = groups.filter((g) => !atomLines.has(g));
+    const settle = (items) => {
       for (const item of items) {
-        if (!atomBoxes.has(item.atom)) atomBoxes.set(item.atom, P.rect(item.atom));
-        const atomBox = atomBoxes.get(item.atom);
-        const top = atomBox.y, bottom = atomBox.y + atomBox.height;
+        if (item.atom && !atomBoxes.has(item.atom)) atomBoxes.set(item.atom, P.rect(item.atom));
+        const itemBox = item.box || atomBoxes.get(item.atom);
+        const top = itemBox.y, bottom = itemBox.y + itemBox.height;
         // Where the atomic inline sits on its line is its own layout box, and its host line is
         // chosen by that box. Its text can lie far from it — an image-replacement icon
         // (direction: rtl; text-indent: -9999px; overflow: hidden) draws its glyphs ten thousand
@@ -1160,14 +1185,18 @@ export const SNAPSHOT_SOURCE = `(() => {
         // a full closing line an 8 px runt (re-audit seven). An atomic inline whose box itself lies
         // in the overflow column is still more than one gap from the lines on the page and joins
         // none of them.
-        const outside = !(item.r.x < atomBox.x + atomBox.width && item.r.x + item.r.width > atomBox.x);
-        const r = outside && item.atomClips ? { x: atomBox.x, y: item.r.y, width: atomBox.width, height: item.r.height } : item.r;
+        const outside = !(item.r.x < itemBox.x + itemBox.width && item.r.x + item.r.width > itemBox.x);
+        const r = outside && item.atomClips ? { x: itemBox.x, y: item.r.y, width: itemBox.width, height: item.r.height } : item.r;
+        // Of two lines overlapped alike (large text over tight leading covers the line above, too), the
+        // one whose bottom is nearest: text on one baseline differs there only by its descent.
         let host = null, best = 0;
-        for (const g of hosts) {
-          if (atomBox.x - g.fright >= ${OVERFLOW_COLUMN_MIN_GAP_PX} || g.fx - (atomBox.x + atomBox.width) >= ${OVERFLOW_COLUMN_MIN_GAP_PX}) continue;
+        for (const g of groups) {
+          if (atomLines.has(g)) continue;
+          if (itemBox.x - g.fright >= ${OVERFLOW_COLUMN_MIN_GAP_PX} || g.fx - (itemBox.x + itemBox.width) >= ${OVERFLOW_COLUMN_MIN_GAP_PX}) continue;
           const overlap = Math.min(bottom, g.bottom) - Math.max(top, g.y);
-          const enough = overlap >= 0.5 * Math.min(atomBox.height, g.bottom - g.y);
-          if (overlap > 0 && enough && overlap > best) { best = overlap; host = g; }
+          const enough = overlap >= 0.5 * Math.min(itemBox.height, g.bottom - g.y);
+          const nearer = host !== null && Math.abs(overlap - best) < 0.01 && Math.abs(g.bottom - bottom) < Math.abs(host.bottom - bottom);
+          if (overlap > 0 && enough && (overlap > best || nearer)) { best = Math.max(best, overlap); host = g; }
         }
         const existing = host || groups.find((g) => joins(g, r));
         const entry = existing || newLine(r);
@@ -1176,18 +1205,27 @@ export const SNAPSHOT_SOURCE = `(() => {
         if (!item.clipped) entry.clipped = false;
         widen(entry, r, item.inFlow);
         if (!host) { entry.y = Math.min(entry.y, r.y); entry.bottom = Math.max(entry.bottom, r.y + r.height); }
-        if (!existing) { groups.push(entry); atomLines.add(entry); }
-        if (!lineOfAtom.has(item.atom)) lineOfAtom.set(item.atom, entry);
+        if (!existing) { groups.push(entry); if (item.atom) atomLines.add(entry); }
+        if (!item.atom) item.line = entry;
+        else if (!lineOfAtom.has(item.atom)) lineOfAtom.set(item.atom, entry);
       }
     };
-    settleAtoms(deferred.filter((item) => item.inFlow));
+    // The tallest first: in a line of small text with a smaller note in it, the text forms the line.
+    settle(shifted.sort((a, b) => b.r.height - a.r.height));
+    for (const word of words) {
+      if (!word.raised) continue;
+      const on = shifted.find((item) => item.node === word.raised && Math.abs(item.r.y - word.y) <= 0.5
+        && word.x >= item.r.x - 0.5 && word.x + word.width <= item.r.x + item.r.width + 0.5);
+      if (on) word.line = on.line;
+    }
+    settle(deferred.filter((item) => item.inFlow));
     for (const item of positioned) place(item.r, item.visible, item.own, false, item.clipped);
-    settleAtoms(deferred.filter((item) => !item.inFlow));
+    settle(deferred.filter((item) => !item.inFlow));
     if (justify) {
       for (const [atom, line] of lineOfAtom) {
         const b = atomBoxes.get(atom);
         words.push({ text: (P.text(atom) || "").replace(/\\s+/gu, " ").trim(), x: round(b.x), y: round(b.y),
-          width: round(b.width), height: round(b.height), line, beside: besideLines(atom, el) });
+          width: round(b.width), height: round(b.height), line, atom: true, beside: besideLines(atom, el) });
       }
     }
     groups.sort((a, b) => a.y - b.y || a.x - b.x);
@@ -1417,9 +1455,9 @@ export const SNAPSHOT_SOURCE = `(() => {
         const onLine = measured.words.filter((w) => w.line ? w.line === line : Math.abs(w.y - line.y) <= 0.5 && within(w, line));
         const words = onLine.some((w) => !w.beside) ? onLine.filter((w) => !w.beside) : onLine;
         const plain = (w) => ({ text: w.text, x: w.x, y: w.y, width: w.width, height: w.height });
-        lineWords = words.filter((w) => !w.line).map(plain);
+        lineWords = words.filter((w) => !w.atom).map(plain);
         for (const w of words) {
-          if (!w.line) continue;
+          if (!w.atom) continue;
           const word = plain(w);
           const at = lineWords.findIndex((other) => other.x > w.x);
           if (at < 0) lineWords.push(word); else lineWords.splice(at, 0, word);
