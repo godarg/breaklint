@@ -72,7 +72,7 @@ describe("what a rule is based on", () => {
     }
     for (const rule of ALL_RULES) assert.equal(rule.calibrated, false, rule.id);
     assert.deepEqual(Object.entries(RULE_BASIS).filter(([, entry]) => entry.basis === "experiment").map(([id]) => id), ["type/excessive-word-spacing"]);
-    assert.match(RULE_BASIS["type/excessive-word-spacing"]!.label, /The limit of 3 is our choice/u);
+    assert.match(RULE_BASIS["type/excessive-word-spacing"]!.label, /The limit of 3 is breaklint's choice/u);
   });
 
   it("stands on each rule page once, and in breaklint rules", () => {

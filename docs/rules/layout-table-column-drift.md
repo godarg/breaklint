@@ -7,7 +7,7 @@ The supported tables are those of [the missing-header check](layout-table-header
 On by default since 0.12.0 at coverage floor 0: declines are listed, never exit 4; strict: floor 1. `calibrated: false`.
 
 <!-- begin generated basis: layout/table-column-drift -->
-**Basis.** Follows from the CSS table model: one set of column widths per table. Applying it across pages is our inference; no controlled reader experiment found. **Limit.** 2 px is our choice; no source found gives a tolerance. **Sources.** [CSS 2, §17.5.2.1](https://www.w3.org/TR/CSS2/tables.html); [CSS Fragmentation 3, §5.1](https://www.w3.org/TR/css-break-3/).
+**Basis.** Follows from the CSS table model: one set of column widths per table. Applying it across pages is breaklint's inference; no controlled reader experiment found. **Limit.** 2 px is breaklint's choice; no source found gives a tolerance. **Sources.** [CSS 2, §17.5.2.1](https://www.w3.org/TR/CSS2/tables.html); [CSS Fragmentation 3, §5.1](https://www.w3.org/TR/css-break-3/).
 <!-- end generated basis: layout/table-column-drift -->
 
 ## What the advice rests on

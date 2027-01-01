@@ -27,7 +27,7 @@ avoidable. The warning never triggers exit 1, even at `--fail-on warn`; coverage
 still end the run with exit 4.
 
 <!-- begin generated basis: layout/half-empty-page -->
-**Basis.** Recommendation in CSS to fill pages about equally, without a number. No controlled reader experiment found. **Limit.** Both limits are our choice; no source found gives one. **Sources.** [CSS Fragmentation 3, §4.5](https://www.w3.org/TR/css-break-3/); [GPO Style Manual, rule 2.7](https://www.govinfo.gov/content/pkg/GPO-STYLEMANUAL-2016/pdf/GPO-STYLEMANUAL-2016.pdf).
+**Basis.** Recommendation in CSS to fill pages about equally, without a number. No controlled reader experiment found. **Limit.** Both limits are breaklint's choice; no source found gives one. **Sources.** [CSS Fragmentation 3, §4.5](https://www.w3.org/TR/css-break-3/); [GPO Style Manual, rule 2.7](https://www.govinfo.gov/content/pkg/GPO-STYLEMANUAL-2016/pdf/GPO-STYLEMANUAL-2016.pdf).
 <!-- end generated basis: layout/half-empty-page -->
 
 ## Accepted cases and explicit nonmeasurements

@@ -16,7 +16,7 @@ A `file:` URI or an absolute build-machine path remains in the artefact.
 **Downgraded from `error`.** An earlier version claimed proof class A, which demands a *geometric* invariant between two measured quantities; a URI scheme is not one, and a local reference can be intentional. Proof class C — a resolution invariant — describes what this rule would need, and no spike supports it. A proof class that exists only on paper is not a proof.
 
 <!-- begin generated basis: artifact/local-uri -->
-**Basis.** Follows from the file URI standard: only the machine an address belongs to can be relied on to resolve it. The standard does not forbid such addresses. **Limit.** Zero is our choice, as is treating drive and network paths alike; a local address can be intended. **Sources.** [RFC 8089, §3](https://www.rfc-editor.org/rfc/rfc8089.txt).
+**Basis.** Follows from the file URI standard: only the machine an address belongs to can be relied on to resolve it. The standard does not forbid such addresses. **Limit.** Zero is breaklint's choice, as is treating drive and network paths alike; a local address can be intended. **Sources.** [RFC 8089, §3](https://www.rfc-editor.org/rfc/rfc8089.txt).
 <!-- end generated basis: artifact/local-uri -->
 
 ## Limits and known false alarms

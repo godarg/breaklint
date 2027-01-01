@@ -23,7 +23,7 @@ the word gaps on the unjustified last lines of justified blocks with the same fo
 median, if all agree within 0.1 px or 3 %; otherwise it declines.
 
 <!-- begin generated basis: type/excessive-word-spacing -->
-**Basis.** Experiment: loosely justified text was read more slowly in several studies; hyphenated justified text was not in another. The limit of 3 is our choice. **Limit.** No experiment found varied the gap width, so none gives a limit. **Sources.** [Trollip & Sales 1986 (abstract)](https://doi.org/10.1177/001872088602800204); [Veytsman & Akhmadeeva 2017](https://tug.org/TUGboat/tb38-2/tb119veytsman-justify.pdf); [Akhmadeeva et al. 2016](https://tug.org/TUGboat/tb37-2/tb116akhmadeeva.pdf).
+**Basis.** Experiment: loosely justified text was read more slowly in several studies; hyphenated justified text was not in another. The limit of 3 is breaklint's choice. **Limit.** No experiment found varied the gap width, so none gives a limit. **Sources.** [Trollip & Sales 1986 (abstract)](https://doi.org/10.1177/001872088602800204); [Veytsman & Akhmadeeva 2017](https://tug.org/TUGboat/tb38-2/tb119veytsman-justify.pdf); [Akhmadeeva et al. 2016](https://tug.org/TUGboat/tb37-2/tb116akhmadeeva.pdf).
 <!-- end generated basis: type/excessive-word-spacing -->
 
 ## Limits and known false alarms

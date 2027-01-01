@@ -16,7 +16,7 @@ A heading is the last thing on a page; what it introduces begins on the next.
 Measured in the heading's own line heights, not pixels, the threshold scales with the typography, not the page size.
 
 <!-- begin generated basis: layout/heading-at-page-bottom -->
-**Basis.** Typographic convention, built into LaTeX's headings. No controlled reader experiment found for headings at the page foot. **Limit.** Two heading line heights are our choice. LaTeX normally keeps two text lines, another measure. **Sources.** [LaTeX kernel, ltsect](https://raw.githubusercontent.com/latex3/latex2e/develop/base/ltsect.dtx); [Butterick](https://practicaltypography.com/headings.html).
+**Basis.** Typographic convention, built into LaTeX's headings. No controlled reader experiment found for headings at the page foot. **Limit.** Two heading line heights are breaklint's choice. LaTeX normally keeps two text lines, another measure. **Sources.** [LaTeX kernel, ltsect](https://raw.githubusercontent.com/latex3/latex2e/develop/base/ltsect.dtx); [Butterick](https://practicaltypography.com/headings.html).
 <!-- end generated basis: layout/heading-at-page-bottom -->
 
 ## Limits and known false alarms

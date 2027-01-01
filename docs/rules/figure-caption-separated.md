@@ -21,7 +21,7 @@ box is the union of its visible cells. The authored caption order decides which 
 the last for a caption after the table, the first for a caption before it.
 
 <!-- begin generated basis: figure/caption-separated -->
-**Basis.** Typographic convention. Learning studies, with mixed results, support text close to its picture; none found tested a page break. **Limit.** Zero pages apart is our choice. **Sources.** [ISO/IEC Directives 2 (2004), 6.6.5.4](https://open-std.org/Jtc1/sc34old/repository/0649.pdf); [Schroeder & Cenkci 2018 (abstract)](https://doi.org/10.1007/s10648-018-9435-9); [Beege et al. 2019](https://www.frontiersin.org/articles/10.3389/feduc.2019.00086/full).
+**Basis.** Typographic convention. Learning studies, with mixed results, support text close to its picture; none found tested a page break. **Limit.** Zero pages apart is breaklint's choice. **Sources.** [ISO/IEC Directives 2 (2004), 6.6.5.4](https://open-std.org/Jtc1/sc34old/repository/0649.pdf); [Schroeder & Cenkci 2018 (abstract)](https://doi.org/10.1007/s10648-018-9435-9); [Beege et al. 2019](https://www.frontiersin.org/articles/10.3389/feduc.2019.00086/full).
 <!-- end generated basis: figure/caption-separated -->
 
 ## Declined, not judged

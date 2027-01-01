@@ -28,7 +28,7 @@ When a block's text runs on and opens the next page, the page stopped because it
 not fit, so it is full whatever its height reads. Anything else there means it ended early.
 
 <!-- begin generated basis: layout/orphaned-continuation-page -->
-**Basis.** Typographic convention, derived from evenly filled pages; no source found names this case. No controlled reader experiment found. **Limit.** The limit is our choice; no source found gives one. **Sources.** [CSS Fragmentation 3, §4.5](https://www.w3.org/TR/css-break-3/); [Mittelbach 2018](https://www.latex-project.org/publications/2018-01-FMi-CI-Journal-28454894_as_submitted.pdf).
+**Basis.** Typographic convention, derived from evenly filled pages; no source found names this case. No controlled reader experiment found. **Limit.** The limit is breaklint's choice; no source found gives one. **Sources.** [CSS Fragmentation 3, §4.5](https://www.w3.org/TR/css-break-3/); [Mittelbach 2018](https://www.latex-project.org/publications/2018-01-FMi-CI-Journal-28454894_as_submitted.pdf).
 <!-- end generated basis: layout/orphaned-continuation-page -->
 
 ## Limits and known false alarms
