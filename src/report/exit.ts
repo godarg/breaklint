@@ -56,7 +56,7 @@ export function firstIssue(report: Report): Finding | null {
 }
 
 /**
- * `first gating finding: <severity> <rule> on page N (<document>) · reaches fail-on X`, or
+ * `first gating finding: <severity> <rule> on page N of <document> · reaches fail-on X`, or
  * `most severe finding: …` when nothing gates, or null without findings. "First issue" read as
  * finding 01, which is the first in checker order. One wording for console, Markdown, HTML and
  * agent, so the line cannot drift between them.
@@ -65,7 +65,7 @@ export function firstIssueLine(report: Report): string | null {
   const first = firstIssue(report);
   if (!first) return null;
   const gating = isGatingFinding(first, report.config.failOn);
-  return (`${gating ? "first gating" : "most severe"} finding: ${first.severity}${first.experimental ? " (experimental)" : ""} ${first.ruleId} on page ${first.page} (${first.document})` +
+  return (`${gating ? "first gating" : "most severe"} finding: ${first.severity}${first.experimental ? " (experimental)" : ""} ${first.ruleId} on page ${first.page} of ${first.document}` +
     (gating ? ` · reaches fail-on ${report.config.failOn}` : ""))
     .replace(/[\u0000-\u001F\u007F]+/gu, " ");
 }

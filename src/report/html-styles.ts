@@ -48,8 +48,9 @@ export const REPORT_HTML_STYLES = String.raw`
      its line: each segment is an atomic inline box, capped at the line, that wraps inside itself
      only when its own text cannot fit (real evidence names run to 52+ characters with no slash;
      as no-wrap spans they scrolled a phone sideways by 34-150 px). */
-  .path-id { font-family: var(--bl-font-mono); overflow-wrap: normal; word-break: normal; hyphens: manual; }
+  .path-id { font-family: var(--bl-font-mono); font-size: .9em; overflow-wrap: normal; word-break: normal; hyphens: manual; }
   .path-id > span { display: inline-block; max-inline-size: 100%; overflow-wrap: anywhere; vertical-align: baseline; }
+  .mono .path-id, .exit-explanation .path-id { font-size: inherit; }
   a { color: var(--bl-color-accent-info); text-underline-offset: .2em; text-decoration-thickness: var(--bl-border-thin); }
   a:hover { text-decoration-thickness: var(--bl-border-strong); }
   a:focus-visible, [tabindex]:focus-visible { outline: var(--bl-focus-width) solid var(--bl-color-focus); outline-offset: var(--bl-space-1); }
@@ -208,7 +209,9 @@ export const REPORT_HTML_STYLES = String.raw`
     .summary-grid { grid-template-columns: minmax(0, 1.7fr) repeat(3, minmax(0, 1fr)); }
     .summary-grid > div { padding: var(--bl-space-3); }
     .summary-grid > div:first-child dd { overflow-wrap: normal; font-size: var(--bl-font-size-base); white-space: nowrap; word-break: normal; }
-    .run-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .coverage-explanation { max-width: none; }
+    .run-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--bl-space-3); margin-block-start: var(--bl-space-4); padding-block: var(--bl-space-3); font-size: var(--bl-font-size-sm); }
+    .run-facts dd.mono { font-size: var(--bl-font-size-xs); }
     /* The facts are one block of three rows. Split, the last row printed alone on the next page,
        and a grid fragment left SOURCE and CONFIGURATION labels apart from their values. */
     .run-facts, .declines-section.unsplit { break-inside: avoid; }

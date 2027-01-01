@@ -15,7 +15,7 @@ describe("console, Markdown and HTML name what decides the exit", () => {
     const run = withRaisedFloor((config) => cli(["--demo", "--config", config]));
     assert.equal(run.code, 4);
     assert.match(run.stdout, /^why exit 4: layout\/orphaned-continuation-page below its coverage floor in examples\/demo\.html \(1 not measured\); behind it: 2 gating error findings \(exit 1\)$/mu);
-    assert.match(run.stdout, /^first gating finding: error layout\/unbreakable-block-too-tall on page 2 \(examples\/demo\.html\) · reaches fail-on error$/mu);
+    assert.match(run.stdout, /^first gating finding: error layout\/unbreakable-block-too-tall on page 2 of examples\/demo\.html · reaches fail-on error$/mu);
     assert.match(run.stdout, /^gate: fail-on error · triggered by: error$/mu);
     const checks = /Next checks[^\n]*\n([\s\S]*?)\n\n/u.exec(run.stdout)?.[1] ?? "";
     assert.match(checks, /3\. Inspect findings for layout\/unbreakable-block-too-tall\n {5}1 finding, reaching fail-on error behind this partial run/u);
@@ -25,7 +25,7 @@ describe("console, Markdown and HTML name what decides the exit", () => {
     // Measured before: `first issue: warn artifact/local-uri on page 1` while two errors gated.
     const run = cli(["--demo"]);
     assert.equal(run.code, 1);
-    assert.match(run.stdout, /^first gating finding: error layout\/unbreakable-block-too-tall on page 2 \(examples\/demo\.html\) · reaches fail-on error$/mu);
+    assert.match(run.stdout, /^first gating finding: error layout\/unbreakable-block-too-tall on page 2 of examples\/demo\.html · reaches fail-on error$/mu);
     assert.match(run.stdout, /^why exit 1: 1 error finding of layout\/unbreakable-block-too-tall in examples\/demo\.html; 1 error finding of svg\/text-overflows-viewport in examples\/demo\.html$/mu);
     // fail-on never: nothing gates, so the most severe finding is named and nothing claims the gate.
     const never = cli(["--demo", "--fail-on", "never"]);
@@ -48,7 +48,7 @@ describe("console, Markdown and HTML name what decides the exit", () => {
 
 describe("the first gating finding on every human surface", () => {
   it("names the first gating finding in Markdown, HTML and agent, as on the console", () => {
-    const expected = "first gating finding: error layout/unbreakable-block-too-tall on page 2 (examples/demo.html) · reaches fail-on error";
+    const expected = "first gating finding: error layout/unbreakable-block-too-tall on page 2 of examples/demo.html · reaches fail-on error";
     const report = demoReport();
     assert.ok(render(report, "markdown").split("\n").includes(expected), "markdown");
     const html = render(report, "html");
@@ -57,7 +57,7 @@ describe("the first gating finding on every human surface", () => {
     assert.ok(line.includes('<a href="#finding-2-title">Finding 02</a>'), "html: the line leads to the finding it names, which is not number 01");
     // On a phone the rule id broke after an inner hyphen; as a rule id it may break after its slash only.
     assert.ok(line.includes('<code class="rule-id"><span>layout/</span><wbr><span>unbreakable-block-too-tall</span></code>'), "html: rule id");
-    assert.ok(line.includes('(<span class="path-id"><span>examples/</span><wbr><span>demo.html</span></span>)'), "html: path");
+    assert.ok(line.includes(' of <span class="path-id"><span>examples/</span><wbr><span>demo.html</span></span>'), "html: path");
     assert.ok(render(report, "agent").split("\n").includes(expected), "agent");
     assert.ok(render(report, "console").split("\n").includes(expected), "console");
   });
