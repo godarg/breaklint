@@ -116,8 +116,10 @@ const DOCUMENTS: Record<string, string> = {
   "number-of-call": css('.fn[data-footnote-marker]::marker { content: counter(footnote) ". "; }') + text(2, inline("First note.")) + text(2, inline("Second note.")),
   "number-of-call-alone": css('.fn[data-footnote-marker]::marker { content: counter(footnote) ". "; }') + text(2, inline("First note.")) + text(2),
   "number-of-note": css('.fn[data-footnote-marker]::marker { content: counter(footnote-marker) ". "; }') + text(2, inline("First note.")) + text(2, inline("Second note.")),
-  justified: css("p { text-align: justify; } a[href^=http]::after { content: \" (\" attr(href) \")\"; }") +
-    `<p>${SENTENCE}${inline("A note.")} ${SENTENCE}See ${picture("%3Crect width='20' height='20'/%3E")} the <svg width="30" height="10"><rect width="30" height="10"/></svg> yard, <a href="https://example.org/a/long/address">its page</a> and ${SENTENCE}${SENTENCE}</p>`,
+  // One line each, so that no font moves a piece to the edge of its line.
+  justified: css("p { text-align: justify; } a[href^=http]::after { content: \" (\" attr(href) \")\"; }") + [
+    `The yard${inline("A note.")} lay quiet.`, `See ${picture("%3Crect width='20' height='20'/%3E")} the yard.`,
+    'See <svg width="30" height="10"><rect width="30" height="10"/></svg> the yard.', 'See <a href="https://example.org/yard">it</a> again.'].map((line) => `<p>${line}</p>`).join(""),
   "lost-text": linked + script('once(".pagedjs_footnote_area [data-footnote-marker]", (el) => { if (el.textContent.includes("Second")) el.textContent = ""; });'),
 };
 
@@ -231,9 +233,9 @@ describe("footnotes of Paged.js, live", () => {
     if (skip(t)) return;
     bound("justified");
     const { snapshot } = inputs.get("justified")!, report = reports.get("justified")!;
-    const block = snapshot!.blocks.find((item) => item.tag === "p")!;
-    const boxes = snapshot!.textLines.filter((line) => line.blockKey === block.nodeKey).flatMap((line) => line.wordBoxes ?? []).filter((word) => word.text === "");
-    assert.ok(boxes.length >= 4 && boxes.some((word) => word.width > 100), `premise: all four stand between words: ${JSON.stringify(boxes)}`);
+    const between = snapshot!.blocks.filter((item) => item.tag === "p").map((block) =>
+      snapshot!.textLines.filter((line) => line.blockKey === block.nodeKey).flatMap((line) => line.wordBoxes ?? []).filter((word) => word.text === "").length);
+    assert.deepEqual(between, [1, 1, 1, 1], "premise: in each paragraph something that is no text stands between two words");
     assert.deepEqual(report.findings.filter((finding) => finding.ruleId === "type/excessive-word-spacing").map((finding) => finding.message), []);
   });
 
