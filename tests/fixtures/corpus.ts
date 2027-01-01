@@ -974,6 +974,30 @@ export function loadCorpus(): CorpusEntry[] {
         svg: [svgWith([svgText("in", 100, 100, { boxScreen: box(60, 60, 120, 12), clipState: "none" })])],
       }),
     },
+    {
+      name: "svg-overflow-trigger-outer",
+      kind: "trigger",
+      about: "svg/text-overflows-viewport",
+      complication: "A legend in a nested SVG with overflow: visible. Its own viewport does not cut it, the chart around it does.",
+      snapshot: snapshot({
+        blocks: [block("svg1", { tag: "figure" })],
+        svg: [svgWith([svgText("out", 100, 100, { boxScreen: box(300, 60, 120, 12), clipState: "none" })], {
+          overflow: "visible", viewportScreen: box(290, 48, 50, 200), clipScreen: box(48, 48, 300, 200),
+        })],
+      }),
+    },
+    {
+      name: "svg-overflow-clean-outer",
+      kind: "clean",
+      about: "svg/text-overflows-viewport",
+      complication: "The same legend, reaching past its own viewport but not past the chart that clips.",
+      snapshot: snapshot({
+        blocks: [block("svg1", { tag: "figure" })],
+        svg: [svgWith([svgText("in", 100, 100, { boxScreen: box(300, 60, 45, 12), clipState: "none" })], {
+          overflow: "visible", viewportScreen: box(290, 48, 50, 200), clipScreen: box(48, 48, 300, 200),
+        })],
+      }),
+    },
 
     // ------------------------------------------------------------- svg/text-clipped
     {
