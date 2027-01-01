@@ -20,7 +20,7 @@ breaklint does not compare the source's text with the PDF. These losses can stil
 
 - **Every threshold is uncalibrated.** Fixtures show that a rule does what it says, not that it is
   right for your document.
-- **Remediation advice is untested.** Re-run after repairing.
+- **Repair advice can fail.** Re-run after repairing.
 - **Typography: one language per document,** German or English from `<html lang>` (others
   unchecked), `de-DE` without one, or `--locale`. Nested text in another `lang` is skipped.
 

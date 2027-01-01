@@ -47,5 +47,5 @@ check rows, columns and caption context after any change.
 ## Remediation
 
 <!-- begin generated remediation: figure/caption-separated -->
-Inspect the measured body boundary and caption on the named pages. For a short image or table with a short caption, try 'break-inside: avoid' on the figure or remove an unintended forced break on its caption. For a multi-page table, keep only the caption with the nearest body rows rather than keeping the entire table. These are untested suggestions: deliberate separation can be acceptable, and the rule does not prove the pagination cause or that a keep will fit.
+Inspect the measured body boundary and caption on the named pages. Where both fit on one page, set 'break-inside: avoid' on the figure, or remove an unintended forced break on its caption. For a caption above a table that is longer than a page, set 'break-after: avoid' on the caption. Do not set 'break-before: avoid' on a caption below such a table: in a test Paged.js 0.4.3 then printed rows twice and left a page empty. Deliberate separation can be acceptable, and the rule does not prove the cause of the break.
 <!-- end generated remediation: figure/caption-separated -->

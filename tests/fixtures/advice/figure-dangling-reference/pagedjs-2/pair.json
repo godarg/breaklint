@@ -1,0 +1,10 @@
+{
+  "rule": "figure/dangling-reference",
+  "engine": "pagedjs",
+  "advicePart": "add the intended unique authored ID",
+  "target": "mention",
+  "replace": {
+    "from": "<figure>",
+    "to": "<figure id=\"fig-2\">"
+  }
+}

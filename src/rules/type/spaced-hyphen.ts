@@ -32,9 +32,8 @@ export const spacedHyphen = defineRule(
     remediation: {
       advice:
         "A hyphen surrounded by whitespace (' - ') is used where a typographic dash is customary. Replace ' - ' with an en-dash (' &ndash; ' or ' – ') or an unspaced em-dash ('&mdash;' or '—').",
-      // No trigger/remedied pair ships with this package and no gate re-runs one, so this
-      // advice is untested in the sense the field defines.
-      tested: false,
+      // One pair per suggestion: tests/fixtures/advice, judged by tests/live/advice-pairs.test.ts.
+      tested: true,
     },
   },
   (snapshot, ctx) => {

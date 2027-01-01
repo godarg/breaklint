@@ -51,7 +51,7 @@ finding says so in `measurement.calibrated`. Record: [rule notes](https://github
 ## Remediation
 
 <!-- begin generated remediation: layout/heading-at-page-bottom -->
-A heading sits at the bottom of the page with less room than the uncalibrated threshold following it, or with only an empty fragment of the next box below it. Add 'break-after: avoid;' to the heading style rule so it advances with its following content, or insert an explicit 'break-before: page;' before the heading. If only an empty fragment follows, keep that box together with 'break-inside: avoid' instead.
+A heading sits at the bottom of the page with less room than the uncalibrated threshold following it, or with only an empty fragment of the next box below it. Add 'break-after: avoid;' to the heading style rule so it advances with its following content, or insert an explicit 'break-before: page;' before the heading. If only an empty fragment follows, also keep that box together with 'break-inside: avoid'.
 <!-- end generated remediation: layout/heading-at-page-bottom -->
 
 ## Examples

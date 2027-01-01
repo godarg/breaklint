@@ -50,9 +50,8 @@ export const excessiveWordSpacing = defineRule(
         { ruleId: "layout/hyphen-across-page", lever: "hyphens", relation: "prevails", scope: "justified" },
         { ruleId: "layout/hyphen-across-page", lever: "soft-hyphen", relation: "prevails", scope: "justified" },
       ],
-      // No trigger/remedied pair ships with this package and no gate re-runs one, so this
-      // advice is untested in the sense the field defines.
-      tested: false,
+      // One pair per suggestion: tests/fixtures/advice, judged by tests/live/advice-pairs.test.ts.
+      tested: true,
     },
   },
   (snapshot, ctx) => {

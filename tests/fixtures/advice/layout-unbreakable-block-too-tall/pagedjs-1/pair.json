@@ -1,0 +1,10 @@
+{
+  "rule": "layout/unbreakable-block-too-tall",
+  "engine": "pagedjs",
+  "advicePart": "split it into smaller sections",
+  "target": "box",
+  "replace": {
+    "from": "<p>Entry 19 of",
+    "to": "</div><div class=\"box\"><p>Entry 19 of"
+  }
+}

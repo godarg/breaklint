@@ -102,10 +102,10 @@ evidence status and ambiguity
 An unknown source stays unknown. Evidence is a link only when its path has the relative
 page-artifact form breaklint writes; any other reference is shown as text.
 
-Every rule declares remediation advice, and no test shows any of it removing its finding
-(`remediation.tested: false`). The report says so once, under the Findings heading, with the count
-it applies to; each remediation box then carries a short `untested` marker. Treat the advice as a
-starting point and run breaklint again after any change.
+Every rule declares remediation advice. `remediation.tested` is `true` where small before/after
+documents in the repository show each suggestion removing its finding. For the rest the report says
+once, under the Findings heading, how many findings have untested advice, and marks each remediation
+box. Run breaklint again after any change.
 
 ## The HTML report
 

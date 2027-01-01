@@ -201,7 +201,7 @@ ${model.findings.map((finding, index) => `<li>
   // wrapper was measured separated from its heading (Blink does not honour avoid there).
   const caveat = untested === 0
     ? ""
-    : `\n  <p class="remediation-caveat"><strong>Remediation advice in this report is untested.</strong> No trigger/remedied pair in this package shows it removing its finding; this applies to ${untested} of ${withAdvice} finding${withAdvice === 1 ? "" : "s"} with advice, each marked <span class="untested-marker">untested</span> in its remediation box.</p>`;
+    : `\n  <p class="remediation-caveat"><strong>${untested === withAdvice ? "Remediation" : "Some remediation"} advice in this report is untested.</strong> No trigger/remedied pair in this package shows it removing its finding; this applies to ${untested} of ${withAdvice} finding${withAdvice === 1 ? "" : "s"} with advice, each marked <span class="untested-marker">untested</span> in its remediation box.</p>`;
   return `<section class="findings-section${model.findings.length === 0 ? " findings-empty" : ""}" aria-labelledby="findings-heading">
 <div class="findings-intro">
 <div class="section-heading">

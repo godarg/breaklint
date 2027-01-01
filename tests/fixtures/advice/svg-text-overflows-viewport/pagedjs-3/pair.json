@@ -1,0 +1,10 @@
+{
+  "rule": "svg/text-overflows-viewport",
+  "engine": "pagedjs",
+  "advicePart": "the 'width' or 'height' of an SVG that has none",
+  "target": "label",
+  "replace": {
+    "from": "height=\"60\"",
+    "to": "height=\"120\""
+  }
+}

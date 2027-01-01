@@ -272,7 +272,7 @@ describe("HTML Report Surface v2", () => {
       assert.equal((html.match(/<strong>Remediation<\/strong> <span class="untested-marker">untested<\/span>/gu) ?? []).length, untested, `${state}: one marker per untested finding`);
       if (untested > 0) assert.match(html, new RegExp(`this applies to ${untested} of ${model.remediationSummary.withAdvice} findings with advice`, "u"));
     }
-    assert.equal(buildHtmlReportModel(findingsReportState()).remediationSummary.untested, 6, "the six authored canonical cases carry untested advice");
+    assert.equal(buildHtmlReportModel(findingsReportState()).remediationSummary.untested, 1, "of the six authored canonical cases only the half-empty page has untested advice");
     assert.doesNotMatch(REPORT_HTML_STYLES, /\.untested-marker \{[^}]*fg-muted/su, "the marker is not muted small print");
   });
 

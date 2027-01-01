@@ -50,7 +50,7 @@ also why this rule ships with the severity it has.
 ## Remediation
 
 <!-- begin generated remediation: type/straight-quotes -->
-Straight typewriter quotation marks (' or ") appear in running prose. Replace them with the curly pair for the language checked — '&bdquo;'/'&ldquo;' for German, '&ldquo;'/'&rdquo;' for English; the report's 'documents[].locale.resolved' names it (by default the root <html lang>, else 'de-DE') — or use the <q> tag with a matching CSS 'quotes' value. Where the straight mark is deliberate, put it inside <code>, <pre>, <kbd>, <samp> or <var> — this rule never measures those — or name further container tags in its 'excludeTags' option.
+Straight typewriter quotation marks or apostrophes appear in running prose. Replace them with the curly pair for the language checked — '&bdquo;'/'&ldquo;' for German, '&ldquo;'/'&rdquo;' for English; the report's 'documents[].locale.resolved' names it (by default the root <html lang>, else 'de-DE') — or use the <q> tag with a matching CSS 'quotes' value; replace an apostrophe with '&rsquo;'. Text inside <code>, <pre>, <kbd>, <samp>, <var> and the tags named in the 'excludeTags' option is never measured.
 <!-- end generated remediation: type/straight-quotes -->
 
 ## Examples

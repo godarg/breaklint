@@ -1,0 +1,10 @@
+{
+  "rule": "layout/table-column-drift",
+  "engine": "pagedjs",
+  "advicePart": "'tr { break-inside: avoid; }' keeps rows whole that fit on a page",
+  "target": "entries",
+  "replace": {
+    "from": "tr { color: #222; }",
+    "to": "tr { break-inside: avoid; } tr:not(:has(> [colspan])) > :nth-child(1) { width: 30%; } tr:not(:has(> [colspan])) > :nth-child(2) { width: 35%; } tr:not(:has(> [colspan])) > :nth-child(3) { width: 35%; }"
+  }
+}

@@ -68,7 +68,7 @@ const controls = [
   {
     name: "broken-continued-label",
     state: "findings",
-    expect: /findings: page \d+ starts inside a finding without its "Finding NN" label: \[\{"page":\d+,"firstLine":"Remediation untested/u,
+    expect: /findings: page \d+ starts inside a finding without its "Finding NN" label: \[\{"page":\d+,"firstLine":"Remediation /u,
   },
   { name: "broken-keep-chain", state: "findings", expect: /findings: [^\n]*the tallest unbreakable unit, [^\n]*finding 0\d head \+ finding 0\d facts \+ finding 0\d tail, is \d+(?:\.\d+)? px/u },
   { name: "broken-alert-width", state: "infrastructure", expect: /boxed blocks do not share the column's edges \(left spread 0 px, right spread [1-9]\d*(?:\.\d+)? px/u },

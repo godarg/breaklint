@@ -1,0 +1,10 @@
+{
+  "rule": "figure/dangling-reference",
+  "engine": "pagedjs",
+  "advicePart": "legacy a[name] anchor",
+  "target": "mention",
+  "replace": {
+    "from": "<figure>",
+    "to": "<a name=\"fig-2\"></a><figure>"
+  }
+}

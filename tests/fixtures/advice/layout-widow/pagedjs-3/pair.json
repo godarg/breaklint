@@ -1,0 +1,10 @@
+{
+  "rule": "layout/widow",
+  "engine": "pagedjs",
+  "advicePart": "keep the row together with 'tr { break-inside: avoid; }'",
+  "target": "probe",
+  "replace": {
+    "from": "tr { color",
+    "to": "tr { break-inside: avoid; color"
+  }
+}

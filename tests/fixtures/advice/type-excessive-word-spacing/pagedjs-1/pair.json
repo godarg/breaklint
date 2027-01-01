@@ -1,0 +1,10 @@
+{
+  "rule": "type/excessive-word-spacing",
+  "engine": "pagedjs",
+  "advicePart": "Set the text left aligned ('text-align: left;')",
+  "target": "probe",
+  "replace": {
+    "from": "text-align: justify;",
+    "to": "text-align: left;"
+  }
+}

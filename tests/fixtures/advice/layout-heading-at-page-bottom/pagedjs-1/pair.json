@@ -1,0 +1,10 @@
+{
+  "rule": "layout/heading-at-page-bottom",
+  "engine": "pagedjs",
+  "advicePart": "Add 'break-after: avoid;' to the heading style rule",
+  "target": "chapter",
+  "replace": {
+    "from": "h2 { margin: 0;",
+    "to": "h2 { break-after: avoid; margin: 0;"
+  }
+}

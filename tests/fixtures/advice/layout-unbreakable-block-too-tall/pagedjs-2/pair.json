@@ -1,0 +1,10 @@
+{
+  "rule": "layout/unbreakable-block-too-tall",
+  "engine": "pagedjs",
+  "advicePart": "reduce its font size",
+  "target": "box",
+  "replace": {
+    "from": "font-size: 18px;",
+    "to": "font-size: 13px;"
+  }
+}

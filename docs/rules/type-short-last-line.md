@@ -42,7 +42,7 @@ also why this rule ships with the severity it has.
 ## Remediation
 
 <!-- begin generated remediation: type/short-last-line -->
-The final line of a paragraph is shorter than the uncalibrated threshold (a runt). Insert a non-breaking space ('&nbsp;') between the last two words to prevent a single word from standing alone, or reword the paragraph to balance line lengths.
+The final line of a paragraph is shorter than the uncalibrated threshold (a runt). Insert a non-breaking space ('&nbsp;') between the last two words, so that a short last word does not stand alone.
 <!-- end generated remediation: type/short-last-line -->
 
 ## Examples
