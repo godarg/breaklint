@@ -48,7 +48,7 @@ export const textOverflowsViewport = defineRule(
     ],
     remediation: {
       advice:
-        "Text rendered inside an SVG extends outside the SVG viewport bounds and is clipped. Enlarge the 'viewBox', or the 'width' or 'height' of an SVG that has none (with a 'viewBox', enlarging both only scales the drawing), or move the <text> with 'x', 'y' or 'text-anchor'. 'overflow: visible' on every SVG around the text also clears the finding, but it does not move the text: no viewport then clips it, the target becomes non-applicable and this rule stops measuring it. That fits only where the overflow is intended.",
+        "Text rendered inside an SVG extends outside the SVG viewport bounds and is clipped. Enlarge the 'viewBox', or the 'width' or 'height' of an SVG that has none (with a 'viewBox', enlarging both only scales the drawing), or move the <text> with 'x', 'y' or 'text-anchor'. 'overflow: visible' on every SVG around the text also clears the finding, but it does not move the text: no viewport then clips it, the target becomes non-applicable and this rule stops measuring it. Use that only where the overflow is intended.",
       // One pair per suggestion: tests/fixtures/advice, judged by tests/live/advice-pairs.test.ts.
       tested: true,
     },

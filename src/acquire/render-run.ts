@@ -3669,7 +3669,7 @@ async function acquireOne(path: string, ordinal: number, context: AcquireContext
     const imageLost = error instanceof ImageLoadFailure && !captured;
     const failureEvents: InfraEvent[] = error instanceof OperationalBoundaryFailure ? error.events : imageLost ? [{
       kind: "source-acquisition-failed",
-      detail: `${error.message}${failedRequests.length > 0 ? `: ${failedFiles}` : ""}${cleanup}`,
+      detail: `${error.message}${failedRequests.length > 0 ? `; files not served: ${failedFiles}` : ""}${cleanup}`,
       measured: { stage: "image-load", failures: failedRequests.length },
     }] : [{
       kind: error instanceof FontLoadFailure ? "font-load-failed" : "checker-crashed",

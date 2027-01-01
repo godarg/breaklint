@@ -36,11 +36,12 @@ const IMPERATIVE = /^(?:For [^,]{1,40}, |If [^,]{1,80}, |Where [^,]{1,80}, )?(?:
 
 /**
  * The repair sentences of a rule's advice. The advice opens by describing the problem, so a plain
- * cut kept the description and dropped the lever; the imperative sentences are the lever.
+ * cut kept the description and dropped the lever; the imperative sentences are the lever. One that
+ * says "Use that only …" is a reservation about the sentence before it, which is not here.
  */
 export function fixHint(advice: string, limit = MAX_HINT_CHARS): string {
   const sentences = flat(advice).split(/(?<=[.!?])\s+(?=[A-Z'"(])/u).map((sentence) => sentence.trim()).filter(Boolean);
-  const levers = sentences.filter((sentence) => IMPERATIVE.test(sentence));
+  const levers = sentences.filter((sentence) => IMPERATIVE.test(sentence) && !/^Use that\b/u.test(sentence));
   return cut(levers.length > 0 ? levers.join(" ") : advice, limit);
 }
 
