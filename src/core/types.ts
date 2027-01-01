@@ -140,6 +140,24 @@ export interface TextRun {
   lang: string;
   excluded: boolean;
   excludeReason?: string;
+  /**
+   * For text of an inline footnote: which entries of `Snapshot.footnotes` hold it, and from which of its
+   * characters on, blanks not counted (Snapshot 9, optional). `blockKey` is the block that calls the note.
+   */
+  footnote?: { part: number; from: number }[];
+}
+
+/**
+ * A Paged.js footnote that is no source block, such as a `<span>`: one entry per part, in the order of the
+ * calls. Its lines are in no record, so the line rules do not judge them.
+ */
+export interface InlineFootnotePart {
+  /** Counts the notes; the parts of one note share it. */
+  note: number;
+  /** The block that calls it. */
+  blockKey: string;
+  page: number;
+  box: Box;
 }
 
 export interface BlockRecord {
@@ -219,6 +237,11 @@ export interface BlockRecord {
    */
   clippedAway?: boolean;
   /**
+   * True for a block in the footnote area: a Paged.js footnote or a block inside one (Snapshot 9,
+   * optional; absent means in the page's own flow, or not recorded).
+   */
+  footnote?: boolean;
+  /**
    * Whether Paged.js marked a hyphen at a page split in this block's own inline content (Snapshot
    * 5): the block, or an inline element inside it that is not inside a nested source block,
    * carries `pagedjs_hyphen`. Paged.js marks the parent of the text node it cut, so the class alone
@@ -297,7 +320,10 @@ export interface PageRecord {
   epoch: number;
   blank: boolean;
   isLast: boolean;
+  /** The room of the page's own flow. Paged.js takes the room of the footnotes away from it. */
   contentBox: Box;
+  /** Where the page's footnotes lie, below `contentBox` (Snapshot 9, optional; absent means none, or not recorded). */
+  footnoteArea?: Box;
   marginBoxes: Box[];
   incomingBreakCause: BreakCause;
   outgoingBreakCause: BreakCause;
@@ -710,6 +736,8 @@ export interface Snapshot {
   blocks: BlockRecord[];
   textLines: TextLine[];
   textRuns: TextRun[];
+  /** The inline footnotes of the document (Snapshot 9, optional; absent means none, or not recorded). */
+  footnotes?: InlineFootnotePart[];
   svg: SvgRecord[];
   uriRefs: UriRef[];
   resources: ResourceRecord[];

@@ -165,6 +165,12 @@ export function silentHooks(hooks: Readonly<Record<string, number>>): string[] {
  */
 export const PAGE_AREA_SELECTOR = ".pagedjs_pagebox > .pagedjs_area";
 
+/** Where Paged.js puts the notes of a page. */
+export const FOOTNOTE_AREA_SELECTOR = `${PAGE_AREA_SELECTOR} > .pagedjs_footnote_area`;
+
+/** A note there, whole or a part of one. */
+export const FOOTNOTE_NOTE_SELECTOR = `${FOOTNOTE_AREA_SELECTOR} [data-note="footnote"]`;
+
 /**
  * The in-page collector.
  *
@@ -180,6 +186,7 @@ const COLLECTOR_TEMPLATE = `(() => {
   const P = window.__blPrimitives;
   const A = { before: "data-break-before", prevAfter: "data-previous-break-after", page: "data-page" };
   const PAGE_AREA_SELECTOR = ${JSON.stringify(PAGE_AREA_SELECTOR)};
+  const FOOTNOTE_NOTE_SELECTOR = ${JSON.stringify(FOOTNOTE_NOTE_SELECTOR)};
   const SOURCE_BLOCK_SELECTOR = "[data-bl-sid],address[data-ref],article[data-ref],aside[data-ref],blockquote[data-ref],caption[data-ref],dd[data-ref],details[data-ref],div[data-ref],dl[data-ref],dt[data-ref],fieldset[data-ref],figcaption[data-ref],figure[data-ref],footer[data-ref],form[data-ref],h1[data-ref],h2[data-ref],h3[data-ref],h4[data-ref],h5[data-ref],h6[data-ref],header[data-ref],hgroup[data-ref],hr[data-ref],li[data-ref],main[data-ref],nav[data-ref],ol[data-ref],p[data-ref],pre[data-ref],section[data-ref],summary[data-ref],table[data-ref],tbody[data-ref],td[data-ref],tfoot[data-ref],th[data-ref],thead[data-ref],tr[data-ref],ul[data-ref]";
 
   const state = {
@@ -331,7 +338,8 @@ const COLLECTOR_TEMPLATE = `(() => {
       // which is intended: the blank page inserted by break-before: recto carries the same running
       // header as every other page. This comment said so before it was true: the text and the
       // visual boxes were read from the content only, but the source nodes from the whole page.
-      blank: nodes.length === 0 && text.length === 0 && visual.length === 0,
+      // A page of footnotes is filled, also when an inline note, which carries no sid, is all it holds.
+      blank: nodes.length === 0 && text.length === 0 && visual.length === 0 && P.all(pageEl, FOOTNOTE_NOTE_SELECTOR).length === 0,
     };
   };
 

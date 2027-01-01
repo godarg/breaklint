@@ -195,7 +195,14 @@ reports it:
   the paired control run reads that as a changed resource, and the run ends
   `injection-interference` (exit 3). That holds for block and inline footnotes alike, before this
   repair and after it. Before it, a block footnote already stopped the run one step earlier, at
-  the source-id order check.
+  the source-id order check. Lifted in 0.13.0 (`src/paginate/footnotes.ts`): the comparison leaves out
+  the link of a call that Paged.js itself drew and whose note is found whole, and compares every other
+  address at its own element. A note that shows less in the footnote area than it did in the text, lost
+  its number there, or is printed twice ends with exit 3.
+- **The control run compared only the set of addresses, and no ids.** A script that exchanged two links
+  or images between the two runs, or changed an id, could end clean. Closed in 0.13.0 for every document:
+  addresses are compared element by element, ids where the source, a link or the element's own source id
+  gives them a meaning.
 
 **The source-id integrity check reads the order of the flow; copies outside it are checked for
 identity, presence and the signature of the Paged.js step that put them there, not for order.**
@@ -234,7 +241,7 @@ and so ends a run with evidence binding on at `insufficient-coverage` (exit 4):
   multi-column fragmentainer, and on Chromium 141 a mark positioned above or below it printed at
   its DOM position; the vertical bound was kept rather than rely on that for every browser;
 - a page carrying a footnote-area block, for the same reason (the footnote area lies below the
-  content box) — moot today, because footnotes stop the run earlier;
+  content box); since 0.13.0 a Paged.js note has marks of its own in that area;
 - **a page with no source block at all, such as the blank page a `break-before: recto` inserts.**
   A page binds only on marks it carries (`src/render/evidence.ts`), and required evidence is
   complete only when every page binds (`src/core/engine.ts`), so every document with a

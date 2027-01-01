@@ -1,7 +1,8 @@
-import type { Snapshot, TextRun } from "../../core/types.ts";
+import type { Box, Snapshot, TextRun } from "../../core/types.ts";
 import type { RuleContext } from "../../core/rule.ts";
 import { runMatchesLocale } from "../../core/locale.ts";
 import { NON_RENDERED_TEXT_TAGS } from "../../core/enums.ts";
+import { printedKey } from "../../core/printed-key.ts";
 import { pagePlacement } from "../placement.ts";
 
 /**
@@ -80,4 +81,16 @@ export function runBlockKey(snapshot: Snapshot, run: Pick<TextRun, "blockKey">):
 
 export function pageOfBlock(snapshot: Snapshot, blockKey: string): number {
   return snapshot.blocks.find((b) => b.nodeKey === blockKey)?.page ?? 1;
+}
+
+/**
+ * Where the character at `at` of a run is printed when the run is text of an inline footnote: the page
+ * and box of that part of the note. Null for text of the block itself. The run keeps the block that calls
+ * the note as its record, because the note has none; a finding on that block's box would point at a
+ * paragraph without the mark, and for a note that runs on, at another page.
+ */
+export function footnotePlace(snapshot: Snapshot, run: TextRun, at: number): { page: number; box: Box } | null {
+  const before = printedKey(run.text.slice(0, at)).length;
+  const part = (run.footnote ?? []).filter((item, index) => index === 0 || item.from <= before).at(-1);
+  return part === undefined ? null : snapshot.footnotes?.[part.part] ?? null;
 }

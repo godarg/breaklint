@@ -11,6 +11,7 @@ import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { dirname, resolve } from "node:path";
 
 import { blockKey, normaliseSignature, sha256, svgRootKey, svgTextKey } from "../core/fingerprint.ts";
+import { printedKey } from "../core/printed-key.ts";
 import { resolveDocumentUri } from "../acquire/browser.ts";
 import {
   BREAK_CAUSE_CASCADE_HINTS,
@@ -21,6 +22,8 @@ import {
 } from "../core/enums.ts";
 import type {
   BlockRecord,
+  InfraEvent,
+  InlineFootnotePart,
   InputIdentity,
   LayoutSource,
   PageRecord,
@@ -34,7 +37,8 @@ import type {
   ResourceRecord,
 } from "../core/types.ts";
 import { assignPageCauses } from "../paginate/breaks.ts";
-import { boundaryFactsFrom, PAGE_AREA_SELECTOR, type CollectorResult } from "../paginate/collector.ts";
+import { boundaryFactsFrom, FOOTNOTE_AREA_SELECTOR, FOOTNOTE_NOTE_SELECTOR, PAGE_AREA_SELECTOR, type CollectorResult } from "../paginate/collector.ts";
+import { FOOTNOTE_PAIRS_SOURCE, type FootnoteFault, type NoteMarker } from "../paginate/footnotes.ts";
 import type { BreakCauseCascadeHint } from "../core/enums.ts";
 import type { InjectionResult } from "../source/inject.ts";
 import { coordinateAtUtf8Byte } from "../source/bytes.ts";
@@ -45,6 +49,8 @@ import { buildTableIndex, measuredTableBodyFragments } from "../source/table-ind
 
 type Node = DefaultTreeAdapterMap["node"];
 type Element = DefaultTreeAdapterMap["element"];
+
+export { printedKey };
 
 const URI_ATTRIBUTES = new Set(["href", "src", "srcset", "poster", "data", "xlink:href"]);
 
@@ -75,6 +81,8 @@ export interface SourceModel {
   blocks: Record<string, SourceBlockModel>;
   orderedBlocks: OrderedSourceBlockModel[];
   runs: SourceRunModel[];
+  /** Every id the source gives an element, before any script runs, with the tag of that element. */
+  ids: ReadonlyMap<string, string>;
   uriRefs: Omit<UriRef, "nodeKey" | "requested">[];
   scriptBearing: boolean;
   elementCount?: number;
@@ -220,6 +228,7 @@ export function buildSourceModel(
   const blocks: Record<string, SourceBlockModel> = {};
   const orderedBlocks: OrderedSourceBlockModel[] = [];
   const runs: SourceRunModel[] = [];
+  const ids = new Map<string, string>();
   const uriRefs: SourceModel["uriRefs"] = [];
   let scriptBearing = false;
   let elementCount = 0;
@@ -235,6 +244,7 @@ export function buildSourceModel(
     if (isElement(node)) {
       elementCount += 1;
       const attrs = attrsOf(node);
+      if (attrs.id) ids.set(attrs.id, node.tagName.toLowerCase());
       const sid = attrs["data-bl-sid"] ?? currentSid;
       const lang = attrs.lang ?? inheritedLang;
       if ((node.tagName.toLowerCase() === "script" && isExecutableScript(attrs))
@@ -310,7 +320,7 @@ export function buildSourceModel(
   const htmlLang = htmlElement ? attrsOf(htmlElement).lang ?? null : null;
   return {
     htmlLang,
-    blocks, orderedBlocks, runs, uriRefs, scriptBearing, elementCount,
+    blocks, orderedBlocks, runs, ids, uriRefs, scriptBearing, elementCount,
     figureIndex: figureDetail.index,
     figureIndexStructuralComplete: figureDetail.structuralComplete,
     tableIndex: buildTableIndex(document),
@@ -323,15 +333,70 @@ export interface ControlSignature {
   text: string;
   style: string;
   resources: string;
+  /** Every id on the pages: its place, its value, the source id of its element, its tag. Not those of whole footnotes. */
+  ids?: [place: string, value: string, sid: string | null, tag: string][];
+  /** What the links inside the document name, and the ids Paged.js took from footnotes. */
+  targets?: string[];
+  takenIds?: string[];
+  /** What keeps footnotes of Paged.js from being whole on the pages (src/paginate/footnotes.ts). Absent: none. */
+  footnotes?: FootnoteFault[];
+  /** Where the numbers of whole footnotes have room. Not compared; the browser is asked for their boxes. */
+  markers?: NoteMarker[];
+}
+
+export interface ControlComparison {
+  equal: boolean;
+  changed: (keyof ControlSignature)[];
+  /** An id that is not the same in both runs; null for none at that place. */
+  changedId?: [injected: string | null, control: string | null];
+}
+
+/**
+ * The first id that differs between the runs and that somebody can have meant. Chart and accessibility
+ * scripts give their parts a random id in every run and use it themselves: that changes nothing a reader
+ * sees. It matters where the id stands in the source, where a link of the document leads to it, and where
+ * the element had another one in the source; an element without a source id cannot tell, so there a link
+ * speaks for it that leads to an id only the source still has, on an element of the same kind. A link to
+ * <body>, or to something a script removed, says nothing of the parts of a chart.
+ */
+function changedId(injected: ControlSignature, control: ControlSignature, source: Pick<SourceModel, "ids" | "blocks">): ControlComparison["changedId"] {
+  const values = (run: ControlSignature) => new Map((run.ids ?? []).map(([place, value]) => [place, value]));
+  const one = values(injected), two = values(control), elements = new Map((injected.ids ?? []).map(([place, , sid, tag]) => [place, { sid, tag }]));
+  const held = new Set([...one.values(), ...two.values(), ...injected.takenIds ?? []]), targets = new Set([...injected.targets ?? [], ...control.targets ?? []]);
+  const lost = new Set([...targets].filter((target) => !held.has(target)).map((target) => source.ids.get(target)));
+  for (const place of new Set([...one.keys(), ...two.keys()])) {
+    const pair = [one.get(place) ?? null, two.get(place) ?? null] as [string | null, string | null];
+    if (pair[0] === pair[1]) continue;
+    const { sid, tag } = elements.get(place) ?? { sid: null, tag: undefined }, authored = source.blocks[sid ?? ""]?.authorId ?? null;
+    if ((sid === null && tag !== undefined && lost.has(tag)) || (authored !== null && authored !== pair[0]) || pair.some((value) => value !== null && (source.ids.has(value) || targets.has(value)))) return pair;
+  }
+  return undefined;
 }
 
 export function compareControlSignatures(
   injected: ControlSignature,
   control: ControlSignature,
-): { equal: boolean; changed: (keyof ControlSignature)[] } {
+  source: Pick<SourceModel, "ids" | "blocks">,
+): ControlComparison {
   const keys: (keyof ControlSignature)[] = ["pages", "geometry", "text", "style", "resources"];
   const changed = keys.filter((key) => injected[key] !== control[key]);
-  return { equal: changed.length === 0, changed };
+  // With other boxes, the same place is another element.
+  const id = injected.geometry === control.geometry ? changedId(injected, control, source) : undefined;
+  if (id) changed.push("ids");
+  if ((injected.footnotes ?? []).join() !== (control.footnotes ?? []).join()) changed.push("footnotes");
+  return { equal: changed.length === 0, changed, ...(id ? { changedId: id } : {}) };
+}
+
+/** The refusal for two runs that differ, or null. */
+export function controlDifference({ equal, changed, changedId: pair }: ControlComparison): InfraEvent | null {
+  if (equal) return null;
+  const named = (value: string | null) => value === null ? "missing" : JSON.stringify(value.slice(0, 80));
+  return {
+    kind: "injection-interference",
+    detail: `source-id injection changed the §10.5 control quantities: ${changed.join(", ")}` +
+      (pair ? `; the id of an element is ${named(pair[0])} in one run and ${named(pair[1])} in the other` : ""),
+    measured: { changed },
+  };
 }
 
 /** Five §10.5 quantities. It deliberately does not depend on injected ids. */
@@ -343,11 +408,21 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
   const styles = [];
   const texts = [];
   const resourceUris = new Set();
+  const footnotes = (${FOOTNOTE_PAIRS_SOURCE})(P);
+  // The set of addresses alone would not stop a script that hands the same ones round between the runs.
+  // So every address counts at its own element as well.
+  const placed = [], ids = [], targets = new Set();
+  // An id that Paged.js drew for a footnote: either the note is whole and has a name, or it is refused on its own.
+  const drawn = new Set(P.footnotes().filter((note) => note.drawn).map((note) => "note-" + note.ref));
+  let place = "";
   const sourceBase = location.origin + "/source.html";
   const addResource = (raw, base = sourceBase) => {
     const value = (raw || "").trim();
     if (!value) return;
-    try { resourceUris.add(new URL(value, base).href); } catch (_) { resourceUris.add(value); }
+    let uri = value;
+    try { uri = new URL(value, base).href; } catch (_) {}
+    resourceUris.add(uri);
+    if (place) placed.push([place, uri]);
   };
   const addCssResources = (css, base) => {
     for (const match of css.matchAll(/url\\(\\s*(?:"([^"]*)"|'([^']*)'|([^\\s)'";]+))\\s*\\)/giu)) {
@@ -364,13 +439,23 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
         s.fontWeight, s.color, s.backgroundColor, s.textDecorationLine,
         s.breakBefore, s.breakAfter, s.breakInside, s.writingMode].join(":"));
       for (const attribute of ["href", "src", "poster", "data", "xlink:href"]) {
+        place = geometry.length + " " + attribute + " ";
+        if (attribute === "href" && footnotes.calls.has(el)) { placed.push([place + footnotes.names.get(el)]); continue; }
         const value = P.attr(el, attribute); if (value) addResource(value);
+        if (value && attribute === "href" && el.tagName === "A" && value[0] === "#") { try { targets.add(decodeURIComponent(value.slice(1))); } catch (_) { targets.add(value.slice(1)); } }
       }
+      place = geometry.length + " in ";
       const srcset = P.attr(el, "srcset");
       if (srcset) for (const candidate of srcset.split(",")) addResource(candidate.trim().split(/\\s+/u)[0] || "");
       const inlineStyle = P.attr(el, "style"); if (inlineStyle) addCssResources(inlineStyle, sourceBase);
+      for (const attribute of ["id", "data-id"]) {
+        const value = P.attr(el, attribute), name = attribute === "id" && footnotes.names.get(el);
+        if (name) placed.push([geometry.length + " id " + name]);
+        else if (value && !drawn.has(value)) ids.push([geometry.length + " " + attribute, value, P.attr(el, "data-bl-sid"), el.tagName.toLowerCase()]);
+      }
     }
   }
+  place = "";
   const sheets = P.styleSheets();
   const visitRules = (rules, base) => {
     for (const rule of rules) {
@@ -382,9 +467,12 @@ export const CONTROL_SIGNATURE_SOURCE = `(() => {
     const base = P.sheetHref(sheet) || sourceBase;
     try { visitRules(P.sheetRules(sheet), base); } catch (_) { resourceUris.add("unreadable-css:" + base); }
   }
-  const resources = [...resourceUris].sort().join(";");
+  // An element names its address by number: a picture written into the document can be large and stand on every page.
+  const addresses = [...resourceUris].sort(), rank = new Map(addresses.map((uri, at) => [uri, at]));
+  const resources = addresses.concat(placed.map(([at, uri]) => uri === undefined ? at : at + rank.get(uri))).join(";");
   return { pages: pages.length, geometry: geometry.join(";"), text: texts.join("\\n"),
-    style: styles.join(";"), resources };
+    style: styles.join(";"), resources, ids, targets: [...targets], takenIds: P.footnotes().map((note) => note.id).filter(Boolean),
+    footnotes: footnotes.faults, markers: footnotes.markers };
 })()`;
 
 interface RawBlock extends Omit<BlockRecord, "authorId" | "blockSignature" | "fragmentIndex" | "fragmentCount"> {
@@ -399,12 +487,7 @@ interface RawBlock extends Omit<BlockRecord, "authorId" | "blockSignature" | "fr
    * Absent on raw snapshots written before the field existed, which then count all of their text
    * as printed, as before.
    */
-  printSegments?: { text: string; printed: boolean }[];
-}
-
-/** Whitespace, soft hyphens and Paged.js's split hyphen (U+2011) never decide whether text printed. */
-export function printedKey(value: string): string {
-  return value.replace(/[\s\u00ad\u2011]+/gu, "");
+  printSegments?: { text: string; printed: boolean; /** Text of an inline footnote, at its call: which entry of `RawSnapshot.footnotes`. */ footnote?: number }[];
 }
 
 /**
@@ -431,6 +514,7 @@ interface RawSvg extends Omit<SvgRecord, "sourceKey" | "texts"> {
 export interface RawSnapshot {
   pages: Omit<PageRecord, "incomingBreakCause" | "outgoingBreakCause" | "firstSemanticBlockKey">[];
   blocks: RawBlock[];
+  footnotes?: InlineFootnotePart[];
   textLines: TextLine[];
   svg: RawSvg[];
   requestedUrls: string[];
@@ -517,6 +601,8 @@ export const SNAPSHOT_SOURCE = `(() => {
   // cannot prevent is author markup inside a margin box that itself reproduces the page structure;
   // that only brings back the old whole-page behaviour for that element, never a silent exclusion.
   const PAGE_AREA_SELECTOR = ${JSON.stringify(PAGE_AREA_SELECTOR)};
+  const FOOTNOTE_AREA_SELECTOR = ${JSON.stringify(FOOTNOTE_AREA_SELECTOR)};
+  const FOOTNOTE_NOTE_SELECTOR = ${JSON.stringify(FOOTNOTE_NOTE_SELECTOR)};
   const inFlow = (el) => P.closest(el, PAGE_AREA_SELECTOR) !== null;
   // Without an area on a page, every block on it would be excluded and the rules would judge an
   // empty document: a clean result about nothing. That is refused, never measured.
@@ -1248,12 +1334,29 @@ export const SNAPSHOT_SOURCE = `(() => {
   // element, whose copies print in the margins. Every own node is listed, display: none ones
   // included, so that Node can place each source run at its position and tell a hidden duplicate
   // from the printed one (see printedRunsOf in assembleSnapshot).
-  const printSegmentsOf = (el, printedByNode) => {
+  // An inline footnote is no block. Paged.js took its text out of the block that calls it; it is listed
+  // where the call stands, each piece with the part of the note that holds it (Snapshot.footnotes).
+  const inlineNotes = new Map(), footnotes = [];
+  for (const el of P.all(document, FOOTNOTE_NOTE_SELECTOR)) {
+    if (P.closest(el, SOURCE_BLOCK_SELECTOR) === el) continue;
+    const ref = P.attr(el, "data-ref");
+    if (inlineNotes.has(ref)) inlineNotes.get(ref).push(el); else inlineNotes.set(ref, [el]);
+  }
+  let noteCount = 0;
+  const printSegmentsOf = (el, printedByNode, nodeKey) => {
     const segments = [];
-    const push = (text, printed) => {
+    const push = (text, printed, footnote) => {
       const last = segments[segments.length - 1];
-      if (last && last.printed === printed) last.text += text;
-      else segments.push({ text, printed });
+      if (last && last.printed === printed && last.footnote === footnote) last.text += text;
+      else segments.push({ text, printed, ...(footnote === undefined ? {} : { footnote }) });
+    };
+    const noteText = (node, footnote) => {
+      for (const child of P.children(node)) {
+        if (P.nodeType(child) === 3) {
+          const text = P.text(child) || "";
+          if (text.trim()) push(text, shown(node) && P.range(child).some((r) => r.width > 0 && r.height > 0), footnote);
+        } else if (P.nodeType(child) === 1 && !/^(SCRIPT|STYLE)$/u.test(child.tagName) && P.closest(child, SOURCE_BLOCK_SELECTOR) !== child) noteText(child, footnote);
+      }
     };
     const visit = (node) => {
       for (const child of P.children(node)) {
@@ -1266,6 +1369,12 @@ export const SNAPSHOT_SOURCE = `(() => {
         }
         if (type !== 1 || /^(SCRIPT|STYLE)$/u.test(child.tagName)) continue;
         if (P.closest(child, SOURCE_BLOCK_SELECTOR) === child) continue;
+        const parts = P.hasAttr(child, "data-footnote-call") ? inlineNotes.get(P.attr(child, "data-footnote-call")) || [] : [];
+        for (const part of parts) {
+          footnotes.push({ note: noteCount, blockKey: nodeKey, page: pagesEls.indexOf(P.closest(part, ".pagedjs_page")) + 1, box: box(part) });
+          noteText(part, footnotes.length - 1);
+        }
+        if (parts.length > 0) noteCount += 1;
         visit(child);
       }
     };
@@ -1380,7 +1489,7 @@ export const SNAPSHOT_SOURCE = `(() => {
     const plainText = P.text(el) || "";
     blocks.push({
       nodeKey, sid, sourceIdentity, sourceOrder, plainText: plainText.replace(/\\s+/g, " ").trim(),
-      printSegments: printSegmentsOf(el, measured.printed),
+      printSegments: printSegmentsOf(el, measured.printed, nodeKey),
       page: pagesEls.indexOf(page) + 1, box: box(el), tag: el.tagName.toLowerCase(),
       classList: (P.attr(el, "class") || "").split(/\\s+/u).filter(Boolean), lineHeight,
       spaceWidth: 0, spaceFacts: facts,
@@ -1394,6 +1503,7 @@ export const SNAPSHOT_SOURCE = `(() => {
       ...(outOfFlowAncestor(el) ? { outOfFlowAncestor: true } : {}),
       ...(clippedRecord(el, measured.groups) ? { clipped: true } : {}),
       ...(clippedAway(el, s) ? { clippedAway: true } : {}),
+      ...(P.closest(el, FOOTNOTE_NOTE_SELECTOR) !== null ? { footnote: true } : {}),
       boundaryHyphen: boundaryHyphenOf(el), paint: paintOf(el, s, measured.groups.some((line) => line.visible)),
       ...(P.painted(el) === null ? {} : { painted: P.painted(el) }),
       lines: measured.groups.map((_, i) => base + i), inertBreak: null,
@@ -1449,6 +1559,7 @@ export const SNAPSHOT_SOURCE = `(() => {
     const content = P.all(page, ".pagedjs_page_content")[0] || page;
     const cb = box(content);
     const pageBlocks = blocks.filter((b) => b.page === index + 1);
+    const notes = P.all(page, FOOTNOTE_NOTE_SELECTOR)[0];
     // Page fill is independent of source-block identity. Anonymous/inline-only authored text has
     // no BlockRecord, but its visible Range boxes still consume the page and must prevent blank.
     const rectangles = [];
@@ -1467,8 +1578,9 @@ export const SNAPSHOT_SOURCE = `(() => {
     const first = merged[0] || null;
     const last = merged[merged.length - 1] || null;
     return { pageNumber: index + 1, nodeKey: "page:" + (index + 1), epoch: 0,
-      blank: measuredRects.length === 0 && pageBlocks.length === 0,
+      blank: measuredRects.length === 0 && pageBlocks.length === 0 && !notes,
       isLast: index === pagesEls.length - 1, contentBox: cb, pageBox: box(page),
+      ...(notes ? { footnoteArea: box(P.closest(notes, FOOTNOTE_AREA_SELECTOR)) } : {}),
       // The inline direction of the page's fragmentainer: its overflow column lies on the
       // inline-end side, to the right in ltr and to the LEFT in rtl (PageRecord.direction).
       direction: P.style(content, null).direction === "rtl" ? "rtl" : "ltr",
@@ -1796,7 +1908,7 @@ export const SNAPSHOT_SOURCE = `(() => {
     }));
     tables.push({ sid: P.attr(table, "data-bl-sid"), page: pageIndex + 1, box: box(table), visible: P.painted(table) === true, ...(nonRendered ? { nonRendered: true } : {}), flowReason, rows });
   }));
-  return { pages, blocks, textLines, svg, figureBodies, tables,
+  return { pages, blocks, footnotes, textLines, svg, figureBodies, tables,
     requestedUrls: performance.getEntriesByType("resource").map((e) => e.name),
     fontFamilies: [...fonts].filter(Boolean).sort(),
     control: (${CONTROL_SIGNATURE_SOURCE}) };
@@ -2138,20 +2250,22 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
   if (!input.sourceMapInjection) {
     for (const [identity, source] of fallbackSourceByIdentity) identityBySourceIndex.set(source.sourceBlockIndex, identity);
   }
-  interface Placement { text: string; printed: boolean[]; cursor: number }
+  // The text of an inline footnote is listed at its call, so a run of it is known by its place, too, and
+  // with it the part of the note, and so the page, that each piece of the run is printed on.
+  interface Placement { text: string; printed: boolean[]; footnote: (number | undefined)[]; cursor: number }
   const placementByIdentity = new Map<string, Placement | null>();
   const placementOf = (identity: string): Placement | null => {
     if (placementByIdentity.has(identity)) return placementByIdentity.get(identity) ?? null;
     const fragments = fragmentsByIdentity.get(identity) ?? [];
     let placement: Placement | null = null;
     if (!fragments.some((raw) => raw.marginCopies > 0) && fragments.some((raw) => raw.printSegments !== undefined)
-      && fragments.some((raw) => (raw.printSegments ?? []).some((segment) => !segment.printed))) {
-      placement = { text: "", printed: [], cursor: 0 };
+      && fragments.some((raw) => (raw.printSegments ?? []).some((segment) => !segment.printed || segment.footnote !== undefined))) {
+      placement = { text: "", printed: [], footnote: [], cursor: 0 };
       for (const raw of fragments) {
-        for (const segment of raw.printSegments ?? [{ text: raw.plainText, printed: true }]) {
+        for (const segment of raw.printSegments ?? [{ text: raw.plainText, printed: true, footnote: undefined }]) {
           const key = printedKey(segment.text);
           placement.text += key;
-          for (let i = 0; i < key.length; i += 1) placement.printed.push(segment.printed);
+          for (let i = 0; i < key.length; i += 1) { placement.printed.push(segment.printed); placement.footnote.push(segment.footnote); }
         }
       }
     }
@@ -2159,16 +2273,16 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     return placement;
   };
   const UNLISTED_TEXT_REASONS = new Set(["not-rendered:script", "not-rendered:style", "not-rendered:template"]);
-  /** False only for a run placed on text that did not print. */
-  const runPrinted = (identity: string, text: string): boolean => {
+  /** `printed` is false only for a run placed on text that did not print. */
+  const placeRun = (identity: string, text: string): { printed: boolean; footnote?: { part: number; from: number }[] } => {
     const placement = placementOf(identity);
-    if (placement === null) return true;
     const key = printedKey(text);
-    if (key.length === 0) return true;
-    const at = placement.text.indexOf(key, placement.cursor);
-    if (at < 0) return true;
+    const at = placement === null || key.length === 0 ? -1 : placement.text.indexOf(key, placement.cursor);
+    if (placement === null || at < 0) return { printed: true };
     placement.cursor = at + key.length;
-    return placement.printed.slice(at, at + key.length).some(Boolean);
+    const parts = placement.footnote.slice(at, at + key.length)
+      .flatMap((part, from, all) => part === undefined || part === all[from - 1] ? [] : [{ part, from }]);
+    return { printed: placement.printed.slice(at, at + key.length).some(Boolean), ...(parts.length > 0 ? { footnote: parts } : {}) };
   };
   const textRuns: TextRun[] = input.sourceModel.runs.flatMap((run) => {
     const blockKeyValue = input.sourceMapInjection
@@ -2178,14 +2292,16 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     const { sid: _sid, sourceBlockIndex: _sourceBlockIndex, ...textRun } = run;
     const identity = input.sourceMapInjection ? run.sid : identityBySourceIndex.get(run.sourceBlockIndex);
     if (!textRun.excluded) {
-      if (identity && !runPrinted(identity, textRun.text)) {
+      const placed = identity ? placeRun(identity, textRun.text) : { printed: true };
+      if (placed.printed && placed.footnote) return [{ ...textRun, blockKey: blockKeyValue, footnote: placed.footnote }];
+      if (!placed.printed) {
         return [{ ...textRun, excluded: true, excludeReason: "not-rendered:not-printed", blockKey: blockKeyValue }];
       }
     } else if (identity && !UNLISTED_TEXT_REASONS.has(textRun.excludeReason ?? "")) {
       // Excluded by its tag, but present in the page's text (a <noscript>'s raw text, an SVG
       // <title>): it takes its place, so that a later run is not placed on it. Script and style
       // text is never listed by the collector and takes none.
-      runPrinted(identity, textRun.text);
+      placeRun(identity, textRun.text);
     }
     return [{ ...textRun, blockKey: blockKeyValue }];
   });
@@ -2333,6 +2449,7 @@ export function assembleSnapshot(input: AssembleSnapshotInput): Snapshot {
     blocks,
     textLines: input.raw.textLines,
     textRuns,
+    ...((input.raw.footnotes ?? []).length > 0 ? { footnotes: input.raw.footnotes! } : {}),
     svg,
     uriRefs,
     resources: input.resources,

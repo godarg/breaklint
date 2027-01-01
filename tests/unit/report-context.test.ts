@@ -318,6 +318,9 @@ describe("bounded public report views", () => {
       notMeasuredCount: 4,
       notMeasured: [{ ruleId: "layout/widow", scope: "document", reason: "env/pixel-oracle-unavailable", count: 4, target: null }],
     };
+    report.documents[0]!.verdict = report.runVerdict = "insufficient-coverage";
+    report.exitCode = 4;
+    restate(report);
     const context = createContextPack(report);
     assert.ok(context.whatWasNotMeasured, "a document report must be able to state what it did not measure");
     assert.ok(context.whatWasNotMeasured!.length > 0);

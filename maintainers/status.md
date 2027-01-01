@@ -19,8 +19,27 @@ with exit 4 (`coverage/requested-rule-not-measured`); `compare --fail-on-new` en
 finding cannot be classified; a document in a folder that is a symlink, a document or linked file whose
 name begins with two dots, and a document that names a local file percent-encoded or with a bare `%`
 are measured instead of ending with exit 3; `render`, `context` and `compare` refuse with exit 2 a
-report whose verdict, documents, causes and findings contradict each other (`verdictContradiction` in
-`src/core/exit-reasons.ts`, `src/cli/report-input.ts`).
+report whose verdict does not fit its exit code, its documents, its causes, or a finding, event,
+decline or coverage row that a document lists (`verdictContradiction` in `src/core/exit-reasons.ts`,
+`src/cli/report-input.ts`), whose two copies of `failOn` differ or that lost one, whose root and document findings do not
+agree on `experimental`, or that names a triggered gate beside `clean`. A report from which such an entry
+was removed everywhere, whose gate was changed in every place, or that calls a document clean in which no
+rule measured anything, is still read.
+
+A document with Paged.js footnotes is judged (`src/paginate/footnotes.ts`). In every document, with or
+without a footnote, the control run compares the addresses in attributes element by element, and every id
+that stands in the source, that a local link names, or that replaced one of the source
+(`compareControlSignatures` in `src/measure/snapshot.ts`). Other random ids, such as those chart and
+accessibility scripts give their own parts, are no difference. Not noticed: a script that gives an element
+without a source id, such as an inline footnote, another random id in place of its own while no link names
+the old one; one that exchanges classes whose pictures stand in the stylesheet, because addresses there are
+compared as a set; and a random id that only a link with the full address of the document names. Refused
+although the page is the same, by 0.12.1 as well: a random id used through an address, as in `<use
+href="#…">`, `style="fill: url(#…)"` or a table of contents with random anchors; one in the text of a
+`<style>`, as Mermaid writes it; a cache-busting query; and a script that removes, sorts or replaces blocks
+of the source, such as a "Loading" line, which ends at the source-id order check. In a footnote, a label
+with a `clip-path` other than the usual ones for screen readers is refused as cut off, whatever it leaves
+visible.
 
 Content that is missing in one of these ways no longer passes as clean. Exit 3: a stylesheet or script under an absolute
 path, a local request of unknown kind, a PDF whose page count differs from the measured one. Exit 4:

@@ -399,10 +399,17 @@ describe("the bounded PDF task", () => {
 
   it("a task that fails beside its result has no result", async () => {
     for (const mode of ["failing beside", "failing later"]) refused(await testTask({ mode }), "crashed", /^the PDF reader ended without a result: TypeError: a page was not read$/u);
-    // The cause is said in every run: lost to a race of two events, it was missing in one of eight.
-    for (let round = 0; round < 10; round += 1) {
-      for (const result of await Promise.all(["failing beside", "failing later", "failing beside", "failing later"].map((mode) => testTask({ mode })))) refused(result, "crashed", /: TypeError: a page was not read$/u);
-    }
+    // Node reports the error of the thread, prints one that is thrown there a tick later, and can report the
+    // end of the thread in between. Here it always does, so a cause that waits for that tick is always lost.
+    const endAtOnce = `data:text/javascript,${encodeURIComponent(`
+      import { Worker } from "node:worker_threads";
+      const emit = Worker.prototype.emit;
+      Worker.prototype.emit = function (name, ...args) {
+        if (name !== "error") return emit.call(this, name, ...args);
+        try { return emit.call(this, name, ...args); } finally { emit.call(this, "exit", 1); }
+      };`)}`;
+    const start = ((command: string, args: string[], options: object) => spawn(command, ["--import", endAtOnce, ...args], options)) as typeof spawn;
+    for (const mode of ["failing beside", "failing later"]) refused(await testTask({ mode }, {}, undefined, { spawn: start }), "crashed", /: TypeError: a page was not read$/u);
     refused(await testTask({ mode: "two results" }), "crashed", /^the PDF reader ended without a result$/u);
   });
 

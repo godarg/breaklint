@@ -16,7 +16,7 @@
  * single line box is its parent's box, and anything under `display: none` has no box at all —
  * which is what Blink reports for such elements. Styles are the inline `style` declarations over a
  * fixed default. The selector engine covers exactly the selector forms the payloads use (compound
- * selectors of type, `*`, `.class`, `[attr]`, `[attr="v"]`, `[attr*="v"]`, joined by descendant
+ * selectors of type, `*`, `.class`, `[attr]`, `[attr="v"]`, `[attr*="v"]`, `[attr^="v"]`, joined by descendant
  * or `>` combinators, in comma lists) and throws on anything else, so a payload that starts using
  * a form this file cannot answer fails loudly here instead of matching nothing.
  *
@@ -94,10 +94,10 @@ export function fakeDocument(html: string, lang = "en"): FakeNode {
 
 // ---- selectors -----------------------------------------------------------------------------
 
-interface Compound { tag: string | null; classes: string[]; attrs: { name: string; op: "" | "=" | "*="; value: string }[] }
+interface Compound { tag: string | null; classes: string[]; attrs: { name: string; op: "" | "=" | "*=" | "^="; value: string }[] }
 interface Complex { compounds: Compound[]; combinators: (" " | ">")[] }
 
-const COMPOUND = /^([a-zA-Z][a-zA-Z0-9-]*|\*)?((?:\.[\w-]+|\[[\w-]+(?:\*?="[^"]*")?\])*)$/u;
+const COMPOUND = /^([a-zA-Z][a-zA-Z0-9-]*|\*)?((?:\.[\w-]+|\[[\w-]+(?:[*^]?="[^"]*")?\])*)$/u;
 
 function parseCompound(text: string): Compound {
   const match = COMPOUND.exec(text);
@@ -105,9 +105,9 @@ function parseCompound(text: string): Compound {
   const tag = match[1] && match[1] !== "*" ? match[1].toUpperCase() : null;
   const classes: string[] = [];
   const attrs: Compound["attrs"] = [];
-  for (const part of (match[2] ?? "").matchAll(/\.([\w-]+)|\[([\w-]+)(?:(\*?=)"([^"]*)")?\]/gu)) {
+  for (const part of (match[2] ?? "").matchAll(/\.([\w-]+)|\[([\w-]+)(?:([*^]?=)"([^"]*)")?\]/gu)) {
     if (part[1]) classes.push(part[1]);
-    else attrs.push({ name: part[2]!, op: (part[3] ?? "") as "" | "=" | "*=", value: part[4] ?? "" });
+    else attrs.push({ name: part[2]!, op: (part[3] ?? "") as "" | "=" | "*=" | "^=", value: part[4] ?? "" });
   }
   return { tag, classes, attrs };
 }
@@ -146,6 +146,7 @@ function matchesCompound(node: FakeNode, compound: Compound): boolean {
     if (actual === undefined) return false;
     if (op === "=") return actual === value;
     if (op === "*=") return actual.includes(value);
+    if (op === "^=") return actual.startsWith(value);
     return true;
   });
 }
@@ -191,10 +192,12 @@ const DEFAULT_STYLE: Record<string, string> = {
 
 /**
  * The part of Paged.js' own stylesheet (`polisher/base.js`) that a payload reads back: the page
- * content, the page box and the sheet are positioned, and the sheet clips.
+ * content, the footnote area, the page box and the sheet are positioned, and the sheet and the
+ * footnote area clip.
  */
 const CLASS_STYLE: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   pagedjs_page_content: { position: "relative" },
+  pagedjs_footnote_area: { position: "relative", overflow: "hidden", display: "flex" },
   pagedjs_pagebox: { position: "relative", display: "grid" },
   pagedjs_sheet: { position: "relative", overflow: "hidden", display: "grid" },
 };
@@ -242,6 +245,8 @@ export function fakePrimitives(document: FakeNode, hooks: {
   installCollector?: (result: () => unknown) => void;
   installIntegrity?: (value: unknown) => void;
   publishOverlay?: (control: unknown) => void;
+  /** What the apparatus recorded about the footnotes before the layout (src/paginate/footnotes.ts). */
+  footnotes?: readonly unknown[];
 } = {}): Record<string, unknown> {
   return {
     installed: true,
@@ -263,7 +268,10 @@ export function fakePrimitives(document: FakeNode, hooks: {
       const box = boxOf(node);
       return box.width > 0 || box.height > 0 ? [box] : [];
     },
-    style: (node: FakeNode) => ({ ...DEFAULT_STYLE, ...classStyle(node), ...inlineStyle(node) }),
+    // `data-test-before` and `data-test-after` are the computed content of the two pseudo-elements.
+    style: (node: FakeNode, pseudo?: string | null) => pseudo
+      ? { ...DEFAULT_STYLE, content: node.attributes.get(`data-test-${pseudo.slice(2)}`) ?? "none" }
+      : { ...DEFAULT_STYLE, ...classStyle(node), ...inlineStyle(node) },
     // A text node's line box is its parent's box: one line per text node. A hidden text node has
     // none, which is what Range.getClientRects() answers under display: none.
     range: (node: FakeNode, start?: number, end?: number) => {
@@ -320,6 +328,7 @@ export function fakePrimitives(document: FakeNode, hooks: {
     installIntegrity: (_capability: string, value: unknown) => hooks.installIntegrity?.(value),
     publishOverlay: (_capability: string, control: unknown) => hooks.publishOverlay?.(control),
     randomToken: () => "fake-overlay-capability",
+    footnotes: () => [...(hooks.footnotes ?? [])],
     mutationType: () => "childList",
     mutationTakeRecords: () => [],
     mutationAttributeName: () => null,
@@ -355,8 +364,8 @@ export function fakePrimitives(document: FakeNode, hooks: {
 // ---- running the real payloads -------------------------------------------------------------
 
 /** Evaluate `SNAPSHOT_SOURCE` (or any payload of that shape) over the fake tree. */
-export function evaluatePayload<T>(source: string, document: FakeNode): T {
-  const window = { __blPrimitives: fakePrimitives(document) };
+export function evaluatePayload<T>(source: string, document: FakeNode, footnotes: readonly unknown[] = []): T {
+  const window = { __blPrimitives: fakePrimitives(document, { footnotes }) };
   const performance = { getEntriesByType: () => [] };
   const location = { origin: "http://127.0.0.1:0" };
   // The payload is a string by design — it is evaluated inside the document in production — so
@@ -481,6 +490,8 @@ export function pagedPage(input: {
   margins?: Readonly<Record<string, string>>;
   /** Footnote-area content, inside `.pagedjs_footnote_inner_content`. */
   footnotes?: string;
+  /** Box of the footnote area. Without one it has none, as a page without notes. */
+  footnoteBox?: readonly [number, number, number, number];
   /** Clones Paged.js inserts as the first children of the page box (`position: fixed`). */
   fixed?: string;
   /**
@@ -513,7 +524,7 @@ export function pagedPage(input: {
   return `<div class="pagedjs_page${input.pageClasses ? ` ${input.pageClasses}` : ""}" ${input.pageAttributes ?? ""} ${box(input.pageBox)}><div class="pagedjs_sheet"><div class="pagedjs_pagebox">` +
     (input.fixed ?? "") + margins +
     `<div class="pagedjs_area"><div class="pagedjs_page_content" ${box(input.contentBox)}><div>${input.content}</div></div>` +
-    `<div class="pagedjs_footnote_area"><div class="pagedjs_footnote_content"><div class="pagedjs_footnote_inner_content">` +
+    `<div class="pagedjs_footnote_area"${input.footnoteBox ? ` ${box(input.footnoteBox)}` : ""}><div class="pagedjs_footnote_content"><div class="pagedjs_footnote_inner_content">` +
     `${input.footnotes ?? ""}</div></div></div></div>${input.afterArea ?? ""}</div></div></div>`;
 }
 

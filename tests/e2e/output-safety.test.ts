@@ -380,6 +380,15 @@ describe("--out keeps writing where it always wrote", () => {
     JSON.parse(shell(dir, `${EXEC} | cat`, [...demo, "--out", "/dev/../dev/stdout"]).stdout);
   });
 
+  it("a descriptor with nothing open behind it is said in one line", { skip: !existsSync("/dev/fd") }, () => {
+    for (const args of [["--demo"], ["render", REPORT, "--format", "json"]]) {
+      const run = cli(caseDir(), [...args, "--out", "/dev/fd/99"]);
+      assert.equal(run.code, 3, `${args[0]}: ${run.stderr}`);
+      assert.match(run.stderr, /^breaklint: [^\n]*(?:EBADF|ENOENT)[^\n]*\n$/u, args[0]);
+      assert.equal(run.stdout, "", args[0]);
+    }
+  });
+
   it("/dev/stderr keeps its confirmation on a terminal, where it is the same device as stdout", { skip: !existsSync("/usr/bin/script") }, () => {
     const dir = caseDir();
     writeFileSync(join(dir, "run.sh"), 'exec "$NODE" --experimental-strip-types "$CLI" --demo --format junit --out "$TARGET"\n');

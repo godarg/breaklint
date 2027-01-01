@@ -91,7 +91,7 @@ export const unbreakableBlockTooTall = defineRule(
     unit: "px",
     defaultOptions: { toleranceRatio: 1.0 },
     summary: "A block with break-inside: avoid is taller than the page content box.",
-    declines: ["env/multicolumn", "env/vertical-writing", "env/invalid-measurement", "env/target-outside-page"],
+    declines: ["env/multicolumn", "env/vertical-writing", "env/invalid-measurement", "env/target-outside-page", "env/footnote-area"],
     remediation: {
       advice:
         "A block with 'break-inside: avoid' is taller than the content box of the page it was laid out on, so the paginator could not keep it whole there. Where it had already been split into three or more fragments, or into two after the paginator had left a copy of it beside an earlier page, the reported height is the sum of those fragments, which is the height its content needed. Make the block shorter — split it into smaller sections deliberately, or reduce container padding, font size or contained rows. Removing 'break-inside: avoid' also clears the finding, but only because the rule then has no candidate: the block is exactly as tall as before, and it will still be broken, just without having asked not to be.",
@@ -287,12 +287,6 @@ export const unbreakableBlockTooTall = defineRule(
         }));
         continue;
       }
-      measured += 1;
-
-      // The boundary is structural: taller than the page means it cannot fit. The ratio is
-      // exposed so the threshold is a value rather than a hidden comparison — at 1.0 it is
-      // exactly the arithmetic claim, and nothing else is defensible as an error.
-      const limit = page.contentBox.height * num(ctx.options.toleranceRatio, 1.0);
       const fragmentCount = flow?.fragments ?? 1;
       // `block-height` keeps its name and its unit: it is still the height of this block. What
       // changed is that a split block's height is no longer read off one of its pieces — from the
@@ -303,6 +297,29 @@ export const unbreakableBlockTooTall = defineRule(
       // (TWO PRINTED FRAGMENTS AFTER A COPY, header).
       const summable = fragmentCount >= 3 || (fragmentCount === 2 && block.sid !== null && residueSids.has(block.sid));
       const blockHeight = summable ? flow!.height : block.box.height;
+      // The boundary is structural: taller than the page means it cannot fit. The ratio is
+      // exposed so the threshold is a value rather than a hidden comparison — at 1.0 it is
+      // exactly the arithmetic claim, and nothing else is defensible as an error. Footnotes take their
+      // room away from the content box: with it the page is as tall as without notes, and a block between
+      // the two heights fits a page or not depending on the notes that come with it.
+      const tolerance = num(ctx.options.toleranceRatio, 1.0);
+      const room = page.footnoteArea === undefined ? page.contentBox.height
+        : Math.max(page.contentBox.height, page.footnoteArea.y + page.footnoteArea.height - page.contentBox.y);
+      const limit = room * tolerance;
+      if (blockHeight > page.contentBox.height * tolerance && blockHeight <= limit) {
+        notMeasured.push(declined({ scope: "block", ruleId: "layout/unbreakable-block-too-tall", reason: "env/footnote-area" }));
+        evaluations.push(targetEvaluation({
+          ruleId: "layout/unbreakable-block-too-tall", keyType: "block", nodeKey: block.nodeKey, sid: block.sid,
+          fragmentIndex: block.fragmentIndex, boxScreen: block.box, status: "not-measured", reason: "env/footnote-area",
+          measurements: [
+            { name: "block-height", value: blockHeight, unit: "px", operator: ">", threshold: limit },
+            { name: "content-height-beside-footnotes", value: page.contentBox.height, unit: "px", operator: null, threshold: null },
+          ],
+          connective: "single", violated: null,
+        }));
+        continue;
+      }
+      measured += 1;
       evaluations.push(targetEvaluation({ ruleId: "layout/unbreakable-block-too-tall", keyType: "block", nodeKey: block.nodeKey, sid: block.sid, fragmentIndex: block.fragmentIndex, boxScreen: block.box, status: "measured", measurements: [{ name: "block-height", value: blockHeight, unit: "px", operator: ">", threshold: limit }], violated: blockHeight > limit }));
       if (blockHeight <= limit) continue;
 
@@ -316,7 +333,8 @@ export const unbreakableBlockTooTall = defineRule(
             (summable
               ? ` across the ${fragmentCount} fragments the paginator split it into`
               : "") +
-            `; the content box of page ${page.pageNumber} is ${page.contentBox.height.toFixed(2)} px. ` +
+            `; the content box of page ${page.pageNumber} is ${room.toFixed(2)} px` +
+            `${page.footnoteArea === undefined ? "" : " with the room of its footnotes"}. ` +
             `It did not fit there unbroken.`,
           page: block.page,
           keyType: "block",

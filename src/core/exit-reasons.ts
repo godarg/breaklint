@@ -76,11 +76,21 @@ function infraHint(event: InfraEvent): string {
       return "a check crashed, which is a breaklint defect; keep the JSON report for the issue";
     case "limit-exceeded":
       return "the document exceeds a measurement limit; split it or check fewer pages per run";
+    case "source-layout-unsupported":
+      if (event.measured?.stage !== "footnotes") break;
+      if (event.measured["number-clipped"] !== undefined) return "give the notes room for their number (.note { margin-left: 2em }) or leave out list-style-position: outside, then rerun";
+      if (event.measured["number-unmeasured"] !== undefined) return "set list-style-position: inside on the notes, then rerun";
+      if (event.measured["text-twice"] !== undefined) return "a footnote is printed twice; move its call away from the end of the page, or shorten the note, then rerun";
+      if (event.measured.clipped !== undefined) return "let long words and addresses in footnotes wrap (overflow-wrap: anywhere) and make images and tables fit, then rerun";
+      if (event.measured["not-visible"] !== undefined) return "a style rule changes when Paged.js moves the note out of its paragraph; write it without the paragraph (.note a, not p a), then rerun";
+      return "look for a footnote inside a footnote, a very long one, or a script that changes footnotes; simplify it, then rerun";
+    case "injection-interference":
+      if (!Array.isArray(event.measured?.changed) || !event.measured.changed.includes("ids")) break;
+      return "a script gives an element another id in every run, so a link to it can lead nowhere; give it the same id in every run, then rerun";
     case "document-not-attempted":
       return "check this document in a new run; the document named in the detail stopped this one";
-    default:
-      return "the run could not measure; the document may be fine. Read documents[].infrastructure";
   }
+  return "the run could not measure; the document may be fine. Read documents[].infrastructure";
 }
 
 const DECLINE_HINTS: Readonly<Record<DocumentDeclineEnvId, string>> = {
@@ -244,23 +254,59 @@ export function exitReasonsOf(report: Pick<Report, "summary" | "inputsFound" | "
 }
 
 /**
+ * What a document lists that settles its verdict whatever else it holds, strongest first, or null: the
+ * same conditions as the engine's own. A finding counts only when the report says what its run failed on.
+ */
+function strongestListed(document: DocumentReport, failOn: FailOn | undefined): { verdict: RunVerdict; what: string } | null {
+  const event = document.infrastructure.find(({ kind }) => !IS.nonFatalInfraEventKind.has(kind));
+  if (event) return { verdict: "infrastructure", what: `the infrastructure event ${JSON.stringify(event.kind)}` };
+  // Not fatal, and still no pass: an empty document has nothing that could have been judged.
+  if (document.infrastructure.some(({ kind }) => kind === "empty-input")) return { verdict: "insufficient-coverage", what: 'the infrastructure event "empty-input"' };
+  const decline = documentDeclines(document.notMeasured)[0];
+  if (decline) return { verdict: "insufficient-coverage", what: `the decline ${JSON.stringify(decline.reason)}` };
+  if (document.evidenceCoverage?.required === true && document.evidenceCoverage.status !== "complete") return { verdict: "insufficient-coverage", what: "page evidence that is not complete" };
+  const short = Object.entries(document.coverage).find(([, row]) => row.ok === false);
+  if (short) return { verdict: "insufficient-coverage", what: `${short[0]} below its coverage floor` };
+  const finding = failOn === undefined ? undefined : document.findings.find((item) => isGatingFinding(item, failOn));
+  return finding ? { verdict: "findings", what: `a finding of ${finding.ruleId} that its run fails on` } : null;
+}
+
+/**
  * What a report says about its verdict that cannot all be true, or null. In every report breaklint has
  * written, the exit code belongs to the verdict, the verdict is the strongest of its documents, and
- * (since Report 6) the causes named are those of that verdict. One that was changed or cut since can
- * read as a pass, so neither the command line nor the context pack reads it.
+ * (since Report 6) the causes named are those of that verdict, and no document lists something that rules
+ * its verdict out. One that was changed or cut since can read as a pass, so neither the command line nor
+ * the context pack reads it.
  */
-export function verdictContradiction(report: Pick<Report, "schemaVersion" | "runVerdict" | "exitCode" | "documents" | "summary">): string | null {
+export function verdictContradiction(report: Pick<Report, "schemaVersion" | "runVerdict" | "exitCode" | "documents" | "summary"> & Partial<Pick<Report, "config">>): string | null {
   const { runVerdict } = report, stated = JSON.stringify(runVerdict);
   if (report.exitCode !== EXIT_CODE_BY_VERDICT[runVerdict]) return `exitCode ${String(report.exitCode)} does not belong to the verdict ${stated}`;
   const strongest = aggregateVerdict(report.documents.map((document) => document.verdict), report.documents.length);
   if (strongest !== runVerdict) return `runVerdict ${stated} is not the verdict of its documents, ${JSON.stringify(strongest)}`;
-  if (report.schemaVersion < 6) return null;
-  const reasons = report.summary.exitReasons!;
-  if (reasons.length === 0) return runVerdict === "clean" ? null : `summary.exitReasons names no cause for the verdict ${stated}`;
-  if (runVerdict === "clean") return `summary.exitReasons names a cause for exit code ${String(reasons[0]!.exitCode)} beside the verdict "clean"`;
-  if (aggregateVerdict(reasons.map((item) => item.verdict), 1) !== runVerdict) return `summary.exitReasons names its strongest cause for another verdict than ${stated}`;
-  const wrong = reasons.findIndex((item) => item.exitCode !== EXIT_CODE_BY_VERDICT[item.verdict]);
-  return wrong < 0 ? null : `summary.exitReasons[${wrong}].exitCode does not belong to its verdict`;
+  if (report.schemaVersion >= 6) {
+    const reasons = report.summary.exitReasons!;
+    if (reasons.length === 0 && runVerdict !== "clean") return `summary.exitReasons names no cause for the verdict ${stated}`;
+    if (reasons.length > 0) {
+      if (runVerdict === "clean") return `summary.exitReasons names a cause for exit code ${String(reasons[0]!.exitCode)} beside the verdict "clean"`;
+      if (aggregateVerdict(reasons.map((item) => item.verdict), 1) !== runVerdict) return `summary.exitReasons names its strongest cause for another verdict than ${stated}`;
+      const wrong = reasons.findIndex((item) => item.exitCode !== EXIT_CODE_BY_VERDICT[item.verdict]);
+      if (wrong >= 0) return `summary.exitReasons[${wrong}].exitCode does not belong to its verdict`;
+    }
+  }
+  // The gate stands twice in a report and decides which findings fail it: one copy changed or taken out alone is an
+  // edit. Reports have held both since schema 3, which is older than any that is still read.
+  const gate = report.config?.effective?.failOn;
+  if (gate === undefined) return "config.effective.failOn, the gate the run had, is missing";
+  if (report.config!.failOn !== gate) return `config.failOn ${JSON.stringify(report.config!.failOn)} is not the gate the run had, ${JSON.stringify(gate)}`;
+  for (const [index, document] of report.documents.entries()) {
+    const known = strongestListed(document, report.config?.failOn);
+    if (known !== null && VERDICT_PRECEDENCE.indexOf(known.verdict) < VERDICT_PRECEDENCE.indexOf(document.verdict)) {
+      return `documents[${index}] has the verdict ${JSON.stringify(document.verdict)} and lists ${known.what}`;
+    }
+  }
+  const triggered = report.summary?.gateTriggeredBy ?? null;
+  if (triggered !== null && runVerdict === "clean") return `summary.gateTriggeredBy ${JSON.stringify(triggered)} does not belong to the verdict "clean"`;
+  return null;
 }
 
 /** Target decisions of a document report: `documents[].evaluations`, or the legacy root copy. */

@@ -139,6 +139,11 @@ export function pageByNumber(snapshot: Snapshot, pageNumber: number): PageRecord
   return snapshot.pages.find((p) => p.pageNumber === pageNumber);
 }
 
+/** Whether footnotes are all a page holds: a note runs on, or found no room beside its call. Such a page has no fill to judge. */
+export function holdsOnlyFootnotes(page: PageRecord): boolean {
+  return page.footnoteArea !== undefined && page.fill.net === 0 && page.fill.vertical === 0;
+}
+
 export function linesOfBlock(snapshot: Snapshot, blockKey: string) {
   return snapshot.textLines.filter((l) => l.blockKey === blockKey && l.visible);
 }
@@ -516,6 +521,31 @@ export function renderingOf(snapshot: Pick<Snapshot, "textLines">, block: Render
 export function isNotRendered(snapshot: Pick<Snapshot, "textLines">, block: RenderFacts): boolean {
   const rendering = renderingOf(snapshot, block);
   return rendering === "margin-box" || rendering === "not-rendered";
+}
+
+/**
+ * The evaluation a rule about page breaks records for a block in a footnote: excluded, outside the
+ * coverage base, with the reason named. Paged.js ends a note where the room for notes ends, without
+ * asking `widows`, `orphans` or `break-*`, so neither the question nor the advice of these rules fits.
+ */
+export function footnoteEvaluation(ruleId: string, block: { nodeKey: string; sid: string | null; fragmentIndex: number; box: Box }): TargetEvaluation {
+  return targetEvaluation({
+    ruleId, keyType: "block", nodeKey: block.nodeKey, sid: block.sid, fragmentIndex: block.fragmentIndex,
+    boxScreen: block.box, status: "excluded", countsTowardCoverage: false, reason: "rule/target-in-footnote",
+    measurements: [{ name: "target-in-footnote", value: true, unit: null, operator: "=", threshold: false }],
+    connective: "single", violated: null,
+  });
+}
+
+/**
+ * One evaluation per inline footnote for a rule that judges lines. Such a note is no block, so its lines
+ * are in no record: excluded by name, or the note would pass in silence. With `split`, only the notes
+ * that run over a page: a rule about page breaks has no question for the others.
+ */
+export function inlineFootnoteEvaluations(ruleId: string, snapshot: Pick<Snapshot, "footnotes">, options: { split: boolean }): TargetEvaluation[] {
+  const parts = snapshot.footnotes ?? [];
+  const notes = parts.filter((part, index) => part.note !== parts[index - 1]?.note && (!options.split || part.note === parts[index + 1]?.note));
+  return notes.map((part) => footnoteEvaluation(ruleId, { nodeKey: `footnote:${part.note}`, sid: null, fragmentIndex: 0, box: part.box }));
 }
 
 /**

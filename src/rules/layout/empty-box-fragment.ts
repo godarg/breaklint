@@ -4,7 +4,7 @@ import { blockKey } from "../../core/fingerprint.ts";
 import { SNAPSHOT_ROUNDING_PX } from "../../core/enums.ts";
 import type { BlockRecord, TargetEvaluation } from "../../core/types.ts";
 import {
-  declined, fragmentContent, isNotRendered, layoutOutOfScope, makeFinding, notRenderedEvaluation, sourceOf,
+  declined, footnoteEvaluation, fragmentContent, isNotRendered, layoutOutOfScope, makeFinding, notRenderedEvaluation, sourceOf,
   targetEvaluation,
 } from "../shared.ts";
 
@@ -60,6 +60,10 @@ export const emptyBoxFragment = defineRule(
     const chainOf = new Map<string, { index: number; count: number }>();
     for (const block of snapshot.blocks) {
       if (block.fragmentCount < 2) continue;
+      if (block.footnote === true) {
+        evaluations.push(footnoteEvaluation(RULE_ID, block));
+        continue;
+      }
       // Split as printed, not as recorded: a box Paged.js moved whole to the next page leaves a copy
       // of its first fragment beside the page (overflow residue). That copy is not a fragment, so
       // the box that printed is one piece and leaves no stub. A record off the page is judged like

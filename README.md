@@ -176,7 +176,7 @@ control. Check untrusted HTML in a container without network: [SECURITY.md](http
 
 - **Uncalibrated.** No labelled corpus of real documents backs a threshold.
 - **Paged.js 0.4.3 is the measured paginator.** Any other version ends with exit 3.
-- **Paged.js footnotes** end with exit 3.
+- **Footnotes.** Page-break rules skip them.
 - **Exit 0 does not prove the PDF is complete.** Paged.js 0.4.3 can drop text at a page break.
 - **A failed font** stops the run.
 

@@ -1,7 +1,7 @@
 import { defineRule } from "../../core/rule.ts";
 import { blockKey } from "../../core/fingerprint.ts";
 import {
-  declined, isBlockContainer, isNotRendered, layoutOutOfScope, lineOwnership, lineStateOf, makeFinding, notRenderedEvaluation, num,
+  declined, inlineFootnoteEvaluations, isBlockContainer, isNotRendered, layoutOutOfScope, lineOwnership, lineStateOf, makeFinding, notRenderedEvaluation, num,
   sourceOf, targetEvaluation,
 } from "../shared.ts";
 
@@ -58,7 +58,7 @@ export const excessiveWordSpacing = defineRule(
   (snapshot, ctx) => {
     const findings = [];
     const notMeasured = [];
-    const evaluations = [];
+    const evaluations = inlineFootnoteEvaluations("type/excessive-word-spacing", snapshot, { split: false });
     let candidates = 0;
     let measured = 0;
     const maxFactor = num(ctx.options.maxSpaceFactor, 3.0);
