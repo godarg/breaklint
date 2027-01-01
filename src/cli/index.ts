@@ -341,11 +341,11 @@ exit codes
   2  invalid invocation: unknown option, bad config, no input, an input path that does not
      exist, is not a regular file or is not .html/.htm, an input outside --root, an --out
      that would destroy one of your files. No report is written.
-  3  infrastructure: no renderer, font failed, pagination aborted, checker crashed,
-     or the output could not be written completely (the stdout reader closed early;
-     with --out, a lost confirmation line keeps the verdict's code)
+  3  infrastructure: no renderer, a font, stylesheet or script failed, pagination aborted,
+     checker crashed, or the output could not be written completely (the stdout reader
+     closed early; with --out, a lost confirmation line keeps the verdict's code)
   4  nothing or too little was judged — an empty document, no rule measured anything,
-     coverage below the floor
+     coverage below the floor — or an image, local data or a canvas drawing is missing
 
   Paged.js is pinned to exactly ${SUPPORTED_PAGEDJS_VERSION}. Any other resolved version stops
   the run with exit 3: the break cause is read from attributes the paginator writes and does
