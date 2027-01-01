@@ -352,9 +352,9 @@ describe("what a footnote shows", () => {
       ["the browser does not say", [undefined], ["number-unmeasured"]],
     ];
     for (const [label, boxes, expected] of cases) assert.deepEqual(markerFaults([marker!], boxes), expected, label);
-    // Chrome leaves an empty pixel on either side of a bullet it draws; a number, or a text in place of the bullet, fills its box.
-    for (const type of ["disc", "circle", "square"]) assert.equal(markers(item(`list-style-type:${type}`), "abc")![0]!.symbol, true, type);
-    for (const style of ["list-style-type:decimal", "list-style-type:'\u2013'", "list-style-type:disc;list-style-image:url(a.png)"]) assert.equal(markers(item(style), "abc")![0]!.symbol, false, style);
+    // Chrome leaves an empty pixel on either side of a filled bullet; a number, a circle, or a text in place of the bullet fills its box.
+    for (const type of ["disc", "square"]) assert.equal(markers(item(`list-style-type:${type}`), "abc")![0]!.symbol, true, type);
+    for (const style of ["list-style-type:decimal", "list-style-type:circle", "list-style-type:'\u2013'", "list-style-type:disc;list-style-image:url(a.png)"]) assert.equal(markers(item(style), "abc")![0]!.symbol, false, style);
     assert.equal(markers(item("list-style-type:disc").replace("<b ", "<b data-test-marker='\"*\"' "), "abc")![0]!.symbol, false, "its author wrote another one");
     const bullet = { ...marker!, symbol: true };
     assert.deepEqual([54, 53].map((x) => markerFaults([bullet], [box(x, 5)]).length), [0, 1], "the left edge lies at 56");

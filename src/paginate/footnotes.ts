@@ -51,7 +51,7 @@ export interface NoteMarker {
   /** Font size of the number, 0 where its box says nothing of its letters. */
   em: number;
   vertical: boolean;
-  /** A bullet the browser draws: an empty pixel belongs to its box on either side. */
+  /** A filled bullet the browser draws: an empty pixel belongs to its box on either side. The line of a circle fills it. */
   symbol: boolean;
 }
 
@@ -185,7 +185,7 @@ const SHOWN_SOURCE = `(parts, areaOf) => {
     }
     // The number of a note and the numbers and bullets of a list in it have a box only the browser's own tree knows.
     if (!placed && seen && s.display === "list-item") {
-      const m = P.style(el, "::marker") || {}, symbol = /^(disc|circle|square)$/u.test(s.listStyleType || "") && (s.listStyleImage || "none") === "none" && /^(normal|none)$/u.test(m.content || "normal");
+      const m = P.style(el, "::marker") || {}, symbol = /^(disc|square)$/u.test(s.listStyleType || "") && (s.listStyleImage || "none") === "none" && /^(normal|none)$/u.test(m.content || "normal");
       markers.push({ el, edge: meet(clip, edge), em: turn ? 0 : number(m.fontSize, 0) * zoom, vertical: font.vertical, symbol });
     }
     if (tag === "SVG") { digits += "0".repeat(key(textOf(el)).length); return; }
