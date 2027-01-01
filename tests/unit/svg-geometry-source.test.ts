@@ -3,11 +3,24 @@ import { describe, it } from "node:test";
 
 import { runDocument } from "../../src/core/engine.ts";
 import type { Snapshot } from "../../src/core/types.ts";
+import { paginationApparatusSource } from "../../src/acquire/render-run.ts";
+import { FREEZE_SOURCE } from "../../src/measure/freeze.ts";
 import { PRIMITIVES_SOURCE, TEXT_INK_FACTORY_SOURCE } from "../../src/measure/primitives.ts";
-import { SNAPSHOT_SOURCE, type RawSnapshot } from "../../src/measure/snapshot.ts";
+import { CONTROL_SIGNATURE_SOURCE, SNAPSHOT_SOURCE, type RawSnapshot } from "../../src/measure/snapshot.ts";
+import { COLLECTOR_SOURCE } from "../../src/paginate/collector.ts";
+import { FOOTNOTE_PAIRS_SOURCE, footnoteRecorderSource } from "../../src/paginate/footnotes.ts";
+import { OVERLAY_SOURCE } from "../../src/render/overlay.ts";
 import { textOverflowsViewport } from "../../src/rules/svg/text-overflows-viewport.ts";
 import { loadCorpus } from "../fixtures/corpus.ts";
 import { evaluatePayload, pagedDocument, pagedPage } from "../fixtures/paged-dom.ts";
+
+it("every payload that runs in the page parses", () => {
+  // They are strings, so the compiler says nothing: a name declared twice ends every run with exit 3.
+  for (const [name, source] of Object.entries({ PRIMITIVES_SOURCE, SNAPSHOT_SOURCE, CONTROL_SIGNATURE_SOURCE, COLLECTOR_SOURCE, FREEZE_SOURCE,
+    OVERLAY_SOURCE, FOOTNOTE_PAIRS_SOURCE, recorder: footnoteRecorderSource("test"), pagination: paginationApparatusSource("test", { figureTree: true }) })) {
+    assert.doesNotThrow(() => new Function(source), `${name} does not parse`);
+  }
+});
 
 it("the injected SVG collector rejects transformed viewport ancestors", () => {
   assert.doesNotThrow(() => new Function(SNAPSHOT_SOURCE), "the emitted browser payload does not parse");

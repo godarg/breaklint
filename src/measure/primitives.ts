@@ -244,7 +244,6 @@ const PRIMITIVES_TEMPLATE = `(() => {
   const canvasWidthSet = setter(HTMLCanvasElement.prototype, "width");
   const canvasHeightSet = setter(HTMLCanvasElement.prototype, "height");
   const canvasFontSet = setter(CanvasRenderingContext2D.prototype, "font");
-  const canvasWidthSet = setter(HTMLCanvasElement.prototype, "width"), canvasHeightSet = setter(HTMLCanvasElement.prototype, "height");
   const setTransformFn = CanvasRenderingContext2D.prototype.setTransform, fillTextFn = CanvasRenderingContext2D.prototype.fillText;
   const canvasLetterSpacingSet = setter(CanvasRenderingContext2D.prototype, "letterSpacing");
   const canvasLetterSpacingGet = getter(CanvasRenderingContext2D.prototype, "letterSpacing");
